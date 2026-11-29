@@ -55,6 +55,7 @@ const CONTENT_CHECKS = [
   { name: '개인 메일 주소', re: /[A-Za-z0-9._%+-]+@(?:gmail|naver|daum|hanmail|kakao|nate|outlook|hotmail|icloud)\.(?:com|net)\b/i },
   { name: '내부 시험 도메인(aegi.men)', re: /\baegi\.men\b/i },
   { name: '내부 시험 계정(junsik)', re: /\b(?:dev\.)?junsik\b/i },
+  { name: '내부 GitHub 조직(aegi-r3)', re: /\baegi-r3\b/i },
 ]
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'data', 'release', 'web'])
