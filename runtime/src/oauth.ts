@@ -40,7 +40,6 @@ export interface PendingOAuthState {
 const STATE_TTL_MS = 10 * 60 * 1000
 const pendingStates = new Map<string, PendingOAuthState>()
 
-/** 테스트용: 만료된 state 정리 또는 초기화 */
 /**
  * GitHub App Manifest 생성과 App 설치는 일반 OAuth 가 아니라서 pendingStates 를 쓰지 않는다.
  * 그래도 콜백은 GET 이라 다른 사이트가 링크나 이미지로 부를 수 있으므로, 서버가 만든 일회용 state 가 있을 때만 .env 를 바꾼다.
@@ -63,6 +62,7 @@ function takeGithubSetupState(state: string, kind: GithubSetupKind, now: number)
   return now - entry.createdAt <= STATE_TTL_MS
 }
 
+/** 테스트용: 만료된 state 정리 또는 초기화 */
 export function clearPendingOAuthStates(): void {
   pendingStates.clear()
   githubSetupStates.clear()

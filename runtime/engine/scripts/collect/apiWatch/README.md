@@ -10,6 +10,7 @@
 - `check`: 최신 스펙(repo/spec_url/doc_page), 변경 공지(changelog), API 지원 버전(live)을 기준선·상태와 비교해 보고서를 만든다.
   - `npm run api-watch -- check [--source <id>...] [--force] [--no-changelog] [--no-live] [--open-issues] [--fail-on-break]`
 - `after-collect`: 수집 뒤 `latest/` 가 비어 있거나 7일이 지났으면 `refresh-latest` 를 먼저 돌리고 `collect:diff` 로 직전 run 과 비교한다 (`--open-issues` 시 provider 별 `수집 run 깨짐` 이슈 등록).
+- `--open-issues` 는 `gh` CLI 로 환경변수 `AEGI_API_WATCH_ISSUE_REPO`(owner/name) 저장소에 이슈를 열거나 댓글을 단다. 값이 없으면 이슈 알림을 건너뛰고 경고만 남긴다.
   - `npm run api-watch -- after-collect --current <run_id> [--norm-current <dir>] [--norm-previous <dir>] [--open-issues]`
 - `refresh-latest`: 바뀜 여부와 상관없이 최신 스펙을 받아 `collected/api-watch/latest/` 표면을 갱신한다.
   - `npm run api-watch -- refresh-latest [--source <id>...]`

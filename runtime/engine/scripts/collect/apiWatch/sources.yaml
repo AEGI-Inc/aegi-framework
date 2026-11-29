@@ -58,7 +58,7 @@ sources:
     path: descriptions-next/ghec/ghec.2026-03-10.json
     url: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/ghec/ghec.2026-03-10.json
     baseline: baseline/gh_rest_ghec_next_2026_03_10_latest.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/raw.githubusercontent.com__github__rest-api-description__main__descriptions-next__ghec__ghec.2026-03-10.json
+    snapshot_file: null
     pinned: null
     sunset: '2028-03-10'
 
@@ -88,7 +88,7 @@ sources:
     watch: spec_url
     url: https://chromemanagement.googleapis.com/$discovery/rest?version=v1
     baseline: baseline/gws_chromemanagement.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/chromemanagement.googleapis.com__discovery__rest__version__v1
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -138,7 +138,7 @@ sources:
     watch: spec_url
     url: https://drivelabels.googleapis.com/$discovery/rest?version=v2
     baseline: baseline/gws_drivelabels.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/drivelabels.googleapis.com__discovery__rest__version__v2
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -168,7 +168,7 @@ sources:
     watch: spec_url
     url: https://www.googleapis.com/discovery/v1/apis/script/v1/rest
     baseline: baseline/gws_script.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/www.googleapis.com__discovery__v1__apis__script__v1__rest
+    snapshot_file: null
     pinned: 'script.googleapis.com/v1'
     sunset: null
 
@@ -178,7 +178,7 @@ sources:
     watch: spec_url
     url: https://www.googleapis.com/discovery/v1/apis/vault/v1/rest
     baseline: baseline/gws_vault.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/www.googleapis.com__discovery__v1__apis__vault__v1__rest
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -198,7 +198,7 @@ sources:
     watch: spec_url
     url: https://developer.atlassian.com/cloud/jira/software/swagger.v3.json
     baseline: baseline/jira_software_openapi.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.atlassian.com__cloud__jira__software__swagger.v3.json
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -208,7 +208,7 @@ sources:
     watch: spec_url
     url: https://developer.atlassian.com/cloud/jira/service-desk/swagger.v3.json
     baseline: baseline/jsm_openapi.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.atlassian.com__cloud__jira__service-desk__swagger.v3.json
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -218,7 +218,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-resource-servers/tags/a2aserverregistration.yaml
     baseline: baseline/okta_ai_resource_servers_a2aserverregistration.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-resource-servers__tags__a2aserverregistration.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -228,7 +228,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-resource-servers/tags/apiserverregistration.yaml
     baseline: baseline/okta_ai_resource_servers_apiserverregistration.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-resource-servers__tags__apiserverregistration.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -238,7 +238,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-resource-servers/tags/mcpserverregistration.yaml
     baseline: baseline/okta_ai_resource_servers_mcpserverregistration.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-resource-servers__tags__mcpserverregistration.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -248,7 +248,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-resource-servers/tags/resourceserverclientauthsettings.yaml
     baseline: baseline/okta_ai_resource_servers_resourceserverclientauthsettings.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-resource-servers__tags__resourceserverclientauthsettings.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -258,7 +258,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-resource-servers/tags/virtualmcpserverresource.yaml
     baseline: baseline/okta_ai_resource_servers_virtualmcpserverresource.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-resource-servers__tags__virtualmcpserverresource.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -268,7 +268,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/agentproviders.yaml
     baseline: baseline/okta_ai_workload_principals_agentproviders.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__agentproviders.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -278,7 +278,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/agentpublickey.yaml
     baseline: baseline/okta_ai_workload_principals_agentpublickey.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__agentpublickey.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -288,7 +288,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/agentregistration.yaml
     baseline: baseline/okta_ai_workload_principals_agentregistration.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__agentregistration.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -298,7 +298,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/delegationlinks.yaml
     baseline: baseline/okta_ai_workload_principals_delegationlinks.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__delegationlinks.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -308,7 +308,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/virtualmcpconnections.yaml
     baseline: baseline/okta_ai_workload_principals_virtualmcpconnections.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__virtualmcpconnections.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -318,7 +318,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/secures-ai/openapi/secures-ai-workload-principals/tags/virtualmcpregistration.yaml
     baseline: baseline/okta_ai_workload_principals_virtualmcpregistration.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__secures-ai__openapi__secures-ai-workload-principals__tags__virtualmcpregistration.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -328,7 +328,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/iga/openapi/governance-production-reference.yaml
     baseline: baseline/okta_iga_openapi.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__iga__openapi__governance-production-reference.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -338,7 +338,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/iga/openapi/governance-production-requests-admin-v1-reference.yaml
     baseline: baseline/okta_iga_requests_v1_openapi.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__iga__openapi__governance-production-requests-admin-v1-reference.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 
@@ -348,7 +348,7 @@ sources:
     watch: spec_url
     url: https://developer.okta.com/docs/api/_spec/iga/openapi/governance-production-requests-admin-v2-reference.yaml
     baseline: baseline/okta_iga_requests_v2_openapi.json
-    snapshot_file: aegi-dashboard/candidate-extraction/ir2/collect/snapshots/snapshot_2026-10-15/raw/developer.okta.com__docs__api___spec__iga__openapi__governance-production-requests-admin-v2-reference.yaml
+    snapshot_file: null
     pinned: null
     sunset: null
 

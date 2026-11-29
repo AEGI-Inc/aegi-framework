@@ -29,7 +29,8 @@ const DEFAULT_STATE_FILE = path.join(ROOT, 'collected/api-watch/state.json')
 const DEFAULT_LATEST_DIR = path.join(ROOT, 'collected/api-watch/latest')
 const DEFAULT_COLLECTOR_CONFIG = path.join(ROOT, 'scripts/collect/collector.config.json')
 const GITHUB_TS_FILE = path.join(ROOT, 'scripts/collect/providers/github.ts')
-const GH_ISSUE_REPO = 'AEGI-Inc/aegi-adapter-engine'
+// --open-issues 로 이슈를 열 저장소(owner/name). 쓰는 곳마다 다르므로 환경변수로 받는다
+const GH_ISSUE_REPO = (process.env.AEGI_API_WATCH_ISSUE_REPO ?? '').trim()
 const CHANGELOG_FIRST_RUN_DAYS = 14
 const CHANGELOG_MAX_SEEN_IDS = 200
 const SLACK_DOC_DELAY_MS = 300
@@ -467,6 +468,10 @@ function upsertGitHubIssue(
   warnings: string[],
   errContext: string,
 ): void {
+  if (!GH_ISSUE_REPO) {
+    warnings.push(`이슈 알림 건너뜀(${errContext}): AEGI_API_WATCH_ISSUE_REPO 에 이슈를 열 저장소(owner/name)를 넣어야 한다`)
+    return
+  }
   try {
     const listJson = execFn(
       'gh',
