@@ -98,7 +98,7 @@ AEGI 엔진의 `scripts/collect/apiWatch/`에 구현돼 있다. 감시는 서버
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `npm run api-watch -- check [--open-issues]` | 공식 스펙, 변경 공지, API 버전을 기준선과 비교해 보고서를 만들고, 필요하면 이슈를 연다 |
+| `npm run api-watch -- check [--open-issues]` | 공식 스펙, 변경 공지, API 버전을 기준선과 비교해 보고서를 만들고, 필요하면 `AEGI_API_WATCH_ISSUE_REPO`(owner/name) 저장소에 이슈를 연다 |
 | `npm run api-watch -- after-collect --current <run_id>` | 수집 run을 직전 run과 비교하고, `404`·`410` 호출은 명세와 대조한다 |
 | `npm run api-watch -- versions` | 고정 버전, 지원 종료일, 최신 사용 가능 버전을 표로 보여 준다 |
 | `npm run api-watch -- baseline --source <id> --file <명세>` | 명세 파일에서 기준선 표면을 만든다 |
