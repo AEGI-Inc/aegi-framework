@@ -309,7 +309,14 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   },
   SLACK_CONFIG_TOKEN: {
     summary: '선택: App Configuration Access Token (xoxe.xoxp-)',
-    steps: [],
+    steps: [
+      'https://api.slack.com/apps 페이지 맨 아래 Your App Configuration Tokens > Generate Token에서 대상 워크스페이스를 선택해 발급합니다.',
+      '설정 토큰을 발급한 계정이 아닌 사람이 만든 사내 앱은, 그 계정을 앱 협업자로 넣어야 슬래시 명령 주소·scope가 수집됩니다. (Slack Admin → Apps & workflows → Internal apps → 앱 점 세 개 → Add myself as a collaborator)',
+      'Internal apps에 없는 앱은 Slack 조직 관리 Integrations → Installed apps의 그 앱에서 Add myself as collaborator로 넣습니다.',
+    ],
+    notes: [
+      '협업자를 더하는 API는 없으며 사내 앱을 만들 때마다 Admin 콘솔에서 추가해야 합니다 (Business+ 이상 · Marketplace 앱은 대상 아님).',
+    ],
     sources: [
       { title: 'Slack Apps 콘솔 ↗', url: 'https://api.slack.com/apps' },
       SLACK_MANIFEST,
@@ -418,7 +425,12 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   },
   GCP_COLLECTOR_CLIENT_ID: {
     summary: 'GCP OAuth 2.0 데스크톱 클라이언트 ID (cloud-platform 범위)',
-    steps: [],
+    steps: [
+      'Antigravity(선택): 사용 기록까지 수집하려면 businessaicode.googleapis.com API를 사용 설정하고, 데이터 접근 감사 로그(businessaicode.googleapis.com DATA_READ·DATA_WRITE)를 켜며, 동의 계정에 roles/logging.privateLogViewer(감사 로그)와 roles/logging.viewer(inference_response)를 부여합니다.',
+    ],
+    notes: [
+      'Antigravity(선택): 데이터 접근 감사 로그(DATA_READ·DATA_WRITE)는 Cloud Logging 저장량이 늘어 무료 한도를 넘으면 과금될 수 있고, 메타데이터 로깅(설정 → AI 개발자 도구)은 업그레이드된 Cloud Billing 계정이 필요하며 사용량 초과분은 과금됩니다. 설정값 읽기(ManagementService.FetchConfig, businessaicode.locations.queryConfiguration)는 v1alpha·v1beta라 확인 중입니다.',
+    ],
     sources: [{ title: 'Google Cloud Credentials 콘솔 ↗', url: 'https://console.cloud.google.com/apis/credentials' }],
   },
   GCP_COLLECTOR_REFRESH_TOKEN: {
