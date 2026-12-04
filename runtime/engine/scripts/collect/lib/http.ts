@@ -80,10 +80,22 @@ export class HttpLayer {
     let rateRetries = 0
     let authRetried = false
     for (;;) {
-      const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}), ...(auth ? await auth.headers(method, url) : {}) }
-      if (options.body !== undefined) headers['Content-Type'] = 'application/json'
-      const req: HttpRequest = { method, url, headers, body: options.body }
-      const res = await this.opts.transport(req)
+      let req: HttpRequest
+      let res: HttpResponse
+      try {
+        // 토큰 교환도 auth.headers() 안에서 일어난다. 그 연결 끊김도 같이 다시 시도한다
+        const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}), ...(auth ? await auth.headers(method, url) : {}) }
+        if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+        req = { method, url, headers, body: options.body }
+        res = await this.opts.transport(req)
+      } catch (err) {
+        // 연결 끊김·시간 초과처럼 응답 없이 실패하면 5xx 와 같은 횟수만큼 다시 보낸다(읽기 요청만 보내므로 다시 보내도 된다).
+        // 토큰 거절 같은 다른 오류는 다시 보내도 같으므로 그대로 던진다
+        if (!isNetworkError(err) || serverRetries >= 3) throw err
+        serverRetries++
+        await sleep(serverRetries * this.opts.retryDelayMs)
+        continue
+      }
       if (res.status === 429 && rateRetries < (this.opts.maxRetry429 ?? 5)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
@@ -103,6 +115,14 @@ export class HttpLayer {
       return res
     }
   }
+}
+
+/** 응답을 받지 못한 연결 오류인가 (Node fetch 는 TypeError('fetch failed') 에 cause.code 를 단다) */
+export function isNetworkError(err: unknown): boolean {
+  const e = err as { message?: string; code?: unknown; cause?: { code?: unknown } } | null
+  const code = e?.code ?? e?.cause?.code
+  if (typeof code === 'string' && /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|UND_ERR_)/.test(code)) return true
+  return err instanceof TypeError && /fetch failed/i.test(e?.message ?? '')
 }
 
 const GCP_LOG_BODY_KEYS = new Set(['resourceNames', 'filter', 'orderBy', 'pageSize', 'pageToken'])

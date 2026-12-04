@@ -274,8 +274,9 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     credential: 'CRED-GCP-01',
     unavailable: () =>
       missingCredential(creds, 'CRED-GCP-01') ??
+      // GCP-07 은 프로젝트를 적었으면 바로, 찾기만 켰으면 GCP-01 이 찾은 프로젝트로 읽는다
       (id === 'GCP-07'
-        ? (g?.projects?.length ? null : 'config_missing:gcp.projects')
+        ? (g?.projects?.length ? null : !g?.discoverProjects ? 'config_missing:gcp.projects' : state.projectsDone ? null : 'dependency:GCP-01')
         : ((g?.projects?.length || g?.discoverProjects ? null : 'config_missing:gcp.projects') ?? (id !== 'GCP-01' && !state.projectsDone ? 'dependency:GCP-01' : null))),
     run,
   })
@@ -507,7 +508,8 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     }),
 
     call('GCP-07', 'Gemini Enterprise 감사 로그 (Cloud Logging)', async api => {
-      const resourceNames = (g?.projects ?? []).map(p => (p.startsWith('projects/') ? p : `projects/${p}`))
+      const ids = g?.projects?.length ? g.projects : state.projects.map(p => p.projectId)
+      const resourceNames = ids.map(p => (p.startsWith('projects/') ? p : `projects/${p}`))
       const stream = 'gcp:logging:gemini'
       const since = geminiLogStart(api.cursor(stream)?.last_event_at, api.period.since)
       const until = api.period.until

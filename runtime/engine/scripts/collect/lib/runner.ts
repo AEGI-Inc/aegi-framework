@@ -158,7 +158,10 @@ export interface RunnerOptions {
 export class Runner {
   private cursors: Record<string, CursorState>
   private pendingCursors: Record<string, CursorState> = {}
-  private aborted = new Map<Provider, string>()
+  /** 중단한 범위 → 중단시킨 호출. 테넌트 불일치는 provider 전체, 인증 실패는 그 provider 의 그 자격증명만 */
+  private aborted = new Map<string, string>()
+  /** 이번 실행에서 오류 없이 끝난 호출이 있는 provider 와 자격증명. 이미 받은 자격증명의 401 은 그 호출 탓이라 중단하지 않는다 */
+  private authOk = new Set<string>()
   private pagesByCall = new Map<string, CollectedPage[]>()
   labels: LabelEntry[] = []
 
@@ -205,7 +208,14 @@ export class Runner {
       reasons: [],
       notes: [],
     }
-    const abortedBy = this.aborted.get(call.provider)
+    const credKey = `${call.provider}\0${call.credential}`
+    const abortedBy = this.aborted.get(call.provider) ?? this.aborted.get(credKey)
+    // 한 사용자·한 객체의 401 이나 토큰 교환 실패로 그 SaaS 의 남은 호출(정책, 감사 로그)을 다 버리지 않는다.
+    // 같은 자격증명으로 아직 받은 것이 없을 때만 자격증명 자체가 틀렸다고 보고 그 자격증명의 남은 호출을 건너뛴다
+    const abortCredential = () => {
+      if (this.authOk.has(credKey)) rec.notes.push('auth_error_after_success:not_aborted')
+      else this.aborted.set(credKey, call.id)
+    }
     const unavailable = abortedBy ? `aborted_after:${abortedBy}` : call.unavailable?.() ?? null
     if (unavailable) {
       rec.completeness = 'skipped'
@@ -219,13 +229,14 @@ export class Runner {
     try {
       await call.run(api)
       Object.assign(this.pendingCursors, cursorUpdates)
+      this.authOk.add(credKey)
     } catch (err) {
       rec.completeness = 'failed'
       if (err instanceof CallError) {
         rec.http_status = err.status
         rec.error_code = err.code
         rec.reasons.push(err.message)
-        if (err.kind === 'auth') this.aborted.set(call.provider, call.id)
+        if (err.kind === 'auth') abortCredential()
       } else if (err instanceof TenantMismatchError) {
         rec.error_code = 'tenant_mismatch'
         rec.reasons.push(`tenant_mismatch:${err.message}`)
@@ -236,7 +247,7 @@ export class Runner {
       } else if (err instanceof TokenError) {
         rec.error_code = 'token_error'
         rec.reasons.push(err.message)
-        this.aborted.set(call.provider, call.id)
+        abortCredential()
       } else {
         rec.error_code = 'exception'
         rec.reasons.push(err instanceof Error ? err.message : String(err))
@@ -375,6 +386,12 @@ export class Runner {
         try {
           return await fn()
         } catch (err) {
+          // 그 가장 대상·범위만의 인증 문제(ScopedAuthError)도 그 항목만 빼고 계속한다
+          if (err instanceof ScopedAuthError) {
+            markPartial(`${label}:scoped_auth`)
+            rec.notes.push(err.message)
+            return null
+          }
           if (!(err instanceof CallError) || err.kind === 'auth') throw err
           markPartial(`${label}:${err.code}`)
           rec.notes.push(err.message)

@@ -209,7 +209,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
       })
       state.groupsListed = inventorySeen && !inventoryFailed
       for (const grp of state.groups) {
-        await list(api, admin(GWS_COLLECT_SCOPES.member), buildUrl(`${DIR}/groups/${grp.id}/members`, { maxResults: 200 }), b => b?.members ?? [], { group: grp.email })
+        await api.optional(`members:${grp.email}`, () => list(api, admin(GWS_COLLECT_SCOPES.member), buildUrl(`${DIR}/groups/${grp.id}/members`, { maxResults: 200 }), b => b?.members ?? [], { group: grp.email }))
       }
     }),
     call('GW-05', '사용자 승인 서드파티 앱 토큰', async api => {
@@ -227,7 +227,9 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     call('GW-07', 'Drive 파일·권한 (모든 사용자)', async api => {
       for (const user of g.driveUsers?.length ? g.driveUsers : activeUsers()) {
         const auth = as(user, GWS_COLLECT_SCOPES.drive)
-        const files = await list(api, auth, buildUrl('https://www.googleapis.com/drive/v3/files', { corpora: 'user', pageSize: 1000, q: 'trashed = false', fields: FILE_FIELDS, supportsAllDrives: true, includeItemsFromAllDrives: true }), b => b?.files ?? [], { user })
+        // 한 사용자의 403(Drive 꺼짐, 권한)이나 가장 실패는 그 사용자만 빼고 다음 사용자를 받는다
+        const files = await api.optional(`drive:${user}`, () => list(api, auth, buildUrl('https://www.googleapis.com/drive/v3/files', { corpora: 'user', pageSize: 1000, q: 'trashed = false', fields: FILE_FIELDS, supportsAllDrives: true, includeItemsFromAllDrives: true }), b => b?.files ?? [], { user }))
+        if (!files) continue
         for (const f of files) {
           const owner = (f.owners ?? [])[0]?.emailAddress ?? user
           if (f.mimeType === 'application/vnd.google-apps.form' && !state.forms.has(f.id)) state.forms.set(f.id, owner)
@@ -236,7 +238,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         // 권한은 소유자 쪽에서 한 번만 받는다 (공유받은 파일은 소유자 가장 때 나온다)
         const ownedFiles = files.filter((x: any) => (x.owners ?? []).some((o: any) => o.emailAddress === user))
         await mapWithConcurrency(ownedFiles, DRIVE_PERM_CONCURRENCY, async f => {
-          await list(api, auth, buildUrl(`https://www.googleapis.com/drive/v3/files/${f.id}/permissions`, { supportsAllDrives: true, fields: PERM_FIELDS }), b => b?.permissions ?? [], { user, file: f.id })
+          await api.optional(`permissions:${f.id}`, () => list(api, auth, buildUrl(`https://www.googleapis.com/drive/v3/files/${f.id}/permissions`, { supportsAllDrives: true, fields: PERM_FIELDS }), b => b?.permissions ?? [], { user, file: f.id }))
         })
       }
       state.driveDone = true
@@ -244,20 +246,23 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
       api.note(`apps_script_container_bound_not_listable: 힌트 ${(g.scripts ?? []).length}개`)
     }, () => (g.driveUsers?.length || state.users.length ? null : 'depends_on:GW-03')),
     call('GW-08', 'Form (구조만, 응답 제외)', async api => {
-      for (const f of forms()) await api.get({ classify: gwsClassifier, url: `https://forms.googleapis.com/v1/forms/${f.id}`, auth: as(f.owner, GWS_COLLECT_SCOPES.forms), params: { form: f.id, owner: f.owner } })
+      // Form·스크립트·감사 로그 앱 하나의 403(그 소유자가 API 를 안 켬 등)은 그 항목만 빼고 다음 항목을 받는다
+      for (const f of forms()) await api.optional(`form:${f.id}`, () => api.get({ classify: gwsClassifier, url: `https://forms.googleapis.com/v1/forms/${f.id}`, auth: as(f.owner, GWS_COLLECT_SCOPES.forms), params: { form: f.id, owner: f.owner } }))
     }, () => (isOAuth && !hasScope('forms.body.readonly') ? 'scope_not_granted:forms.body.readonly' : state.forms.size ? null : state.driveDone ? 'not_found:Form 파일 없음' : 'depends_on:GW-07')),
     call('GW-09', 'Apps Script 프로젝트·코드 지문·실행 이력', async api => {
       for (const sc of scripts()) {
         const params = { script: sc.id, owner: sc.owner }
-        await api.get({ classify: gwsClassifier, url: `https://script.googleapis.com/v1/projects/${sc.id}`, auth: as(sc.owner, GWS_COLLECT_SCOPES.script), params })
-        await api.get({ classify: gwsClassifier, url: `https://script.googleapis.com/v1/projects/${sc.id}/content`, auth: as(sc.owner, GWS_COLLECT_SCOPES.script), params, rules: { contentKeys: ['source'] }, transform: summarizeScriptContent })
-        await list(api, as(sc.owner, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.scriptId': sc.id, pageSize: 200 }), b => b?.processes ?? [], params)
+        await api.optional(`script:${sc.id}`, async () => {
+          await api.get({ classify: gwsClassifier, url: `https://script.googleapis.com/v1/projects/${sc.id}`, auth: as(sc.owner, GWS_COLLECT_SCOPES.script), params })
+          await api.get({ classify: gwsClassifier, url: `https://script.googleapis.com/v1/projects/${sc.id}/content`, auth: as(sc.owner, GWS_COLLECT_SCOPES.script), params, rules: { contentKeys: ['source'] }, transform: summarizeScriptContent })
+          await list(api, as(sc.owner, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.scriptId': sc.id, pageSize: 200 }), b => b?.processes ?? [], params)
+        })
       }
     }, () => (isOAuth && !hasScope('script.projects.readonly') ? 'scope_not_granted:script.projects.readonly' : state.scripts.size ? null : state.driveDone ? 'not_found:Apps Script 없음' : 'depends_on:GW-07')),
     // 배포(웹앱·API 실행 파일)의 executeAs·access. 실행 신원(run_as_resolution)과 "누구나 부를 수 있는 입구"를 정한다
     call('GW-11', 'Apps Script 배포 (executeAs·access)', async api => {
       for (const sc of scripts()) {
-        await list(api, as(sc.owner, GWS_COLLECT_SCOPES.deployments), buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/deployments`, { pageSize: 50 }), b => b?.deployments ?? [], { script: sc.id, owner: sc.owner })
+        await api.optional(`deployments:${sc.id}`, () => list(api, as(sc.owner, GWS_COLLECT_SCOPES.deployments), buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/deployments`, { pageSize: 50 }), b => b?.deployments ?? [], { script: sc.id, owner: sc.owner }))
       }
     }, () => (!state.scripts.size ? 'not_found:Apps Script 없음' : (g.grantedScopes ?? []).includes('script.deployments.readonly') ? null : 'scope_not_granted:script.deployments.readonly')),
     call('GW-10', 'Reports 감사 로그', async api => {
@@ -267,13 +272,15 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         const [app, eventName] = entry.split(':')
         const stream = `gws.reports.${entry}`
         const start = streamStart(api, stream, config.since)
-        const rows = await list(
+        // 앱 하나를 못 받으면 그 앱의 커서는 그대로 둔다(다음 수집이 같은 시점부터 다시 받는다)
+        const rows = await api.optional(`reports:${entry}`, () => list(
           api,
           admin(GWS_COLLECT_SCOPES.reports),
           buildUrl(`https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/${app}`, { startTime: start, endTime: api.period.until, maxResults: 1000, eventName }),
           b => b?.items ?? [],
           { application: app, ...(eventName ? { eventName } : {}), startTime: start },
-        )
+        ))
+        if (!rows) continue
         const last = maxIso(rows.map((r: any) => r?.id?.time))
         api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
       }
@@ -284,10 +291,10 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     call('GW-12', 'Apps Script 버전·버전별 매니페스트', async api => {
       for (const sc of scripts()) {
         const auth = as(sc.owner, GWS_COLLECT_SCOPES.script)
-        const versions = await list(api, auth, buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/versions`, { pageSize: 50 }), b => b?.versions ?? [], { script: sc.id, owner: sc.owner }, { maxPages: 4 })
+        const versions = await api.optional(`versions:${sc.id}`, () => list(api, auth, buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/versions`, { pageSize: 50 }), b => b?.versions ?? [], { script: sc.id, owner: sc.owner }, { maxPages: 4 })) ?? []
         for (const v of versions) {
           if (v?.versionNumber === undefined) continue
-          await api.get({ classify: gwsClassifier, url: buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/content`, { versionNumber: v.versionNumber }), auth, params: { script: sc.id, owner: sc.owner, versionNumber: v.versionNumber }, rules: { contentKeys: ['source'] }, transform: summarizeScriptContent })
+          await api.optional(`version_content:${sc.id}:${v.versionNumber}`, () => api.get({ classify: gwsClassifier, url: buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/content`, { versionNumber: v.versionNumber }), auth, params: { script: sc.id, owner: sc.owner, versionNumber: v.versionNumber }, rules: { contentKeys: ['source'] }, transform: summarizeScriptContent }))
         }
       }
     }, () => (isOAuth && !hasScope('script.projects.readonly') ? 'scope_not_granted:script.projects.readonly' : state.scripts.size ? null : 'not_found:Apps Script 없음')),

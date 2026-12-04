@@ -66,7 +66,11 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
   let cachedMgmtAuth: Auth | null = null
 
   const resolveCreds = () => {
-    const parsed = parseM365Creds(creds.require('m365/collector-app.json'))
+    // Vault 는 JSON 하나(m365/collector-app.json), 로컬 설치판 .env 는 M365_TENANT_ID·M365_CLIENT_ID·M365_CLIENT_SECRET
+    const json = creds.get('m365/collector-app.json')
+    const parsed = json
+      ? parseM365Creds(json)
+      : parseM365Creds(JSON.stringify({ tenantId: creds.get('M365_TENANT_ID'), clientId: creds.get('M365_CLIENT_ID'), clientSecret: creds.get('M365_CLIENT_SECRET') }))
     const tenantId = parsed.tenantId || config.microsoft?.tenantId || ''
     if (!tenantId) throw new TokenError('M365 tenantId 가 없다')
     return { ...parsed, tenantId }

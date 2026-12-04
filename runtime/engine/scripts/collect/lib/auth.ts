@@ -252,8 +252,10 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
       if (res.status !== 200 || !body.access_token) {
         const message = `Google 토큰 교환 실패 (${res.status} ${body.error ?? ''}: ${body.error_description ?? ''}) — ${subject} / DWD 에 ${scopes.join(', ')} 가 있는지 본다`
         // unauthorized_client·access_denied 는 그 가장 대상·범위만의 문제(위임 범위 누락 등)라 그 호출만 실패시킨다.
-        // 키가 틀린 경우(invalid_grant·invalid_client 등)는 GWS 전체를 멈춘다
+        // 키가 틀린 경우(invalid_client, 서명 오류 같은 invalid_grant 등)는 TokenError 다. 아직 받은 것이 없으면 GWS 를 멈춘다
         if (body.error === 'unauthorized_client' || body.error === 'access_denied') throw new ScopedAuthError(message)
+        // 가장할 수 없는 사용자(없는 주소, 계정 상태), 그 사용자 조직 단위의 API 접근 정책도 그 사용자만의 문제다
+        if (body.error === 'admin_policy_enforced' || (body.error === 'invalid_grant' && /invalid email or user id/i.test(body.error_description ?? ''))) throw new ScopedAuthError(message)
         throw new TokenError(message)
       }
       cache.set(cacheKey, { token: body.access_token, exp: Date.now() + (body.expires_in ?? 3600) * 1000 })
