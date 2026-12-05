@@ -204,7 +204,8 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
         const clients = await item(`user_clients:${u.id}`, () => list(api, `/api/v1/users/${u.id}/clients`, {}, { user: u.id }))
         if (featureOff) break
         for (const c of clients ?? []) {
-          await item(`user_tokens:${u.id}`, () => list(api, `/api/v1/users/${u.id}/clients/${c.client_id}/tokens`, {}, { user: u.id, client: c.client_id }))
+          // limit 이 없으면 20개만 주고 다음 쪽 링크도 없다(2026-12-05 실측: 45개인 클라이언트가 20개로 잘림). 최대 200
+          await item(`user_tokens:${u.id}`, () => list(api, `/api/v1/users/${u.id}/clients/${c.client_id}/tokens`, { limit: 200 }, { user: u.id, client: c.client_id }))
           if (featureOff) break users
         }
       }

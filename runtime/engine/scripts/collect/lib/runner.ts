@@ -169,6 +169,8 @@ export class Runner {
   private aborted = new Map<string, string>()
   /** 이번 실행에서 오류 없이 끝난 호출이 있는 provider 와 자격증명. 이미 받은 자격증명의 401 은 그 호출 탓이라 중단하지 않는다 */
   private authOk = new Set<string>()
+  /** 자격증명마다 마지막으로 성공한 GET 요청. 한 호출 안에서 401 이 이어질 때 토큰이 아직 살아 있는지 이 요청을 다시 보내 본다 */
+  private lastOkGet = new Map<string, { url: string; auth: Auth; classify?: Classifier }>()
   private pagesByCall = new Map<string, CollectedPage[]>()
   /** 쪽을 보관할 호출 ID. runAll 이 fanout 부모로 정한다. null(runOne 만 따로 부를 때)이면 전부 보관한다 */
   private keepPagesOf: Set<string> | null = null
@@ -271,8 +273,23 @@ export class Runner {
   private api(call: CallDef, rec: CallRecord, cursorUpdates: Record<string, CursorState>): CallApi {
     const self = this
     const credKey = `${call.provider} ${call.credential}`
-    /** optional 항목에서 연달아 난 401 수. 같은 자격증명으로 받은 것이 있으면 한 항목의 401 은 그 항목 탓으로 보되, 3번 연달아면 토큰 탓으로 본다 */
+    /** optional 항목에서 연달아 난 401 수. 같은 자격증명으로 받은 것이 있으면 한 항목의 401 은 그 항목 탓으로 본다. 3번 연달아면 토큰을 다시 확인한다 */
     let itemAuthStreak = 0
+    /** 마지막 토큰 확인 결과 */
+    let credAlive = false
+    /** 앞서 성공한 GET 을 저장하지 않고 다시 보내 본다. 성공하면 토큰은 살아 있다 */
+    const credentialAlive = async (): Promise<boolean> => {
+      const last = self.lastOkGet.get(credKey)
+      if (!last) return false
+      try {
+        const res = await self.opts.http.send(last.url, last.auth)
+        const alive = !(last.classify ?? httpClassifier)(res)
+        rec.notes.push(`credential_recheck_after_item_401:${alive ? 'alive' : `http_${res.status}`}`)
+        return alive
+      } catch {
+        return false
+      }
+    }
     const markPartial = (reason: string) => {
       if (rec.completeness === 'full') rec.completeness = 'partial'
       if (!rec.reasons.includes(reason)) rec.reasons.push(reason)
@@ -311,6 +328,7 @@ export class Runner {
       }
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
+      if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
       const payload = savePage({
         endpoint: opts.url, method: opts.method ?? 'GET', params: opts.params, status: res.status, original: bodyText(res),
         body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation,
@@ -425,10 +443,16 @@ export class Runner {
             return null
           }
           // 이미 같은 자격증명으로 받은 것이 있는데 한 항목(사용자, 클라이언트)만 401 이면 그 항목만 뺀다(고객 PoC Okta OK-09)
-          if (err instanceof CallError && err.kind === 'auth' && self.authOk.has(credKey) && ++itemAuthStreak < 3) {
-            markPartial(`${label}:${err.code}`)
-            rec.notes.push(err.message)
-            return null
+          if (err instanceof CallError && err.kind === 'auth' && self.authOk.has(credKey)) {
+            itemAuthStreak++
+            // 3번 연달아면 앞서 성공한 요청을 다시 보내 토큰을 확인한다. 살아 있으면 401 이 몰린 항목들(정지 사용자 등) 탓이라 계속한다.
+            // 토큰이 살아 있어도 20번 연달아면 그 끝점이 막힌 것으로 보고 이 호출만 멈춘다
+            if (itemAuthStreak >= 3 && itemAuthStreak % 3 === 0 && itemAuthStreak < 20) credAlive = await credentialAlive()
+            if (itemAuthStreak < 3 || (itemAuthStreak < 20 && credAlive)) {
+              markPartial(`${label}:${err.code}`)
+              rec.notes.push(err.message)
+              return null
+            }
           }
           if (!(err instanceof CallError) || err.kind === 'auth') throw err
           markPartial(`${label}:${err.code}`)
