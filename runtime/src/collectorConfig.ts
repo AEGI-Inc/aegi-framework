@@ -155,13 +155,14 @@ export function collectorConfig(env: Record<string, string>, now = new Date()): 
       ...(env.ATLASSIAN_ORG_ID && env.ATLASSIAN_ORG_AUDIT_API_KEY ? { orgAudit: { orgId: env.ATLASSIAN_ORG_ID } } : {}),
     }
   }
-  if (env.GCP_PROJECTS || env.GCP_DISCOVER_PROJECTS === '1' || env.GCP_COLLECTOR_REFRESH_TOKEN) {
+  if (env.GCP_PROJECTS || env.GCP_DISCOVER_PROJECTS === '1' || env.GCP_COLLECTOR_REFRESH_TOKEN || env.GCP_COLLECTOR_SA_KEY || env.GCP_COLLECTOR_SA_KEY_FILE) {
     const projects = list(env.GCP_PROJECTS)
     const discoveryLocations = list(env.GCP_DISCOVERY_LOCATIONS)
     const regions = list(env.GCP_REGIONS)
     config.gcp = {
       ...(projects.length ? { projects } : {}),
-      discoverProjects: env.GCP_DISCOVER_PROJECTS === '1',
+      // 화면 안내대로 프로젝트 ID 를 비우면 호출 계정이 볼 수 있는 프로젝트를 찾는다. GCP_DISCOVER_PROJECTS=0 이면 끈다
+      discoverProjects: env.GCP_DISCOVER_PROJECTS === '1' || (!projects.length && env.GCP_DISCOVER_PROJECTS !== '0'),
       ...(discoveryLocations.length ? { discoveryLocations } : {}),
       ...(regions.length ? { regions } : {}),
     }

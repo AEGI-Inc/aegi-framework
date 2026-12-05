@@ -420,8 +420,10 @@ export function githubCalls(ctx: ProviderContext): CallDef[] {
     const start = streamStart(api, stream, config.since)
     // 감사 로그 phrase 는 날짜 단위다. 커서 날짜부터 다시 받으면 겹치는 행은 정규화에서 _document_id 로 걸러진다
     const phrase = `${phrasePrefix}created:>=${isoDate(start)}`
-    const rows = await api.list({ ...base, url: url(path, { phrase, include: 'all', order: 'asc', per_page: 100 }), auth, paginate: { kind: 'link' }, items: b => b, params: { phrase } })
-    const last = maxIso(rows.map((r: any) => r['@timestamp'] ?? r.created_at))
+    // 감사 로그는 모으지 않고 쪽마다 마지막 시각만 갱신한다
+    let last: string | null = null
+    await api.stream({ ...base, url: url(path, { phrase, include: 'all', order: 'asc', per_page: 100 }), auth, paginate: { kind: 'link' }, items: b => b, params: { phrase } },
+      (rows: any[]) => { last = maxIso([last, ...rows.map(r => r['@timestamp'] ?? r.created_at)]) })
     api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
   }
 }

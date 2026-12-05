@@ -2182,3 +2182,23 @@ test('Microsoft Graph 의 점이 든 키(@odata.type)를 읽어 그룹 구성원
   const kind = evalExpr({ op: 'map', of: '@odata.type', table: { '#microsoft.graph.user': 'user', '#microsoft.graph.group': 'group', '#microsoft.graph.servicePrincipal': 'sp' }, default: { const: 'user' } } as never, { r: member } as never)
   assert.equal(kind, 'group')
 })
+
+test('GCP: 프로젝트 ID 를 비우면 자동 탐색한다 (화면 안내 「비우면 자동 탐색」과 맞춘다)', () => {
+  const oauth = collectorConfig({ GCP_COLLECTOR_CLIENT_ID: 'synthetic.apps.googleusercontent.com', GCP_COLLECTOR_REFRESH_TOKEN: '1//synthetic' })
+  assert.equal(oauth.gcp?.discoverProjects, true)
+  assert.equal(oauth.gcp?.projects, undefined)
+
+  const listed = collectorConfig({ GCP_COLLECTOR_REFRESH_TOKEN: '1//synthetic', GCP_PROJECTS: 'proj-a' })
+  assert.equal(listed.gcp?.discoverProjects, false)
+  assert.deepEqual(listed.gcp?.projects, ['proj-a'])
+
+  const off = collectorConfig({ GCP_COLLECTOR_REFRESH_TOKEN: '1//synthetic', GCP_DISCOVER_PROJECTS: '0' })
+  assert.equal(off.gcp?.discoverProjects, false)
+
+  const saKey = collectorConfig({ GCP_COLLECTOR_SA_KEY: '{"type":"service_account"}' })
+  assert.equal(saKey.gcp?.discoverProjects, true)
+  const saKeyFile = collectorConfig({ GCP_COLLECTOR_SA_KEY_FILE: 'gcp-sa.json' })
+  assert.equal(saKeyFile.gcp?.discoverProjects, true)
+
+  assert.equal(collectorConfig({}).gcp, undefined)
+})

@@ -66,7 +66,11 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
   let cachedMgmtAuth: Auth | null = null
 
   const resolveCreds = () => {
-    const parsed = parseM365Creds(creds.require('m365/collector-app.json'))
+    // Vault 는 JSON 하나(m365/collector-app.json), 로컬 설치판 .env 는 M365_TENANT_ID·M365_CLIENT_ID·M365_CLIENT_SECRET
+    const json = creds.get('m365/collector-app.json')
+    const parsed = json
+      ? parseM365Creds(json)
+      : parseM365Creds(JSON.stringify({ tenantId: creds.get('M365_TENANT_ID'), clientId: creds.get('M365_CLIENT_ID'), clientSecret: creds.get('M365_CLIENT_SECRET') }))
     const tenantId = parsed.tenantId || config.microsoft?.tenantId || ''
     if (!tenantId) throw new TokenError('M365 tenantId 가 없다')
     return { ...parsed, tenantId }
@@ -120,6 +124,9 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
 
   const list = (api: CallApi, path: string, params: Record<string, unknown> = {}, extra: { headers?: Record<string, string>; [k: string]: unknown } = {}) =>
     api.list({ ...extra, url: url(path), auth: getAuth(), headers: extra.headers ? { ...GRAPH_HEADERS, ...extra.headers } : GRAPH_HEADERS, paginate: { kind: 'graph' }, items: b => b?.value ?? [], params })
+  /** list 와 같지만 모으지 않고 쪽마다 넘긴다. 로그인·감사 로그처럼 수백만 건이 될 수 있는 호출이 쓴다 */
+  const eachRow = (api: CallApi, path: string, params: Record<string, unknown>, onRows: (rows: any[]) => void) =>
+    api.stream({ url: url(path), auth: getAuth(), headers: GRAPH_HEADERS, paginate: { kind: 'graph' }, items: b => b?.value ?? [], params }, onRows)
 
   const call = (id: string, title: string, run: (api: CallApi) => Promise<void>, depends?: () => string | null): CallDef => ({
     id,
@@ -319,24 +326,26 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
     call('M365-16', 'SignIn logs', async api => {
       const stream = 'microsoft.signIns'
       const start = streamStart(api, stream, config.since)
-      const rows = await list(
+      let last: string | null = null
+      await eachRow(
         api,
         buildUrl(`${GRAPH}/auditLogs/signIns`, { $filter: `createdDateTime ge ${start} and createdDateTime le ${api.period.until}` }),
         { start, until: api.period.until },
+        rows => { last = maxIso([last, ...rows.map(r => r?.createdDateTime)]) },
       )
-      const last = maxIso(rows.map((r: any) => r?.createdDateTime))
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
 
     call('M365-17', 'Directory audit logs', async api => {
       const stream = 'microsoft.directoryAudits'
       const start = streamStart(api, stream, config.since)
-      const rows = await list(
+      let last: string | null = null
+      await eachRow(
         api,
         buildUrl(`${GRAPH}/auditLogs/directoryAudits`, { $filter: `activityDateTime ge ${start} and activityDateTime le ${api.period.until}` }),
         { start, until: api.period.until },
+        rows => { last = maxIso([last, ...rows.map(r => r?.activityDateTime)]) },
       )
-      const last = maxIso(rows.map((r: any) => r?.activityDateTime))
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
 

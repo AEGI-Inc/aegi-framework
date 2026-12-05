@@ -113,7 +113,7 @@ export async function collectAndPublish(local: LocalDb, env: Record<string, stri
   // SaaS 하나만 수집했으면 다른 SaaS 의 최근 원본을 붙여 게시한다. 붙이지 않으면 current 가 이번 SaaS 만으로 바뀐다
   const merged = opts.only ? mergeLatestRuns(COLLECTED_DIR, run, path.join(DATA_DIR, 'merged')) : null
   if (merged) {
-    log(`다른 SaaS 최근 수집을 함께 게시: ${merged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
+    log(`다른 SaaS 최근 수집을 함께 게시: ${merged.added.map(a => `${a.provider}(${a.runId}${a.unfinished ? ', 도중에 끝난 수집이라 끝난 호출만' : ''})`).join(', ')}`)
     return normalizeAndPublish(local, merged.root, merged.runId, log, 2)
   }
   return normalizeAndPublish(local, COLLECTED_DIR, run.run_id, log, 2)
@@ -123,13 +123,17 @@ export async function collectAndPublish(local: LocalDb, env: Record<string, stri
  * 이번 실행에 없는 SaaS 마다 가장 최근에 받은 것이 있는 실행을 골라, 이번 실행과 한 실행으로 합친다.
  * 정규화기는 실행 하나만 읽으므로 합친 실행을 mergedDir 에 새로 만든다(runs/<id>.json, raw/<id>/<provider>/).
  * collectedDir 는 읽기만 한다. 호출 기록의 run_id 는 원래 실행 그대로 둔다. 붙일 것이 없으면 null.
+ *
+ * 수집기가 도중에 죽은 실행(메모리 초과, 강제 종료)은 finished_at 이 없고, 받던 호출은 원본 쪽만 있고 기록에 없다.
+ * 끝난 실행을 먼저 고르고, 죽은 실행은 그 SaaS 를 받은 다른 실행이 없을 때만 쓴다(unfinished 표시).
+ * 원본은 기록에 있는 호출의 쪽만 복사한다. 기록에 없는 쪽이 하나라도 섞이면 정규화가 통째로 멈춘다
  */
-export function mergeLatestRuns(collectedDir: string, run: RunRecord, mergedDir: string): { root: string; runId: string; added: Array<{ provider: string; runId: string }> } | null {
+export function mergeLatestRuns(collectedDir: string, run: RunRecord, mergedDir: string): { root: string; runId: string; added: Array<{ provider: string; runId: string; unfinished?: true }> } | null {
   const got = (r: RunRecord, p: string) => r.calls.some(c => c.provider === p && (c.completeness === 'full' || c.completeness === 'partial'))
   const covered = new Set(run.calls.map(c => c.provider))
   const picked: Array<{ provider: string; run: RunRecord }> = []
-  for (const older of readRuns(path.join(collectedDir, 'runs')).reverse()) {
-    if (older.run_id === run.run_id) continue
+  const newestFirst = readRuns(path.join(collectedDir, 'runs')).reverse().filter(r => r.run_id !== run.run_id)
+  for (const older of [...newestFirst.filter(r => r.finished_at), ...newestFirst.filter(r => !r.finished_at)]) {
     for (const provider of new Set(older.calls.map(c => c.provider))) {
       if (covered.has(provider) || !got(older, provider)) continue
       if (!fs.existsSync(path.join(collectedDir, 'raw', older.run_id, provider))) continue
@@ -148,12 +152,20 @@ export function mergeLatestRuns(collectedDir: string, run: RunRecord, mergedDir:
   for (const s of sources) {
     for (const provider of s.provider ? [s.provider] : [...new Set(run.calls.map(c => c.provider))]) {
       const from = path.join(collectedDir, 'raw', s.run.run_id, provider)
-      if (fs.existsSync(from)) fs.cpSync(from, path.join(rawOut, provider), { recursive: true })
+      if (!fs.existsSync(from)) continue
+      // 원본 쪽 이름은 <call_id>-<쪽 번호>.json (엔진 CollectStore.writeRaw)
+      const recorded = new Set(s.run.calls.filter(c => c.provider === provider).map(c => c.call_id))
+      const to = path.join(rawOut, provider)
+      fs.mkdirSync(to, { recursive: true })
+      for (const file of fs.readdirSync(from)) {
+        const callId = /^(.+)-\d+\.json$/.exec(file)?.[1]
+        if (callId && recorded.has(callId)) fs.copyFileSync(path.join(from, file), path.join(to, file))
+      }
     }
   }
   const calls = [...run.calls, ...picked.flatMap(p => p.run.calls.filter(c => c.provider === p.provider))]
   fs.writeFileSync(path.join(mergedDir, 'runs', `${runId}.json`), JSON.stringify({ ...run, run_id: runId, calls }, null, 2))
-  return { root: mergedDir, runId, added: picked.map(p => ({ provider: p.provider, runId: p.run.run_id })) }
+  return { root: mergedDir, runId, added: picked.map(p => ({ provider: p.provider, runId: p.run.run_id, ...(p.run.finished_at ? {} : { unfinished: true as const }) })) }
 }
 
 /**

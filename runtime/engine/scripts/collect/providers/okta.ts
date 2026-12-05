@@ -6,7 +6,7 @@
  * 토큰은 설정의 okta.scopes (또는 OAuth 승인 범위 OKTA_SCOPES)로 받는다. 그 목록에 없는 scope 가 필요한 호출은 skipped(scope_not_granted).
  * Okta 평가판은 약 10-17 만료 — 최종 수집(T-41)은 10-15 까지.
  */
-import { buildUrl, CallError, type CallApi, type CallDef } from '../lib/runner'
+import { buildUrl, CallError, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { oktaDpopAuth, oktaSswsAuth, oauthRefreshTokenAuth, normalizeOktaOrgUrl } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
@@ -60,6 +60,15 @@ export function oktaAuth(ctx: ProviderContext): Auth {
   })
 }
 
+/**
+ * Okta 는 org 에 꺼진 기능을 부르면 E0000015 를 401 로 준다(Super Admin 토큰도 같다). 토큰이 틀린 것이 아니므로
+ * 인증 실패(auth)로 세지 않는다. auth 로 세면 그 호출이 실패하고 Okta 남은 호출이 전부 건너뛰어진다
+ */
+export const oktaClassifier: Classifier = res =>
+  res.status === 401 && (res.body as { errorCode?: string } | null)?.errorCode === 'E0000015'
+    ? { kind: 'forbidden', code: 'feature_not_enabled' }
+    : httpClassifier(res)
+
 export function oktaCalls(ctx: ProviderContext): CallDef[] {
   const { config, creds, transport } = ctx
   const orgUrl = () => normalizeOktaOrgUrl(creds.get('OKTA_ORG_URL') ?? '')
@@ -80,8 +89,8 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
 
   const url = (path: string, query?: Record<string, string | number | undefined>) => buildUrl(orgUrl() + path, query)
   const list = (api: CallApi, path: string, query: Record<string, string | number | undefined> = {}, params: Record<string, unknown> = {}, items: (b: any) => any[] = b => (Array.isArray(b) ? b : []), extra: object = {}) =>
-    api.list({ ...extra, url: url(path, query), auth: okta(), paginate: { kind: 'link' }, items, params })
-  const get = (api: CallApi, path: string, params: Record<string, unknown> = {}, extra: object = {}) => api.get({ ...extra, url: url(path), auth: okta(), params })
+    api.list({ classify: oktaClassifier, ...extra, url: url(path, query), auth: okta(), paginate: { kind: 'link' }, items, params })
+  const get = (api: CallApi, path: string, params: Record<string, unknown> = {}, extra: object = {}) => api.get({ classify: oktaClassifier, ...extra, url: url(path), auth: okta(), params })
 
   const call = (id: string, title: string, scopes: string[], run: (api: CallApi) => Promise<void>, depends?: () => string | null): CallDef => ({
     id,
@@ -110,10 +119,11 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
     }),
     call('OK-03', '그룹·그룹 멤버', ['okta.groups.read'], async api => {
       state.groups = await list(api, '/api/v1/groups', { limit: 200 })
-      for (const g of state.groups) await list(api, `/api/v1/groups/${g.id}/users`, { limit: 200 }, { group: g.id })
+      // 그룹·사용자·앱·정책 하나의 403 은 그 항목만 빼고 partial 로 남긴다
+      for (const g of state.groups) await api.optional(`group_users:${g.id}`, () => list(api, `/api/v1/groups/${g.id}/users`, { limit: 200 }, { group: g.id }))
     }),
     call('OK-04', '사용자 인증 수단 (factor)', ['okta.users.read'], async api => {
-      for (const u of state.users) await list(api, `/api/v1/users/${u.id}/factors`, {}, { user: u.id })
+      for (const u of state.users) await api.optional(`factors:${u.id}`, () => list(api, `/api/v1/users/${u.id}/factors`, {}, { user: u.id }))
     }, () => (state.users.length ? null : 'depends_on:OK-02')),
     call('OK-05', 'IAM 역할·리소스 세트', ['okta.roles.read'], async api => {
       // 조회마다 따로 시도한다 — Read-only Administrator 가 /iam/* 일부를 못 볼 수 있다 (09-27 첫 수집에서 /iam/roles 403)
@@ -130,8 +140,8 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
     call('OK-07', '앱·앱 사용자·앱 그룹 배정', ['okta.apps.read'], async api => {
       state.apps = await list(api, '/api/v1/apps', { limit: 200 })
       for (const a of state.apps) {
-        await list(api, `/api/v1/apps/${a.id}/users`, { limit: 200 }, { app: a.id })
-        await list(api, `/api/v1/apps/${a.id}/groups`, { limit: 200 }, { app: a.id })
+        await api.optional(`app_users:${a.id}`, () => list(api, `/api/v1/apps/${a.id}/users`, { limit: 200 }, { app: a.id }))
+        await api.optional(`app_groups:${a.id}`, () => list(api, `/api/v1/apps/${a.id}/groups`, { limit: 200 }, { app: a.id }))
       }
       state.serviceClientIds = state.apps
         .filter(a => a?.settings?.oauthClient?.application_type === 'service' || a?.credentials?.oauthClient?.token_endpoint_auth_method === 'private_key_jwt')
@@ -148,7 +158,7 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
     }, () => (state.apps.length ? null : 'depends_on:OK-07')),
     call('OK-08', 'OAuth 클라이언트·앱 공개 키', ['okta.clients.read', 'okta.apps.read'], async api => {
       await list(api, '/oauth2/v1/clients', { limit: 200 }, {}, b => (Array.isArray(b) ? b : []), { rules: { dropKeys: ['client_secret'] } })
-      for (const a of state.apps.filter(x => x?.credentials?.oauthClient?.client_id)) await get(api, `/api/v1/apps/${a.id}/credentials/jwks`, { app: a.id })
+      for (const a of state.apps.filter(x => x?.credentials?.oauthClient?.client_id)) await api.optional(`app_jwks:${a.id}`, () => get(api, `/api/v1/apps/${a.id}/credentials/jwks`, { app: a.id }))
       // 앱 인증기 설정은 oauthClientId 가 필수다. 없이 부르면 400 E0000028 (2026-11-19 실측)
       for (const id of new Set<string>(state.apps.map(x => x?.credentials?.oauthClient?.client_id).filter((v: unknown): v is string => typeof v === 'string'))) {
         await api.optional(`app_authenticator_configuration:${id}`, () => api.get({ url: url('/.well-known/app-authenticator-configuration', { oauthClientId: id }), auth: okta(), params: { kind: 'app_authenticator_configuration', oauthClientId: id } }))
@@ -180,15 +190,29 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
       if (!state.apps.length) api.partial('apps_unknown:OK-07')
     }),
     call('OK-09', '사용자 위임 앱 토큰', ['okta.users.read'], async api => {
-      for (const u of state.users) {
-        const clients = await list(api, `/api/v1/users/${u.id}/clients`, {}, { user: u.id })
-        for (const c of clients) await list(api, `/api/v1/users/${u.id}/clients/${c.client_id}/tokens`, {}, { user: u.id, client: c.client_id })
+      // 한 사용자·클라이언트의 403 은 그 항목만 빼고 partial. 기능이 꺼진 org(E0000015)는 누구에게나 같은 답이라 한 번 보고 멈춘다
+      let featureOff = false
+      const item = <T,>(label: string, fn: () => Promise<T>) => api.optional(label, async () => {
+        try {
+          return await fn()
+        } catch (err) {
+          if (err instanceof CallError && err.code === 'feature_not_enabled') featureOff = true
+          throw err
+        }
+      })
+      users: for (const u of state.users) {
+        const clients = await item(`user_clients:${u.id}`, () => list(api, `/api/v1/users/${u.id}/clients`, {}, { user: u.id }))
+        if (featureOff) break
+        for (const c of clients ?? []) {
+          await item(`user_tokens:${u.id}`, () => list(api, `/api/v1/users/${u.id}/clients/${c.client_id}/tokens`, {}, { user: u.id, client: c.client_id }))
+          if (featureOff) break users
+        }
       }
     }, () => (state.users.length ? null : 'depends_on:OK-02')),
     call('OK-10', '정책·정책 규칙', ['okta.policies.read'], async api => {
       for (const type of config.okta.policyTypes) {
         const policies = await api.optional(`policies:${type}`, () => list(api, '/api/v1/policies', { type }, { type })) ?? []
-        for (const p of policies) await list(api, `/api/v1/policies/${p.id}/rules`, {}, { type, policy: p.id })
+        for (const p of policies) await api.optional(`policy_rules:${p.id}`, () => list(api, `/api/v1/policies/${p.id}/rules`, {}, { type, policy: p.id }))
       }
     }),
     call('OK-11', '그룹 규칙', ['okta.groups.read'], async api => {
@@ -307,8 +331,10 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
       const stream = 'okta.system_log'
       const since = streamStart(api, stream, config.since)
       // until 을 주면 next 링크가 끝난다 (주지 않으면 폴링용 링크가 계속 나온다)
-      const rows = await list(api, '/api/v1/logs', { since, until: api.period.until, limit: 1000, sortOrder: 'ASCENDING' }, { since, until: api.period.until })
-      const last = maxIso(rows.map((r: any) => r.published))
+      // System Log 는 큰 org 에서 수백만 건이다. 모으지 않고 쪽마다 마지막 시각만 갱신한다
+      let last: string | null = null
+      await api.stream({ classify: oktaClassifier, url: url('/api/v1/logs', { since, until: api.period.until, limit: 1000, sortOrder: 'ASCENDING' }), auth: okta(), paginate: { kind: 'link' }, items: b => (Array.isArray(b) ? b : []), params: { since, until: api.period.until } },
+        (rows: any[]) => { last = maxIso([last, ...rows.map(r => r.published)]) })
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
   ]

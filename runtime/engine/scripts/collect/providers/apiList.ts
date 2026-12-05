@@ -270,6 +270,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
       title: `${entry.operation_id.split(':').slice(2).join(':')} (수집 API 목록)`,
       credential: spec.credential,
       unavailable,
+      ...(fanout ? { fanoutFrom: fanout.from.call } : {}),
       async run(api) {
         seen = { ok: 0, auth: 0, gate: 0 }
         try {

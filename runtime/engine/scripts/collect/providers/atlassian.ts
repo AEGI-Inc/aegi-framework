@@ -116,14 +116,16 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
       const last = api.cursor(stream)?.last_event_at
       const from = Math.max(...[config.since, o.since].filter((v): v is string => !!v).map(v => Date.parse(v)),
         last ? Date.parse(last) - ORG_AUDIT_OVERLAP_MS : -Infinity)
-      const rows = await api.list({
+      // 조직 감사 로그는 모으지 않고 쪽마다 마지막 시각만 갱신한다
+      let newest: string | null = null
+      await api.stream({
         url: buildUrl(`https://api.atlassian.com/admin/v1/orgs/${o.orgId}/events`, { from: Number.isFinite(from) ? from : undefined, to: Date.parse(api.period.until), limit: ORG_AUDIT_PAGE }),
         auth: bearerAuth('CRED-AT-ORG-02', creds.get('ATLASSIAN_ORG_AUDIT_API_KEY')!),
         paginate: { kind: 'atlassian-admin' },
         items: b => (Array.isArray(b?.data) ? b.data : []),
         params: { org: o.orgId, from: Number.isFinite(from) ? new Date(from).toISOString() : null },
-      })
-      api.setCursor(stream, { cursor: null, last_event_at: maxIso(rows.map((e: any) => e?.attributes?.time)) ?? last ?? null })
+      }, (rows: any[]) => { newest = maxIso([newest, ...rows.map(e => e?.attributes?.time)]) })
+      api.setCursor(stream, { cursor: null, last_event_at: newest ?? last ?? null })
     },
   }
 

@@ -296,6 +296,8 @@ export type CredentialId = keyof typeof CREDENTIAL_KEYS
 /** 필수는 아니지만 있으면 읽는 키. 없어도 그 호출을 건너뛰지 않는다(예: secret 없는 OAuth client 도 있다) */
 export const CREDENTIAL_OPTIONAL_KEYS: Partial<Record<CredentialId, readonly string[]>> = {
   'CRED-GCP-01': ['GCP_COLLECTOR_CLIENT_SECRET', 'GCP_COLLECTOR_SA_KEY'],
+  // 로컬 설치판은 앱 자격증명을 JSON 하나가 아니라 .env 의 세 이름으로 둔다
+  'CRED-M365-01': ['M365_TENANT_ID', 'M365_CLIENT_ID', 'M365_CLIENT_SECRET'],
 }
 
 /** 자격증명들을 불러올 때 읽을 키 이름: 필수 키와 있으면 쓰는 키 */
@@ -316,6 +318,9 @@ export const CREDENTIAL_OAUTH_KEYS: Partial<Record<CredentialId, readonly string
 export function credentialKeyNames(creds: Credentials, id: CredentialId): readonly string[] {
   // 서비스 계정 키가 있으면 사람이 동의한 갱신 토큰 대신 그것을 쓴다(조직 Google Cloud 재인증 정책에 걸리지 않는다)
   if (id === 'CRED-GCP-01' && creds.get('GCP_COLLECTOR_SA_KEY')) return ['GCP_COLLECTOR_SA_KEY']
+  if (id === 'CRED-M365-01' && !creds.get('m365/collector-app.json') && creds.get('M365_CLIENT_ID')) {
+    return ['M365_CLIENT_ID', 'M365_CLIENT_SECRET']
+  }
   if (id === 'CRED-OK-01' && creds.get('OKTA_API_TOKEN')) {
     return ['OKTA_ORG_URL', 'OKTA_API_TOKEN']
   }

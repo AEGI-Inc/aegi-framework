@@ -175,8 +175,12 @@ export function salesforceCalls(ctx: ProviderContext): CallDef[] {
       const days = config.salesforce?.auditDays ?? 180
       const floor = new Date(Date.parse(api.period.until) - days * 86_400_000).toISOString()
       const since = [streamStart(api, stream, config.since), floor].sort().pop()!
-      const rows = await query(api, `SELECT Id, Action, Section, Display, CreatedDate, CreatedById, DelegateUser FROM SetupAuditTrail WHERE CreatedDate >= ${since.replace(/\.\d{3}Z$/, 'Z')} ORDER BY CreatedDate`, { since })
-      api.setCursor(stream, { cursor: null, last_event_at: maxIso(rows.map((r: any) => r.CreatedDate)) ?? api.cursor(stream)?.last_event_at ?? null })
+      // 감사 기록은 모으지 않고 쪽마다 마지막 시각만 갱신한다
+      const soql = `SELECT Id, Action, Section, Display, CreatedDate, CreatedById, DelegateUser FROM SetupAuditTrail WHERE CreatedDate >= ${since.replace(/\.\d{3}Z$/, 'Z')} ORDER BY CreatedDate`
+      let last: string | null = null
+      await api.stream({ url: buildUrl(`${instance()}/services/data/v${version()}/query`, { q: soql }), auth: sf(), paginate: { kind: 'salesforce' }, items: b => (Array.isArray(b?.records) ? b.records : []), params: { soql_object: 'SetupAuditTrail', since } },
+        (rows: any[]) => { last = maxIso([last, ...rows.map(r => r.CreatedDate)]) })
+      api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
   ]
 }
