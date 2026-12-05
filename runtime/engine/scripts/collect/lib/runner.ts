@@ -105,6 +105,11 @@ export interface CallApi {
   get<T = any>(opts: GetOptions): Promise<T | null>
   /** 여러 페이지를 이어 받아 항목을 모은다 (정리된 항목) */
   list<T = any>(opts: ListOptions): Promise<T[]>
+  /**
+   * list 와 같이 페이지를 이어 받되 항목을 모으지 않고 쪽마다 onItems 에 넘긴다. 받은 항목 수를 돌려준다.
+   * 원본 쪽은 파일로 쓰고 메모리에 보관하지 않는다. 감사 로그처럼 수백만 건이 될 수 있는 호출이 쓴다
+   */
+  stream<T = any>(opts: ListOptions, onItems: (items: T[]) => void): Promise<number>
   /** HTTP 가 아닌 출처(CLI·SDK 읽기 명령)의 결과 하나를 get 과 같은 정리 규칙으로 원본 봉투에 남긴다. 1Password 가 쓴다 */
   record<T = any>(opts: RecordOptions): T
   partial(reason: string): void
@@ -142,6 +147,8 @@ export interface CallDef {
   credential: string
   /** 실행할 수 없으면 사유 (자격증명 없음, 선행 호출 실패 등) */
   unavailable?: () => string | null
+  /** 수집 API 목록의 fanout 호출: 이 호출이 실행 중에 읽는 부모 호출 ID (부모의 쪽만 메모리에 보관한다) */
+  fanoutFrom?: string
   run(api: CallApi): Promise<void>
 }
 
@@ -163,6 +170,8 @@ export class Runner {
   /** 이번 실행에서 오류 없이 끝난 호출이 있는 provider 와 자격증명. 이미 받은 자격증명의 401 은 그 호출 탓이라 중단하지 않는다 */
   private authOk = new Set<string>()
   private pagesByCall = new Map<string, CollectedPage[]>()
+  /** 쪽을 보관할 호출 ID. runAll 이 fanout 부모로 정한다. null(runOne 만 따로 부를 때)이면 전부 보관한다 */
+  private keepPagesOf: Set<string> | null = null
   labels: LabelEntry[] = []
 
   constructor(private opts: RunnerOptions) {
@@ -182,6 +191,8 @@ export class Runner {
       period: this.opts.period,
       calls: [],
     }
+    // 받은 쪽을 실행 끝까지 메모리에 두면 큰 tenant 에서 힙이 넘친다(Slack 감사 로그 4GB). 뒤 호출이 읽는 부모 호출 쪽만 둔다
+    this.keepPagesOf = new Set(calls.map(c => c.fanoutFrom).filter((id): id is string => !!id))
     for (const call of calls) {
       const rec = await this.runOne(call)
       run.calls.push(rec)
@@ -264,7 +275,7 @@ export class Runner {
       if (!rec.reasons.includes(reason)) rec.reasons.push(reason)
     }
 
-    async function fetchPage(opts: GetOptions): Promise<{ res: HttpResponse; payload: unknown } | null> {
+    async function fetchPage(opts: GetOptions, keep = true): Promise<{ res: HttpResponse; payload: unknown } | null> {
       const res = await self.opts.http.send(opts.url, opts.auth, {
         method: opts.method,
         body: opts.body,
@@ -300,15 +311,43 @@ export class Runner {
       const payload = savePage({
         endpoint: opts.url, method: opts.method ?? 'GET', params: opts.params, status: res.status, original: bodyText(res),
         body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation,
-      })
+      }, keep)
       return { res, payload }
+    }
+
+    /**
+     * 다음 쪽을 따라가며 쪽마다 onItems 를 부른다. list 와 stream 이 같이 쓴다.
+     * keep 이 false 면 받은 쪽을 실행 동안 보관하지 않는다(원본 파일은 그대로 쓴다)
+     */
+    async function eachPage(opts: ListOptions, onItems: (items: any[]) => void, keep: boolean): Promise<void> {
+      let url: string | undefined = opts.url
+      let pages = 0
+      while (url) {
+        const r = await fetchPage({ ...opts, url }, keep)
+        if (!r) {
+          // 앞 쪽이 가리킨 다음 쪽을 못 받았다(404 등). 받은 만큼만 남으니 full 로 두지 않는다
+          if (pages > 0) markPartial('next_page_unavailable')
+          break
+        }
+        const items = opts.items(r.payload) ?? []
+        onItems(items)
+        rec.record_count += items.length
+        pages++
+        const next = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
+        rec.next_cursor = next ?? null
+        if (next && opts.maxPages && pages >= opts.maxPages) {
+          markPartial(`max_pages:${opts.maxPages}`)
+          break
+        }
+        url = next
+      }
     }
 
     /** 응답 하나를 정리해 원본 봉투로 저장한다. HTTP(get·list)와 HTTP 가 아닌 출처(record)가 같이 쓴다 */
     function savePage(p: {
       endpoint: string; method: string; params?: Record<string, unknown>; status: number; original: string; body: unknown
       transform?: (body: any) => any; rules?: RuleOverrides; credentialRef?: string; operation?: EnvelopeOperation
-    }): unknown {
+    }, keep = true): unknown {
       const transformed = p.transform ? p.transform(p.body) : p.body
       const sanitizer = new Sanitizer(mergeRules(DEFAULT_RULES, p.rules))
       const payload = sanitizer.value(transformed)
@@ -331,9 +370,12 @@ export class Runner {
         payload,
       })
       rec.pages++
-      const key = `${call.provider}/${call.id}`
-      if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
-      self.pagesByCall.get(key)!.push({ url: p.endpoint, request_params: p.params ?? {}, payload })
+      // 뒤 호출이 읽을 쪽(수집 API 목록 fanout 의 부모)만 실행 동안 메모리에 둔다. 나머지는 파일에만 있다
+      if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
+        const key = `${call.provider}/${call.id}`
+        if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
+        self.pagesByCall.get(key)!.push({ url: p.endpoint, request_params: p.params ?? {}, payload })
+      }
       self.labels.push(...sanitizer.labels.map((l: LabelHit) => ({ ...l, run_id: self.opts.store.runId, provider: call.provider, call_id: call.id, file })))
       return payload
     }
@@ -349,28 +391,13 @@ export class Runner {
       },
       async list(opts) {
         const out: any[] = []
-        let url: string | undefined = opts.url
-        let pages = 0
-        while (url) {
-          const r = await fetchPage({ ...opts, url })
-          if (!r) {
-            // 앞 쪽이 가리킨 다음 쪽을 못 받았다(404 등). 받은 만큼만 남으니 full 로 두지 않는다
-            if (pages > 0) markPartial('next_page_unavailable')
-            break
-          }
-          const items = opts.items(r.payload) ?? []
-          out.push(...items)
-          rec.record_count += items.length
-          pages++
-          const next = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
-          rec.next_cursor = next ?? null
-          if (next && opts.maxPages && pages >= opts.maxPages) {
-            markPartial(`max_pages:${opts.maxPages}`)
-            break
-          }
-          url = next
-        }
+        await eachPage(opts, items => { for (const item of items) out.push(item) }, true)
         return out
+      },
+      async stream(opts, onItems) {
+        let total = 0
+        await eachPage(opts, items => { total += items.length; onItems(items) }, false)
+        return total
       },
       record(opts) {
         const original = JSON.stringify(opts.body ?? null)

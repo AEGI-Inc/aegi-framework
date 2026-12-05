@@ -272,16 +272,18 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         const [app, eventName] = entry.split(':')
         const stream = `gws.reports.${entry}`
         const start = streamStart(api, stream, config.since)
-        // 앱 하나를 못 받으면 그 앱의 커서는 그대로 둔다(다음 수집이 같은 시점부터 다시 받는다)
-        const rows = await api.optional(`reports:${entry}`, () => list(
-          api,
-          admin(GWS_COLLECT_SCOPES.reports),
-          buildUrl(`https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/${app}`, { startTime: start, endTime: api.period.until, maxResults: 1000, eventName }),
-          b => b?.items ?? [],
-          { application: app, ...(eventName ? { eventName } : {}), startTime: start },
-        ))
-        if (!rows) continue
-        const last = maxIso(rows.map((r: any) => r?.id?.time))
+        // 앱 하나를 못 받으면 그 앱의 커서는 그대로 둔다(다음 수집이 같은 시점부터 다시 받는다).
+        // 감사 로그는 모으지 않고 쪽마다 마지막 시각만 갱신한다
+        let last: string | null = null
+        const got = await api.optional(`reports:${entry}`, () => api.stream({
+          classify: gwsClassifier,
+          url: buildUrl(`https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/${app}`, { startTime: start, endTime: api.period.until, maxResults: 1000, eventName }),
+          auth: admin(GWS_COLLECT_SCOPES.reports),
+          paginate: { kind: 'google' },
+          items: b => b?.items ?? [],
+          params: { application: app, ...(eventName ? { eventName } : {}), startTime: start },
+        }, (rows: any[]) => { last = maxIso([last, ...rows.map(r => r?.id?.time)]) }))
+        if (got === null) continue
         api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
       }
     }),

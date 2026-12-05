@@ -197,12 +197,13 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
         const start = streamStart(api, 'onepassword:auditevents', api.period.since)
         let token: string | undefined
         let pages = 0
-        const seen: string[] = []
+        // 이벤트 시각을 모으지 않고 최댓값만 둔다
+        let last: string | null = null
         do {
           const query: Record<string, string> = token ? { page_token: token } : { start_time: start, end_time: api.period.until, max_page_size: '1000' }
           const body: any = await api.get({ url: buildUrl(`${host}/api/v3/auditevents`, query), auth, params: { kind: 'auditevents' }, rules })
           if (!body) break
-          for (const e of body.audit_events ?? []) seen.push(e?.insert_time ?? e?.create_time)
+          last = maxIso([last, ...(body.audit_events ?? []).map((e: any) => e?.insert_time ?? e?.create_time)])
           token = body.next_page_token || undefined
           pages++
           if (token && pages >= ONEPASSWORD_MAX_PAGES) {
@@ -210,7 +211,6 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
             break
           }
         } while (token)
-        const last = maxIso(seen)
         if (last) api.setCursor('onepassword:auditevents', { cursor: null, last_event_at: last })
       },
     },

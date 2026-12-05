@@ -19,6 +19,8 @@ import { ensureSlackConfigToken, type SlackConfigTokenResult } from '../lib/slac
 
 const API = 'https://slack.com/api'
 const AUDIT = 'https://api.slack.com/audit/v1'
+/** 감사 로그 쪽당 건수. 200 이면 수백만 건에 요청이 너무 많다(API 상한 9999) */
+export const SLACK_AUDIT_PAGE = 1000
 
 const AUTH_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'])
 const FORBIDDEN_ERRORS = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission', 'feature_not_enabled', 'not_authorized', 'access_denied', 'team_access_not_granted', 'ekm_access_denied', 'restricted_action'])
@@ -211,21 +213,25 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       await api.get({ url: `${AUDIT}/actions`, auth: auth('ORG'), classify: slackClassifier, params: { endpoint: 'actions' } })
       const start = streamStart(api, stream, config.since)
       const from = String(toEpochSeconds(start))
-      const entries = await api.list({
-        url: buildUrl(`${AUDIT}/logs`, { oldest: from, limit: 200 }),
+      // Enterprise Grid 감사 로그는 조직 전체 기준이라 30일이면 수백만 건이 된다(모아 두면 수집기 힙 4GB 를 넘는다).
+      // 쪽마다 파일로 쓰고, 다음에 필요한 값(마지막 시각, 사용자 그룹 id)만 쪽마다 갱신한다. 쪽당 1000건(API 상한 9999)
+      let last: string | null = null
+      await api.stream({
+        url: buildUrl(`${AUDIT}/logs`, { oldest: from, limit: SLACK_AUDIT_PAGE }),
         auth: auth('ORG'),
         classify: slackClassifier,
         paginate: { kind: 'slack' },
         items: b => b?.entries ?? [],
         params: { endpoint: 'logs', oldest: from },
+      }, (entries: any[]) => {
+        last = maxIso([last, ...entries.map((e: any) => e.date_create)])
+        for (const e of entries) {
+          if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
+          state.auditUsergroups.add(e.entity.usergroup.id)
+          if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
+        }
       })
-      const last = maxIso(entries.map((e: any) => e.date_create))
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
-      for (const e of entries) {
-        if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
-        state.auditUsergroups.add(e.entity.usergroup.id)
-        if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
-      }
     }),
     call('SL-13', '조직 IdP 그룹 기본 채널 (선택)', ['ORG'], async api => {
       for (const id of [...state.idpUsergroups].sort()) {

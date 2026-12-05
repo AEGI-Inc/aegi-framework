@@ -331,8 +331,10 @@ export function oktaCalls(ctx: ProviderContext): CallDef[] {
       const stream = 'okta.system_log'
       const since = streamStart(api, stream, config.since)
       // until 을 주면 next 링크가 끝난다 (주지 않으면 폴링용 링크가 계속 나온다)
-      const rows = await list(api, '/api/v1/logs', { since, until: api.period.until, limit: 1000, sortOrder: 'ASCENDING' }, { since, until: api.period.until })
-      const last = maxIso(rows.map((r: any) => r.published))
+      // System Log 는 큰 org 에서 수백만 건이다. 모으지 않고 쪽마다 마지막 시각만 갱신한다
+      let last: string | null = null
+      await api.stream({ classify: oktaClassifier, url: url('/api/v1/logs', { since, until: api.period.until, limit: 1000, sortOrder: 'ASCENDING' }), auth: okta(), paginate: { kind: 'link' }, items: b => (Array.isArray(b) ? b : []), params: { since, until: api.period.until } },
+        (rows: any[]) => { last = maxIso([last, ...rows.map(r => r.published)]) })
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
   ]
