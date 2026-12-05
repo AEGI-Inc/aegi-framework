@@ -216,13 +216,14 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
     // 감사 기록은 offset/limit 이고 끝까지 페이지를 넘겨 받는다
     call('JI-90', 'Jira 감사 기록', 'jira', async api => {
       if (!config.atlassian?.audit) { api.partial('not_configured:atlassian.audit'); return }
-      await api.list({
+      // 감사 기록은 많을 수 있어 모으지 않고 쪽마다 흘려 받는다(원본 쪽은 파일로 남는다)
+      await api.stream({
         url: url('/rest/api/3/auditing/record', { from: config.since, to: api.period.until, limit: 1000, offset: 0 }),
         auth: at(),
         paginate: { kind: 'offset', pageSize: 1000, offsetParam: 'offset', limitParam: 'limit' },
         items: b => (Array.isArray(b?.records) ? b.records : []),
         params: { from: config.since },
-      })
+      }, () => {})
     }),
     call('CF-01', 'Confluence 스페이스', 'confluence', async api => {
       state.spaces = await wikiPage(api, '/wiki/api/v2/spaces')
@@ -238,7 +239,7 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
     // 응답에 isLast·total 이 없어 offset 방식으로는 첫 쪽에서 멈춘다. _links.next 를 따라 넘기고, 다음 쪽을 못 받으면 partial(runner 'confluence-v1')
     call('CF-90', 'Confluence 감사 기록', 'confluence', async api => {
       if (!config.atlassian?.audit) { api.partial('not_configured:atlassian.audit'); return }
-      await api.optional('confluence_audit', () => api.list({
+      await api.optional('confluence_audit', () => api.stream({
         url: url('/wiki/rest/api/audit', {
           startDate: config.since ? new Date(config.since).getTime() : undefined,
           endDate: new Date(api.period.until).getTime(),
@@ -248,7 +249,7 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
         auth: at(),
         paginate: { kind: 'confluence-v1', pageSize: 1000 },
         items: b => (Array.isArray(b?.results) ? b.results : Array.isArray(b) ? b : []),
-      }))
+      }, () => {}))
     }),
   ]
 }
