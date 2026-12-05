@@ -6,6 +6,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { StringDecoder } from 'string_decoder'
 import { fileURLToPath } from 'url'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine } from '../../src/detection/v2/engine/index.ts'
@@ -109,12 +110,70 @@ export interface ActivityUsageReport {
   effective_access: Record<string, EaExercise>
 }
 
+/**
+ * 큰 JSON 배열 파일(activities.json 같은 것)을 한 문자열로 읽지 않고 원소마다 꺼낸다(V8 문자열 한도 약 512MB).
+ * 최상위 배열의 원소를 차례로 JSON.parse 해 내보낸다. 서식(공백, 줄바꿈)에 기대지 않고 문자열 안의 괄호, 쉼표, 이스케이프를 건너뛴다.
+ * 최상위가 배열이 아니면 아무것도 내보내지 않는다. 깨진 JSON 은 JSON.parse 오류가 난다.
+ */
+export function* readJsonArrayItems(file: string, chunkBytes = 1 << 20): Generator<unknown> {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(1, chunkBytes))
+    const decoder = new StringDecoder('utf8')
+    let started = false
+    let depth = 0, inString = false, escaped = false
+    let item = ''
+    let ended = false
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      let from = 0
+      for (let i = 0; i < text.length && !ended; i++) {
+        const c = text[i]
+        if (!started) {
+          if (c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\uFEFF') continue
+          if (c !== '[') return
+          started = true
+          from = i + 1
+          continue
+        }
+        if (inString) {
+          if (escaped) escaped = false
+          else if (c === '\\') escaped = true
+          else if (c === '"') inString = false
+          continue
+        }
+        if (c === '"') inString = true
+        else if (c === '[' || c === '{') depth++
+        else if (depth > 0 && (c === ']' || c === '}')) depth--
+        else if (depth === 0 && (c === ',' || c === ']')) {
+          item += text.slice(from, i)
+          from = i + 1
+          if (item.trim()) yield JSON.parse(item)
+          item = ''
+          if (c === ']') ended = true
+        }
+      }
+      if (ended) return
+      if (started) item += text.slice(from)
+      if (n <= 0) break
+    }
+    if (started) throw new SyntaxError(`${file}: 배열이 닫히지 않았다`)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 /** 데이터셋 폴더의 사건 기록. 파일이 없으면 빈 목록(로그가 없는 환경) */
 export function readActivities(dir: string): ActivityLike[] {
+  return [...iterActivities(dir)]
+}
+
+/** 사건 기록을 한 건씩 흘려 읽는다. 큰 파일도 한 문자열로 읽지 않는다. 파일이 없거나 배열이 아니면 0건 */
+export function* iterActivities(dir: string): Generator<ActivityLike> {
   const file = path.join(dir, 'activities.json')
-  if (!fs.existsSync(file)) return []
-  const rows = JSON.parse(fs.readFileSync(file, 'utf8'))
-  return Array.isArray(rows) ? rows : []
+  if (!fs.existsSync(file)) return
+  yield* readJsonArrayItems(file) as Generator<ActivityLike>
 }
 
 /**
@@ -234,6 +293,8 @@ export interface SnapshotOptions {
   selfIds?: ReadonlySet<string>
   /** 수집기 자신의 그래프 객체 키. AEGI_SELF_KEYS_FILE 의 키와 합친다 */
   selfKeys?: ReadonlySet<string>
+  /** 사건 기록 대조의 판정 줄(logUsage.verdicts)을 얼마나 남기나. 기본 'all'(점수판이 다 쓴다). 게시는 'integration'(위협 「발생」 대조만 쓴다) */
+  verdicts?: 'all' | 'integration'
 }
 
 /** 승인 행 지문. 읽은 순서와 상관없게 정렬한다 */
@@ -265,7 +326,6 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 판정 결과는 Access Gap 원천(holders, reach)과 사건 기록 대조의 파생 접근을 물을 때 쓰려고 파생 표를 붙잡는다.
   // 둘 다 여기서 끝내고 버려 차단 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
   // 차단 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
-  const activities = readActivities(dir)
   // 피해 범위의 위임 쓰기는 판정 그래프(앱의 다른 SaaS 실행 신원)에서 읽는다
   const delegated = delegatedWrites(judgeGraph)
   const eaRows: EffectiveAccessRow[] = (files.effective_access?.rows ?? []).filter(r => r.level !== 'denied')
@@ -279,9 +339,12 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   const credentialExtent = new Map(blast.map(b => [b.key, blastExtent(b.token)]))
   const { threatsV2, callers, usage, table } = (() => {
     const judged = judge(judgeGraph)
-    const usage = activities.length
-      ? collectLogUsage(access.engine, activities, { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges) })
-      : undefined
+    // 사건 기록은 한 건씩 흘려 읽어 한 번 돈다. 0 건이면 대조하지 않는다(사건 기록이 없는 것과 같다)
+    const acts = iterActivities(dir)
+    const first = acts.next()
+    const usage = first.done
+      ? undefined
+      : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
     return {
       threatsV2: assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent), callers: judged.callers,
       table: accessTable(judged.access(), judged.accountsOf),
@@ -299,7 +362,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
     const providerOf = (k: string) => graph.objectsByKey.get(k)?.canonical.provider
     out.logUsage = usage
     out.activityUsage = {
-      activities: activities.length,
+      activities: usage.activities,
       windows: usage.windows,
       edges: { with_usage: withUsage, observed_with_usage: [...access.engine.ix.edges.values()].filter(e => e.usage && e.observed).length },
       relations: Object.fromEntries([...usage.relations].sort(([a], [b]) => a.localeCompare(b))),

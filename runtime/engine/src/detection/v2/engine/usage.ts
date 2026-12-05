@@ -127,6 +127,9 @@ export interface GrantPair {
 }
 
 export interface LogUsage {
+  /** 본 사건 수 */
+  activities: number
+  /** 사건마다 판정 한 줄. 옵션 verdicts 가 'integration' 이면 연동 판정 줄만 */
   verdicts: ActivityVerdict[]
   edges: Map<string, EdgeUsage>
   relations: Map<string, { usage?: RelationUsage; provenance?: RelationProvenance }>
@@ -154,6 +157,8 @@ export interface LogUsageOptions {
    * 없으면 연동 판정을 하지 않는다(원래 권한 아니면 none)
    */
   derived?: DerivedQuery
+  /** 남길 판정 줄. 기본 'all'. 'integration' 이면 cls 가 integration 인 줄만(게시는 위협 「발생」 대조만 쓴다). 다른 집계는 같다 */
+  verdicts?: 'all' | 'integration'
 }
 
 /** 위협 판정의 파생 접근으로 묻는다. 사람은 파생 접근, 자동화는 고정 실행 신원 권한. sure 면 확정, 아니면 불확실 */
@@ -174,7 +179,7 @@ export function isSelfActivity(a: ActivityLike, opts: LogUsageOptions = {}): boo
 }
 
 /** 사건마다 엔진에 묻고, 근거 경로의 간선·관계에 사용을, 부여 사건으로 관계에 출처를 모은다 */
-export function collectLogUsage(engine: AccessEngine, activities: readonly ActivityLike[], opts: LogUsageOptions = {}): LogUsage {
+export function collectLogUsage(engine: AccessEngine, activities: Iterable<ActivityLike>, opts: LogUsageOptions = {}): LogUsage {
   const ix = engine.ix, ctx = engine.ctx
   const graph = engine.input.graph
   const tenantsOf = new Map<string, string[]>()
@@ -297,28 +302,30 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
   const untrusted = opts.untrustedTypes ?? new Set(ACTIVITY_REVIEW_TYPES)
   const trusted = (a: ActivityLike) => !untrusted.has(`${a.provider}|${a.event_type}`)
   let untrustedEffects = 0
+  // verdicts 'integration' 이면 위협 「발생」 대조(occurredOf)에 쓰는 연동 판정 줄만 남긴다(사건 수만큼 줄을 붙잡지 않게)
+  const keepAll = (opts.verdicts ?? 'all') === 'all'
   const verdicts: ActivityVerdict[] = []
   const windows: Record<string, Window> = {}
-  for (const a of activities) {
+  // 사건 하나의 판정 한 줄
+  const verdictOf = (a: ActivityLike): ActivityVerdict => {
     const base = { id: a.id, provider: a.provider, event_type: a.event_type, at: a.occurred_at, actor: a.actor?.ref ?? null }
     const capability = VERB_CAPABILITY[a.action.verb] ?? 'read'
-    if (isSelfActivity(a, opts)) { verdicts.push({ ...base, capability, cls: 'self', uncertain: false, why: '수집기 자신', asked: [], edges: [] }); continue }
+    if (isSelfActivity(a, opts)) { return { ...base, capability, cls: 'self', uncertain: false, why: '수집기 자신', asked: [], edges: [] } }
     if (a.occurred_at) {
       const w = windows[a.provider]
       windows[a.provider] = w ? { from: min(w.from, a.occurred_at)!, to: max(w.to, a.occurred_at)! } : { from: a.occurred_at, to: a.occurred_at }
     }
-    if (!SUCCESS.has(a.outcome)) { verdicts.push({ ...base, capability, cls: 'not_success', uncertain: false, why: `결과 ${a.outcome}`, asked: [], edges: [] }); continue }
-    if (capability === 'authenticate') { verdicts.push({ ...base, capability, cls: 'authenticate', uncertain: false, why: '인증(묻지 않음)', asked: [], edges: [] }); continue }
-    if (!a.actor?.ref) { verdicts.push({ ...base, capability, cls: 'unattached', uncertain: false, why: '행위자 객체 없음', asked: [], edges: [] }); continue }
+    if (!SUCCESS.has(a.outcome)) { return { ...base, capability, cls: 'not_success', uncertain: false, why: `결과 ${a.outcome}`, asked: [], edges: [] } }
+    if (capability === 'authenticate') { return { ...base, capability, cls: 'authenticate', uncertain: false, why: '인증(묻지 않음)', asked: [], edges: [] } }
+    if (!a.actor?.ref) { return { ...base, capability, cls: 'unattached', uncertain: false, why: '행위자 객체 없음', asked: [], edges: [] } }
     // 자기 계정 행위(사전 self_service): 관리 권한 대신 그 테넌트 구성원인지를 묻는다. 남의 계정에 한 같은 행위는 아래 표대로
     const selfService = ACTIVITY_TYPES[`${a.provider}|${a.event_type}`]?.self_service
     if (selfService === 'actor' || (selfService === 'target' && a.targets.some(t => t.slot === 'target' && t.ref === a.actor!.ref))) {
       const tenants = tenantsOf.get(a.provider) ?? []
-      if (!tenants.length) { verdicts.push({ ...base, capability: 'member', cls: 'unattached', uncertain: false, why: '테넌트 객체 없음', asked: [], edges: [] }); continue }
+      if (!tenants.length) { return { ...base, capability: 'member', cls: 'unattached', uncertain: false, why: '테넌트 객체 없음', asked: [], edges: [] } }
       const m = askBoth('member', a.actor, tenants)
       // 물은 능력은 구성원(member)으로 적는다. 관리 능력을 쓴 것으로 세지 않는다(안 쓰인 테넌트 권한)
-      verdicts.push({ ...base, ...(m.via ? { actor: m.via } : {}), ...m.out, why: m.out.cls === 'native' ? '자기 계정(구성원 M*)' + (m.via ? ' · 같은 디렉터리 계정' : '') : '자기 계정인데 테넌트 소속(M) 없음' })
-      continue
+      return { ...base, ...(m.via ? { actor: m.via } : {}), ...m.out, why: m.out.cls === 'native' ? '자기 계정(구성원 M*)' + (m.via ? ' · 같은 디렉터리 계정' : '') : '자기 계정인데 테넌트 소속(M) 없음' }
     }
     const found = [...new Set(a.targets.filter(t => t.ref && TARGET_SLOTS.has(t.slot)).map(t => t.ref as string))]
     const anyFound = [...new Set(a.targets.filter(t => t.ref).map(t => t.ref as string))]
@@ -327,18 +334,21 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
     // 만들기·지우기는 만든(지운) 객체 자신보다 그것이 들어갈 곳의 권한이 필요하다: 대상과 그 provider 테넌트 중 좋은 답
     const asked = capability === 'admin' ? [...new Set([...tenants, ...anyFound])] : capability === 'member' ? tenants
       : CREATE_OR_DELETE.has(a.action.verb) ? [...new Set([...found, ...tenants])] : found
-    if (!asked.length) { verdicts.push({ ...base, capability, cls: 'unattached', uncertain: false, why: capability === 'admin' || capability === 'member' ? '테넌트 객체 없음' : '대상 객체 없음', asked: [], edges: [] }); continue }
+    if (!asked.length) { return { ...base, capability, cls: 'unattached', uncertain: false, why: capability === 'admin' || capability === 'member' ? '테넌트 객체 없음' : '대상 객체 없음', asked: [], edges: [] } }
     const r = askBoth(capability, a.actor, asked)
-    verdicts.push({ ...base, ...(r.via ? { actor: r.via } : {}), ...r.out, ...(r.via ? { why: `${r.out.why} · 같은 디렉터리 계정` } : {}) })
+    return { ...base, ...(r.via ? { actor: r.via } : {}), ...r.out, ...(r.via ? { why: `${r.out.why} · 같은 디렉터리 계정` } : {}) }
   }
 
   // 간선·관계 사용, 행위자가 한 객체
   const edges = new Map<string, EdgeUsage>()
   const relations = new Map<string, { usage?: RelationUsage; provenance?: RelationProvenance }>()
   const exercisedOn = new Map<string, Array<{ id: string; at: string | null }>>()
+  // 관계 사용의 창(window)은 처음 쓴 사건의 provider 창이다. 사건을 다 본 뒤에 채운다
+  const usageProvider = new Map<string, string>()
   const useRelation = (key: string, at: string | null, provider: string) => {
     const r = relations.get(key) ?? {}
-    const u = r.usage ?? { first_at: null, last_at: null, count: 0, window: windows[provider] ?? null, source: 'activity' as const }
+    if (!r.usage) usageProvider.set(key, provider)
+    const u = r.usage ?? { first_at: null, last_at: null, count: 0, window: null as Window | null, source: 'activity' as const }
     u.count++; u.first_at = min(u.first_at, at); u.last_at = max(u.last_at, at)
     r.usage = u
     relations.set(key, r)
@@ -347,10 +357,7 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
   for (const [k, r] of graph.relationsByKey) {
     for (const key of [`${r.relationType}|${r.sourceKey}|${r.targetKey}`, `*|${r.sourceKey}|${r.targetKey}`, `*|${r.targetKey}|${r.sourceKey}`]) relIndex.set(key, [...(relIndex.get(key) ?? []), k])
   }
-  const byId = new Map(activities.map(a => [a.id, a]))
-  for (const v of verdicts) {
-    if (v.cls !== 'native' && v.cls !== 'integration') continue
-    const a = byId.get(v.id)!
+  const useVerdict = (v: ActivityVerdict, a: ActivityLike) => {
     const touched = new Set<string>(v.asked)
     const relKeys = new Set<string>()
     for (const id of v.edges) {
@@ -384,11 +391,9 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
   }
 
   // 출처와 부여 쌍: 관계 효과 두 끝을 다 찾은 사건만 (수집기 자신 뺌, 결과 모름도 센다 — 부여 기록은 끝난 변경이다)
-  const skip = new Set(verdicts.filter(v => v.cls === 'self' || (v.cls === 'not_success' && byId.get(v.id)!.outcome === 'failure')).map(v => v.id))
   const pairEvents = new Map<string, Array<{ op: 'add' | 'remove'; at: string | null; id: string; actor: string | null; type: string; from: string; to: string; et: string }>>()
-  for (const a of activities) {
-    if (skip.has(a.id)) continue
-    if (!trusted(a)) { if ((a.effects ?? []).some(ef => ef.relation_type && ef.refs?.from && ef.refs?.to)) untrustedEffects++; continue }
+  const addPairs = (a: ActivityLike) => {
+    if (!trusted(a)) { if ((a.effects ?? []).some(ef => ef.relation_type && ef.refs?.from && ef.refs?.to)) untrustedEffects++; return }
     for (const ef of a.effects ?? []) {
       if (!ef.relation_type || !ef.refs?.from || !ef.refs?.to) continue
       const op = ef.kind === 'relation_created' || ef.kind === 'relation_modified' ? 'add' : ef.kind === 'relation_removed' ? 'remove' : null
@@ -399,6 +404,17 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
       pairEvents.set(pk, l)
     }
   }
+
+  // 사건 목록은 한 번만 돈다(생성기로 흘려 받을 수 있다). 사건을 붙잡아 두지 않는다
+  let seen = 0
+  for (const a of activities) {
+    seen++
+    const v = verdictOf(a)
+    if (keepAll || v.cls === 'integration') verdicts.push(v)
+    if (v.cls === 'native' || v.cls === 'integration') useVerdict(v, a)
+    if (v.cls !== 'self' && !(v.cls === 'not_success' && a.outcome === 'failure')) addPairs(a)
+  }
+  for (const [k, p] of usageProvider) relations.get(k)!.usage!.window = windows[p] ?? null
   // 두 끝을 함께 가리키는 배정 객체(Okta AppUser, Salesforce PermissionSetAssignment 같은 것). 관계 행이 아니라 객체로 들어온 부여다
   const assignOf = new Map<string, Set<string>>()
   for (const o of graph.objectsByKey.values()) {
@@ -445,7 +461,7 @@ export function collectLogUsage(engine: AccessEngine, activities: readonly Activ
     observedTotal: all.filter(e => e.observed).length, withUsage: used.length, observedWithUsage: used.filter(e => e.observed).length,
     gWithUsage: used.filter(e => e.kind === 'G').length, gObservedWithUsage: used.filter(e => e.kind === 'G' && e.observed).length,
   }
-  return { verdicts, edges, relations, windows, grants, exercisedOn, untrustedEffects, holdings: [...held.values()].sort((a, b) => a.account.localeCompare(b.account) || a.tenant.localeCompare(b.tenant)), edgeStats }
+  return { activities: seen, verdicts, edges, relations, windows, grants, exercisedOn, untrustedEffects, holdings: [...held.values()].sort((a, b) => a.account.localeCompare(b.account) || a.tenant.localeCompare(b.tenant)), edgeStats }
 }
 
 /** 설명되지 않은 원인 짐작 (값 없이 종류만). 측정(11-11 logmeasure)과 같은 순서 */
