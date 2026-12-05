@@ -270,6 +270,9 @@ export class Runner {
 
   private api(call: CallDef, rec: CallRecord, cursorUpdates: Record<string, CursorState>): CallApi {
     const self = this
+    const credKey = `${call.provider} ${call.credential}`
+    /** optional 항목에서 연달아 난 401 수. 같은 자격증명으로 받은 것이 있으면 한 항목의 401 은 그 항목 탓으로 보되, 3번 연달아면 토큰 탓으로 본다 */
+    let itemAuthStreak = 0
     const markPartial = (reason: string) => {
       if (rec.completeness === 'full') rec.completeness = 'partial'
       if (!rec.reasons.includes(reason)) rec.reasons.push(reason)
@@ -411,11 +414,19 @@ export class Runner {
       partial: markPartial,
       async optional(label, fn) {
         try {
-          return await fn()
+          const out = await fn()
+          itemAuthStreak = 0
+          return out
         } catch (err) {
           // 그 가장 대상·범위만의 인증 문제(ScopedAuthError)도 그 항목만 빼고 계속한다
           if (err instanceof ScopedAuthError) {
             markPartial(`${label}:scoped_auth`)
+            rec.notes.push(err.message)
+            return null
+          }
+          // 이미 같은 자격증명으로 받은 것이 있는데 한 항목(사용자, 클라이언트)만 401 이면 그 항목만 뺀다(고객 PoC Okta OK-09)
+          if (err instanceof CallError && err.kind === 'auth' && self.authOk.has(credKey) && ++itemAuthStreak < 3) {
+            markPartial(`${label}:${err.code}`)
             rec.notes.push(err.message)
             return null
           }
