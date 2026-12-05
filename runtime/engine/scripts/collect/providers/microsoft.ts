@@ -510,7 +510,9 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         const prevCursor = api.cursor(stream)?.last_event_at ?? null
         const rawStartMs = Date.parse(streamStart(api, stream, config.since))
         let startMs = Math.max(Number.isFinite(rawStartMs) ? rawStartMs : sevenDaysAgoMs, sevenDaysAgoMs)
-        const creationTimes: string[] = []
+        // 이벤트 시각을 다 모으지 않고 가장 늦은 것 하나만 둔다(감사 로그가 많아도 메모리가 늘지 않게)
+        let lastMs = -Infinity
+        let lastRaw: string | null = null
         let firstFailedStartMs: number | null = null
         const mgmtClassify: Classifier = res => {
           const code = (res.body as any)?.error?.code
@@ -558,7 +560,9 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
                 if (firstFailedStartMs === null) firstFailedStartMs = startMs
               } else if (Array.isArray(events)) {
                 for (const ev of events) {
-                  if (typeof ev?.CreationTime === 'string') creationTimes.push(ev.CreationTime)
+                  if (typeof ev?.CreationTime !== 'string') continue
+                  const t = Date.parse(ev.CreationTime)
+                  if (Number.isFinite(t) && t > lastMs) { lastMs = t; lastRaw = ev.CreationTime }
                 }
               }
             }
@@ -566,7 +570,7 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
           startMs = endMs
         }
 
-        const last = maxIso(creationTimes)
+        const last = maxIso([lastRaw])
         let nextLast: string | null
         if (firstFailedStartMs === null) {
           nextLast = last ?? prevCursor
