@@ -182,9 +182,12 @@ export function bodyText(res: HttpResponse): string {
 }
 
 export function shortError(res: HttpResponse): string {
-  const b = res.body as { message?: string; error?: string | { message?: string; status?: string }; errorSummary?: string; error_description?: string } | string | null
+  const b = res.body as { message?: string; error?: string | { message?: string; status?: string }; errorSummary?: string; errorCode?: string; errorId?: string; error_description?: string } | string | null
   // Google 은 { error: { code, message, status } } 로 준다
   const nested = b && typeof b === 'object' && b.error && typeof b.error === 'object' ? `${b.error.status ?? ''} ${b.error.message ?? ''}`.trim() : undefined
   const text = typeof b === 'string' ? b : b?.message ?? nested ?? b?.errorSummary ?? b?.error_description ?? (typeof b?.error === 'string' ? b.error : undefined) ?? JSON.stringify(b)
-  return redact(String(text)).slice(0, 200)
+  // Okta 는 errorCode(E0000011 등)와 errorId 를 준다. 코드로 원인을 가리고, errorId 로 Okta 지원에 물을 수 있게 남긴다
+  const okta = b && typeof b === 'object' && typeof b.errorCode === 'string' ? b : null
+  const withCode = okta ? `${okta.errorCode} ${text}${typeof okta.errorId === 'string' ? ` (errorId ${okta.errorId})` : ''}` : String(text)
+  return redact(withCode).slice(0, 200)
 }
