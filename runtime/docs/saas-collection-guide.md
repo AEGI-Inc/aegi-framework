@@ -1,7 +1,7 @@
 # AEGI SaaS Adapter 실환경 API 수집 세팅 매뉴얼
 
 각 SaaS별로 엔진이 지원하는 **수집 방법(OAuth 및 API Key·자격증명 직접 입력)**, 수집 커버리지를 결정하는 **필요 권한 계정(1순위~후순위)**, 그리고 실제 콘솔에서의 **발급 및 연동 방법**을 정리한 기준표입니다.
-추가 지원 3개 SaaS(**Microsoft 365**, **Google Cloud / Gemini Enterprise**, **1Password**)의 연결 방법은 대시보드 **Adapters** 메뉴의 연결 창 안내를 따릅니다.
+추가 지원 3개 SaaS(**Microsoft 365**, **Gemini Enterprise**, **1Password**)의 연결 방법은 대시보드 **Adapters** 메뉴의 연결 창 안내를 따릅니다.
 
 * **공통 로컬 콜백 URI**: `http://127.0.0.1:5199/__aegi/oauth/callback`
 * **Salesforce 전용 콜백 URI**: `http://localhost:5199/__aegi/oauth/callback` (`127.0.0.1` 대신 `localhost` 필수)

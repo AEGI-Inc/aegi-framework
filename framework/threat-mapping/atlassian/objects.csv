@@ -60,7 +60,7 @@ atlassian,Integration / Automation,Automation audit log,,API 밖,사용량 API �
 atlassian,Integration / Automation,Audit log webhook,,API 밖,admin.atlassian.com Audit log webhooks,1
 atlassian,Integration / Automation,Atlassian Data Lake,,API 밖,"Atlassian Analytics > Data shares, 연결(화면)",2
 atlassian,Integration / Automation,Atlassian integration app,,API 밖,"상대 SaaS(Google Workspace, Slack, Microsoft Teams) 앱 설치 기록; Rovo 는 Slack /rovo manage, Loom 은 Loom Workspace settings > Integrations",7
-atlassian,Integration / Automation,Third-party connector,,API 밖,"상대 SaaS(Google Cloud, Salesforce, Slack) 커넥터 수집",5
+atlassian,Integration / Automation,Third-party connector,,API 밖,"상대 SaaS(Gemini Enterprise, Salesforce, Slack) 커넥터 수집",5
 atlassian,Integration / Automation,Webhook,,미수집(API 있음),GET /rest/webhooks/1.0/webhook,3
 atlassian,Integration / Automation,Workflow transition rule,,미수집(API 있음),"RG-JI-searchWorkflows [blocked]; JI-11(쓸 수 있는 규칙 목록만, AvailableWorkflowForgeRule) [11-24 출력 0건]",2
 atlassian,Integration / Automation,Development information,,미수집(API 있음),RG-JI-getRepository [blocked]; GitHub 쪽 installation 수집,1

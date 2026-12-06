@@ -392,7 +392,7 @@ const GROUPS: Record<string, GroupSpec[]> = {
   gcp: [
     {
       id: 'CRED-GCP-01',
-      label: 'GCP / Gemini Enterprise OAuth (자체 OAuth 클라이언트 필요 · IAM 역할 7종 + listUserLicenses 맞춤 역할 + 7개 API 활성화)',
+      label: 'Gemini Enterprise OAuth (자체 OAuth 클라이언트 필요 · IAM 역할 7종 + listUserLicenses 맞춤 역할 + 7개 API 활성화)',
       fields: [
         { env: 'GCP_COLLECTOR_CLIENT_ID', label: 'OAuth Client ID', placeholder: '1234567890-abc.apps.googleusercontent.com' },
         { env: 'GCP_COLLECTOR_CLIENT_SECRET', label: 'OAuth Client Secret (선택)', placeholder: 'GOCSPX-...', secret: true, optional: true },
