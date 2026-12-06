@@ -16,11 +16,11 @@ SaaS → 진입점 묶음(사람, 그룹·조직·누구나, 자동화 신원) �
 
 ## SaaS 연결 (`SaasLinksView.tsx`, `saasLinks.ts`)
 
-처음에는 그래프의 SaaS 를 로고 원으로 둥글게 띄운다(간선이 없는 SaaS 도 흐리게 띄운다). 하나를 누르면 그 SaaS 가 가운데로 오면서 오른쪽으로 가지를 펼치고, 가지를 누르면 그 노드가 가운데로 오며 다시 펼친다. 단계는 SaaS → 연결 방식 → 상대이고, 「검색」을 누르면 고른 데까지의 조건(SaaS 만, 방식까지, 상대까지)에 맞는 간선을 아래에 시작 → 끝 줄로 늘어놓는다. 지나온 원은 왼쪽에 두 개까지 작게 남고, 위 경로 줄로 어느 단계로든 돌아간다. 간선은 엔진 간선(`ScenarioGraph.allHops`)이고 같은 SaaS 안의 간선은 세지 않는다.
+처음에는 그래프의 SaaS 를 로고 원으로 둥글게 띄운다(간선이 없는 SaaS 도 흐리게 띄운다). 하나를 누르면 그 SaaS 가 가운데로 오면서 오른쪽으로 가지를 펼치고, 가지를 누르면 그 노드가 가운데로 오며 다시 펼친다. 단계는 SaaS → 연결 방식 → 상대이고, 아래 목록은 고른 데까지의 조건(SaaS 만, 방식까지, 상대까지)에 맞는 간선을 시작 → 끝 줄로 늘어놓고, 단계를 고르면 바로 바뀐다. 지나온 원은 왼쪽에 작게 남고, 위 경로 줄로 어느 단계로든 돌아간다. 간선은 엔진 간선(`ScenarioGraph.allHops`)이고 같은 SaaS 안의 간선은 세지 않는다.
 
-간선이 없어도 빼지 않는다. 연결 방식은 여섯 가지를 늘 띄우고, 방식 아래 상대는 다른 SaaS 전부와 「외부」(회사 밖 포함일 때)를 띄운다. 간선이 없는 것은 흐리게 둔다. 목록 줄 앞에는 연결 수단 객체(Automation → Integration → Credential → Endpoint 순으로 고른 끝)의 타입과 방향(나감, 들어옴)을 적고, 뒤에 시작 → 끝 객체를 둔다.
+간선이 없어도 빼지 않는다. 연결 방식은 다섯 가지(OAuth 앱, AI 에이전트·자동화, API 토큰·키, SSO·계정 연결, 기타)를 늘 띄우고, 방식 아래 상대는 다른 SaaS 전부와 「외부」(회사 밖 포함일 때)를 띄운다. 간선이 없는 것은 흐리게 둔다. 목록 줄 앞에는 연결 수단 객체(Automation → Integration → Credential → Endpoint 순으로 고른 끝)의 타입과 방향(나감, 들어옴)을 적고, 뒤에 시작 → 끝 객체를 둔다.
 
-연결 방식(`hopMethod`)은 간선 하나에 하나다. 판정 순서는 AI 에이전트(양 끝 객체 타입 이름에 agent, 온톨로지에 Interface 가 없어 임시 기준) → 자동화 워크플로(양 끝에 Automation Interface 가 있거나 간선 종류가 호출·실행 신원·사본 이동·동작) → SSO·계정 연결(관계 same_person·trusts, 또는 Okta 앱 signOnMode 가 SAML·WS-Fed·SWA 계열) → OAuth 앱(Integration) → API 토큰·키(Credential) → 기타.
+연결 방식(`hopMethod`)은 간선 하나에 하나다. 판정 순서는 토큰 줄(API 토큰·키) → AI 에이전트·자동화(양 끝 객체 타입 이름에 agent, 온톨로지에 Interface 가 없어 임시 기준, 또는 양 끝에 Automation Interface) → SSO(Okta 앱 signOnMode 가 SAML·WS-Fed·SWA 계열) → API 토큰·키(Credential) → OAuth 앱(Integration) → SSO·계정 연결(관계 same_person·trusts) → 자동화(간선 종류가 호출·실행 신원·사본 이동·동작) → 기타.
 
 「회사 밖 포함」을 켜면(기본 켬) SaaS 가 없는 노드(누구나, 익명 호출자)와 `endpoint_owner` 가 customer_hosted·third_party_hosted 인 Endpoint 를 상대 「외부 (회사 밖)」로 넣는다. 들어오는 쪽과 나가는 쪽을 다 넣는다.
 

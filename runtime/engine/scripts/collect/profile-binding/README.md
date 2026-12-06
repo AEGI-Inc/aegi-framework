@@ -8,7 +8,7 @@ GH-15는 공식 HTTPS Apps Script 웹앱 주소에서 배포 ID를 추출한 뒤
 
 이 변경 전에 수집된 webhook에는 배포 ID가 없을 수 있다. SHA-256만으로 ID를 복원하지 않으며, 새 수집 또는 별도 검증된 읽기 근거가 필요하다. 운영 스냅샷은 코드 변경만으로 갱신되지 않는다.
 
-회귀: `node --test scripts/collect/profile-binding/runner/webhook-receiver.test.mjs`. 공식 주소/위장 주소, 비활성, 미수집, 다중 후보, 중복 페이지, 실제 Profile 정규화와 방향을 검사한다.
+회귀 시험 파일(`runner/*.test.mjs`)은 이 저장소에 없다. `engine/package.json` 의 `test:profiles` 도 그 파일들을 가리켜 지금은 돌지 않는다.
 
 **full-catalog Profile 1,977개와 수집 원본을 처리하는 Profile 기반 정규화 실행기다.** `profiles/`는 객체 Profile과 API binding, `overlays/`는 기존 판정 규칙을 새 Profile 형식으로 옮긴 보정이다. raw 수집물과 정규화 출력은 로컬에서만 사용하며 Git에 넣지 않는다.
 
@@ -16,7 +16,7 @@ GH-15는 공식 HTTPS Apps Script 웹앱 주소에서 배포 ID를 추출한 뒤
 
 **2026-10-26 실측 범위 수정 완료:** 기본 출력은 객체 744개·관계 677개·Link 9개·관측 306개·증거 연결 47개다. 식별자 실패는 0건이며, 출력 검사 22개와 원본 대조 검사 20개를 통과했다. 이 수치는 이관 당시 기록이며 원본 대조 보고서는 이 저장소에 포함되지 않았다. 모든 타입의 데이터가 수집됐다는 뜻은 아니다.
 
-정규화의 유일한 실행 명령은 `npm run normalize`다. 수집 폴더·완료된 run·출력 폴더를 명시한다. 모델의 기본 위치는 sibling `aegi-knowledge/schema/im-model/model/v3.2`이며 `--model` 또는 `IM_MODEL_DIR`로 바꾼다. SaaS API를 호출하지 않는다.
+정규화의 유일한 실행 명령은 `npm run normalize`다. 수집 폴더·완료된 run·출력 폴더를 명시한다. 모델은 `--model` 또는 `IM_MODEL_DIR`로 `framework/schema/im-model/model/v3.2`를 준다. 둘 다 없을 때의 기본값(`runtime/aegi-knowledge/...`)은 이 저장소에 없는 경로라 실패한다. SaaS API를 호출하지 않는다.
 
 ```bash
 npm run normalize -- --raw collected --run <수집-run-ID> --out src/data/aegi_inc_measured_profiles
@@ -26,7 +26,7 @@ node scripts/collect/profile-binding/runner/verify-output.mjs --dataset src/data
 
 `--run`은 출력 별칭이 아니라 실제 수집 run ID다. `--check`는 모든 추출·산출물 검증을 실행하되 파일을 쓰지 않는다. 출력은 입력 폴더와 분리해야 하며, 기존 폴더는 IM 실행기가 만든 데이터셋일 때만 재사용한다. 이전 손코드 데이터셋에는 새 출력 폴더를 사용한다.
 
-[단일 경로와 산출물 계약](../../../docs/IM_PROFILE_PIPELINE.md)에 제거한 진입점, 공통 모듈, 검증 범위를 정리했다. 앞의 744개 객체 등은 과거 코호트 결과이며 새 실행의 결과를 보장하지 않는다.
+[단일 경로와 산출물 계약](../../../../../specs/IM_PROFILE_PIPELINE.md)에 제거한 진입점, 공통 모듈, 검증 범위를 정리했다. 앞의 744개 객체 등은 과거 코호트 결과이며 새 실행의 결과를 보장하지 않는다.
 
 ## 방법
 
