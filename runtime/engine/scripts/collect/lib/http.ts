@@ -135,7 +135,7 @@ export class HttpLayer {
   }
 }
 
-const AWS_THROTTLE_CODES = /^(Throttling|ThrottlingException|RequestLimitExceeded|TooManyRequestsException|SlowDown|RequestThrottled)$/
+const AWS_THROTTLE_CODES = /^(Throttling|ThrottlingException|ThrottledException|RequestLimitExceeded|TooManyRequestsException|SlowDown|RequestThrottled|RequestThrottledException|ProvisionedThroughputExceededException|BandwidthLimitExceeded|PriorRequestNotComplete|EC2ThrottledException|TransactionInProgressException)$/
 
 function isAwsRequest(req: HttpRequest, readOnlyPost?: ReadOnlyPostKind): boolean {
   if (readOnlyPost === 'aws') return true

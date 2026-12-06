@@ -105,19 +105,19 @@
 
 | 묶음 | 기본 | 호출 | 필요한 IAM action |
 | :--- | :---: | :--- | :--- |
-| `identity` | 켬 | `AWS-01`, `AWS-02`, `AWS-07`, `AWS-08` | `sts:GetCallerIdentity`, `iam:ListUsers`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListGroupsForUser`, `iam:ListRoles`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListGroups`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`, `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListSAMLProviders`, `iam:GetSAMLProvider`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` |
-| `network` | 켬 | `AWS-03` | `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeInstances`, `iam:ListInstanceProfiles` |
-| `database` | 켬 | `AWS-04` | `rds:DescribeDBInstances` |
+| `identity` | 켬 | `AWS-01`, `AWS-02`, `AWS-07`, `AWS-08` | `sts:GetCallerIdentity`, `ec2:DescribeRegions`, `iam:ListUsers`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListGroupsForUser`, `iam:ListRoles`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListGroups`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`, `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListSAMLProviders`, `iam:GetSAMLProvider`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` |
+| `network` | 켬 | `AWS-03` | `ec2:DescribeRegions`, `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeInstances`, `iam:ListInstanceProfiles` |
+| `database` | 켬 | `AWS-04` | `ec2:DescribeRegions`, `rds:DescribeDBInstances` |
 | `storage` | 켬 | `AWS-05` | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` |
-| `serverless` | 켬 | `AWS-06` | `lambda:ListFunctions`, `lambda:ListFunctionUrlConfigs` |
-| `identity_center` | 끔 | `AWS-09` | `sso:ListInstances`, `sso:ListPermissionSets`, `sso:DescribePermissionSet`, `sso:ListAccountsForProvisionedPermissionSet`, `sso:ListAccountAssignments`, `identitystore:ListUsers`, `identitystore:ListGroups`, `identitystore:ListGroupMemberships` |
-| `secrets_kms` | 끔 | `AWS-10` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `secretsmanager:ListSecrets` |
+| `serverless` | 켬 | `AWS-06` | `ec2:DescribeRegions`, `lambda:ListFunctions`, `lambda:ListFunctionUrlConfigs` |
+| `identity_center` | 끔 | `AWS-09` | `ec2:DescribeRegions`, `sso:ListInstances`, `sso:ListPermissionSets`, `sso:DescribePermissionSet`, `sso:GetPermissionSet`, `sso:GetApplicationInstance`, `sso:ListAccountsForProvisionedPermissionSet`, `sso:ListApplicationInstances`, `sso:ListAccountAssignments`, `sso:ListProfileAssociations`, `identitystore:ListUsers`, `sso-directory:ListUsers`, `sso-directory:SearchUsers`, `identitystore:ListGroups`, `sso-directory:ListGroups`, `sso-directory:SearchGroups`, `identitystore:ListGroupMemberships`, `sso-directory:ListMembersInGroup` |
+| `secrets_kms` | 끔 | `AWS-10` | `ec2:DescribeRegions`, `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `secretsmanager:ListSecrets` |
 | `chatbot` | 끔 | `AWS-11` | `chatbot:DescribeSlackWorkspaces`, `chatbot:DescribeSlackChannelConfigurations`, `chatbot:ListMicrosoftTeamsConfiguredTeams`, `chatbot:ListMicrosoftTeamsChannelConfigurations` |
-| `appflow` | 끔 | `AWS-12` | `appflow:DescribeConnectorProfiles`, `appflow:ListFlows` |
-| `eventbridge` | 끔 | `AWS-13`, `AWS-15` | `events:ListEventSources`, `events:ListEventBuses`, `events:ListApiDestinations`, `events:ListConnections` |
-| `sns` | 끔 | `AWS-14` | `sns:ListTopics`, `sns:ListSubscriptions` |
-| `codebuild` | 끔 | `AWS-16` | `codebuild:ListProjects`, `codebuild:BatchGetProjects` |
+| `appflow` | 끔 | `AWS-12` | `ec2:DescribeRegions`, `appflow:DescribeConnectorProfiles`, `appflow:ListFlows` |
+| `eventbridge` | 끔 | `AWS-13`, `AWS-15` | `ec2:DescribeRegions`, `events:ListEventSources`, `events:ListEventBuses`, `events:ListApiDestinations`, `events:ListConnections` |
+| `sns` | 끔 | `AWS-14` | `ec2:DescribeRegions`, `sns:ListTopics`, `sns:ListSubscriptions` |
+| `codebuild` | 끔 | `AWS-16` | `ec2:DescribeRegions`, `codebuild:ListProjects`, `codebuild:BatchGetProjects` |
 
 * **비밀·쓰기 권한 제외**: `secretsmanager:GetSecretValue`, `kms:Decrypt`, `s3:GetObject` 와 쓰기 권한(`Put*`, `Create*`, `Delete*`, `Update*`, `Attach*`, `Tag*`)은 포함하지 않습니다.
-* **리전**: 기본 리전(`AWS_REGION`, 기본 `ap-northeast-2`)으로 STS 를 호출하고, `AWS_REGIONS` 가 비어 있으면 기본 리전만 수집합니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 결과 리전으로 호출합니다.
+* **리전**: 기본 리전(`AWS_REGION`, 기본 `ap-northeast-2`)으로 STS 를 호출하고, `AWS_REGIONS` 가 비어 있으면 `ec2:DescribeRegions` 로 켜진 리전 전체를 수집합니다(SCP 등으로 막힌 리전은 건너뛰고 기록만 남김). IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 결과 리전으로 호출합니다.
 * **알려진 한계**: 단일 계정(`AWS_ACCOUNT_ID` 또는 STS 계정)만 수집하며, 상용 `aws` 파티션(`arn:aws:...`)만 지원합니다(`aws-cn`, `aws-us-gov` 미지원). 조직 SCP·권한 경계가 막는 호출은 `partial`/`failed` 로 남으며, 수집된 IAM·버킷 정책 해석은 `Allow` 문 위주로 펼칩니다.

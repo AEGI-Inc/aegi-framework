@@ -1,4 +1,5 @@
 import { type CallApi, type CallDef, type Classifier, CallError, SkipCallError, TenantMismatchError, httpClassifier } from '../lib/runner'
+import { isNetworkError } from '../lib/http'
 import { awsSigV4Auth, createAwsRoleSession } from '../lib/auth'
 import { missingCredential, type CollectorConfig } from '../config'
 import type { ProviderContext } from './common'
@@ -31,10 +32,15 @@ const awsClassifier: Classifier = res => {
   if (res.status === 400 || res.status === 401 || res.status === 403) {
     const b = (res.body && typeof res.body === 'object' ? res.body : {}) as Record<string, unknown>
     const bodyStr = typeof res.body === 'string' ? res.body : ''
-    const code = String(b.__type ?? b.Code ?? b.code ?? '')
-    const msg = String(b.message ?? b.Message ?? '')
+    // SNS 등 쿼리 API 의 JSON 오류는 {"Error":{"Code","Message"}} 로 한 단계 안에 있다
+    const inner = (b.Error && typeof b.Error === 'object' ? b.Error : {}) as Record<string, unknown>
+    const code = String(b.__type ?? b.Code ?? b.code ?? inner.Code ?? '')
+    const msg = String(b.message ?? b.Message ?? inner.Message ?? '')
     const combined = `${code} ${msg} ${bodyStr}`
-    if (/ExpiredToken|ExpiredTokenException|RequestExpired/i.test(combined)) {
+    if (/RequestExpired/i.test(combined) || /Signature expired|Signature not yet current/i.test(combined)) {
+      return { kind: 'auth' as const, code: 'clock_skew' }
+    }
+    if (/ExpiredToken|ExpiredTokenException/i.test(combined)) {
       return { kind: 'auth' as const, code: 'credential_expired' }
     }
     if (/UnrecognizedClient|OptInRequired|SubscriptionRequired|Unsupported|InvalidAction/i.test(combined)) {
@@ -42,6 +48,9 @@ const awsClassifier: Classifier = res => {
     }
     if (res.status === 401 && /AuthFailure/i.test(combined)) {
       return { kind: 'auth' as const, code: 'aws_auth_failure' }
+    }
+    if (res.status === 403 && /AccessDenied|AuthorizationError|UnauthorizedOperation|not authorized to perform/i.test(combined)) {
+      return { kind: 'forbidden' as const, code: 'aws_access_denied' }
     }
     if (res.status === 400) {
       if (/AccessDenied|Unauthorized|Forbidden/i.test(combined)) return { kind: 'forbidden' as const, code: 'aws_access_denied' }
@@ -51,21 +60,52 @@ const awsClassifier: Classifier = res => {
   return httpClassifier(res)
 }
 
-function targetRegions(config: CollectorConfig): string[] {
-  const list = config.aws?.regions?.length ? config.aws.regions : [config.aws?.region ?? 'us-east-1']
-  return [...new Set(list.filter(Boolean))]
-}
+// 자동 탐색으로 더한 리전(기본 리전 제외)만 담는다. 이 리전의 접근 거부는 note 로, 기본 리전이나 사용자가 고른 리전의 거부는 partial 로 남긴다
+const discoveredByApi = new WeakMap<CallApi, Set<string>>()
 
 function isRegionUnavailableError(err: unknown): boolean {
-  return err instanceof CallError && (err.kind === 'forbidden' || err.code === 'aws_service_unavailable' || err.code === 'aws_auth_failure')
+  return err instanceof CallError && (err.code === 'aws_service_unavailable' || err.code === 'aws_auth_failure')
+}
+
+function isRegionAccessDeniedError(err: unknown): boolean {
+  return err instanceof CallError && err.kind === 'forbidden' && err.code !== 'aws_service_unavailable'
+}
+
+/**
+ * 리전 하나의 목록 호출. 자동 탐색으로 더한 리전에서 권한 거부(SCP 리전 제한)나 서비스 없음이면 note 만 남기고 넘어간다.
+ * 기본 리전이나 사용자가 고른 리전이면 api.optional 과 같다(partial)
+ */
+async function regionalOptional<T>(api: CallApi, region: string, label: string, fn: () => Promise<T>): Promise<T | null> {
+  if (!discoveredByApi.get(api)?.has(region)) return api.optional(label, fn)
+  try {
+    return await fn()
+  } catch (err) {
+    if (isRegionAccessDeniedError(err)) {
+      api.note(`region_access_denied:${region}`)
+      return null
+    }
+    if (isRegionUnavailableError(err) || isNetworkError(err)) {
+      api.note(`region_unavailable:${region}`)
+      return null
+    }
+    return api.optional(label, () => Promise.reject(err))
+  }
 }
 
 async function runRegion(api: CallApi, region: string, fn: () => Promise<void>): Promise<void> {
   try {
     await fn()
   } catch (err) {
-    if (isRegionUnavailableError(err)) {
+    if (isRegionUnavailableError(err) || isNetworkError(err)) {
       api.partial(`region_unavailable:${region}`)
+      return
+    }
+    if (isRegionAccessDeniedError(err)) {
+      if (discoveredByApi.get(api)?.has(region)) {
+        api.note(`region_access_denied:${region}`)
+      } else {
+        api.partial(`region_access_denied:${region}`)
+      }
       return
     }
     throw err
@@ -94,6 +134,56 @@ function dedupeItems<T>(items: T[], seen: Set<string>, keyFn: (item: T) => strin
   return out
 }
 
+const MAX_AWS_PAGES = 10_000
+
+async function awsPaginatedPost(
+  api: CallApi,
+  opts: {
+    url: string
+    headers: Record<string, string>
+    auth: ReturnType<typeof awsSigV4Auth>
+    body?: Record<string, unknown>
+    params: Record<string, unknown>
+    tokenKey: string
+    itemsKey?: string
+    transform?: (body: any) => any
+  },
+): Promise<any[]> {
+  const out: any[] = []
+  let token: string | undefined
+  const seenTokens = new Set<string>()
+  for (let page = 0; page < MAX_AWS_PAGES; page++) {
+    const reqBody = JSON.stringify(token ? { ...(opts.body ?? {}), [opts.tokenKey]: token } : (opts.body ?? {}))
+    const payload = (await api.get({
+      url: opts.url,
+      method: 'POST',
+      readOnlyPost: 'aws',
+      headers: opts.headers,
+      body: reqBody,
+      auth: opts.auth,
+      params: page === 0 ? opts.params : { ...opts.params, page: page + 1 },
+      classify: awsClassifier,
+      transform: opts.transform,
+    })) as any
+    if (!payload) break
+    const items = opts.itemsKey ? (payload?.[opts.itemsKey] ?? []) : []
+    if (Array.isArray(items)) out.push(...items)
+    const next = payload?.[opts.tokenKey] ?? payload?.nextToken ?? payload?.NextToken ?? payload?.NextMarker
+    if (typeof next !== 'string' || !next) break
+    if (seenTokens.has(next)) {
+      api.partial('page_token_repeated')
+      break
+    }
+    if (page === MAX_AWS_PAGES - 1) {
+      api.partial('page_limit')
+      break
+    }
+    seenTokens.add(next)
+    token = next
+  }
+  return out
+}
+
 async function awsJsonPost(
   api: CallApi,
   opts: {
@@ -107,31 +197,11 @@ async function awsJsonPost(
     transform?: (body: any) => any
   },
 ): Promise<any[]> {
-  const tokenKey = opts.tokenKey ?? 'NextToken'
-  const out: any[] = []
-  let token: string | undefined
-  for (let page = 0; page < 50; page++) {
-    const reqBody = JSON.stringify(token ? { ...(opts.body ?? {}), [tokenKey]: token } : (opts.body ?? {}))
-    const payload = (await api.get({
-      url: opts.url,
-      method: 'POST',
-      readOnlyPost: 'aws',
-      headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': opts.target },
-      body: reqBody,
-      auth: opts.auth,
-      params: page === 0 ? opts.params : { ...opts.params, page: page + 1 },
-      classify: awsClassifier,
-      transform: opts.transform,
-    })) as any
-    if (!payload) break
-    const items = opts.itemsKey ? (payload?.[opts.itemsKey] ?? []) : []
-    if (Array.isArray(items)) out.push(...items)
-    const next = payload?.[tokenKey] ?? payload?.nextToken ?? payload?.NextMarker
-    if (typeof next !== 'string' || !next) break
-    if (page === 49) api.partial('page_limit')
-    token = next
-  }
-  return out
+  return awsPaginatedPost(api, {
+    ...opts,
+    headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': opts.target },
+    tokenKey: opts.tokenKey ?? 'NextToken',
+  })
 }
 
 async function awsRestPost(
@@ -146,31 +216,11 @@ async function awsRestPost(
     transform?: (body: any) => any
   },
 ): Promise<any[]> {
-  const tokenKey = opts.tokenKey ?? 'nextToken'
-  const out: any[] = []
-  let token: string | undefined
-  for (let page = 0; page < 50; page++) {
-    const reqBody = JSON.stringify(token ? { ...(opts.body ?? {}), [tokenKey]: token } : (opts.body ?? {}))
-    const payload = (await api.get({
-      url: opts.url,
-      method: 'POST',
-      readOnlyPost: 'aws',
-      headers: { 'Content-Type': 'application/json' },
-      body: reqBody,
-      auth: opts.auth,
-      params: page === 0 ? opts.params : { ...opts.params, page: page + 1 },
-      classify: awsClassifier,
-      transform: opts.transform,
-    })) as any
-    if (!payload) break
-    const items = payload?.[opts.itemsKey] ?? []
-    if (Array.isArray(items)) out.push(...items)
-    const next = payload?.[tokenKey] ?? payload?.NextToken
-    if (typeof next !== 'string' || !next) break
-    if (page === 49) api.partial('page_limit')
-    token = next
-  }
-  return out
+  return awsPaginatedPost(api, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json' },
+    tokenKey: opts.tokenKey ?? 'nextToken',
+  })
 }
 
 function xmlTag(xml: string, tag: string): string | undefined {
@@ -233,6 +283,16 @@ export function parseAwsXml(xml: string, action?: string): any {
       Account: xmlTag(s, 'Account'),
       Arn: xmlTag(s, 'Arn'),
       UserId: xmlTag(s, 'UserId'),
+    }
+  }
+
+  if (action === 'DescribeRegions' || s.includes('<DescribeRegionsResponse')) {
+    return {
+      Regions: xmlItems(s, 'regionInfo').map(r => ({
+        RegionName: xmlTag(r, 'regionName'),
+        Endpoint: xmlTag(r, 'regionEndpoint'),
+        OptInStatus: xmlTag(r, 'optInStatus'),
+      })),
     }
   }
 
@@ -534,6 +594,7 @@ export function parseAwsXml(xml: string, action?: string): any {
         Name: xmlTag(b, 'Name'),
         CreationDate: xmlTag(b, 'CreationDate'),
       })),
+      ContinuationToken: xmlTag(s, 'ContinuationToken'),
     }
   }
   if (s.includes('<PublicAccessBlockConfiguration')) {
@@ -675,6 +736,58 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
   const auth = (c: ProviderContext, opts?: { region?: string; service?: string }) => createAuth(c, opts, roleSession)
   let inferredAccountId: string | undefined
   const resolveAccountId = (api: CallApi) => getAccountId(api, config) ?? inferredAccountId
+  type ResolvedRegions = { regions: string[]; discovered: boolean; discoveryFailedCode?: string }
+  let regionPromise: Promise<ResolvedRegions> | null = null
+  const resolveRegions = (api: CallApi, recordDiscoveryNote = false): Promise<ResolvedRegions> => {
+    const explicit = config.aws?.regions?.filter(Boolean) ?? []
+    if (explicit.length > 0) {
+      return Promise.resolve({ regions: [...new Set(explicit)], discovered: false })
+    }
+    if (!regionPromise) {
+      regionPromise = (async () => {
+        const baseRegion = config.aws?.region ?? 'us-east-1'
+        try {
+          const payload = await api.get({
+            url: `https://ec2.${baseRegion}.amazonaws.com/?Action=DescribeRegions&Version=2016-11-15`,
+            auth: auth(ctx, { region: baseRegion, service: 'ec2' }),
+            headers: { Accept: 'application/json' },
+            params: { kind: 'ec2_regions', region: baseRegion },
+            classify: awsClassifier,
+            transform: body => {
+              const parsed = typeof body === 'string' ? parseAwsXml(body, 'DescribeRegions') : body
+              const unwrapped = unwrapAws(parsed, 'DescribeRegions')
+              const rawList = unwrapped?.Regions ?? unwrapped?.regionInfo?.item ?? []
+              const arr = Array.isArray(rawList) ? rawList : rawList ? [rawList] : []
+              const names = arr
+                .map((r: any) => r?.RegionName ?? r?.regionName)
+                .filter((n: unknown): n is string => typeof n === 'string' && n.length > 0)
+              return { Regions: [...new Set(names)] }
+            },
+          })
+          const discoveredList = Array.isArray(payload?.Regions) && payload.Regions.length > 0 ? payload.Regions : [baseRegion]
+          return { regions: discoveredList, discovered: true }
+        } catch (err) {
+          if (
+            err instanceof CallError &&
+            (err.code === 'credential_expired' || err.code === 'clock_skew' || err.code === 'credential_invalid')
+          ) {
+            throw err
+          }
+          const code = err instanceof CallError ? err.code : 'error'
+          return { regions: [baseRegion], discovered: false, discoveryFailedCode: code }
+        }
+      })()
+    }
+    return regionPromise.then(res => {
+      const base = config.aws?.region ?? 'us-east-1'
+      discoveredByApi.set(api, new Set(res.discovered ? res.regions.filter(r => r !== base) : []))
+      if (res.discoveryFailedCode) {
+        if (recordDiscoveryNote) api.note(`regions_discovery_failed:${res.discoveryFailedCode}`)
+        else api.partial('regions_not_discovered')
+      }
+      return res
+    })
+  }
 
   return [
     {
@@ -690,6 +803,19 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
           url: identityUrl,
           auth: auth(ctx),
           headers: { Accept: 'application/json' },
+          classify: res => {
+            const base = awsClassifier(res)
+            if (base?.code === 'clock_skew' || base?.code === 'credential_expired') return base
+            if (res.status === 400 || res.status === 401 || res.status === 403) {
+              const b = (res.body && typeof res.body === 'object' ? res.body : {}) as Record<string, unknown>
+              const bodyStr = typeof res.body === 'string' ? res.body : ''
+              const combined = `${b.__type ?? b.Code ?? b.code ?? ''} ${b.message ?? b.Message ?? ''} ${bodyStr}`
+              if (/InvalidClientTokenId|SignatureDoesNotMatch|UnrecognizedClientException|InvalidAccessKeyId/i.test(combined)) {
+                return { kind: 'auth' as const, code: 'credential_invalid' }
+              }
+            }
+            return base
+          },
           transform: body => {
             const unwrapped = unwrapAws(body, 'GetCallerIdentity')
             const account = unwrapped?.Account ?? unwrapped?.account
@@ -708,6 +834,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
             return { Account: account, Arn: arn, UserId: userId, Region: region }
           },
         })
+        await resolveRegions(api, true)
       },
     },
     {
@@ -1120,7 +1247,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-03'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenVpcs = new Set<string>()
         const seenSubnets = new Set<string>()
         const seenSgs = new Set<string>()
@@ -1275,7 +1402,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-04'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenDbs = new Set<string>()
         for (const r of regions) {
           await runRegion(api, r, async () => {
@@ -1330,22 +1457,23 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
           }
         }
         const s3Url = `https://s3.${region}.amazonaws.com/`
-        const bucketRes = await api.get({
+        const buckets = await api.list({
           url: s3Url,
           auth: auth(ctx),
           headers: { Accept: 'application/json' },
           params: { kind: 'buckets' },
+          paginate: { kind: 'aws', style: 's3' },
+          items: body => body?.Buckets ?? [],
           transform: body => {
             const unwrapped = unwrapAws(body)
             const raw = unwrapped?.Buckets ?? unwrapped?.ListAllMyBucketsResult?.Buckets?.Bucket ?? []
-            const buckets = Array.isArray(raw) ? raw : [raw].filter(Boolean)
-            for (const b of buckets) {
+            const list = Array.isArray(raw) ? raw : [raw].filter(Boolean)
+            for (const b of list) {
               if (accountId) b.AccountId = accountId
             }
-            return { ...unwrapped, Buckets: buckets }
+            return { ...unwrapped, Buckets: list }
           },
         })
-        const buckets = bucketRes?.Buckets ?? []
 
         for (const b of buckets) {
           const bName = b.Name
@@ -1464,7 +1592,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       run: async (api: CallApi) => {
         if (!config.aws) return
         const accountId = resolveAccountId(api)
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenFunctions = new Set<string>()
         for (const r of regions) {
           await runRegion(api, r, async () => {
@@ -1505,11 +1633,13 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
               if (!fnName) continue
               await api.optional(`function_url_configs:${fnName}`, async () => {
                 const url = `https://lambda.${r}.amazonaws.com/2021-10-31/functions/${encodeURIComponent(fnName)}/urls`
-                return await api.get({
+                return await api.list({
                   url,
                   auth: regAuth,
                   headers: { Accept: 'application/json' },
                   params: { kind: 'function_url_configs', function_name: fnName, region: r },
+                  paginate: { kind: 'aws', style: 'lambda' },
+                  items: body => body?.FunctionUrlConfigs ?? [],
                   classify: res => {
                     if (res.status === 404) return null
                     return awsClassifier(res)
@@ -1672,9 +1802,28 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       run: async (api: CallApi) => {
         if (!config.aws) return
         const accountId = resolveAccountId(api)
+        const defaultCommercialRegions = [
+          'us-east-1',
+          'us-east-2',
+          'us-west-1',
+          'us-west-2',
+          'ca-central-1',
+          'eu-west-1',
+          'eu-west-2',
+          'eu-west-3',
+          'eu-central-1',
+          'eu-north-1',
+          'ap-northeast-1',
+          'ap-northeast-2',
+          'ap-northeast-3',
+          'ap-southeast-1',
+          'ap-southeast-2',
+          'ap-south-1',
+          'sa-east-1',
+        ]
         const candidateRegions = config.aws.identityCenterRegion
           ? [config.aws.identityCenterRegion]
-          : targetRegions(config)
+          : [...new Set([...(await resolveRegions(api)).regions, ...defaultCommercialRegions])]
 
         let icRegion: string | undefined
         let instances: any[] = []
@@ -1682,32 +1831,51 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
         let idStoreUrl = ''
         let ssoAuth = auth(ctx)
         let idStoreAuth = auth(ctx)
+        let anyRegionResponded = false
+        let lastError: unknown
 
         for (const r of candidateRegions) {
           const trySsoUrl = `https://sso.${r}.amazonaws.com/`
           const trySsoAuth = auth(ctx, { region: r, service: 'sso' })
-          const found = await api.optional(`sso_instances:${r}`, () =>
-            awsJsonPost(api, {
-              url: trySsoUrl,
-              target: 'SWBExternalService.ListInstances',
-              auth: trySsoAuth,
-              params: { kind: 'sso_instances', region: r },
-              itemsKey: 'Instances',
-            }),
-          )
-          if (found && found.length > 0) {
-            icRegion = r
-            instances = found
-            ssoUrl = trySsoUrl
-            idStoreUrl = `https://identitystore.${r}.amazonaws.com/`
-            ssoAuth = trySsoAuth
-            idStoreAuth = auth(ctx, { region: r, service: 'identitystore' })
-            break
+          try {
+            const found = await regionalOptional(api, r, `sso_instances:${r}`, () =>
+              awsJsonPost(api, {
+                url: trySsoUrl,
+                target: 'SWBExternalService.ListInstances',
+                auth: trySsoAuth,
+                params: { kind: 'sso_instances', region: r },
+                itemsKey: 'Instances',
+              }),
+            )
+            if (found !== null) anyRegionResponded = true
+            if (found && found.length > 0) {
+              icRegion = r
+              instances = found
+              ssoUrl = trySsoUrl
+              idStoreUrl = `https://identitystore.${r}.amazonaws.com/`
+              ssoAuth = trySsoAuth
+              idStoreAuth = auth(ctx, { region: r, service: 'identitystore' })
+              break
+            }
+          } catch (err) {
+            if (
+              err instanceof CallError &&
+              (err.code === 'credential_expired' || err.code === 'clock_skew' || err.code === 'credential_invalid')
+            ) {
+              throw err
+            }
+            if (isNetworkError(err) || isRegionUnavailableError(err)) {
+              lastError = err
+              continue
+            }
+            throw err
           }
         }
 
         if (!icRegion || instances.length === 0) {
-          throw new SkipCallError('not_found:identity_center')
+          if (!anyRegionResponded && lastError !== undefined) throw lastError
+          if (anyRegionResponded) throw new SkipCallError('not_found:identity_center')
+          return
         }
 
         for (const inst of instances) {
@@ -1856,7 +2024,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       run: async (api: CallApi) => {
         if (!config.aws) return
         const accountId = resolveAccountId(api)
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenKeys = new Set<string>()
         const seenAliases = new Set<string>()
         const seenSecrets = new Set<string>()
@@ -1868,7 +2036,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
             const smUrl = `https://secretsmanager.${r}.amazonaws.com/`
             const smAuth = auth(ctx, { region: r, service: 'secretsmanager' })
 
-            const keys = (await api.optional(`kms_keys:${r}`, () =>
+            const keys = (await regionalOptional(api, r, `kms_keys:${r}`, () =>
               awsJsonPost(api, {
                 url: kmsUrl,
                 target: 'TrentService.ListKeys',
@@ -1916,7 +2084,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
               )
             }
 
-            await api.optional(`kms_aliases:${r}`, () =>
+            await regionalOptional(api, r, `kms_aliases:${r}`, () =>
               awsJsonPost(api, {
                 url: kmsUrl,
                 target: 'TrentService.ListAliases',
@@ -1932,7 +2100,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
               }),
             )
 
-            await api.optional(`secrets:${r}`, () =>
+            await regionalOptional(api, r, `secrets:${r}`, () =>
               awsJsonPost(api, {
                 url: smUrl,
                 target: 'secretsmanager.ListSecrets',
@@ -1969,51 +2137,77 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       run: async (api: CallApi) => {
         if (!config.aws) return
         const explicit = config.aws.chatbotRegion
-        const candidateRegions = explicit ? [explicit] : targetRegions(config)
+        const candidateRegions = explicit ? [explicit] : ['us-east-2', 'us-west-2', 'eu-west-1', 'ap-southeast-1']
         let foundAny = false
+        let anyRegionResponded = false
+        let lastError: unknown
 
         for (const cbRegion of candidateRegions) {
           const cbBase = `https://chatbot.${cbRegion}.amazonaws.com`
           const cbAuth = auth(ctx, { region: cbRegion, service: 'chatbot' })
-          const sw = await api.optional(`chatbot_slack_workspaces:${cbRegion}`, () =>
-            awsRestPost(api, {
-              url: `${cbBase}/describe-slack-workspaces`,
-              auth: cbAuth,
-              params: { kind: 'chatbot_slack_workspaces', region: cbRegion },
-              itemsKey: 'slackWorkspaces',
-            }),
-          )
-          const sc = await api.optional(`chatbot_slack_channels:${cbRegion}`, () =>
-            awsRestPost(api, {
-              url: `${cbBase}/describe-slack-channel-configurations`,
-              auth: cbAuth,
-              params: { kind: 'chatbot_slack_channels', region: cbRegion },
-              itemsKey: 'slackChannelConfigurations',
-            }),
-          )
-          const tc = await api.optional(`chatbot_teams_configured:${cbRegion}`, () =>
-            awsRestPost(api, {
-              url: `${cbBase}/list-ms-teams-configured-teams`,
-              auth: cbAuth,
-              params: { kind: 'chatbot_teams_configured', region: cbRegion },
-              itemsKey: 'configuredTeams',
-            }),
-          )
-          const tch = await api.optional(`chatbot_teams_channels:${cbRegion}`, () =>
-            awsRestPost(api, {
-              url: `${cbBase}/list-ms-teams-channel-configurations`,
-              auth: cbAuth,
-              params: { kind: 'chatbot_teams_channels', region: cbRegion },
-              itemsKey: 'teamChannelConfigurations',
-            }),
-          )
-          const count = (sw?.length ?? 0) + (sc?.length ?? 0) + (tc?.length ?? 0) + (tch?.length ?? 0)
-          if (count > 0) {
-            foundAny = true
-            if (!explicit) break
+          try {
+            const sw = await api.optional(`chatbot_slack_workspaces:${cbRegion}`, () =>
+              awsRestPost(api, {
+                url: `${cbBase}/describe-slack-workspaces`,
+                auth: cbAuth,
+                params: { kind: 'chatbot_slack_workspaces', region: cbRegion },
+                tokenKey: 'NextToken',
+                itemsKey: 'slackWorkspaces',
+              }),
+            )
+            const sc = await api.optional(`chatbot_slack_channels:${cbRegion}`, () =>
+              awsRestPost(api, {
+                url: `${cbBase}/describe-slack-channel-configurations`,
+                auth: cbAuth,
+                params: { kind: 'chatbot_slack_channels', region: cbRegion },
+                tokenKey: 'NextToken',
+                itemsKey: 'slackChannelConfigurations',
+              }),
+            )
+            const tc = await api.optional(`chatbot_teams_configured:${cbRegion}`, () =>
+              awsRestPost(api, {
+                url: `${cbBase}/list-ms-teams-configured-teams`,
+                auth: cbAuth,
+                params: { kind: 'chatbot_teams_configured', region: cbRegion },
+                tokenKey: 'NextToken',
+                itemsKey: 'configuredTeams',
+              }),
+            )
+            const tch = await api.optional(`chatbot_teams_channels:${cbRegion}`, () =>
+              awsRestPost(api, {
+                url: `${cbBase}/list-ms-teams-channel-configurations`,
+                auth: cbAuth,
+                params: { kind: 'chatbot_teams_channels', region: cbRegion },
+                tokenKey: 'NextToken',
+                itemsKey: 'teamChannelConfigurations',
+              }),
+            )
+            if (sw !== null || sc !== null || tc !== null || tch !== null) {
+              anyRegionResponded = true
+            }
+            const count = (sw?.length ?? 0) + (sc?.length ?? 0) + (tc?.length ?? 0) + (tch?.length ?? 0)
+            if (count > 0) {
+              foundAny = true
+              if (!explicit) break
+            }
+          } catch (err) {
+            if (
+              err instanceof CallError &&
+              (err.code === 'credential_expired' || err.code === 'clock_skew' || err.code === 'credential_invalid')
+            ) {
+              throw err
+            }
+            if (isNetworkError(err) || isRegionUnavailableError(err)) {
+              lastError = err
+              continue
+            }
+            throw err
           }
         }
-        if (!explicit && !foundAny) {
+        if (!anyRegionResponded && lastError !== undefined) {
+          throw lastError
+        }
+        if (!explicit && !foundAny && anyRegionResponded) {
           throw new SkipCallError('not_found:chatbot')
         }
       },
@@ -2026,7 +2220,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-12'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenProfiles = new Set<string>()
         const seenFlows = new Set<string>()
 
@@ -2035,7 +2229,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
             const afBase = `https://appflow.${r}.amazonaws.com`
             const afAuth = auth(ctx, { region: r, service: 'appflow' })
 
-            await api.optional(`appflow_connector_profiles:${r}`, () =>
+            await regionalOptional(api, r, `appflow_connector_profiles:${r}`, () =>
               awsRestPost(api, {
                 url: `${afBase}/describe-connector-profiles`,
                 auth: afAuth,
@@ -2067,7 +2261,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
               }),
             )
 
-            await api.optional(`appflow_flows:${r}`, () =>
+            await regionalOptional(api, r, `appflow_flows:${r}`, () =>
               awsRestPost(api, {
                 url: `${afBase}/list-flows`,
                 auth: afAuth,
@@ -2092,7 +2286,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-13'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const seenSources = new Set<string>()
         const seenBuses = new Set<string>()
 
@@ -2101,7 +2295,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
             const evUrl = `https://events.${r}.amazonaws.com/`
             const evAuth = auth(ctx, { region: r, service: 'events' })
 
-            await api.optional(`eventbridge_partner_sources:${r}`, () =>
+            await regionalOptional(api, r, `eventbridge_partner_sources:${r}`, () =>
               awsJsonPost(api, {
                 url: evUrl,
                 target: 'AWSEvents.ListEventSources',
@@ -2131,7 +2325,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
               }),
             )
 
-            await api.optional(`eventbridge_buses:${r}`, () =>
+            await regionalOptional(api, r, `eventbridge_buses:${r}`, () =>
               awsJsonPost(api, {
                 url: evUrl,
                 target: 'AWSEvents.ListEventBuses',
@@ -2157,7 +2351,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-14'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const accountId = resolveAccountId(api)
         const seenTopics = new Set<string>()
         const seenSubs = new Set<string>()
@@ -2165,7 +2359,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
         for (const r of regions) {
           await runRegion(api, r, async () => {
             const snsAuth = auth(ctx, { region: r, service: 'sns' })
-            await api.optional(`sns_topics:${r}`, () =>
+            await regionalOptional(api, r, `sns_topics:${r}`, () =>
               api.list({
                 url: `https://sns.${r}.amazonaws.com/?Action=ListTopics&Version=2010-03-31`,
                 auth: snsAuth,
@@ -2187,7 +2381,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
                 },
               }),
             )
-            await api.optional(`sns_subscriptions:${r}`, () =>
+            await regionalOptional(api, r, `sns_subscriptions:${r}`, () =>
               api.list({
                 url: `https://sns.${r}.amazonaws.com/?Action=ListSubscriptions&Version=2010-03-31`,
                 auth: snsAuth,
@@ -2232,7 +2426,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-15'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const accountId = resolveAccountId(api)
         const seenDests = new Set<string>()
         const seenConns = new Set<string>()
@@ -2241,7 +2435,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
           await runRegion(api, r, async () => {
             const evUrl = `https://events.${r}.amazonaws.com/`
             const evAuth = auth(ctx, { region: r, service: 'events' })
-            await api.optional(`eventbridge_api_destinations:${r}`, () =>
+            await regionalOptional(api, r, `eventbridge_api_destinations:${r}`, () =>
               awsJsonPost(api, {
                 url: evUrl,
                 target: 'AWSEvents.ListApiDestinations',
@@ -2255,12 +2449,15 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
                     const slackTeam = typeof d?.InvocationEndpoint === 'string'
                       ? /^https?:\/\/hooks\.slack\.com\/services\/(T[A-Z0-9]+)(?:\/|$)/i.exec(d.InvocationEndpoint)?.[1]
                       : undefined
-                    return { ...d, ...(slackTeam ? { SlackTeamId: slackTeam } : {}), AccountId: accountId, Region: r }
+                    const InvocationEndpoint = typeof d?.InvocationEndpoint === 'string'
+                      ? sanitizeUrlKeepHostPath(d.InvocationEndpoint)
+                      : d?.InvocationEndpoint
+                    return { ...d, InvocationEndpoint, ...(slackTeam ? { SlackTeamId: slackTeam } : {}), AccountId: accountId, Region: r }
                   }),
                 }),
               }),
             )
-            await api.optional(`eventbridge_connections:${r}`, () =>
+            await regionalOptional(api, r, `eventbridge_connections:${r}`, () =>
               awsJsonPost(api, {
                 url: evUrl,
                 target: 'AWSEvents.ListConnections',
@@ -2289,7 +2486,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
       unavailable: unavailableFor('AWS-16'),
       run: async (api: CallApi) => {
         if (!config.aws) return
-        const regions = targetRegions(config)
+        const { regions, discovered } = await resolveRegions(api)
         const accountId = resolveAccountId(api)
         const seenProjects = new Set<string>()
 
@@ -2297,7 +2494,7 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
           await runRegion(api, r, async () => {
             const cbUrl = `https://codebuild.${r}.amazonaws.com/`
             const cbAuth = auth(ctx, { region: r, service: 'codebuild' })
-            const projectNames = (await api.optional(`codebuild_project_names:${r}`, () =>
+            const projectNames = (await regionalOptional(api, r, `codebuild_project_names:${r}`, () =>
               awsJsonPost(api, {
                 url: cbUrl,
                 target: 'CodeBuild_20161006.ListProjects',

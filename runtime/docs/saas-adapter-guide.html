@@ -805,7 +805,7 @@
         <p>대시보드 <strong>SaaS 연결 → AWS</strong> 화면에서 수집 묶음(기본 켬: <code>identity</code>, <code>network</code>, <code>database</code>, <code>storage</code>, <code>serverless</code>)을 고른 뒤 <strong>[최소 권한 정책 복사]</strong> 버튼으로 정책 JSON 을 복사해 IAM 역할/사용자에 연결합니다.</p>
         <h4>3. 리전 및 알려진 한계</h4>
         <ul>
-          <li>기본 리전(<code>AWS_REGION</code>, 기본 <code>ap-northeast-2</code>)으로 STS 를 호출하며, <code>AWS_REGIONS</code> 가 비어 있으면 기본 리전만 수집합니다. S3 버킷 정책은 <code>s3:GetBucketLocation</code> 으로 버킷 리전을 확인해 호출합니다.</li>
+          <li>기본 리전(<code>AWS_REGION</code>, 기본 <code>ap-northeast-2</code>)으로 STS 를 호출하며, <code>AWS_REGIONS</code> 가 비어 있으면 <code>ec2:DescribeRegions</code> 로 켜진 리전 전체를 수집합니다(SCP 등으로 막힌 리전은 건너뛰고 기록만 남김). S3 버킷 정책은 <code>s3:GetBucketLocation</code> 으로 버킷 리전을 확인해 호출합니다.</li>
           <li>단일 계정 및 상용 <code>aws</code> 파티션(<code>arn:aws:...</code>)만 지원하며(<code>aws-cn</code>, <code>aws-us-gov</code> 미지원), 조직 SCP 가 막는 호출은 <code>partial</code>/<code>failed</code> 로 남습니다.</li>
         </ul>
       </article>

@@ -86,7 +86,7 @@
 
 ## SaaS 7. AWS (Amazon Web Services)
 
-* **선택 식별자**: `AWS_REGION` (기본 `ap-northeast-2`), `AWS_REGIONS` (쉼표 구분 다중 리전), `AWS_ACCOUNT_ID` (12자리 계정 ID, 예: `111122223333` — 비우면 STS 자동 확인), `AWS_SERVICES` (수집 묶음)
+* **선택 식별자**: `AWS_REGION` (기본 `ap-northeast-2`), `AWS_REGIONS` (쉼표 구분 다중 리전, 비우면 켜진 리전 전체), `AWS_ACCOUNT_ID` (12자리 계정 ID, 예: `111122223333` — 비우면 STS 자동 확인), `AWS_SERVICES` (수집 묶음)
 * **1순위에서 기업이 직접 해야 하는 일**: 대시보드 **[SaaS 연결 → AWS]** 에서 수집 묶음을 고르고 **[최소 권한 정책 복사]**(역할)와 **[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 읽기 전용 IAM 역할에 적용한 뒤, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙여 `AWS_ROLE_ARN` 과 호출자 키를 입력 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**)
 
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |

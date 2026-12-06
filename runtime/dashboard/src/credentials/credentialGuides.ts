@@ -418,7 +418,7 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
       '루트 계정 액세스 키와 AdministratorAccess 등 관리자 키는 절대 사용하지 마세요.',
     ],
     notes: [
-      '리전: 기본 리전(ap-northeast-2)으로 STS를 호출하고, 수집 리전 목록(AWS_REGIONS)이 비어 있으면 기본 리전만 수집합니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책은 버킷 리전으로 자동 라우팅됩니다.',
+      '리전: 수집 리전 목록(AWS_REGIONS)을 비우면 기본 리전(ap-northeast-2)에서 켜진 리전 목록(ec2:DescribeRegions)을 받아 켜진 리전 전체를 수집합니다. SCP 등으로 막힌 리전은 건너뛰고 기록만 남깁니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책은 버킷 리전으로 자동 라우팅됩니다.',
     ],
     sources: [
       { title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' },
@@ -444,12 +444,12 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     sources: [{ title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' }],
   },
   AWS_REGION: {
-    summary: '기본 리전 (기본값: ap-northeast-2). STS 호출 및 AWS_REGIONS 미지정 시 대상 리전',
+    summary: '기본 리전 (기본값: ap-northeast-2). STS·리전 목록 조회 끝점, 리전 목록을 못 받으면 이 리전만 수집',
     steps: [],
     sources: [],
   },
   AWS_REGIONS: {
-    summary: '선택: 수집할 AWS 리전 목록 (쉼표 구분, 예: ap-northeast-2, us-east-1)',
+    summary: '선택: 수집할 AWS 리전 목록 (쉼표 구분, 예: ap-northeast-2, us-east-1). 비우면 켜진 리전 전체',
     steps: [],
     sources: [],
   },

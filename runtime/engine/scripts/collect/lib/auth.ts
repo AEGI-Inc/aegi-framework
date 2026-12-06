@@ -371,13 +371,17 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
       const payloadHash = sha256Hex(body ?? '')
 
       const rawPath = u.pathname || '/'
-      const canonicalUri = rawPath.split('/').map(seg => encodeRfc3986(decodeURIComponent(seg))).join('/') || '/'
+      const encodeSegment = (seg: string) => {
+        const once = encodeRfc3986(decodeURIComponent(seg))
+        return service === 's3' ? once : encodeRfc3986(once)
+      }
+      const canonicalUri = rawPath.split('/').map(encodeSegment).join('/') || '/'
 
       const queryEntries: [string, string][] = []
       u.searchParams.forEach((val, key) => {
         queryEntries.push([encodeRfc3986(key), encodeRfc3986(val)])
       })
-      queryEntries.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+      queryEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
       const canonicalQuery = queryEntries.map(([k, v]) => `${k}=${v}`).join('&')
 
       const headerMap: Record<string, string> = {

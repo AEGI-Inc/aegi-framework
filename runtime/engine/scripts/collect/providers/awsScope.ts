@@ -12,6 +12,91 @@ export type AwsServiceBundle =
   | 'sns'
   | 'codebuild'
 
+// 출처: AWS Service Authorization Reference (SAR, 2026-12-06)
+// 키는 실제 호출하는 AWS 작업(<서비스 접두>:<작업 이름>), 값은 SAR Operations[].AuthorizedActions 목록
+export const AWS_OPERATION_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  'sts:GetCallerIdentity': ['sts:GetCallerIdentity'],
+  'iam:ListUsers': ['iam:ListUsers'],
+  'iam:ListAccessKeys': ['iam:ListAccessKeys'],
+  'iam:ListAttachedUserPolicies': ['iam:ListAttachedUserPolicies'],
+  'iam:ListUserPolicies': ['iam:ListUserPolicies'],
+  'iam:GetUserPolicy': ['iam:GetUserPolicy'],
+  'iam:ListGroupsForUser': ['iam:ListGroupsForUser'],
+  'iam:ListRoles': ['iam:ListRoles'],
+  'iam:ListAttachedRolePolicies': ['iam:ListAttachedRolePolicies'],
+  'iam:ListRolePolicies': ['iam:ListRolePolicies'],
+  'iam:GetRolePolicy': ['iam:GetRolePolicy'],
+  'iam:ListGroups': ['iam:ListGroups'],
+  'iam:ListAttachedGroupPolicies': ['iam:ListAttachedGroupPolicies'],
+  'iam:ListGroupPolicies': ['iam:ListGroupPolicies'],
+  'iam:GetGroupPolicy': ['iam:GetGroupPolicy'],
+  'iam:GetPolicy': ['iam:GetPolicy'],
+  'iam:GetPolicyVersion': ['iam:GetPolicyVersion'],
+  'iam:ListSAMLProviders': ['iam:ListSAMLProviders'],
+  'iam:GetSAMLProvider': ['iam:GetSAMLProvider'],
+  'iam:ListOpenIDConnectProviders': ['iam:ListOpenIDConnectProviders'],
+  'iam:GetOpenIDConnectProvider': ['iam:GetOpenIDConnectProvider'],
+  'ec2:DescribeRegions': ['ec2:DescribeRegions'],
+  'ec2:DescribeVpcs': ['ec2:DescribeVpcs'],
+  'ec2:DescribeSubnets': ['ec2:DescribeSubnets'],
+  'ec2:DescribeSecurityGroups': ['ec2:DescribeSecurityGroups'],
+  'ec2:DescribeInstances': ['ec2:DescribeInstances'],
+  'iam:ListInstanceProfiles': ['iam:ListInstanceProfiles'],
+  'rds:DescribeDBInstances': ['rds:DescribeDBInstances'],
+  's3:ListBuckets': ['s3:ListAllMyBuckets'],
+  's3:GetBucketLocation': ['s3:GetBucketLocation'],
+  's3:GetPublicAccessBlock': ['s3:GetBucketPublicAccessBlock'],
+  's3:GetBucketPolicy': ['s3:GetBucketPolicy'],
+  'lambda:ListFunctions': ['lambda:ListFunctions'],
+  'lambda:ListFunctionUrlConfigs': ['lambda:ListFunctionUrlConfigs'],
+  'sso:ListInstances': ['sso:ListInstances'],
+  'sso:ListPermissionSets': ['sso:ListPermissionSets'],
+  'sso:DescribePermissionSet': ['sso:DescribePermissionSet', 'sso:GetPermissionSet'],
+  'sso:ListAccountsForProvisionedPermissionSet': [
+    'sso:GetApplicationInstance',
+    'sso:ListAccountsForProvisionedPermissionSet',
+    'sso:ListApplicationInstances',
+  ],
+  'sso:ListAccountAssignments': ['sso:ListAccountAssignments', 'sso:ListProfileAssociations'],
+  'identitystore:ListUsers': ['identitystore:ListUsers', 'sso-directory:ListUsers', 'sso-directory:SearchUsers'],
+  'identitystore:ListGroups': ['identitystore:ListGroups', 'sso-directory:ListGroups', 'sso-directory:SearchGroups'],
+  'identitystore:ListGroupMemberships': ['identitystore:ListGroupMemberships', 'sso-directory:ListMembersInGroup'],
+  'kms:ListKeys': ['kms:ListKeys'],
+  'kms:DescribeKey': ['kms:DescribeKey'],
+  'kms:ListAliases': ['kms:ListAliases'],
+  'secretsmanager:ListSecrets': ['secretsmanager:ListSecrets'],
+  'chatbot:DescribeSlackWorkspaces': ['chatbot:DescribeSlackWorkspaces'],
+  'chatbot:DescribeSlackChannelConfigurations': ['chatbot:DescribeSlackChannelConfigurations'],
+  'chatbot:ListMicrosoftTeamsConfiguredTeams': ['chatbot:ListMicrosoftTeamsConfiguredTeams'],
+  'chatbot:ListMicrosoftTeamsChannelConfigurations': ['chatbot:ListMicrosoftTeamsChannelConfigurations'],
+  'appflow:DescribeConnectorProfiles': ['appflow:DescribeConnectorProfiles'],
+  'appflow:ListFlows': ['appflow:ListFlows'],
+  'events:ListEventSources': ['events:ListEventSources'],
+  'events:ListEventBuses': ['events:ListEventBuses'],
+  'events:ListApiDestinations': ['events:ListApiDestinations'],
+  'events:ListConnections': ['events:ListConnections'],
+  'sns:ListTopics': ['sns:ListTopics'],
+  'sns:ListSubscriptions': ['sns:ListSubscriptions'],
+  'codebuild:ListProjects': ['codebuild:ListProjects'],
+  'codebuild:BatchGetProjects': ['codebuild:BatchGetProjects'],
+} as const
+
+function actionsForOperations(ops: readonly string[]): readonly string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const op of ops) {
+    const acts = AWS_OPERATION_ACTIONS[op]
+    if (!acts) throw new Error(`Unknown AWS operation in AWS_OPERATION_ACTIONS: ${op}`)
+    for (const a of acts) {
+      if (!seen.has(a)) {
+        seen.add(a)
+        out.push(a)
+      }
+    }
+  }
+  return out
+}
+
 export interface AwsScopeBundleDef {
   id: AwsServiceBundle
   defaultEnabled: boolean
@@ -24,8 +109,9 @@ export const AWS_SCOPE_BUNDLES: readonly AwsScopeBundleDef[] = [
     id: 'identity',
     defaultEnabled: true,
     calls: ['AWS-01', 'AWS-02', 'AWS-07', 'AWS-08'],
-    actions: [
+    actions: actionsForOperations([
       'sts:GetCallerIdentity',
+      'ec2:DescribeRegions',
       'iam:ListUsers',
       'iam:ListAccessKeys',
       'iam:ListAttachedUserPolicies',
@@ -46,48 +132,50 @@ export const AWS_SCOPE_BUNDLES: readonly AwsScopeBundleDef[] = [
       'iam:GetSAMLProvider',
       'iam:ListOpenIDConnectProviders',
       'iam:GetOpenIDConnectProvider',
-    ],
+    ]),
   },
   {
     id: 'network',
     defaultEnabled: true,
     calls: ['AWS-03'],
-    actions: [
+    actions: actionsForOperations([
+      'ec2:DescribeRegions',
       'ec2:DescribeVpcs',
       'ec2:DescribeSubnets',
       'ec2:DescribeSecurityGroups',
       'ec2:DescribeInstances',
       'iam:ListInstanceProfiles',
-    ],
+    ]),
   },
   {
     id: 'database',
     defaultEnabled: true,
     calls: ['AWS-04'],
-    actions: ['rds:DescribeDBInstances'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'rds:DescribeDBInstances']),
   },
   {
     id: 'storage',
     defaultEnabled: true,
     calls: ['AWS-05'],
-    actions: [
-      's3:ListAllMyBuckets',
+    actions: actionsForOperations([
+      's3:ListBuckets',
       's3:GetBucketLocation',
-      's3:GetBucketPublicAccessBlock',
+      's3:GetPublicAccessBlock',
       's3:GetBucketPolicy',
-    ],
+    ]),
   },
   {
     id: 'serverless',
     defaultEnabled: true,
     calls: ['AWS-06'],
-    actions: ['lambda:ListFunctions', 'lambda:ListFunctionUrlConfigs'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'lambda:ListFunctions', 'lambda:ListFunctionUrlConfigs']),
   },
   {
     id: 'identity_center',
     defaultEnabled: false,
     calls: ['AWS-09'],
-    actions: [
+    actions: actionsForOperations([
+      'ec2:DescribeRegions',
       'sso:ListInstances',
       'sso:ListPermissionSets',
       'sso:DescribePermissionSet',
@@ -96,53 +184,54 @@ export const AWS_SCOPE_BUNDLES: readonly AwsScopeBundleDef[] = [
       'identitystore:ListUsers',
       'identitystore:ListGroups',
       'identitystore:ListGroupMemberships',
-    ],
+    ]),
   },
   {
     id: 'secrets_kms',
     defaultEnabled: false,
     calls: ['AWS-10'],
-    actions: ['kms:ListKeys', 'kms:DescribeKey', 'kms:ListAliases', 'secretsmanager:ListSecrets'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'kms:ListKeys', 'kms:DescribeKey', 'kms:ListAliases', 'secretsmanager:ListSecrets']),
   },
   {
     id: 'chatbot',
     defaultEnabled: false,
     calls: ['AWS-11'],
-    actions: [
+    actions: actionsForOperations([
       'chatbot:DescribeSlackWorkspaces',
       'chatbot:DescribeSlackChannelConfigurations',
       'chatbot:ListMicrosoftTeamsConfiguredTeams',
       'chatbot:ListMicrosoftTeamsChannelConfigurations',
-    ],
+    ]),
   },
   {
     id: 'appflow',
     defaultEnabled: false,
     calls: ['AWS-12'],
-    actions: ['appflow:DescribeConnectorProfiles', 'appflow:ListFlows'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'appflow:DescribeConnectorProfiles', 'appflow:ListFlows']),
   },
   {
     id: 'eventbridge',
     defaultEnabled: false,
     calls: ['AWS-13', 'AWS-15'],
-    actions: [
+    actions: actionsForOperations([
+      'ec2:DescribeRegions',
       'events:ListEventSources',
       'events:ListEventBuses',
       'events:ListApiDestinations',
       'events:ListConnections',
-    ],
+    ]),
   },
   {
     id: 'sns',
     defaultEnabled: false,
     calls: ['AWS-14'],
-    actions: ['sns:ListTopics', 'sns:ListSubscriptions'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'sns:ListTopics', 'sns:ListSubscriptions']),
   },
   {
     id: 'codebuild',
     defaultEnabled: false,
     calls: ['AWS-16'],
-    actions: ['codebuild:ListProjects', 'codebuild:BatchGetProjects'],
+    actions: actionsForOperations(['ec2:DescribeRegions', 'codebuild:ListProjects', 'codebuild:BatchGetProjects']),
   },
 ] as const
 

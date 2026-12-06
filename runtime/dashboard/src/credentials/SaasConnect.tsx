@@ -454,7 +454,7 @@ const GROUPS: Record<string, GroupSpec[]> = {
         { env: 'AWS_ROLE_ARN', label: '위임할 역할 ARN (선택 — 1순위 위임 연결 시 입력)', placeholder: 'arn:aws:iam::111122223333:role/aegi-collector-readonly', optional: true },
         { env: 'AWS_EXTERNAL_ID', label: 'External ID (선택 — 역할 위임 시 권장)', placeholder: 'example', secret: true, optional: true },
         { env: 'AWS_REGION', label: '기본 리전 (선택, 기본 ap-northeast-2)', placeholder: 'ap-northeast-2', optional: true },
-        { env: 'AWS_REGIONS', label: '수집 리전 목록 (선택, 쉼표 구분)', placeholder: 'ap-northeast-2, us-east-1', optional: true },
+        { env: 'AWS_REGIONS', label: '수집 리전 목록 (선택, 쉼표 구분, 비우면 켜진 리전 전체)', placeholder: 'ap-northeast-2, us-east-1', optional: true },
         { env: 'AWS_ACCOUNT_ID', label: 'AWS 계정 ID (선택 — STS 자동 감지)', placeholder: '111122223333', optional: true },
       ],
     },
