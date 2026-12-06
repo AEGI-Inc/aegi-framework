@@ -50,6 +50,7 @@ cd aegi-framework/runtime
 SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 - [docs/saas-collection-guide.md](docs/saas-collection-guide.md)
 - [docs/saas-adapter-scopes.md](docs/saas-adapter-scopes.md)
+- [docs/saas-permission-api-list.md](docs/saas-permission-api-list.md)
 - [docs/saas-adapter-guide.html](docs/saas-adapter-guide.html): 브라우저로 여세요.
 
 ### 4. 수집
