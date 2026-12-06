@@ -14,6 +14,7 @@ const { testCredentialConnection } = await import('../src/oauth.ts')
 const { openDb, migrate } = await import('../src/db.ts')
 const { startServer } = await import('../src/server.ts')
 const { awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } = await import('../engine/scripts/collect/providers/awsScope.ts')
+const { collectorStatus } = await import('../src/status.ts')
 
 const SYNTH_AK = 'AKIAIOSFODNN7EXAMPLE'
 const SYNTH_SK = 'synthetic-secret-key-example-value'
@@ -330,4 +331,19 @@ test('testCredentialConnection(CRED-AWS-01): 성공, AccessDenied, 위임 실패
   )
   assert.equal(cnRes.ok, false)
   assert.ok(cnRes.detail.includes('aws-cn'))
+})
+
+test('collectorStatus: AWS 자격증명과 호출이 상태 화면에 나온다', () => {
+  const status = collectorStatus({
+    AWS_ACCESS_KEY_ID: SYNTH_AK,
+    AWS_SECRET_ACCESS_KEY: SYNTH_SK,
+    AWS_ROLE_ARN: 'arn:aws:iam::111122223333:role/aegi-readonly',
+    AWS_EXTERNAL_ID: SYNTH_EXT,
+  })
+  const aws = status.credentials.find(c => c.id === 'CRED-AWS-01')
+  assert.ok(aws, 'CRED-AWS-01 이 상태 화면 자격증명 목록에 있어야 한다')
+  assert.equal(aws.ready, true)
+  assert.ok(aws.calls.length > 0, 'AWS 호출이 상태 화면에 있어야 한다')
+  assert.ok(aws.calls.every(c => c.provider === 'aws'))
+  assert.equal(JSON.stringify(status).includes(SYNTH_SK), false)
 })
