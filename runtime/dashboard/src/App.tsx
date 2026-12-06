@@ -13,7 +13,7 @@ import ThreatIndex, { chooseThreatList } from './findings/ThreatIndex'
 import AccessGapsPage from './findings/AccessGapsPage'
 import ExceptionDialog from './exceptions/ExceptionDialog'
 import type { ProviderId } from './providerOverviewData'
-import { House, Waypoints, ShieldAlert, Plug, BookOpen, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap } from 'lucide-react'
+import { House, Waypoints, ShieldAlert, Plug, BookOpen, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap, Route } from 'lucide-react'
 import LiveCollectionModal from './credentials/LiveCollectionModal'
 import AiLogo from './assistant/AiLogo'
 import AiLauncher, { focusAiLauncher } from './assistant/AiLauncher'
@@ -83,12 +83,14 @@ const PAGE_LOADERS = {
   assistant: () => import('./assistant/AssistantPanel'),
   configDetail: () => import('./config-findings/ConfigFindingDetail'),
   scenarios: () => import('./scenario-builder/ScenarioBuilderPage'),
+  playground: () => import('./playground/PlaygroundPage'),
 }
 const UnifiedFullGraph = lazy(PAGE_LOADERS.graph)
 const FindingDetail = lazy(PAGE_LOADERS.finding)
 const CredentialRiskPage = lazy(PAGE_LOADERS.credentialRisk)
 const ConfigFindingDetail = lazy(PAGE_LOADERS.configDetail)
 const ScenarioBuilderPage = lazy(PAGE_LOADERS.scenarios)
+const PlaygroundPage = lazy(PAGE_LOADERS.playground)
 const ManualPage = lazy(PAGE_LOADERS.manual)
 const ExceptionsPage = lazy(PAGE_LOADERS.exceptions)
 const CredentialsPage = lazy(PAGE_LOADERS.credentials)
@@ -706,6 +708,12 @@ export default function App() {
               <span className="nav-label">Explorer</span>
             </button>
           )}
+          {!isDemoMode() && (
+            <button onClick={() => goPage('Playground')} className={page === 'Playground' ? 'active' : ''} title="시나리오 매트릭스" aria-label="시나리오 매트릭스">
+              <span className="nav-icon"><Route size={18} strokeWidth={1.75} /></span>
+              <span className="nav-label">시나리오 매트릭스</span>
+            </button>
+          )}
 
           <button onClick={() => goThreatFinding()} className={page === 'Threat' ? 'active' : ''} title="Threat" aria-label={threatCount > 0 ? `Threat, 위협 ${threatCount}건` : 'Threat'}>
             <span className="nav-icon">
@@ -1027,6 +1035,10 @@ export default function App() {
         )}
 
         {page === 'Orbs' && <OrbsDemoPage />}
+
+        {page === 'Playground' && (
+          <PlaygroundPage graph={aegiData.graph} findings={visibleFindings} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} credentials={blastRadii(aegiData.graph, aegiData.effectiveAccess?.rows)} handling={handlingApi.byFingerprint} onSelectObject={objectKey => openGraph({ objectKey })} />
+        )}
 
         {page === 'Explorer' && (
           <ScenarioBuilderPage graph={aegiData.graph} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} onSelectObject={(objectKey, path) => openGraph(path ? { path: path.steps.length ? path : undefined, spreadKeys: path.objects, links: path.links, evidenceOnly: true, fit: true, level: 'object' } : { objectKey })} />

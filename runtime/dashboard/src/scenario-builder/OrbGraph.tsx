@@ -54,9 +54,11 @@ interface Props {
   focusOn?: boolean
   /** 있으면 고른 노드가 있을 때 그래프 왼쪽 위에 「처음으로」(둘레 화면)와, 두 단계 이상 들어갔으면 「한 단계 뒤로」 단추를 둔다 */
   onReset?: () => void
+  /** 「한 단계 뒤로」를 눌렀을 때. 없으면 바로 앞 지나온 노드로 돌아간다(onPast) */
+  onBack?: () => void
 }
 
-export default function OrbGraph({ label, ring, past, focus, kids, onRing, onPast, onKid, onFocus, focusHint, focusOn, onReset }: Props) {
+export default function OrbGraph({ label, ring, past, focus, kids, onRing, onPast, onKid, onFocus, focusHint, focusOn, onReset, onBack }: Props) {
   const H = Math.max(MIN_H, kids.length * ROW + 80)
   const cy = H / 2
 
@@ -112,7 +114,7 @@ export default function OrbGraph({ label, ring, past, focus, kids, onRing, onPas
     <div className="scb-tree-wrap" ref={wrapRef} style={{ height: H * scale }} aria-label={label}>
       {focus && onReset && (
         <div className="scb-tree-back">
-          {past.length > 0 && <button type="button" className="ex-btn" onClick={() => onPast(past.length - 1)} title={`${past[past.length - 1].name} 단계로 돌아간다`}>← 한 단계 뒤로</button>}
+          {past.length > 0 && <button type="button" className="ex-btn" onClick={() => (onBack ? onBack() : onPast(past.length - 1))} title={`${past[past.length - 1].name} 단계로 돌아간다`}>← 한 단계 뒤로</button>}
           <button type="button" className="ex-btn" onClick={onReset} title="고른 것을 지우고 처음 둘레 화면으로">처음으로</button>
         </div>
       )}
