@@ -184,8 +184,8 @@ test('5. Salesforce NamedCredential(graph.microsoft.com) -> M365 ServicePrincipa
 })
 
 test('6. 11-24 M365 실측본(norm-20261125b) 대상 일반 룰 회귀 검증', () => {
-  const dir = 'C:/Users/twyeo/bob/aegi/threat-m365/norm-20261125b'
-  if (!fs.existsSync(dir)) return
+  const dir = process.env.AEGI_M365_FIXTURE_DIR
+  if (!dir || !fs.existsSync(dir)) return
   const read = (f: string) => fs.existsSync(path.join(dir, f)) ? JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) : []
   const objs = read('objects.json')
   const rels = read('relations.json')
