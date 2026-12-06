@@ -158,9 +158,10 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
   }
 
   for (const t of threats) {
+    // 추적성 상실은 차단 지점 대신 기록 이름과 실행 가능 인원(trace)을 보인다(2026-12-02 결정)
+    if (t.primaryType === '추적성 상실') continue
     try {
     const comp = compOf(t.point)
-    if (t.primaryType === '추적성 상실') { t.cuts = traceCuts(comp, t); continue }
     const persons = [...new Set(t.subjects.map(s => s.person))]
     const accounts = new Set(persons.flatMap(p => [p, ...others(g.nodes[p]?.same)]))
     const targets = new Set(t.targets)
@@ -264,25 +265,4 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
     const n = (full.get(sig(c)) ?? 0) - (c.verified ? 1 : 0)
     if (n > 0) c.alsoCloses = n
   }
-}
-
-/**
- * 추적성 상실: 고정 실행 신원으로 도는 자동화를 호출자 권한으로 돌리거나(실행 신원), 자원 안 자격증명을 빼면(자격증명의 범위) 그 신원의 추적성 상실이 사라지는지 다시 판정한다.
- * 실행 신원 간선이나 자격증명의 범위 간선이 설정으로 회수 가능할 때만 낸다
- */
-function traceCuts(comp: JudgeGraph, t: ThreatV2): ThreatCut[] {
-  const id = t.point
-  const still = (edges: JudgeEdge[]) => judge({ ...comp, edges }).trace.some(x => x.identity === id)
-  const runAs = comp.edges.filter(e => e.kind === '실행 신원' && e.from === id && (e.mode ?? 'fixed') === 'fixed')
-  if (runAs.length) {
-    if (!runAs.every(e => e.revocable)) return []
-    const closed = !still(comp.edges.map(e => (runAs.includes(e) ? { ...e, mode: 'caller' } : e)))
-    return [{ at: { kind: '실행 신원', from: id, to: runAs[0].to }, action: 'caller-identity', closes: closed ? 1 : 0, of: 1, verified: closed }]
-  }
-  // 그 신원으로 인증하는 자격증명(또는 신원 자신이 자격증명)이 자원 안에 든 범위 간선
-  const creds = new Set([id, ...comp.edges.filter(e => e.kind === '실행 신원' && e.to === id && comp.nodes[e.from]?.credential).map(e => e.from)])
-  const held = comp.edges.filter(e => e.kind === '범위' && creds.has(e.from) && comp.nodes[e.from]?.credential && comp.nodes[e.to]?.kind === 'res')
-  if (!held.length || !held.every(e => e.revocable)) return []
-  const closed = !still(comp.edges.filter(e => !held.includes(e)))
-  return [{ at: toHop(held[0]), action: 'remove-credential', ...(held.length > 1 ? { with: held.slice(1).map(e => ({ at: toHop(e), action: 'remove-credential' as const })) } : {}), closes: closed ? 1 : 0, of: 1, verified: closed }]
 }

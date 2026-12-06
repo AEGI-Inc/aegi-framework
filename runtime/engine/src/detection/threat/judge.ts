@@ -271,6 +271,22 @@ export interface JudgedTrace {
    * likelihood: 부르거나 꺼내 쓰는 사람의 가능성 신호(recorded 는 늘 거짓). level: 그 신원이 남의 이름으로 하는 일(추적성 상실 수준). extent: 그 범위
    */
   ways: TraceWay[]
+  /** 기록에 남는 이름(고정 실행 신원). 자동화 길은 그 자동화의 고정 실행 신원들, 자격증명 길은 그 신원 */
+  runAs: string[]
+  /** 그 이름으로 도는 자동화. 자격증명 길은 자격증명이 든 자원 */
+  automations: string[]
+  /** 신원 주인이 아닌데 그 이름으로 일할 수 있는 사람(2026-12-02 결정, 화면 「실제로 할 수 있는 사람」) */
+  callers: TraceCaller[]
+}
+
+/**
+ * 추적성 상실의 사람 한 명. via: 그렇게 하게 된 자리.
+ * mem 그 자리 소속(그룹, 테넌트, 누구나), call 다른 자동화가 부름, level 그 자리에 쓰기 수준, read 자격증명이 든 자원 읽기
+ */
+export interface TraceCaller {
+  person: string
+  automation: string
+  via?: { from: string; how: 'mem' | 'call' | 'level' | 'read' }
 }
 
 export interface TraceWay {
@@ -853,7 +869,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const unknownD = (p: string, t: string) => !!DP.get(p)?.unknownAt(t) || !!everyone?.unknownAt(t)
 
   // 파생 접근(derived.ts): 사람마다 파생 수준, 판정 이유와 연동 지점, 호출자
-  const { tables, cellOf, dvAt, column, inv, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers })
+  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers })
 
   const accountBoundary = (k: string): Boundary => {
     const nd = node(k)!
@@ -1290,16 +1306,23 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
 
   // 추적성 상실: 고정 실행 신원마다
+  /** 사람 p 가 자동화 a 를 부르게 된 자리. 모르면 칸 없음 */
+  const viaOf = (p: string, a: string): Pick<TraceCaller, 'via'> => { const v = callVia(p, a); return v ? { via: v } : {} }
   const traces = new Map<string, JudgedTrace>()
   const sev = (lv: Acc): JudgedTrace['severity'] => (lv[1] >= 2 ? 'high' : 'low')
   /** lvW: 약하게 이어진 계정을 같은 사람으로 합쳐 다시 센 수준. 그 수준에서 사라지면 미확정. 같은 건이 확정으로도 나오면 확정 */
   /** way: 이 길의 심각도 신호. 같은 건이 여러 길로 나오면 길을 모두 남긴다 */
-  const addTrace = (identity: string, lv: Acc, lvW: Acc, way: TraceWay) => {
-    const t: JudgedTrace = { identity, severity: sev(lv), ...(eq(lvW, Z) || sev(lvW) !== sev(lv) ? { unsure: true as const } : {}), ways: [way] }
+  const addTrace = (identity: string, lv: Acc, lvW: Acc, way: TraceWay, who: Pick<JudgedTrace, 'runAs' | 'automations' | 'callers'>) => {
+    const t: JudgedTrace = { identity, severity: sev(lv), ...(eq(lvW, Z) || sev(lvW) !== sev(lv) ? { unsure: true as const } : {}), ways: [way], ...who }
     const k = `${t.identity}|${t.severity}`
     const cur = traces.get(k)
-    if (cur && !cur.unsure) { cur.ways.push(way); return }
-    traces.set(k, cur ? { ...t, ways: [...cur.ways, way] } : t)
+    const merged = (c: JudgedTrace): Pick<JudgedTrace, 'runAs' | 'automations' | 'callers'> => ({
+      runAs: [...new Set([...c.runAs, ...who.runAs])],
+      automations: [...new Set([...c.automations, ...who.automations])],
+      callers: [...c.callers, ...who.callers.filter(x => !c.callers.some(y => y.person === x.person && y.automation === x.automation))],
+    })
+    if (cur && !cur.unsure) { cur.ways.push(way); Object.assign(cur, merged(cur)); return }
+    traces.set(k, cur ? { ...t, ways: [...cur.ways, way], ...merged(cur) } : t)
   }
   // 같은 고정 실행 신원으로 도는 자동화들의 호출자를 합쳐 센다(6절 조건 2).
   // 신원 주인이 아닌 호출자가 한 명이라도 있으면 그 사람이 한 일이 주인 이름으로 남는다(2026-11-17 결정).
@@ -1402,7 +1425,16 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         if (!r.chainUnsure?.length && callers.some(p => notOwner(p, r.to, true))) lvW = mx(lvW, o.lv)
       }
       if (!eq(lv, Z) && node(a)?.audit !== 'caller_recorded') {
-        addTrace(a, lv, lvW, { likelihood: { spot: spot ?? 'member', need: 'read', effort: 'usual', recorded: false, outside, ...logOn([a], span.pv) }, level: lv, extent: extentOf(span) })
+        const ids = fx.map(r => r.to)
+        // 같은 신원으로 도는 다른 자동화를 부르는 사람도 그 이름 뒤에 숨는다. 사람마다 실제로 부르는 자동화(이 자동화 먼저)와 그 자리를 적는다
+        const callers: TraceCaller[] = []
+        for (const r of fx) for (const p of [...idCallers.get(r.to)!].sort()) {
+          if (!notOwner(p, r.to) || callers.some(c => c.person === p)) continue
+          const b = inv.get(a)!.has(p) ? a : idAutos.get(r.to)!.find(x => inv.get(x)!.has(p)) ?? a
+          callers.push({ person: p, automation: b, ...viaOf(p, b) })
+        }
+        addTrace(a, lv, lvW, { likelihood: { spot: spot ?? 'member', need: 'read', effort: 'usual', recorded: false, outside, ...logOn([a], span.pv) }, level: lv, extent: extentOf(span) },
+          { runAs: [...new Set(ids)], automations: [...new Set([a, ...callers.map(c => c.automation)])], callers })
       }
     }
     // 자원 안에 든 자격증명: 자원을 읽는 사람 가운데 신원 주인이 아닌 사람이 있으면 그 신원 이름만 남는다
@@ -1426,7 +1458,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         // 꺼내 쓰는 사람은 자원을 읽는 사람(규모는 자원을 읽을 수 있는 사람). 누구나 노드가 읽으면 누구나
         const spot = holders.includes(EVERYONE) ? 'anyone' : spotAt(e.to, 0, 1)
         const likelihood: Likelihood = { spot, need: 'read', effort: 'extract', recorded: false, outside: holders.some(p => boundary(p) !== 'in'), ...logOn([e.to], span.pv) }
-        addTrace(id, lv, !weakChain && holders.some(p => notOwner(p, id, true)) ? lv : Z, { likelihood, level: lv, extent: extentOf(span) })
+        addTrace(id, lv, !weakChain && holders.some(p => notOwner(p, id, true)) ? lv : Z, { likelihood, level: lv, extent: extentOf(span) },
+          { runAs: [id], automations: [e.from], callers: holders.filter(p => notOwner(p, id)).map(p => ({ person: p, automation: e.from, via: { from: e.to, how: 'read' as const } })) })
       }
     }
   }

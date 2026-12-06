@@ -115,6 +115,8 @@ export interface ThreatV2 {
   subjects: ThreatSubject[]
   /** 화면에 보이는 인원. 추적성 상실에는 없다 */
   headcount?: ThreatHeadcount
+  /** 추적성 상실만(2026-12-02 결정). 기록에 남는 이름과 그 이름으로 일할 수 있는 사람 */
+  trace?: ThreatTraceView
   /** Access Gap 벤. 비인가 접근, 권한 상승, 데이터 반출(조직 밖 직접 공유 포함) 위협에 위협 행이 있는 사람이 하나라도 있을 때만 */
   accessGap?: ThreatAccessGap
   /**
@@ -148,6 +150,18 @@ export interface ThreatV2 {
 export interface ThreatHeadcount {
   people: number
   everyone: boolean
+}
+
+/**
+ * 추적성 상실 화면 자료. 기록에는 runAs 이름만 남고, 실제로 한 사람은 callers 중 누구인지 기록으로 가리지 못한다.
+ * callers: 신원 주인이 아닌데 그 이름으로 일할 수 있는 사람(사람 대표 키, 누구나는 EVERYONE 키).
+ *   via: 그렇게 하게 된 자리. mem 그 자리 소속, call 다른 자동화가 부름, level 그 자리 쓰기 수준, read 자격증명이 든 자원 읽기
+ */
+export interface ThreatTraceView {
+  runAs: string[]
+  automations: string[]
+  callers: { person: string; automation: string; via?: { from: string; how: 'mem' | 'call' | 'level' | 'read' } }[]
+  headcount: ThreatHeadcount
 }
 
 export interface ThreatCutV2 {

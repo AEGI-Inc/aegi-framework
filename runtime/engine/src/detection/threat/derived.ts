@@ -249,6 +249,8 @@ export interface Derived {
   column(t: string): (p: string) => Readonly<FullCell> | undefined
   /** 자동화마다 호출하는 사람 */
   inv: Map<string, Set<string>>
+  /** 사람 p 가 자동화 a 를 부르게 된 자리(확정 경로 먼저). from: 그 자리 노드, how: 소속(mem), 다른 자동화가 부름(call), 그 자리 쓰기 수준(level) */
+  callVia(p: string, a: string): { from: string; how: 'mem' | 'call' | 'level' } | undefined
   /** 실행 신원 간선이 주는 수준. capped 면 동작 범위로 자르고, 범위를 모르면 표시. scope 가 있으면 그 대상만 */
   idgrant(r: JudgeEdge, capped: boolean, scope?: string[]): [AccMap, string[]]
   /**
@@ -1086,5 +1088,10 @@ export function derivedAccess(input: DerivedInput): Derived {
     return { hops, chain: { steps, open: open!, relayed } }
   }
 
-  return { tables, cellOf, dvAt, column, inv, idgrant, lead, chain, stepHops }
+  const callVia = (p: string, a: string) => {
+    const t = TRAIL.get(p)
+    const v = t?.callSure.get(a) ?? t?.call.get(a)
+    return v ? { from: v.from, how: v.how } : undefined
+  }
+  return { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead, chain, stepHops }
 }

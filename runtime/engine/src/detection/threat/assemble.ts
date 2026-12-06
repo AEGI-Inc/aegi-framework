@@ -455,6 +455,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
       reasons: tr.severity === 'high' ? ['쓰기 이상'] : ['읽기'],
       path: { hops: [] },
       subjects: [],
+      trace: { runAs: tr.runAs, automations: tr.automations, callers: tr.callers, headcount: headcountOf(tr.callers.map(c => c.person)) },
       // 확실성은 등급에 쓰지 않는다(명세 「심각도」)
       severity: sc.severity,
       severityFactors: { people: 0, likelihood: sc.likelihood, impact: sc.impact },

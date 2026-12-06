@@ -162,6 +162,8 @@ export interface FindingV2 {
   threatHeadline?: { people: number; count: string; point: string; target: string; types: string[] }
   /** 위협 판정 V2 Access Gap 벤(엔진 계약 accessGap). Access Gaps 화면이 쓴다 */
   threatAccessGap?: ThreatAccessGapV2
+  /** 추적성 상실의 감사 기록에 남는 이름과 그 이름으로 실행할 수 있는 사람(엔진 계약 trace, 2026-12-02). 차단 지점 대신 보인다 */
+  threatTrace?: ThreatTraceView
 
   title: string
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info'
@@ -224,4 +226,11 @@ export interface ThreatCutView {
   remainVia?: string[]
   /** 같은 조치로 함께 막히는 다른 위협 수 */
   alsoCloses?: number
+}
+
+/** 추적성 상실 실행 가능 인원 표. 이름은 화면 이름으로 풀어 둔다 */
+export interface ThreatTraceView {
+  runAs: { key: string; label: string; provider: string }[]
+  people: { key: string; label: string; provider: string; via: string; automation: string }[]
+  count: string
 }

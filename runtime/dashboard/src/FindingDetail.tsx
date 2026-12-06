@@ -654,7 +654,14 @@ export default function FindingDetail({
               ) : (
                 <p className="tpg-empty">{pathView === 'observed' ? '관측된 경로 없음' : '경로 없음'}</p>
               )}
-              {(cuts.length > 0 || finding.ruleId === 'threat-v2') && (
+              {/* 추적성 상실은 차단 지점 대신 감사 기록에 남는 이름과 실행 가능 인원(2026-12-02 결정) */}
+              {finding.primaryType === '추적성 상실' ? (
+                finding.threatTrace && (
+                  <aside className="fd-cut-side" aria-label="실행 가능 인원">
+                    <TraceTable trace={finding.threatTrace} />
+                  </aside>
+                )
+              ) : (cuts.length > 0 || finding.ruleId === 'threat-v2') && (
                 <aside className={`fd-cut-side ${cutFlash ? 'is-flash' : ''}`} aria-label="차단 지점">
                   <CutTable cuts={cuts} hotCut={hotCut} setHotCut={setHotCut} />
                 </aside>
@@ -1043,6 +1050,46 @@ function CutTable({ cuts, hotCut, setHotCut }: { cuts: ThreatCutView[]; hotCut: 
           </tbody>
         </table>
       )}
+    </>
+  )
+}
+
+/**
+ * 추적성 상실 실행 가능 인원 표. 머리에 감사 기록에 남는 이름(고정 실행 신원)을 두고,
+ * 줄마다 그 이름으로 실행할 수 있는 사람, 실행 근거, 부르는 자동화를 적는다
+ */
+function TraceTable({ trace }: { trace: NonNullable<FindingV2['threatTrace']> }) {
+  const logo = (provider: string) => (provider === 'external' ? null : <ProviderLogo provider={providerLogoId(provider)} className="fd-trace-logo" />)
+  return (
+    <>
+      <div className="fd-cut-head">
+        <h4>실행 가능 인원</h4>
+        <span><b>{trace.count}</b></span>
+      </div>
+      <div className="fd-trace-record">
+        <span>감사 기록에 남는 이름</span>
+        {trace.runAs.map(r => (
+          <b key={r.key}>{logo(r.provider)}{r.label}</b>
+        ))}
+      </div>
+      <table className="fd-trace-table">
+        <thead>
+          <tr>
+            <th>사람</th>
+            <th>실행 근거</th>
+            <th>자동화</th>
+          </tr>
+        </thead>
+        <tbody>
+          {trace.people.map(p => (
+            <tr key={p.key}>
+              <td><span className="fd-trace-name">{logo(p.provider)}<b>{p.label}</b></span></td>
+              <td>{p.via}</td>
+              <td>{p.automation}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
   )
 }
