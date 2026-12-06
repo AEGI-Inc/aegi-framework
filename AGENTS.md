@@ -38,7 +38,10 @@ Claude Code 를 쓰면 저장소 루트에 `CLAUDE.md` 를 만들고 `@AGENTS.md
 | 인증 방식 | OAuth client credentials, API 토큰, 서비스 계정 키, CLI | `lib/auth.ts` 에서 고를 방식 |
 | 시험 테넌트 | 운영 말고 샌드박스가 있는가 | 4·7단계 실측 |
 | 연동 상대 | 이 SaaS 가 Okta SAML·SCIM, Slack 앱 등과 이어져 있는가 | 6단계 연결 |
+| 감사 로그 포함 여부 | 포함 / 제외 (제외하면 1단계 감사 로그 목록과 9단계 생략) | 1·9단계 범위 |
+| 큰 명세 커밋 여부 | 원문 전체 / 범위 발췌본 / `manifest.jsonl`·해시만 커밋 | 1단계 스냅샷 |
 | 외부 LLM 채점 허용 여부 | 허용 / 불허 | 2·3단계 선택 도구 |
+| 커밋과 보고서 위치 | 작업 브랜치 이름, `<p>-onboarding-report.md` 저장 경로 | 최종 산출물 |
 
 ## 저장소에서 볼 곳
 
@@ -58,7 +61,7 @@ runtime/dashboard/src/                화면 소스(빌드 결과는 runtime/web
 
 방법론의 배경은 [docs/02-methodology/](docs/02-methodology/01-metadata-collection.md) 6편에 있다. 단계마다 해당 편을 먼저 읽는다.
 
-준비: 저장소 루트에서 `npm run runtime:install` 로 런타임 패키지를 설치한다. IM 도구는 Python 3.11 이상과 PyYAML 이 필요하다.
+준비: `cd runtime && npm ci` 로 런타임과 개발 패키지를 함께 설치한다(저장소 루트의 `npm run runtime:install` 은 `--omit=dev` 라 시험·타입 검사·화면 빌드가 안 된다). IM 도구는 Python 3.11 이상과 PyYAML 이 필요하다.
 
 ## 단계별 작업
 
@@ -76,10 +79,10 @@ runtime/dashboard/src/                화면 소스(빌드 결과는 runtime/web
   {"file":"openapi.json","url":"https://<벤더 문서 주소>/openapi.json","retrieved_at":"2026-12-06T00:00:00Z","status":200}
   ```
 
-- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막거나, 벤더 공식 OpenAPI·문서 원문 안에 예시 개인 메일 주소 등이 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl`(출처 주소와 SHA-256 해시)과 `SCOPE.md` 만 남긴다.
+- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막거나, 벤더 공식 OpenAPI·문서 원문 안에 예시 개인 메일 주소 등이 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl`(출처 주소와 SHA-256 해시)과 `SCOPE.md` 만 남긴다. 45 MB 이상 큰 명세는 포함 범위의 경로·타입만 발췌해 쓰고 `manifest.jsonl` 에는 원문 주소와 원문 SHA-256 해시를 남긴다.
 - 명세가 없으면(HTML 문서뿐) 그 사실과 대신 쓸 자료를 보고서에 적고 담당자와 범위를 다시 정한다.
 
-완료: 명세 파일, 권한 표, 감사 로그 목록이 스냅샷 폴더에 있고 `SCOPE.md` 가 담당자 확인을 받았다.
+완료: 명세 파일(또는 발췌본·`manifest.jsonl` 해시)과 권한 표가 스냅샷 폴더에 있고, 감사 로그가 범위에 포함되면 감사 로그 목록도 확보했다(제외 시 `SCOPE.md` 에 제외 사유 기록). `SCOPE.md` 가 담당자 확인을 받았다.
 
 AWS 사례: botocore 서비스 모델 17개와 Service Authorization Reference 16개(서비스별 action, ARN 패턴)를 받아 ARN 을 전역 ID 공간 정의로 썼다.
 
@@ -106,16 +109,12 @@ AWS 사례: botocore 서비스 모델 17개와 Service Authorization Reference 1
 rules:
 ```
 
-`lexicons/acme.yaml` 예:
+`lexicons/acme.yaml` 예(`ir2` 공용 도구는 `sources` 를 읽는다. `param_suffixes`, `param_space` 같은 이전 스키마 키는 `ir2` 가 읽지 않으니 넣지 않는다):
 
 ```yaml
 sources:
   openapi:
     - {id: acme_openapi, path: acme_api_list/snapshot_2026-12-06/openapi.json, strip_prefixes: [/api]}
-param_suffixes: [Id]
-param_space:
-  userId: user
-  groupId: group
 ```
 
 명세 형식별 파서 견본:
@@ -152,7 +151,18 @@ python map3.py <p>                 # 정보 지도와 ID 공간
 python dup_audit.py <p>            # 같은 실체 후보(--send 없이: 규칙과 사람 결정만)
 ```
 
-`build_registry.py` 는 `registry.json` 을 **모든 SaaS 에 대해** 다시 쓴다. 이 저장소에 원문이 없는 다른 SaaS 는 `missing` 으로 바뀐다. 커밋할 때 `registry.json` 은 `<p>` 줄만 남기고 나머지 변경은 되돌린다(`git diff` 로 확인).
+`build_registry.py` 는 `registry.json` 을 **모든 SaaS 에 대해** 다시 쓰며, 이 저장소에 원문이 없는 다른 SaaS 를 `missing` 으로 바꿀 뿐 아니라 스냅샷 참조 항목(85개)도 지운다. `<p>` 항목만 꺼내 둔 뒤 아래처럼 원래 `registry.json` 을 되돌리고 `<p>` 항목만 합쳐 커밋한다(`git diff` 로 확인).
+
+```bash
+# <p> 항목만 따로 뺀 뒤 원본을 복원하고 합친다(ir2/ 기준)
+python -c "import json; d=json.load(open('collect/registry.json',encoding='utf-8')); open('collect/_tmp_p.json','w',encoding='utf-8').write(json.dumps([x for x in d['sources'] if x.get('provider')=='<p>'],ensure_ascii=False,indent=2))"
+git checkout -- collect/registry.json
+python -c "import json; r=json.load(open('collect/registry.json',encoding='utf-8')); add=json.load(open('collect/_tmp_p.json',encoding='utf-8')); r['sources']=[x for x in r['sources'] if x.get('provider')!='<p>']+add; open('collect/registry.json','w',encoding='utf-8').write(json.dumps(r,ensure_ascii=False,indent=2)+'\n')"
+```
+
+출력 해석:
+- `validate.py <p>`: `pass=True` 가 기준이다. `키없음` 은 응답 스키마에 명시 ID 칸이 없는 동작 수(상태 조회·빈 응답 등)이므로 핵심 객체 조회 동작에 빠진 키가 없는지만 확인한다.
+- `dup_audit.py <p>`: `--send` 없이 돌리면 규칙으로 확정하지 못한 후보 쌍이 `pending` 으로 남는 것이 정상이다. 핵심 객체끼리 중복 후보가 있는지 보고 `lexicons/<p>.yaml` 이나 3단계 표에 판단 이유를 적는다.
 
 완료: `validate.py <p>` 통과, 두 번 돌린 IR 이 바이트 동일, 정보 지도에서 사람·그룹·앱·자격증명·자원의 ID 공간이 보인다. 구조만으로 모호한 판단은 `lexicons/<p>.yaml` 에 이유와 함께 남겼다.
 
@@ -163,7 +173,7 @@ python dup_audit.py <p>            # 같은 실체 후보(--send 없이: 규칙�
 1. 정보 지도의 공간마다 객체인지 판정하고 Interface 9종 중 하나 이상을 붙인다: `Tenant`, `Principal`, `Credential`, `Resource`, `Policy`, `Assignment`, `Integration`, `Endpoint`, `Automation`.
 2. 객체 사이 사실 관계를 Relation 17종(`relation_types.yaml`)으로만 적는다. 소속 `member_of`, 권한 `has_role_on`, 포함 `contained_in`, 실행 신원 `runs_as` 등.
 3. 판정이 기존 SaaS 의 선례와 갈리면 선례를 따르고 결정 번호(`<P>-I1` …)와 이유를 남긴다.
-4. 결과를 객체 타입 표(`<p>_object_types_v0.md`, 1단계 스냅샷 폴더 옆)로 정리한다: 타입 이름, Interface, 기본 키, 대표 조회 API, 관계, 수집 우선순위.
+4. 결과를 객체 타입 표(`framework/schema/<p>_api_list/<p>_object_types_v0.md`, 1단계 `snapshot_<날짜>/` 와 같은 레벨)로 정리한다: 타입 이름, Interface, 기본 키, 대표 조회 API, 관계, 수집 우선순위.
 
 acme 의 표:
 
@@ -260,7 +270,7 @@ node --import tsx scripts/collect/run.ts --only <p> \
   --config <설정 JSON> --env <자격증명 .env> --out <출력 폴더>
 ```
 
-설정 JSON 은 `{"since": "2026-11-01T00:00:00Z", "<p>": {...}}` 모양이다. 자격증명 `.env` 에는 합성 값만 넣는다.
+설정 JSON 은 `{"since": "2026-11-01T00:00:00Z", "<p>": {...}}` 모양이다. 자격증명 `.env` 에는 합성 값만 넣는다. API 호스트가 고정인 SaaS(예: `graph.microsoft.com` 처럼 다음 쪽 링크가 벤더 호스트만 따라가는 경우)는 로컬 가짜 서버로 다음 쪽을 가로채지 못해 일부만 받고도 `full` 로 끝날 수 있다. 이럴 때는 가짜 `transport` 단위 시험(`ProviderContext.transport`)으로 페이지 넘김까지 검증하거나, 시험용으로만 base URL 을 설정에서 받게 둔다.
 
 가짜 transport 로 `Runner` 를 직접 시험하는 최소 뼈대(`runtime/test/<p>.test.ts`):
 
@@ -353,7 +363,7 @@ node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <
 
 - `path` 는 정규화 결과 객체 기준이다(5단계 overlay 의 `properties` 칸은 `properties.<이름>`).
 - `transform: [email_address]` 를 거친 칸끼리 같으면 `email_match` 에 따라 같은 사람으로 묶인다. 공용 주소(admin@, support@ 등)는 묶되 표시만 남는다.
-- 이 SaaS 가 IdP 나 메일 디렉터리처럼 계정을 내주는 쪽이면 `hubs` 도 검토한다. 일반 SaaS 는 `hubs` 를 고치지 않는다.
+- `hubs` 는 직접 고치지 않는다. 이 SaaS 가 IdP 나 메일 디렉터리처럼 계정을 내주는 허브 역할이라면 보고서에 적어 AEGI 와 함께 정한다.
 - SAML entityID, OAuth client id, 웹훅 호스트, 외래 키 같은 다른 연결은 `kinds` 의 이름과 `meaning` 을 읽고 고른다. 견본은 같은 키 종류를 쓰는 기존 줄이다(예: `grep -n "kind: workload_federation" crosswalk.yaml`).
 - **`kinds`, `hubs`, `email_match` 는 고치지 않는다.** 맞는 키 종류가 없으면 멈추고 담당자에게 보고한다(어휘 확장은 AEGI 와 함께 정한다).
 - 같은 줄을 정본 `framework/schema/ontology/crosswalk.yaml` 에도 더한다.
@@ -475,7 +485,7 @@ node --import tsx bin/aegi.ts collect --only <p>
 1. **개념 사전이 두 벌이다.** 정본 `framework/schema/ontology/` 와 런타임 사본 `runtime/engine/ontology/` 의 `crosswalk.yaml`, `providers.yaml` 은 이미 내용이 다르다. 새 줄은 두 곳에 같이 더하고 기존 차이는 건드리지 않는다. `npm run ontology:sync` 는 AEGI 내부 저장소에서 사본을 통째로 가져오는 명령이라 쓰지 않는다. 생성은 `npm run ontology:gen` 만 쓴다.
 2. **화면 쪽 `generated.ts` 는 따로 있다.** `runtime/dashboard/src/ontology/generated.ts` 는 엔진 것보다 오래된 사본이고 생성기가 만들지 않는다. 손으로 고치지 않는다. 화면 타입(`Provider` 등)은 7단계 표의 파일에서 고친다.
 3. **정규화 기본 모델 경로.** `normalize.mjs` 를 직접 부를 때 `--model ../framework/schema/im-model/model/v3.2` 를 꼭 준다. 런타임 수집(`aegi collect`)은 알아서 넣는다.
-4. **`build_registry.py` 가 다른 SaaS 줄을 바꾼다.** 이 저장소에 원문이 없는 SaaS 는 `missing` 과 빈 해시로 바뀐다. `<p>` 줄만 남긴다.
+4. **`build_registry.py` 가 다른 SaaS 줄을 바꾸고 지운다.** 이 저장소에 원문이 없는 SaaS 는 `missing` 으로 바뀌고 스냅샷 참조 항목(85개)도 삭제된다. 2단계 복원 명령으로 원본을 되돌린 뒤 `<p>` 항목만 합친다.
 5. **`catalog.yaml` 끝에 붙이지 않는다.** `rules:` 아래로 들어가 깨진다. `sources:` 안에 넣는다.
 6. **`params` 는 요청에 안 붙는다.** 질의 문자열은 URL 에 넣고, `params` 는 overlay 가 응답을 가르는 꼬리표로 쓴다.
 7. **`runtime-config.json` 은 손으로.** 스크립트로 다시 쓰면 다른 SaaS 줄 모양까지 바뀐다.

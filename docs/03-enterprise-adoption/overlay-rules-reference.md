@@ -60,6 +60,7 @@ sources:
 | --- | --- |
 | `id_expr` | 객체 식별값을 만드는 식 |
 | `properties` | `{속성 이름: 식}`. 그래프와 판정이 읽는 칸이다 |
+| `judged` | `{계약 칸: 식}`(선택). 판정 엔진이 직접 읽는 `canonical.judged` 로 복사된다(`enrich` 에서도 사용) |
 | `display` | 화면 이름. 문자열이면 틀(`"{name\|email}"`: 앞에서부터 값이 있는 것) |
 | `relations` | 이 객체에서 나가거나 들어오는 관계 목록(아래) |
 | `where` | 규칙 단위 행 거르기(조건) |
@@ -70,7 +71,7 @@ sources:
 | `parent` | `{ref: <참조>}`. 포함 관계의 부모 |
 | `refs` | `{이름: [{value: 식, each, when}]}`. 다른 객체를 가리키는 참조 칸 |
 
-`principal_kind`, `account_kind`, `operational_state`(Principal)나 `credential_kind`, `material_location`, `rotation`(Credential) 같은 공용 속성 이름과 값은 같은 Interface 를 가진 기존 overlay 를 보고 맞춘다(예: 사람 계정은 `principal_kind: human`, 상태는 `active`/`suspended`/`unknown`, API 토큰은 `credential_kind: bearer_token`).
+`principal_kind`, `account_kind`, `account_state`(Principal)나 `credential_kind`, `material_location`, `rotation`(Credential) 같은 공용 속성 이름과 값은 같은 Interface 를 가진 기존 overlay 를 보고 맞춘다(예: 사람 계정은 `principal_kind: human`, 상태 계약 칸은 `account_state`: `active`/`suspended`/`unknown`, API 토큰은 `credential_kind: bearer_token`). 비-Principal 객체의 운영 상태는 기존 overlay 관례(`operational_state` 등)를 따른다.
 
 ## `enrich` 규칙의 키
 
@@ -102,6 +103,8 @@ relations:
 ```
 
 `require` 에 없는 끝을 못 찾으면, 그 타입 overlay 에 `runtime_stub` 이 있을 때 자리표시(stub) 객체를 만든다. 없으면 관계가 빠진다. 끝을 꼭 찾아야 하면 `require` 에 넣는다.
+
+`verify-output.mjs` 에서 `relation_pairs_declared` 경고가 나오면, 해당 관계의 출발·도착 `interfaces` 쌍이 `relation_types.yaml` 선언(`branches`) 밖이라는 뜻이다. 선언 밖 쌍은 엔진 효과 표에 칸이 없어 간선이 0건이 될 수 있으니 관계 종류나 객체 Interface 가 맞는지 다시 확인한다.
 
 ### 참조 문법(`source`, `target`, `parent.ref`, enrich `target`)
 
@@ -221,7 +224,7 @@ runtime_rules:
     properties:
       principal_kind: {const: human}
       account_kind: {const: human}
-      operational_state: {op: map, of: status, table: {active: active, suspended: suspended}, default: {const: unknown}}
+      account_state: {op: map, of: status, table: {active: active, suspended: suspended}, default: {const: unknown}}
       email: email
       name: name
       role: role
@@ -265,7 +268,7 @@ runtime_rules:
     properties:
       principal_kind: {const: group}
       account_kind: {const: app}
-      operational_state: {const: active}
+      account_state: {const: active}
       name: name
     display: "{name}"
     relations: []

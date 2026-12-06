@@ -20,7 +20,7 @@ flowchart LR
 
 ## 시작 전에 정할 것
 
-SaaS 와 수집 범위, provider id(소문자 영숫자, 예 `workday`), 호출 ID 접두사와 자격증명 ID(예 `WD-01`, `CRED-WD-01`), `.env` 이름, 인증 방식, 시험 테넌트, 연동 상대(Okta SAML, Slack 앱 등), 외부 LLM 채점 허용 여부. 목록과 쓰이는 곳은 [AGENTS.md 「시작 전에 담당자에게 물을 것」](../../AGENTS.md#시작-전에-담당자에게-물을-것)에 있다.
+SaaS 와 수집 범위, provider id(소문자 영숫자, 예 `workday`), 호출 ID 접두사와 자격증명 ID(예 `WD-01`, `CRED-WD-01`), `.env` 이름, 인증 방식, 시험 테넌트, 연동 상대(Okta SAML, Slack 앱 등), 감사 로그 포함 여부, 큰 명세 커밋 여부, 외부 LLM 채점 허용 여부, 커밋·보고서 위치. 목록과 쓰이는 곳은 [AGENTS.md 「시작 전에 담당자에게 물을 것」](../../AGENTS.md#시작-전에-담당자에게-물을-것)에 있다.
 
 ## 1단계 벤더 공식 명세 확보
 
@@ -28,7 +28,7 @@ SaaS 와 수집 범위, provider id(소문자 영숫자, 예 `workday`), 호출 
 - 권한 문서(OAuth scope, RBAC 역할과 API 별 필요 권한)
 - 감사 로그 이벤트 유형 목록
 
-받은 원문은 `framework/schema/<p>_api_list/snapshot_<날짜>/` 에 두고 `manifest.jsonl` 에 출처 주소와 받은 시각, 해시를 적는다. 범위는 `SCOPE.md` 에 적는다. 공식 명세 원문에 예시 개인 메일 주소가 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl` 과 `SCOPE.md` 만 남긴다.
+받은 원문은 `framework/schema/<p>_api_list/snapshot_<날짜>/` 에 두고 `manifest.jsonl` 에 출처 주소와 받은 시각, 해시를 적는다. 범위와 감사 로그 제외 사유는 `SCOPE.md` 에 적는다. 공식 명세 원문에 예시 개인 메일 주소가 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl` 과 `SCOPE.md` 만 남긴다. 수십 MB 이상 큰 명세는 포함 범위만 발췌해 쓰고 `manifest.jsonl` 에 원문 주소와 원문 SHA-256 해시를 남긴다.
 
 상세: [01. 정보 수집](../02-methodology/01-metadata-collection.md)
 
