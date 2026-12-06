@@ -23,16 +23,40 @@ export async function enrichDataset({ tsImport, raw, objects, relations, profile
       if(toNew.has(alias)&&toNew.get(alias)!==o.fixture_key)throw Error('Ambiguous compatibility key for two normalized objects')
       toNew.set(alias,o.fixture_key)
     }
-    const copy=structuredClone(o);copy.fixture_key=key
-    copy.canonical.object_type=typeNames.get(`${c.provider}:${c.object_type}`)??c.object_type
-    copy.canonical.identifiers.id={value:m.runtime_id??c.identifiers[c.identifiers.primary[0]].value,stability:'stable'}
+    const copy={
+      ...o,
+      fixture_key:key,
+      canonical:{
+        ...c,
+        object_type:typeNames.get(`${c.provider}:${c.object_type}`)??c.object_type,
+        identifiers:{...c.identifiers,id:{value:m.runtime_id??c.identifiers[c.identifiers.primary[0]].value,stability:'stable'}},
+        references:c.references,
+        properties:{...c.properties},
+        judged:{...(c.judged??{})},
+        source:{...c.source,observations:[...(c.source?.observations??[])]},
+      },
+      fixture_meta:{...o.fixture_meta},
+    }
     for(const field of Object.keys(INTERFACE_CONTRACT_VALUES))if(!direct.has(field)&&copy.canonical.properties[field]!==undefined){
       const v=copy.canonical.properties[field];if(copy.canonical.judged[field]===undefined||copy.canonical.judged[field]==='unknown')copy.canonical.judged[field]=v
       delete copy.canonical.properties[field]
     }
     ds.objects.set(key,copy)
   }
-  const visit=(v,fn)=>Array.isArray(v)?v.map(x=>visit(x,fn)):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x,fn)])):typeof v==='string'?fn(v):v
+  const visit=(v,fn)=>{
+    if(typeof v==='string')return fn(v)
+    if(Array.isArray(v)){
+      let out=v
+      for(let i=0;i<v.length;i++){const nv=visit(v[i],fn);if(nv!==v[i]){if(out===v)out=v.slice();out[i]=nv}}
+      return out
+    }
+    if(v&&typeof v==='object'){
+      let out=v
+      for(const k of Object.keys(v)){const nv=visit(v[k],fn);if(nv!==v[k]){if(out===v)out={...v};out[k]=nv}}
+      return out
+    }
+    return v
+  }
   for(const o of ds.objects.values())o.canonical.references=visit(o.canonical.references,x=>toLegacy.get(x)??x)
   const get=ds.get.bind(ds)
   ds.get=k=>get(toLegacy.get(toNew.get(k))??k)
@@ -45,6 +69,7 @@ export async function enrichDataset({ tsImport, raw, objects, relations, profile
       ...(role?{role:objects.has(role.value)?{key:toLegacy.get(role.value)}:{name:String(role.value)}}:{}),
       properties:visit(Object.fromEntries(Object.entries(c.properties).filter(([k])=>k!=='basis')),x=>toLegacy.get(x)??x),obs:c.source})
   }
+  relations.clear()
   memlog('copied')
   const ctx=new NormalizeContext({})
   // Evidence helpers consume a canonical email index, rather than re-normalizing raw users.
@@ -63,15 +88,24 @@ export async function enrichDataset({ tsImport, raw, objects, relations, profile
   for(const [key,o]of ds.objects){
     const current=objects.get(toNew.get(key));current.canonical.judged=o.canonical.judged;current.canonical.properties=o.canonical.properties
   }
-  const back=v=>visit(v,x=>toNew.get(x)??x)
-  const enrichedRelations=ds.relations().map(r=>{
-    r=back(r)
+  const mapBack=x=>toNew.get(x)??x
+  const back=v=>visit(v,mapBack)
+  const enrichedRelations=ds.relations()
+  ds.relationInputs?.clear()
+  ds.objects.clear()
+  for(let i=0;i<enrichedRelations.length;i++){
+    const r=enrichedRelations[i],rc=r.canonical
+    r.fixture_key=mapBack(r.fixture_key)
+    rc.properties=visit(rc.properties,mapBack)
+    rc.source=visit(rc.source,mapBack)
     for(const side of ['source','target','role']){
-      const ref=r.canonical.references[side],o=ref&&objects.get(ref.value)
+      const ref=rc.references[side]
+      if(!ref)continue
+      if(typeof ref.value==='string')ref.value=mapBack(ref.value)
+      const o=objects.get(ref.value)
       if(o){ref.object_type=o.canonical.object_type;ref.provider=o.canonical.provider;ref.identifier_type='primary'}
     }
-    return r
-  })
+  }
   return {relations:enrichedRelations,links:back(ds.links),observations:back(ds.observations),evidenceLinks:back(ds.evidenceLinks),notes:ds.notes}
 }
 

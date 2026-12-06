@@ -55,7 +55,7 @@
 .finding-navigator-shell .fn-checkbox:checked::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .finding-navigator-shell .fn-checkbox:focus-visible { outline: 2px solid var(--color-select); outline-offset: 2px; }
 
-/* 행 본문 단추: 첫 줄(심각도, 분류, SaaS), 제목, 오른쪽 화살표까지 한 단추라 어디를 눌러도 같다 */
+/* 행 본문 단추: 첫 줄(분류, SaaS), 제목, 오른쪽 화살표까지 한 단추라 어디를 눌러도 같다 */
 .finding-navigator-shell .fn-finding-content {
   display: grid; grid-template-columns: 1fr 16px; column-gap: 10px; row-gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left;
   font-family: var(--font-family-base); color: var(--color-text-primary); cursor: pointer;
@@ -140,7 +140,6 @@
 .szi-panel .szi-stat-grid dd > .is-zero { display: inline-flex; align-items: baseline; gap: 2px; }
 .szi-panel .szi-stat-link { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
 .szi-panel .szi-stat-link:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.szi-panel .szi-stat-sev { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; }
 .szi-panel .szi-security .szi-sec { margin-top: 10px; padding: 0; border: 0; background: transparent; }
 
 /* 유형별 구성 막대: 아이콘, 이름, 막대, 수. 줄을 누르면 구성 탭의 그 유형으로 */
@@ -192,7 +191,7 @@
 .szi-panel .szi-blast .br-summary-title { display: none; }
 .szi-panel .szi-ea-sec .szi-ea-item + .szi-ea-item { margin-top: 6px; }
 
-/* 구성 탭: 유형마다 구역, 항목은 아래 선만 있는 줄, 심각도 자리는 맨 앞 */
+/* 구성 탭: 유형마다 구역, 항목은 아래 선만 있는 줄, 위협 점 자리는 맨 앞 */
 .szi-panel .szi-compose-list .szi-block-body { padding: 0; }
 .szi-panel .szi-comp-list { margin: 0; padding: 0; list-style: none; }
 .szi-panel .szi-comp-item {

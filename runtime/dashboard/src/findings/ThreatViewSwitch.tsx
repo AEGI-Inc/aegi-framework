@@ -3,7 +3,7 @@
  * 설정 점검은 위협 목록 화면 안의 목록 종류다.
  *
  * 예외는 메뉴 없이 이 보기로만 연다. 조치 목록(옛 #remediation)은 없앴다. 위협 판정 V2 의 권장 조치는
- * 위협 상세의 차단 지점이라 조치 목록이 늘 비었다.
+ * 위협 상세의 조치 지점이라 조치 목록이 늘 비었다.
  * 주소는 #threat, #threat?view=exceptions 다.
  */
 export type ThreatView = 'threats' | 'exceptions'

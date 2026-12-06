@@ -9,7 +9,7 @@
  */
 import fs from 'fs'
 import path from 'path'
-import { CREDENTIAL_KEYS, Credentials, loadConfig, loadEnv, type CredentialId } from './config'
+import { CREDENTIAL_KEYS, credentialKeyNames, Credentials, loadConfig, loadEnv, type CredentialId } from './config'
 import type { Completeness, RunRecord } from './lib/store'
 import { fetchTransport } from './lib/http'
 import { selectCalls } from './run'
@@ -107,7 +107,7 @@ export function collectorStatus(root: string, now = new Date()): CollectorStatus
   }
 
   const credentials = (Object.keys(CREDENTIAL_KEYS) as CredentialId[]).map(id => {
-    const keys = CREDENTIAL_KEYS[id].map(name => keyState(env, creds, name))
+    const keys = credentialKeyNames(creds, id).map(name => keyState(env, creds, name))
     const calls = callsByCred.get(id) ?? []
     const used = calls.map(c => c.last).filter(l => l && l.completeness !== 'skipped').map(l => l!.at)
     return { id, keys, ready: keys.every(k => k.set), calls, lastUsedAt: used.sort().at(-1) ?? null }

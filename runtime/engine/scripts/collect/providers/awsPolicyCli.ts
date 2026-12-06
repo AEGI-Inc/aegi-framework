@@ -1,4 +1,4 @@
-import { awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from './awsScope'
+import { awsPolicyFor, awsTrustPolicyFor, defaultAwsServices, allAwsServices } from './awsScope'
 
 function parseArgs(argv: string[]): { services?: string[]; trust?: string; externalId?: string } {
   let services: string[] | undefined
@@ -24,7 +24,14 @@ function parseArgs(argv: string[]): { services?: string[]; trust?: string; exter
 }
 
 const { services, trust, externalId } = parseArgs(process.argv.slice(2))
-const selected = services ?? defaultAwsServices()
+const known = new Set(allAwsServices() as string[])
+const expanded = services?.includes('all') ? allAwsServices() : services
+const unknown = (expanded ?? []).filter(s => !known.has(s))
+if (unknown.length > 0) {
+  console.error(`unknown AWS service bundle: ${unknown.join(', ')} (use: ${[...known].join(', ')}, all)`)
+  process.exit(1)
+}
+const selected = expanded ?? defaultAwsServices()
 const permissionPolicy = awsPolicyFor(selected)
 
 if (trust) {

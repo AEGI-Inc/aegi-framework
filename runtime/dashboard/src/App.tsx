@@ -2,7 +2,7 @@ import type { AssistantEventGraph } from './assistant/types'
 import type { Provider } from './model/object'
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { loadStandardHistory, useStandardHistory, useStandardResults } from './config-findings/standardResultsStore'
-import { configRows as toConfigRows, findConfigFinding, sortRows as sortThreatRows } from './findings/threatRows'
+import { configRows as toConfigRows, findConfigFinding, sortRows as sortThreatRows, sortThreats } from './findings/threatRows'
 import './styles.css'
 import { loadAegiIncData } from './data/datasetStore'
 import { providerLogoId, providerName, sortProviders, SUPPORTED_PROVIDERS } from './findings/providers'
@@ -53,7 +53,6 @@ import { saveActor } from './exceptions/store'
 import Toast, { type ToastMessage } from './exceptions/Toast'
 import { useCredentials } from './credentials/useCredentials'
 import type { ThreatException } from './model/exception'
-import { sortBySeverity } from './findings/severity'
 import { backOr, isListHash, trackInAppHistory } from './ui/backNav'
 import { readGraphSession } from './semantic-graph/graphSession'
 import type { SemanticLevel } from './semantic-graph/types'
@@ -408,7 +407,6 @@ export default function App() {
     return handlingApi.items.filter(h => h.state !== 'new' && !current.has(h.fingerprint))
   }, [handlingApi.items])
   const threatCount = visibleFindings.length
-  const highThreats = visibleFindings.filter(f => f.severity === 'high' || f.severity === 'critical').length
   const providerStats = useMemo(() => buildProviderStats(visibleFindings), [visibleFindings])
   /* SaaS별 마지막 수집과 상태. 날이 바뀌면 오래됨이 되므로 now 를 따른다 */
   const collection = useMemo(() => {
@@ -709,13 +707,13 @@ export default function App() {
             </button>
           )}
 
-          <button onClick={() => goThreatFinding()} className={page === 'Threat' ? 'active' : ''} title="Threat" aria-label={threatCount > 0 ? (highThreats > 0 ? `Threat, 위협 ${threatCount}건, HIGH 이상 ${highThreats}건` : `Threat, 위협 ${threatCount}건`) : 'Threat'}>
+          <button onClick={() => goThreatFinding()} className={page === 'Threat' ? 'active' : ''} title="Threat" aria-label={threatCount > 0 ? `Threat, 위협 ${threatCount}건` : 'Threat'}>
             <span className="nav-icon">
               <ShieldAlert size={18} strokeWidth={1.75} />
-              {threatCount > 0 && <i className={`nav-alert-dot${highThreats > 0 ? ' is-high' : ''}`} aria-hidden="true" />}
+              {threatCount > 0 && <i className="nav-alert-dot is-high" aria-hidden="true" />}
             </span>
             <span className="nav-label">Threat</span>
-            {threatCount > 0 && <span className={`nav-label nav-count${highThreats > 0 ? ' is-high' : ''}`} title={highThreats > 0 ? `위협 ${threatCount}건, HIGH 이상 ${highThreats}건` : `위협 ${threatCount}건`}>{threatCount}</span>}
+            {threatCount > 0 && <span className="nav-label nav-count is-high" title={`위협 ${threatCount}건`}>{threatCount}</span>}
           </button>
           <button onClick={() => goPage('EventBoard')} className={page === 'EventBoard' ? 'active' : ''} title="Event Board" aria-label="Event Board">
             <span className="nav-icon"><NotebookPen size={18} strokeWidth={1.75} /></span>
@@ -866,10 +864,9 @@ export default function App() {
             key={`${currentConfigFinding.provider}:${currentConfigFinding.id}`}
             finding={currentConfigFinding}
             graph={aegiData.graph}
-            severity={threatConfigRows?.find(r => r.config?.provider === currentConfigFinding.provider && r.config.findingId === currentConfigFinding.id)?.severity}
             generatedAt={standardResults?.generated_at}
             pager={(() => {
-              // 설정 위반끼리 차례로 넘긴다. 순서는 위협 목록 설정 행과 같은 심각도순이다
+              // 설정 위반끼리 차례로 넘긴다. 순서는 위협 목록 설정 행과 같다
               const order = sortThreatRows(threatConfigRows ?? []).flatMap(r => (r.config ? [r.config] : []))
               const at = order.findIndex(c => c.provider === currentConfigFinding.provider && c.findingId === currentConfigFinding.id)
               if (at < 0) return undefined
@@ -907,8 +904,6 @@ export default function App() {
         {page === 'Threat' && !findingMissing && !configDetailOpen && (!threatDetailOpen || !currentFinding) && threatView !== 'exceptions' && (
           <ThreatIndex
             findings={visibleFindings}
-            graph={aegiData.graph}
-            evidenceStore={aegiData.evidenceStore}
             views={exceptionResult.views}
             exceptedCount={exceptionResult.summary.exceptedFindings}
             onOpenFinding={id => goThreatFinding(id)}
@@ -990,8 +985,8 @@ export default function App() {
             allFindings={visibleFindings}
             collectedAt={collectedAt}
             pager={(() => {
-              /* 위협 목록과 같은 순서(심각도 순). 예외로 가린 위협을 열었으면 그 위협만 */
-              const order = sortBySeverity(visibleFindings).map(f => f.id)
+              /* 위협 목록과 같은 순서(연동 지점별). 예외로 가린 위협을 열었으면 그 위협만 */
+              const order = sortThreats(visibleFindings).map(f => f.id)
               const at = order.indexOf(currentFinding.id)
               if (at < 0) return undefined
               const go = (id: string) => {
@@ -1113,24 +1108,51 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
   const localCollectEnabled = !demo && import.meta.env.VITE_AEGI_COLLECTOR_STATUS !== 'off'
   const connectedCount = rows.filter(row => connections[row.provider]).length
 
-  const [liveCollectOpen, setLiveCollectOpen] = useState(false)
+  const [liveCollectOpen, setLiveCollectOpen] = useState(() => {
+    try { return sessionStorage.getItem('aegi_live_collect_open') === '1' } catch { return false }
+  })
   const [liveCollectProvider, setLiveCollectProvider] = useState<string | null>(null)
   const [liveCollectAutoStart, setLiveCollectAutoStart] = useState(false)
   const [isCollectingGlobal, setIsCollectingGlobal] = useState(false)
   const wasCollectingRef = useRef(false)
 
   useEffect(() => {
+    try {
+      if (liveCollectOpen) sessionStorage.setItem('aegi_live_collect_open', '1')
+      else sessionStorage.removeItem('aegi_live_collect_open')
+    } catch { /* ignore */ }
+  }, [liveCollectOpen])
+
+  useEffect(() => {
     if (!localCollectEnabled) return
     let active = true
+    let timer = 0
+    // 수집 중에는 2초, 쉬는 동안에는 10초마다 본다. 탭이 가려져 있으면 부르지 않는다
+    let running = false
+    const schedule = () => { if (active) timer = window.setTimeout(tick, running ? 2000 : 10000) }
+    const tick = async () => {
+      if (!document.hidden) await checkStatus()
+      schedule()
+    }
     const checkStatus = async () => {
       try {
         const res = await fetch('/__aegi/collect-status', { cache: 'no-store' })
         if (!res.ok || !active) return
         const d = await res.json()
-        const running = d.state === 'running'
+        running = d.state === 'running'
         setIsCollectingGlobal(running)
+        if (running && d.phase1PublishedAt) {
+          try {
+            if (sessionStorage.getItem('aegi_phase1_reloaded_at') !== d.phase1PublishedAt) {
+              sessionStorage.setItem('aegi_phase1_reloaded_at', d.phase1PublishedAt)
+              window.location.reload()
+              return
+            }
+          } catch { /* ignore */ }
+        }
         if (wasCollectingRef.current && d.state === 'done') {
           wasCollectingRef.current = false
+          try { sessionStorage.removeItem('aegi_phase1_reloaded_at') } catch { /* ignore */ }
           window.setTimeout(() => window.location.reload(), 800)
           return
         }
@@ -1139,11 +1161,10 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
         // ignore
       }
     }
-    void checkStatus()
-    const timer = window.setInterval(checkStatus, 2000)
+    void tick()
     return () => {
       active = false
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
     }
   }, [localCollectEnabled])
 

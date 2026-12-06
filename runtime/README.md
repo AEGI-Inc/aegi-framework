@@ -1,7 +1,7 @@
 # AEGI 로컬 런타임 (`runtime/`)
 
 회사 PC 한 대에 AEGI를 설치해 쓰는 판이다. 클라우드나 DB 서버 없이 그 PC 안에서 모두 돈다.
-- 10개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Google Cloud(Gemini Enterprise), Microsoft 365, 1Password, AWS
+- 10개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password, AWS
 - 정규화와 위협 판정
 - 대시보드
 - AI 질문
@@ -50,6 +50,7 @@ cd aegi-framework/runtime
 SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 - [docs/saas-collection-guide.md](docs/saas-collection-guide.md)
 - [docs/saas-adapter-scopes.md](docs/saas-adapter-scopes.md)
+- [docs/saas-permission-api-list.md](docs/saas-permission-api-list.md)
 - [docs/saas-adapter-guide.html](docs/saas-adapter-guide.html): 브라우저로 여세요.
 
 ### 4. 수집
@@ -191,7 +192,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | Microsoft 365 | `azure:aad:signin`, `azure:aad:audit`, `o365:management:activity` | `azure:monitor:aad`(Event Hub) | Graph 로그인·디렉터리 감사, Management Activity API. Event Hub 진단 기록(`records[]`, `category`+`properties`)도 푼다 |
 | 1Password | `onepassword:audit` | | Events API 감사 이벤트 |
 | Snowflake | `snowflake:login`, `snowflake:query`, `snowflake:grant` | | ACCOUNT_USAGE 의 로그인·쿼리·권한 부여 기록 행(JSON) |
-| Gemini Enterprise (Google Cloud) | `gcp:gemini:log` | `google:gcp:pubsub:message`(Pub/Sub) | Cloud Logging 감사 로그 항목. Pub/Sub 의 `{"data": <LogEntry>}` 도 푼다 |
+| Gemini Enterprise | `gcp:gemini:log` | `google:gcp:pubsub:message`(Pub/Sub) | Cloud Logging 감사 로그 항목. Pub/Sub 의 `{"data": <LogEntry>}` 도 푼다 |
 
 - 원문에서 시각·행위자·대상을 하나도 읽지 못하면 이벤트로 쌓지 않고 출처 상태에 `mapping_errors` 로 표시한다. 조회는 `partial` 로 끝나고 다른 출처는 그대로 보인다. 이 표시가 나오면 그 출처의 원문 모양과 sourcetype 을 확인한다.
 - 원문을 감싼 모양은 위 표에 적은 두 가지(Pub/Sub `data`, Event Hub 진단 기록)만 푼다. Event Hub 진단 기록 중 로그인·감사 이외의 category(예: 위험 사용자)는 버린다.
@@ -224,7 +225,7 @@ Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬�
 ## 지금 판에 없는 것
 
 - **수집 SaaS**: 이 판은 10개를 수집한다. Snowflake 수집은 넣지 않았다.
-- **연결 문서**: Google Cloud(Gemini), Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
+- **연결 문서**: Gemini Enterprise, Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
 - **감사 로그 샘플**: 합성 샘플에는 감사 로그가 없다. 로그 화면은 Splunk를 연결해야 채워진다.
 - **규모**: 화면이 그래프 전체를 브라우저로 받는다. 수천 명 규모 tenant는 무거울 수 있다.
 

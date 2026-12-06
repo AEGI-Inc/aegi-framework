@@ -75,7 +75,7 @@ aegi-framework/
 
 | 구분 | SaaS |
 | --- | --- |
-| 수집, 정규화, 판정 (10개) | Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Google Cloud / Gemini Enterprise, 1Password, AWS |
+| 수집, 정규화, 판정 (10개) | Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Gemini Enterprise, 1Password, AWS |
 | Splunk 감사 로그 해석 (10개) | AWS를 제외한 위 9개와 Snowflake |
 
 아래 명령으로 런타임을 실행하세요.
@@ -87,7 +87,7 @@ aegi-framework/
 
 ### 새 SaaS 추가
 
-Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS는 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)을 따르세요.
+Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS는 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)을 따르세요. AI 코딩 에이전트에게 맡길 때는 [AGENTS.md](AGENTS.md)를 읽히세요.
 
 ## 무결성과 배포 안전성 검증
 

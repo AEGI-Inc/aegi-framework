@@ -392,11 +392,9 @@ const GROUPS: Record<string, GroupSpec[]> = {
   gcp: [
     {
       id: 'CRED-GCP-01',
-      label: 'GCP / Gemini Enterprise OAuth (자체 OAuth 클라이언트 필요 · IAM 역할 7종 + listUserLicenses 맞춤 역할 + 7개 API 활성화)',
+      label: 'Gemini Enterprise 서비스 계정 키 (기본 · 프로젝트/조직 읽기 전용 역할 부여)',
       fields: [
-        { env: 'GCP_COLLECTOR_CLIENT_ID', label: 'OAuth Client ID', placeholder: '1234567890-abc.apps.googleusercontent.com' },
-        { env: 'GCP_COLLECTOR_CLIENT_SECRET', label: 'OAuth Client Secret (선택)', placeholder: 'GOCSPX-...', secret: true, optional: true },
-        { env: 'GCP_COLLECTOR_REFRESH_TOKEN', label: 'OAuth Refresh Token', placeholder: '1//...', secret: true },
+        { env: 'GCP_COLLECTOR_SA_KEY', label: '서비스 계정 JSON 키 (기본)', placeholder: '{"type":"service_account",...}', secret: true, multiline: true },
         { env: 'GCP_PROJECTS', label: '대상 GCP 프로젝트 ID (쉼표 구분, 비우면 자동 탐색)', placeholder: 'my-gcp-project-id', optional: true },
         { env: 'GCP_DISCOVERY_LOCATIONS', label: 'Discovery Engine 위치 (선택, 기본 global)', placeholder: 'global, us', optional: true },
         { env: 'GCP_REGIONS', label: 'Agent Platform 리전 (선택)', placeholder: 'us-central1', optional: true },
@@ -424,7 +422,7 @@ const GROUPS: Record<string, GroupSpec[]> = {
   microsoft: [
     {
       id: 'CRED-M365-01',
-      label: 'Microsoft Entra ID 앱 등록 (Client Credentials · Graph 애플리케이션 권한 27종, Office 365 Management API 권한 3종 관리자 동의 · 로그인 기록은 Entra ID P1 이상)',
+      label: 'Microsoft Entra ID 앱 등록 (Client Credentials · Graph 애플리케이션 권한 26종, Office 365 Management API 권한 3종 관리자 동의 · 로그인 기록은 Entra ID P1 이상)',
       fields: [
         { env: 'M365_TENANT_ID', label: 'Directory (Tenant) ID', placeholder: '00000000-0000-0000-0000-000000000000' },
         { env: 'M365_CLIENT_ID', label: 'Application (Client) ID', placeholder: '00000000-0000-0000-0000-000000000000' },
@@ -840,7 +838,7 @@ export default function SaasConnect({
     : null
   const builtinApp = BUILTIN_OAUTH_DEFAULTS[provider] ?? null
 
-  const [tab, setTab] = useState<'oauth' | 'manual'>(provider === 'okta' || provider === 'gws' || provider === 'github' || provider === 'atlassian' || !oauthSpec ? 'manual' : 'oauth')
+  const [tab, setTab] = useState<'oauth' | 'manual'>(provider === 'okta' || provider === 'gws' || provider === 'gcp' || provider === 'github' || provider === 'atlassian' || !oauthSpec ? 'manual' : 'oauth')
   const [status, setStatus] = useState<StatusMap>({})
   const configured = status
   const [hints, setHints] = useState<HintMap>({})
@@ -1298,7 +1296,7 @@ export default function SaasConnect({
     }
   }, [open, collecting, name, load])
 
-  const handleKeyFile = (file: File) => {
+  const handleKeyFile = (file: File, targetKey: 'GWS_COLLECTOR_SA_KEY' | 'GCP_COLLECTOR_SA_KEY' = 'GWS_COLLECTOR_SA_KEY') => {
     setError(null)
     const reader = new FileReader()
     reader.onload = e => {
@@ -1309,12 +1307,12 @@ export default function SaasConnect({
           setSaKeyInfo(json.client_email)
           setValues(prev => ({
             ...prev,
-            GWS_COLLECTOR_SA_KEY: text,
-            ...(json.admin_subject && !prev.GWS_ADMIN_SUBJECT ? { GWS_ADMIN_SUBJECT: json.admin_subject } : {}),
+            [targetKey]: text,
+            ...(targetKey === 'GWS_COLLECTOR_SA_KEY' && json.admin_subject && !prev.GWS_ADMIN_SUBJECT ? { GWS_ADMIN_SUBJECT: json.admin_subject } : {}),
           }))
           setOauthNotice({
             ok: true,
-            text: json.admin_subject
+            text: targetKey === 'GWS_COLLECTOR_SA_KEY' && json.admin_subject
               ? `서비스 계정 키 파일(${json.client_email})과 관리자 이메일(${json.admin_subject})이 자동으로 입력되었습니다.`
               : `서비스 계정 키 파일(${json.client_email})이 성공적으로 입력되었습니다.`,
           })
@@ -1372,6 +1370,9 @@ export default function SaasConnect({
     }
     if (provider === 'gws') {
       keysToWipe.GWS_COLLECTOR_SA_KEY = ''
+    }
+    if (provider === 'gcp') {
+      keysToWipe.GCP_COLLECTOR_SA_KEY = ''
     }
     if (provider === 'slack') {
       keysToWipe.SLACK_COLLECTOR_BOT_TOKEN = ''
@@ -2162,6 +2163,8 @@ export default function SaasConnect({
     ? (oauthReady ? 'GitHub App 설치됨' : manualReady ? (status.GITHUB_OWNER_TOKEN ? 'PAT 설정됨' : '키 설정됨') : '연결 안 됨')
     : provider === 'gws'
     ? (manualReady ? '서비스 계정(DWD) 설정됨' : oauthReady ? 'OAuth 연결됨' : '연결 안 됨')
+    : provider === 'gcp'
+    ? (manualReady ? '서비스 계정 키 설정됨' : oauthReady ? 'OAuth 연결됨' : '연결 안 됨')
     : provider === 'onepassword'
     ? (manualReady ? (serverMeta.opCli?.installed === false ? '토큰 설정됨 · op CLI 없음' : '토큰 설정됨') : (serverMeta.opCli?.installed === false ? 'op CLI 미설치' : '연결 안 됨'))
     : provider === 'snowflake'
@@ -2200,7 +2203,9 @@ export default function SaasConnect({
                     ? (status.OKTA_API_TOKEN ? `Okta SSWS API 토큰 등록됨 (${hints.OKTA_ORG_URL || ''})` : `Okta OAuth 연결됨 (${hints.OKTA_ORG_URL || ''})`)
                     : provider === 'gws'
                       ? (status.GWS_COLLECTOR_SA_KEY ? `서비스 계정 DWD 등록됨 (${hints.GWS_ADMIN_SUBJECT || '관리자 위임'})` : 'Google Workspace OAuth 연결됨')
-                      : `${name} 연동 자격증명이 등록되어 있습니다.`
+                      : provider === 'gcp'
+                        ? (status.GCP_COLLECTOR_SA_KEY ? 'GCP 서비스 계정 키 등록됨' : 'GCP OAuth 연결됨')
+                        : `${name} 연동 자격증명이 등록되어 있습니다.`
               ) : (
                 provider === 'onepassword' && serverMeta.opCli?.installed === false
                   ? '로컬 PC에 1Password CLI(op)가 설치되어 있지 않습니다. 수집 전 op CLI를 설치해 주세요 (Windows: winget install AgileBits.1Password.CLI / macOS: brew install 1password-cli).'
@@ -2383,6 +2388,27 @@ export default function SaasConnect({
                   onClick={() => { setTab('oauth'); setError(null) }}
                 >
                   OAuth
+                </button>
+              </>
+            ) : provider === 'gcp' ? (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'manual'}
+                  className={`sc-tab ${tab === 'manual' ? 'is-active' : ''}`}
+                  onClick={() => { setTab('manual'); setError(null) }}
+                >
+                  서비스 계정 키 (권장)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'oauth'}
+                  className={`sc-tab ${tab === 'oauth' ? 'is-active' : ''}`}
+                  onClick={() => { setTab('oauth'); setError(null) }}
+                >
+                  OAuth (키 생성 불가 조직)
                 </button>
               </>
             ) : provider === 'atlassian' ? (
@@ -2705,10 +2731,10 @@ export default function SaasConnect({
             ) : (
               <div className="sc-redirect-box">
                 <div>
-                  <strong>{provider === 'gcp' ? '자체 GCP OAuth 클라이언트로 연결 (1순위)' : `${name} 계정으로 바로 연결`}</strong>
+                  <strong>{provider === 'gcp' ? '키를 만들 수 없는 조직용 대안: 자체 GCP OAuth 클라이언트로 연결' : `${name} 계정으로 바로 연결`}</strong>
                   {provider === 'gcp' && (
                     <div className="sc-subtext" style={{ marginTop: '4px' }}>
-                      내장 GCP OAuth 앱이 없습니다. 아래 [커스텀 OAuth 앱 설정]에서 직접 만든 GCP OAuth 2.0 Client ID(데스크톱 앱)와 <strong>Client Secret</strong>을 입력한 뒤 [계정 연결]을 누르세요. (Desktop 클라이언트는 토큰 교환에 Secret이 필수입니다. 만든 직후 화면에서 복사하고, 창을 닫아 놓쳤다면 클라이언트에서 새 보안 비밀번호를 추가하세요.)
+                      조직 정책(<code>iam.disableServiceAccountKeyCreation</code> 등)으로 서비스 계정 키를 만들 수 없는 조직만 사용하세요. Google Cloud 재인증 정책이 켜진 조직은 갱신 토큰이 주기마다 <code>invalid_rapt</code>로 거절될 수 있습니다. 아래 [커스텀 OAuth 앱 설정]에서 직접 만든 GCP OAuth 2.0 Client ID(데스크톱 앱)와 <strong>Client Secret</strong>을 입력한 뒤 [계정 연결]을 누르세요.
                     </div>
                   )}
                 </div>
@@ -3249,6 +3275,69 @@ export default function SaasConnect({
                 </div>
               </div>
             )}
+            {provider === 'gcp' && (() => {
+              let parsedClientEmail = ''
+              const rawSa = (values.GCP_COLLECTOR_SA_KEY || '').trim()
+              if (rawSa) {
+                try {
+                  const parsed = JSON.parse(rawSa) as { client_email?: string }
+                  if (typeof parsed.client_email === 'string') parsedClientEmail = parsed.client_email.trim()
+                } catch {
+                  // ignore partial JSON while typing
+                }
+              }
+              return (
+                <div className="sc-guide-card" style={{ marginBottom: '12px' }}>
+                  <div className="sc-guide-card-head">
+                    <strong className="sc-guide-card-title">
+                      GCP 서비스 계정 JSON 키 등록 (기본 방법)
+                    </strong>
+                    <span className={`sc-guide-card-badge ${configured.GCP_COLLECTOR_SA_KEY || parsedClientEmail ? 'is-green' : ''}`}>
+                      {configured.GCP_COLLECTOR_SA_KEY ? '등록됨 ✓' : parsedClientEmail ? 'JSON 선택됨 ✓' : '필수'}
+                    </span>
+                  </div>
+                  <div className="sc-guide-step-desc" style={{ marginTop: '4px' }}>
+                    서비스 계정에 읽기 전용 역할을 부여하고 JSON 키를 내려받아 아래에 끌어다 놓거나 붙여넣으세요. 갱신 토큰과 달리 재인증 정책(<code>invalid_rapt</code>)에 걸리지 않습니다. 키 생성이 조직 정책으로 막힌 조직만 위 [OAuth (키 생성 불가 조직)] 탭을 쓰세요.
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={e => {
+                      const f = e.target.files?.[0]
+                      if (f) handleKeyFile(f, 'GCP_COLLECTOR_SA_KEY')
+                    }}
+                  />
+                  <div
+                    className={`sc-dropzone ${isDragging ? 'is-dragover' : ''}`}
+                    style={{ marginTop: '8px' }}
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={e => {
+                      e.preventDefault()
+                      setIsDragging(true)
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={e => {
+                      e.preventDefault()
+                      setIsDragging(false)
+                      const f = e.dataTransfer.files?.[0]
+                      if (f) handleKeyFile(f, 'GCP_COLLECTOR_SA_KEY')
+                    }}
+                  >
+                    <FileText size={20} />
+                    <div className="sc-dropzone-text">
+                      <strong>서비스 계정 JSON 키 파일을 여기로 끌어다 놓거나 클릭해서 선택하세요</strong>
+                    </div>
+                    {(saKeyInfo || parsedClientEmail) && (
+                      <div className="sc-dropzone-file">
+                        선택된 서비스 계정: <strong>{saKeyInfo || parsedClientEmail}</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
             {provider === 'gws' && (() => {
               let parsedClientId = ''
               const rawSa = (values.GWS_COLLECTOR_SA_KEY || '').trim()

@@ -21,6 +21,8 @@ const API = 'https://slack.com/api'
 const AUDIT = 'https://api.slack.com/audit/v1'
 /** 감사 로그 쪽당 건수. 200 이면 수백만 건에 요청이 너무 많다(API 상한 9999) */
 export const SLACK_AUDIT_PAGE = 1000
+/** 감사 로그를 나눠 받는 창 길이 (하루) */
+export const SLACK_AUDIT_WINDOW_SECONDS = 86_400
 
 const AUTH_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'])
 const FORBIDDEN_ERRORS = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission', 'feature_not_enabled', 'not_authorized', 'access_denied', 'team_access_not_granted', 'ekm_access_denied', 'restricted_action'])
@@ -212,25 +214,32 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       const stream = 'slack.audit'
       await api.get({ url: `${AUDIT}/actions`, auth: auth('ORG'), classify: slackClassifier, params: { endpoint: 'actions' } })
       const start = streamStart(api, stream, config.since)
-      const from = String(toEpochSeconds(start))
+      const until = toEpochSeconds(api.period.until)
       // Enterprise Grid 감사 로그는 조직 전체 기준이라 30일이면 수백만 건이 된다(모아 두면 수집기 힙 4GB 를 넘는다).
       // 쪽마다 파일로 쓰고, 다음에 필요한 값(마지막 시각, 사용자 그룹 id)만 쪽마다 갱신한다. 쪽당 1000건(API 상한 9999)
+      // 오래된 날부터 하루 창으로 나눠 받는다. API 는 최신 것부터 주므로 한 번에 받다 끊기면 오래된 쪽이 비지만,
+      // 창 단위로 끝내면 "이 시각까지는 다 받았다"가 성립해 창마다 커서를 남길 수 있다(끊겨도 잃는 것은 받던 하루치).
+      // oldest·latest 는 양끝 포함이다 (https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/)
       let last: string | null = null
-      await api.stream({
-        url: buildUrl(`${AUDIT}/logs`, { oldest: from, limit: SLACK_AUDIT_PAGE }),
-        auth: auth('ORG'),
-        classify: slackClassifier,
-        paginate: { kind: 'slack' },
-        items: b => b?.entries ?? [],
-        params: { endpoint: 'logs', oldest: from },
-      }, (entries: any[]) => {
-        last = maxIso([last, ...entries.map((e: any) => e.date_create)])
-        for (const e of entries) {
-          if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
-          state.auditUsergroups.add(e.entity.usergroup.id)
-          if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
-        }
-      })
+      for (let from = toEpochSeconds(start); from <= until; from += SLACK_AUDIT_WINDOW_SECONDS) {
+        const to = Math.min(from + SLACK_AUDIT_WINDOW_SECONDS - 1, until)
+        await api.stream({
+          url: buildUrl(`${AUDIT}/logs`, { oldest: from, latest: to, limit: SLACK_AUDIT_PAGE }),
+          auth: auth('ORG'),
+          classify: slackClassifier,
+          paginate: { kind: 'slack' },
+          items: b => b?.entries ?? [],
+          params: { endpoint: 'logs', oldest: String(from), latest: String(to) },
+        }, (entries: any[]) => {
+          last = maxIso([last, ...entries.map((e: any) => e.date_create)])
+          for (const e of entries) {
+            if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
+            state.auditUsergroups.add(e.entity.usergroup.id)
+            if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
+          }
+        })
+        if (last) api.checkpoint(stream, { cursor: null, last_event_at: last })
+      }
       api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
     }),
     call('SL-13', '조직 IdP 그룹 기본 채널 (선택)', ['ORG'], async api => {

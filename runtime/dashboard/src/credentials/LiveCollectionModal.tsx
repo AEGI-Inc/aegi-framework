@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, RefreshCw, TriangleAlert, X, Zap } from 'lucide-react'
+import { Check, RefreshCw, Square, TriangleAlert, X, Zap } from 'lucide-react'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId } from '../findings/providers'
 
 const COLLECT_ENDPOINT = '/__aegi/collect'
+const COLLECT_CANCEL_ENDPOINT = '/__aegi/collect-cancel'
 const COLLECT_STATUS_ENDPOINT = '/__aegi/collect-status'
 const COLLECTOR_STATUS_ENDPOINT = '/__aegi/collector-status'
 
 export interface LiveCollectStatus {
-  state: 'idle' | 'running' | 'done' | 'failed'
+  state: 'idle' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
+  phase?: 'collecting' | 'normalizing' | 'publishing' | null
+  stage?: 'config' | 'log' | null
+  phase1PublishedAt?: string | null
   jobId?: string | null
   provider?: string | null
   step?: string | null
@@ -79,7 +83,9 @@ export default function LiveCollectionModal({
   })
   const [elapsedSec, setElapsedSec] = useState<number>(0)
   const [isStarting, setIsStarting] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [hasStarted, setHasStarted] = useState(false)
+  const [statusLoaded, setStatusLoaded] = useState(false)
   const [selectedProvider, setSelectedProvider] = useState<string | null | undefined>(targetProvider)
   const [providerMetas, setProviderMetas] = useState<ProviderMeta[]>([])
   const [checkedProviders, setCheckedProviders] = useState<Record<string, boolean>>({})
@@ -143,17 +149,20 @@ export default function LiveCollectionModal({
 
   // 자동 시작 트리거
   useEffect(() => {
-    if (open && autoStart && !hasStarted && status.state !== 'running') {
+    if (open && statusLoaded && autoStart && !hasStarted) {
       setHasStarted(true)
+      if (status.state === 'running' || status.state === 'cancelling') return
       void triggerCollect(targetProvider)
     }
     if (!open) {
       setHasStarted(false)
+      setStatusLoaded(false)
     }
-  }, [open, autoStart, targetProvider, hasStarted, status.state])
+  }, [open, statusLoaded, autoStart, targetProvider, hasStarted, status.state])
 
-  // 상태 폴링 (열려있거나 수집 중일 때 1초 간격)
+  // 상태 폴링 (창이 열려 있을 때만 1초 간격. 닫혀 있을 때는 App 이 수집 여부를 본다)
   useEffect(() => {
+    if (!open) return
     let active = true
 
     const poll = async () => {
@@ -162,6 +171,7 @@ export default function LiveCollectionModal({
         if (!res.ok || !active) return
         const data = (await res.json()) as LiveCollectStatus
         setStatus(data)
+        setStatusLoaded(true)
 
         if (data.startedAt && data.state === 'running') {
           const startMs = new Date(data.startedAt).getTime()
@@ -201,7 +211,8 @@ export default function LiveCollectionModal({
     setSelectedProvider(normalizedProvider)
     setIsStarting(true)
     try {
-      const payload = normalizedProvider ? { provider: normalizedProvider } : {}
+      const payload: Record<string, string> = {}
+      if (normalizedProvider) payload.provider = normalizedProvider
       const res = await fetch(COLLECT_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -234,9 +245,42 @@ export default function LiveCollectionModal({
     }
   }
 
-  const isRunning = status.state === 'running' || isStarting
+  const cancelCollect = async () => {
+    if (!window.confirm('진행 중인 수집을 중지할까요? 중단된 수집 기록은 다음 분석에 합쳐지지 않습니다.')) return
+    setIsCancelling(true)
+    try {
+      const res = await fetch(COLLECT_CANCEL_ENDPOINT, { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      if (res.ok) {
+        const nextState = body.state === 'cancelling' ? 'cancelling' : 'cancelled'
+        setStatus(prev => ({
+          ...prev,
+          state: nextState,
+          finishedAt: nextState === 'cancelled' ? new Date().toISOString() : prev.finishedAt,
+          error: null,
+        }))
+      } else {
+        setStatus(prev => ({
+          ...prev,
+          error: body.detail || body.error || `수집 중지 실패 (HTTP ${res.status})`,
+        }))
+      }
+    } catch (err) {
+      setStatus(prev => ({
+        ...prev,
+        error: err instanceof Error ? err.message : '로컬 서버와 통신할 수 없습니다.',
+      }))
+    } finally {
+      setIsCancelling(false)
+    }
+  }
+
+  const isCancellingState = status.state === 'cancelling'
+  const isPublishing = status.phase === 'publishing'
+  const isRunning = status.state === 'running' || isCancellingState || isStarting
   const isDone = status.state === 'done'
   const isFailed = status.state === 'failed'
+  const isCancelled = status.state === 'cancelled'
 
   const activeProvider = isRunning ? (status.provider || selectedProvider) : selectedProvider
 
@@ -366,10 +410,20 @@ export default function LiveCollectionModal({
           <div className="sc-live-title-row">
             <h2>{targetLabel} 데이터 수집 및 분석</h2>
             <span className={`sc-live-badge is-${status.state}`}>
-              {isRunning && (
+              {isRunning && !isCancellingState && (
                 <>
                   <span className="sc-stepper-spinner" aria-hidden="true" />
-                  실행 중 ({timeText})
+                  {status.stage === 'log'
+                    ? '2단계 · 로그 수집 중'
+                    : status.stage === 'config'
+                      ? '1단계 · 설정 수집 중'
+                      : '실행 중'} ({timeText})
+                </>
+              )}
+              {isCancellingState && (
+                <>
+                  <span className="sc-stepper-spinner" aria-hidden="true" />
+                  정리 중 ({timeText})
                 </>
               )}
               {isDone && (
@@ -384,17 +438,29 @@ export default function LiveCollectionModal({
                   실행 실패
                 </>
               )}
+              {isCancelled && (
+                <>
+                  <Square size={13} strokeWidth={2.5} />
+                  중지됨 ({timeText})
+                </>
+              )}
               {status.state === 'idle' && '대기 중'}
             </span>
           </div>
           <p className="sc-live-subtitle">
-            {isRunning
-              ? '수집 엔진이 API를 호출하고 객체·권한 관계를 정규화하여 그래프를 생성하고 있습니다.'
-              : isDone
-                ? '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.'
-                : isFailed
-                  ? '수집 실행 중 오류가 발생했습니다. 아래 로그를 확인하세요.'
-                  : '실시간 수집 실행 로그를 확인합니다.'}
+            {isCancellingState
+              ? '정규화가 끝난 뒤 게시하지 않고 정리하는 중입니다…'
+              : isRunning
+                ? '수집 엔진이 API를 호출하고 객체·권한 관계를 정규화하여 그래프를 생성하고 있습니다.'
+                : isDone
+                  ? '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.'
+                  : isCancelled
+                    ? (status.phase1PublishedAt
+                      ? '멈추기 전까지 끝난 SaaS는 대시보드에 반영된 채로 남았습니다. 중지된 SaaS는 게시에 포함되지 않았습니다.'
+                      : '대시보드는 직전 게시 그대로입니다. 다음 수집 때 처음부터 다시 받습니다.')
+                    : isFailed
+                      ? '수집 실행 중 오류가 발생했습니다. 아래 로그를 확인하세요.'
+                      : '실시간 수집 실행 로그를 확인합니다.'}
           </p>
         </div>
         <button
@@ -511,10 +577,20 @@ export default function LiveCollectionModal({
 
       {/* 하단 제어 및 안내 영역 */}
       <footer className="sc-live-footer">
-        {isRunning && (
+        {isCancellingState && (
           <div className="sc-live-status-desc">
             <span className="sc-live-dot-pulse" />
-            <span>수집은 백그라운드 프로세스로 동작합니다. 이 창을 닫아도 백그라운드에서 중단 없이 완료됩니다.</span>
+            <span>정리 중… 정규화가 끝나면 게시하지 않고 중지합니다.</span>
+          </div>
+        )}
+        {isRunning && !isCancellingState && (
+          <div className="sc-live-status-desc">
+            <span className="sc-live-dot-pulse" />
+            <span>
+              {status.stage === 'log'
+                ? '로그 수집 (오래 걸릴 수 있음) — 멈추면 그때까지 끝난 SaaS는 반영된 채로 남습니다.'
+                : '설정 수집 중 — SaaS 하나가 끝날 때마다 바로 반영되며, 멈추면 그때까지 끝난 SaaS는 반영된 채로 남습니다.'}
+            </span>
           </div>
         )}
         {isDone && (
@@ -522,6 +598,16 @@ export default function LiveCollectionModal({
             <Check size={16} />
             <span>
               수집 및 판정이 완료되어 대시보드에 자동 반영됩니다…
+            </span>
+          </div>
+        )}
+        {isCancelled && (
+          <div className="sc-live-status-desc">
+            <Square size={16} />
+            <span>
+              {status.phase1PublishedAt
+                ? '멈추기 전까지 끝난 SaaS는 대시보드에 반영된 채로 남았습니다. 중지된 SaaS는 게시에 포함되지 않았으며, 다음 수집 때 처음부터 다시 받습니다.'
+                : '대시보드는 직전 게시 그대로입니다. 다음 수집 때 처음부터 다시 받습니다.'}
             </span>
           </div>
         )}
@@ -533,6 +619,18 @@ export default function LiveCollectionModal({
         )}
 
         <div className="sc-live-actions">
+          {isRunning && (
+            <button
+              type="button"
+              className="sc-btn-secondary"
+              disabled={isCancelling || isCancellingState || isPublishing}
+              title={isPublishing ? '게시 중이라 중지할 수 없습니다' : undefined}
+              onClick={() => void cancelCollect()}
+            >
+              <Square size={13} />
+              {isCancellingState ? '정리 중…' : isPublishing ? '게시 중 (중지 불가)' : isCancelling ? '중지 중…' : '수집 중지'}
+            </button>
+          )}
           {!isRunning && (
             <button
               type="button"

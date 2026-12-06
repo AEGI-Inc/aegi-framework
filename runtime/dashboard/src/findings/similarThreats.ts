@@ -3,7 +3,7 @@ import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
 import { findingPathProviders } from './findingPath'
 import { findingGroupKey } from './scenarioTags'
-import { sortBySeverity } from './severity'
+import { sortThreats } from './threatRows'
 
 const MAX_SIMILAR_THREATS = 10
 
@@ -14,7 +14,7 @@ const MAX_SIMILAR_THREATS = 10
  * - 같은 경로 모양 (findingPathProviders 의 SaaS 순서 일치)
  * - 자기 자신 제외
  * - 최대 10개
- * - 심각도 순
+ * - 위협 목록과 같은 순서(threatOrder)
  */
 export function similarThreats(
   finding: FindingV2,
@@ -42,5 +42,5 @@ export function similarThreats(
     return true
   })
 
-  return sortBySeverity(matches).slice(0, MAX_SIMILAR_THREATS)
+  return sortThreats(matches).slice(0, MAX_SIMILAR_THREATS)
 }

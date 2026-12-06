@@ -91,7 +91,6 @@
 }
 .sz-inspector-float .szi-finding { padding: 0; }
 .sz-inspector-float .szi-finding-toggle { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; font-family: inherit; color: var(--color-text-primary); cursor: pointer; }
-.sz-inspector-float .szi-finding-toggle .severity-dot { margin-top: 5px; }
 .sz-inspector-float .szi-finding-title { flex: 1; min-width: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold, 600); line-height: 1.45; color: var(--color-text-primary); }
 .sz-inspector-float .szi-finding-chevron { flex: none; margin-top: 3px; transition: transform .15s; }
 .sz-inspector-float .szi-finding.is-open .szi-finding-chevron { transform: rotate(180deg); }

@@ -21,8 +21,6 @@ export const SEMANTIC_LEVEL_LABELS: Record<SemanticLevel, { name: string; step: 
   object: { name: '개별 객체', step: 4 },
 }
 
-export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Info'
-
 export type SecurityScopeKind =
   | 'Group'
   | 'Identity'
@@ -62,7 +60,6 @@ export interface SemanticNode {
   findingCount: number
   selectedFindingIds?: string[]
   selectedFindingCount?: number
-  highestSeverity?: Severity
 
   x: number
   y: number
@@ -98,7 +95,6 @@ export interface SemanticEdge {
   findingCount: number
   selectedFindingIds?: string[]
   selectedFindingCount?: number
-  highestSeverity?: Severity
 
   kind: EdgeBundleKind
 }
@@ -126,8 +122,6 @@ export interface ProjectedGraphData {
     findingId: string
     ruleId: string
     ruleName: string
-    severity: Severity
-    score: number
     title: string
     evidenceKeys: string[]
   }>

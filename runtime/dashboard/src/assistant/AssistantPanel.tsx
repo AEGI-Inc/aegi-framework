@@ -407,7 +407,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   // 예시 질문. 지금 보고 있는 화면에 맞는 질문을 앞에 두고, 어느 화면에서나 쓰는 질문을 뒤에 붙인다. 최대 다섯 개.
   const findingId = context.currentFinding?.id || scopedFindings[0]?.id
   const pageSamples: Partial<Record<string, { label: string; text: string }[]>> = {
-    Home: [{ label: '우선 위협', text: '지금 가장 먼저 확인해야 할 위협이 뭐야? 심각도와 근거를 같이 알려줘.' }],
+    Home: [{ label: '우선 위협', text: '지금 가장 먼저 확인해야 할 위협이 뭐야? 근거를 같이 알려줘.' }],
     Threat: findingId ? [{ label: `${findingId} 탐지 근거`, text: `${findingId}은 왜 탐지됐어?` }, { label: `${findingId} 조치 방법`, text: `${findingId}의 조치 추천해줘` }, { label: '담당자와 처리 이력', text: `${findingId}의 담당자, 조치 진행과 검증, 예외 사유와 만료를 조회해줘.` }] : [{ label: '재검토 필요 예외', text: '재검토가 필요한 예외가 있어? 사유와 만료를 같이 알려줘.' }],
     Gaps: [{ label: '비인가 접근 인원', text: '권한 없이 연동을 통해 실제로 접근할 수 있는 사람이 누구야? 경로와 근거를 같이 알려줘.' }],
 

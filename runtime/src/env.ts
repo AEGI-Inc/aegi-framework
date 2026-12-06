@@ -73,7 +73,8 @@ export const ALLOWED_ENV_KEYS = new Set([
   'ATLASSIAN_ORG_ID',
   'ATLASSIAN_COLLECTOR_ORG_API_KEY',
   'ATLASSIAN_ORG_AUDIT_API_KEY',
-  // GCP (Gemini Enterprise)
+  // Gemini Enterprise
+  'GCP_COLLECTOR_SA_KEY',
   'GCP_COLLECTOR_CLIENT_ID',
   'GCP_COLLECTOR_CLIENT_SECRET',
   'GCP_COLLECTOR_REFRESH_TOKEN',
@@ -203,7 +204,7 @@ export function saveEnvValues(updates: Record<string, string>, targetEnv?: Recor
       throw err
     }
     let val = String(rawVal ?? '').trim()
-    if (key === 'GWS_COLLECTOR_SA_KEY' && val) {
+    if ((key === 'GWS_COLLECTOR_SA_KEY' || key === 'GCP_COLLECTOR_SA_KEY') && val) {
       try {
         val = JSON.stringify(JSON.parse(val))
       } catch {
