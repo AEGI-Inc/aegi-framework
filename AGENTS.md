@@ -158,6 +158,7 @@ python dup_audit.py <p>            # 같은 실체 후보(--send 없이: 규칙�
 python -c "import json; d=json.load(open('collect/registry.json',encoding='utf-8')); open('collect/_tmp_p.json','w',encoding='utf-8').write(json.dumps([x for x in d['sources'] if x.get('provider')=='<p>'],ensure_ascii=False,indent=1,sort_keys=True))"
 git checkout -- collect/registry.json
 python -c "import io,json; r=json.load(open('collect/registry.json',encoding='utf-8')); add=json.load(open('collect/_tmp_p.json',encoding='utf-8')); r['sources']=sorted([x for x in r['sources'] if x.get('provider')!='<p>']+add,key=lambda e:e['id']); io.open('collect/registry.json','w',encoding='utf-8',newline='\n').write(json.dumps(r,ensure_ascii=False,indent=1,sort_keys=True)+'\n')"
+rm collect/_tmp_p.json   # 중간 파일은 커밋하지 않는다
 ```
 
 출력 해석:
