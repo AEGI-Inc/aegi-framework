@@ -8,7 +8,7 @@ Claude Code 를 쓰면 저장소 루트에 `CLAUDE.md` 를 만들고 `@AGENTS.md
 
 - 새 SaaS 는 **엔진 코어를 고치지 않고** 다음 층에 파일과 줄을 더해서 붙인다: 명세와 정보 지도(`framework/schema/`), 수집 호출(`providers/<p>.ts`), 정규화 선언(`overlays/<p>/new-*.yaml`), SaaS 를 넘는 연결(`crosswalk.yaml` 의 `fields`), 서버와 화면의 등록 목록, 위협 표.
 - 순서는 **명세 확보 → Information Map → 객체 모델 → 수집기 → 정규화 → 연결 → 서버·화면 등록 → 위협·컴플라이언스 → 검증**이다. 앞 단계 산출물이 다음 단계의 근거다.
-- 이 안내는 2026-12-06 가상 SaaS `acme`(조직 1, 사용자 2, 그룹 1, 그룹 구성원)를 처음부터 끝까지 넣어 보며 고쳤다. 아래 예시 코드는 그때 실제로 돈 것이다. 2·4·5·7단계는 수집부터 화면 표시까지 실측했고, 6단계는 규칙 줄이 읽히는 것까지만 확인했다(상대 SaaS 원본이 없어서).
+- 이 안내는 2026-12-06 가상 SaaS `acme`(조직 1, 사용자 2, 그룹 1, 그룹 구성원)를 처음부터 끝까지 넣어 보며 초안을 맞췄고, 이어서 컨텍스트가 없는 새 에이전트로 실제 OpenAPI 명세 기반 블라인드 온보딩 실험(1~8단계 전체)을 돌려 발견한 함정을 보완했다. 아래 예시 코드는 실제로 돈 것이다. 2·4·5·7단계는 수집부터 화면 표시까지 실측했고, 6단계는 규칙 줄이 읽히는 것까지만 확인했다(상대 SaaS 원본이 없어서).
 - 실제 완성 사례는 **AWS**(2026-12, [PR #30](https://github.com/AEGI-Inc/aegi-framework/pull/30))다. 일반 REST+OAuth SaaS 는 **Microsoft 365**(`providers/microsoft.ts`), REST API 가 없어 CLI·SDK 로 읽는 SaaS 는 **1Password**(`providers/onepassword.ts`)를 본뜬다.
 - 끝났다고 말하려면 아래 [완료 조건](#완료-조건)을 모두 실측으로 확인해야 한다.
 
@@ -76,7 +76,7 @@ runtime/dashboard/src/                화면 소스(빌드 결과는 runtime/web
   {"file":"openapi.json","url":"https://<벤더 문서 주소>/openapi.json","retrieved_at":"2026-12-06T00:00:00Z","status":200}
   ```
 
-- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막으면 원문 대신 주소와 해시만 남기고 담당자에게 알린다.
+- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막거나, 벤더 공식 OpenAPI·문서 원문 안에 예시 개인 메일 주소 등이 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl`(출처 주소와 SHA-256 해시)과 `SCOPE.md` 만 남긴다.
 - 명세가 없으면(HTML 문서뿐) 그 사실과 대신 쓸 자료를 보고서에 적고 담당자와 범위를 다시 정한다.
 
 완료: 명세 파일, 권한 표, 감사 로그 목록이 스냅샷 폴더에 있고 `SCOPE.md` 가 담당자 확인을 받았다.
@@ -240,7 +240,8 @@ export function acmeCalls(ctx: ProviderContext): CallDef[] {
 
 알아 둘 것:
 
-- `CallApi`: `get`(한 번), `list`(페이지 넘김, `paginate.kind` 는 `none`, `link` 등 `runner.ts` 참고), `stream`(감사 로그처럼 큰 것), `optional`(없어도 되는 부가 조회), `partial(사유)`(일부 실패), `record`(CLI·SDK 결과), `note`, `cursor`.
+- `CallApi`: `get`(한 번), `list`(페이지 넘김, `paginate.kind` 는 `none`, `link` 등 `runner.ts` 참고), `stream`(감사 로그처럼 큰 것), `optional`(없어도 되는 부가 조회), `partial(사유)`(일부 실패), `record`(CLI·SDK 결과), `note`, `cursor`, `collected(provider, callId)`.
+- `api.collected('<p>', 부모 호출 ID)` 를 쓰려면 자식 `CallDef` 에 `fanoutFrom: '<부모 호출 ID>'` 를 꼭 적는다. `Runner.runAll` 은 메모리 절약을 위해 `fanoutFrom` 으로 지정된 부모 호출의 페이지만 메모리에 남긴다. 여러 부모 호출의 ID 가 필요하면 `<p>Calls` 안의 클로저 배열로 넘겨도 된다.
 - `get`/`list` 의 `params` 는 **요청에 붙지 않는다.** 원본 봉투의 `request_params` 에만 적히는 꼬리표다. 실제 질의 문자열은 `url` 에 직접 넣는다. 한 호출 ID 가 여러 종류의 응답을 남길 때(위 `ACME-03` 의 그룹 목록과 그룹별 구성원) `params` 로 갈라 두면 5단계 overlay 가 `request:` 로 골라 읽는다. 부모 ID(`group_id`)도 여기에 적어야 overlay 가 `$req.group_id` 로 쓴다.
 - 원본은 `<out>/raw/<run id>/<p>/<호출 ID>-0001.json`, 호출별 결과는 `<out>/runs/<run id>.json` 에 남는다.
 
@@ -261,7 +262,35 @@ node --import tsx scripts/collect/run.ts --only <p> \
 
 설정 JSON 은 `{"since": "2026-11-01T00:00:00Z", "<p>": {...}}` 모양이다. 자격증명 `.env` 에는 합성 값만 넣는다.
 
-완료: `runtime/test/<p>.test.ts` 에서 합성 응답을 주는 가짜 transport(`ProviderContext.transport`)로 `<p>Calls` 를 돌리는 시험이 통과하고(가짜 transport 를 끼우는 방법은 `runtime/test/aws.test.ts` 를 본뜬다), 시험 테넌트(없으면 가짜 서버)에서 수집이 끝나 `runs/<run id>.json` 에 호출별 결과가 남는다.
+가짜 transport 로 `Runner` 를 직접 시험하는 최소 뼈대(`runtime/test/<p>.test.ts`):
+
+```ts
+import { Runner } from '../engine/scripts/collect/lib/runner'
+import { HttpLayer, type Transport } from '../engine/scripts/collect/lib/http'
+import { CollectStore } from '../engine/scripts/collect/lib/store'
+import type { CollectorConfig, Credentials } from '../engine/scripts/collect/config'
+import { acmeCalls } from '../engine/scripts/collect/providers/acme'
+
+// 응답 body 는 JSON 을 푼 값이다(fetchTransport 와 같은 모양)
+const transport: Transport = async req => ({
+  status: 200,
+  headers: { 'content-type': 'application/json' },
+  body: req.url.endsWith('/api/org') ? { id: 'org-1' } : { users: [{ id: 'u-1' }, { id: 'u-2' }] },
+})
+const config = { since: '2026-11-01T00:00:00Z', acme: { orgId: 'org-1' } } as CollectorConfig
+const creds: Credentials = new Map([['ACME_BASE_URL', 'https://acme.example.test'], ['ACME_API_TOKEN', 'synthetic-token']])
+const runner = new Runner({
+  store: new CollectStore(null, 'test-run'),
+  http: new HttpLayer({ transport, retryDelayMs: 0 }),
+  period: { since: config.since, until: '2026-12-06T00:00:00Z' },
+})
+const run = await runner.runAll(acmeCalls({ config, creds, transport }), {})
+// run.calls[i].completeness 가 'full' 인지, record_count 가 합성 응답 수와 같은지 본다
+```
+
+`creds` 의 키 이름은 `config.ts` 의 `CREDENTIAL_KEYS['CRED-<P>-01']` 에 더한 이름이어야 한다. 없으면 `missingCredential` 이 예외를 던진다.
+
+완료: `runtime/test/<p>.test.ts` 에서 합성 응답을 주는 가짜 transport(`ProviderContext.transport`)로 `<p>Calls` 를 돌리는 시험과 연결 테스트(`runtime/test/aws.test.ts` 본뜸)가 통과하고, 시험 테넌트(없으면 가짜 서버)에서 수집이 끝나 `runs/<run id>.json` 에 호출별 결과가 남는다.
 
 ### 5단계. 정규화 선언(Profile overlay)
 
@@ -291,13 +320,18 @@ node --import tsx scripts/collect/run.ts --only <p> \
 
 ```bash
 cd runtime
+# 1) dry-run 무결성 검사(파일을 쓰지 않는다)
 node engine/scripts/collect/profile-binding/runner/normalize.mjs \
   --raw <수집 출력 폴더> --run <run id> --out <정규화 출력 폴더> \
   --model ../framework/schema/im-model/model/v3.2 --check
+# 2) 데이터셋 실제 출력(--check 제거) 후 verify-output 검사
+node engine/scripts/collect/profile-binding/runner/normalize.mjs \
+  --raw <수집 출력 폴더> --run <run id> --out <정규화 출력 폴더> \
+  --model ../framework/schema/im-model/model/v3.2
 node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <정규화 출력 폴더>
 ```
 
-`--model` 을 빼면 기본값이 이 저장소에 없는 경로라 실패한다. 출력 폴더는 저장소 밖이나 `.gitignore` 된 곳에 둔다. acme 는 객체 4개(조직 1, 사용자 2, 그룹 1), 관계 4개(`has_role_on` 2, `member_of` 2)가 나오고 `verify-output` 21/21 이 통과했다.
+`--model` 을 빼면 기본값이 이 저장소에 없는 경로라 실패한다. `--check` 직후에는 출력 파일(`manifest.json`)이 없으므로 `verify-output.mjs` 는 `--check` 없이 한 번 돌린 뒤 실행한다. 출력 폴더는 저장소 밖이나 `.gitignore` 된 곳에 둔다. acme 는 객체 4개(조직 1, 사용자 2, 그룹 1), 관계 4개(`has_role_on` 2, `member_of` 2)가 나오고 `verify-output` 21/21 이 통과했다.
 
 완료: `--check` 와 `verify-output` 이 통과하고, 3단계 표의 타입이 모두 객체로 나오며, 식별자 실패가 0건이다. 객체 수와 관계 수를 보고서에 적는다.
 
@@ -396,7 +430,7 @@ AEGI_DATA_DIR=<시험 데이터 폴더> AEGI_ENV_FILE=<합성 값 .env> node --i
 AEGI_DATA_DIR=<시험 데이터 폴더> AEGI_ENV_FILE=<합성 값 .env> node --import tsx bin/aegi.ts start --port 5299 --no-open
 ```
 
-Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다.
+Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다. 실행 정책 때문에 `npm`(`npm.ps1`)이 차단되면 `npm.cmd` 를 쓴다.
 
 완료: Adapters 에 카드가 보이고, 자격증명을 넣으면 「연결 테스트」가 테넌트 이름을 보여 주며, 「이 SaaS 수집 실행」 뒤 Overview 의 SaaS별 수집 상태와 Cross-SaaS Graph 에 나온다.
 
@@ -407,6 +441,9 @@ Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다.
 1. `framework/threat-mapping/<p>/` 에 `README.md`, `threats.csv`, `objects.csv` 를 규격의 열대로 만든다. `aegi_object` 칸은 5단계 overlay 의 `object_type`, `collection_path` 는 4단계 호출 ID 다. 위협 0건인 객체도 `objects.csv` 에 남긴다. 약어는 `threat-mapping/README.md` 표에 더한다.
 2. 다른 SaaS 를 거쳐 이 SaaS 에서 끝나는 경로는 `scenarios.csv` 에 적는다.
 3. SaaS 설정 점검을 컴플라이언스에 붙이려면 `runtime/engine/scripts/standards/aegi_<p>.py` 를 `aegi_okta.py` 처럼 만들고(공용 함수는 `aegi_common.py`), `run_all.py` 의 `PROVIDERS` 에 `"aegi_<p>": "<p>"` 를 더한다. 수집 원본이 없는 SaaS 는 실패가 아니라 「해당 없음」으로 남는다. 점검 기준 항목은 `framework/compliance/scope/` 를 따른다.
+   - `aegi_common.Standard` 는 `defs/standards_items_all.json` 에 `source == std` 항목이 없으면 즉시 종료(`SystemExit`)한다. 공식 기준 정의를 `defs/` 에 넣기 전이라면 `Standard.finish()` 와 같은 JSON 모양을 직접 출력하게 작성한다.
+   - `aegi_common.in_graph(key)` 는 `runtime_key` 가 아니라 정규화가 만든 `fixture_key`(`im:<p>:<object_type>:<id>`)로 대조한다.
+   - `build_standard_results.py` 는 항목 제목의 가운뎃점(`·`) 등 금지 문자를 검사하므로 제목은 간결한 명사형으로 쓴다.
 
 완료: 위협 표가 규격의 열, 값 목록, ID 형식을 지키고, Threat 과 Compliance 화면에서 이 SaaS 객체가 대상으로 잡힌다.
 
@@ -448,6 +485,10 @@ node --import tsx bin/aegi.ts collect --only <p>
 11. **타입 검사의 기존 오류.** `runtime/dashboard` 에서 `tsc` 를 돌리면 이 작업과 무관한 기존 오류가 나온다. 새 SaaS 이름이 든 오류만 본다.
 12. **SaaS 하나만 게시하지 않는다.** `--only <p>` 수집은 다른 SaaS 의 최근 원본을 붙여 게시한다. 다른 SaaS 원본이 없는 PC 에서 처음 시험하면 그래프에 이 SaaS 만 보이는 것이 정상이다.
 13. **수집 원본은 쌓인다.** `data/collected/` 는 자동으로 지워지지 않고 Git 에 넣지 않는다.
+14. **`check-public-safety.mjs` 는 벤더 원문도 스캔한다.** 1단계 벤더 OpenAPI 원문(예시 개인 메일 포함)이 저장소 안에 남아 있으면 `npm run check:safety` 가 실패한다. 원문은 저장소 밖에 두고 `manifest.jsonl`(URL·해시)만 남긴다. 2단계가 만드는 `framework/schema/im-model/extraction/ir2/out2/` 는 `.gitignore` 된 산출물이라 검사에서 뺀다.
+15. **`check:docs` 수치 불일치.** 6단계(`framework/connection-rules/rules/<p>-*.yaml`)나 8단계(`framework/threat-mapping/<p>/`) 파일을 더하면 저장소 내 연결 쌍·규칙·위협 매핑 SaaS 개수가 바뀌어 `npm run verify` 의 `check:docs` 가 실패한다. `node scripts/check-docs-sync.mjs --fix` 로 문서 수치를 맞추거나 해당 문서를 함께 갱신한다.
+16. **`--check` 직후 `verify-output.mjs` 실행.** `normalize.mjs --check` 는 dry-run 이라 출력 폴더에 파일을 쓰지 않는다. `verify-output.mjs` 를 돌리기 전에 `--check` 없이 `normalize.mjs` 를 한 번 실행한다.
+17. **`api.collected()` 와 `fanoutFrom`.** 자식 `CallDef` 에 `fanoutFrom` 이 없으면 `Runner.runAll` 이 부모 호출 페이지를 메모리에 보관하지 않아 `api.collected()` 가 빈 배열을 돌려준다.
 
 ## 사례: AWS 를 넣은 순서
 

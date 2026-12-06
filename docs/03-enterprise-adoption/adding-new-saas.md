@@ -28,7 +28,7 @@ SaaS 와 수집 범위, provider id(소문자 영숫자, 예 `workday`), 호출 
 - 권한 문서(OAuth scope, RBAC 역할과 API 별 필요 권한)
 - 감사 로그 이벤트 유형 목록
 
-받은 원문은 `framework/schema/<p>_api_list/snapshot_<날짜>/` 에 두고 `manifest.jsonl` 에 출처 주소와 받은 시각을 적는다. 범위는 `SCOPE.md` 에 적는다.
+받은 원문은 `framework/schema/<p>_api_list/snapshot_<날짜>/` 에 두고 `manifest.jsonl` 에 출처 주소와 받은 시각, 해시를 적는다. 범위는 `SCOPE.md` 에 적는다. 공식 명세 원문에 예시 개인 메일 주소가 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl` 과 `SCOPE.md` 만 남긴다.
 
 상세: [01. 정보 수집](../02-methodology/01-metadata-collection.md)
 
@@ -64,9 +64,14 @@ SaaS 와 수집 범위, provider id(소문자 영숫자, 예 `workday`), 호출 
 타입마다 `runtime/engine/scripts/collect/profile-binding/overlays/<p>/new-<type>.yaml` 을 쓰고, `runtime-config.json` 에 실행 순서를 더한다. 정규화만 따로 돌려 검사한다(`runtime/` 기준).
 
 ```bash
+# 1) dry-run 검사(파일 미생성)
 node engine/scripts/collect/profile-binding/runner/normalize.mjs \
   --raw <수집 출력 폴더> --run <run id> --out <정규화 출력 폴더> \
   --model ../framework/schema/im-model/model/v3.2 --check
+# 2) 데이터셋 출력(--check 제거) 후 verify-output 실행
+node engine/scripts/collect/profile-binding/runner/normalize.mjs \
+  --raw <수집 출력 폴더> --run <run id> --out <정규화 출력 폴더> \
+  --model ../framework/schema/im-model/model/v3.2
 node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <정규화 출력 폴더>
 ```
 
@@ -100,8 +105,8 @@ Splunk 로 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/`
 
 ## 통합 검증
 
-1. 저장소 루트에서 `npm run verify` 로 안전성 검사, 문서 링크 검사, IM 모델 무결성을 확인한다.
-2. `runtime/` 에서 `npm test` 를 돌린다.
+1. 저장소 루트에서 `npm run verify` 로 안전성 검사, 문서 링크 검사, 문서 정합성 검사, IM 모델 무결성을 확인한다. 6·8단계에서 연결 규칙이나 위협 매핑 폴더를 더했으면 `node scripts/check-docs-sync.mjs --fix` 로 문서의 개수 표기를 맞춘다.
+2. `runtime/` 에서 `npm test` 를 돌린다(Windows PowerShell 에서 `npm.ps1` 이 차단되면 `npm.cmd` 사용).
 3. 새 SaaS 의 읽기 전용 자격증명으로 수집, 정규화, 판정을 차례로 실행하고 대시보드 **Cross-SaaS Graph**, **Threat**, **Compliance** 에서 객체, 연결, 위협이 보이는지 확인한다.
 
 체크리스트와 보고서 양식은 [AGENTS.md 「완료 조건」](../../AGENTS.md#완료-조건)과 「담당자에게 남길 보고서」에 있다.
