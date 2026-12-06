@@ -1,4 +1,4 @@
-# 9개 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
+# 10개 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
 
 수집 엔진과 카탈로그 수집기가 요구하는 **SaaS별 · 연결 우선순위별 권한 스코프** 전체 목록입니다.
 
@@ -89,3 +89,35 @@
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Application Permissions) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
 | **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 27종 + Office 365 Management API 권한 3종 (관리자 동의)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 27종과 Office 365 Management APIs 권한 3종 부여 후 Admin consent 승인 | `M365-01~34` |
+
+---
+
+## 10. AWS (Amazon Web Services)
+
+| 우선순위 | 연결 방식 | 구분 | 필수 권한 / 설정 | 대응 수집 항목 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1순위** | **전용 읽기 전용 IAM 역할 + `ExternalId` 위임 (`AssumeRole`)**<br>(`AWS_ROLE_ARN`, `AWS_EXTERNAL_ID`, `CRED-AWS-01`) | **역할: 신뢰 정책 + 최소 권한 정책 / IAM 사용자: `sts:AssumeRole` 정책만** | 대시보드 **[SaaS 연결 → AWS]** 의 **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 IAM 역할(`arn:aws:iam::111122223333:role/...`)에 붙이고, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙임 | `AWS-01~16` (선택한 묶음 전체) |
+| **2순위** | **전용 IAM 사용자 액세스 키**<br>(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CRED-AWS-01`) | **최소 권한 정책** | 역할 위임이 어려운 경우에만 위 최소 권한 정책을 붙인 **수집 전용 IAM 사용자**의 액세스 키 발급 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**) | `AWS-01~16` (선택한 묶음 전체) |
+
+### 수집 범위(묶음)별 IAM Action (`awsScope.ts` 기준)
+
+대시보드 **[SaaS 연결 → AWS]** 에서 묶음을 체크하면 `AWS_SERVICES` 로 저장되며, **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)·**[호출 주체 정책 복사]**(액세스 키를 가진 IAM 사용자용 `sts:AssumeRole` 정책) 버튼으로 각 대상에 맞는 정책 JSON을 복사할 수 있습니다. 역할 위임 시 IAM 사용자에는 읽기 정책을 붙이지 않습니다.
+
+| 묶음 | 기본 | 호출 | 필요한 IAM action |
+| :--- | :---: | :--- | :--- |
+| `identity` | 켬 | `AWS-01`, `AWS-02`, `AWS-07`, `AWS-08` | `sts:GetCallerIdentity`, `ec2:DescribeRegions`, `iam:ListUsers`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListGroupsForUser`, `iam:ListRoles`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListGroups`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`, `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListSAMLProviders`, `iam:GetSAMLProvider`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` |
+| `network` | 켬 | `AWS-03` | `ec2:DescribeRegions`, `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeInstances`, `iam:ListInstanceProfiles` |
+| `database` | 켬 | `AWS-04` | `ec2:DescribeRegions`, `rds:DescribeDBInstances` |
+| `storage` | 켬 | `AWS-05` | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` |
+| `serverless` | 켬 | `AWS-06` | `ec2:DescribeRegions`, `lambda:ListFunctions`, `lambda:ListFunctionUrlConfigs` |
+| `identity_center` | 끔 | `AWS-09` | `ec2:DescribeRegions`, `sso:ListInstances`, `sso:ListPermissionSets`, `sso:DescribePermissionSet`, `sso:GetPermissionSet`, `sso:GetApplicationInstance`, `sso:ListAccountsForProvisionedPermissionSet`, `sso:ListApplicationInstances`, `sso:ListAccountAssignments`, `sso:ListProfileAssociations`, `identitystore:ListUsers`, `sso-directory:ListUsers`, `sso-directory:SearchUsers`, `identitystore:ListGroups`, `sso-directory:ListGroups`, `sso-directory:SearchGroups`, `identitystore:ListGroupMemberships`, `sso-directory:ListMembersInGroup` |
+| `secrets_kms` | 끔 | `AWS-10` | `ec2:DescribeRegions`, `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `secretsmanager:ListSecrets` |
+| `chatbot` | 끔 | `AWS-11` | `chatbot:DescribeSlackWorkspaces`, `chatbot:DescribeSlackChannelConfigurations`, `chatbot:ListMicrosoftTeamsConfiguredTeams`, `chatbot:ListMicrosoftTeamsChannelConfigurations` |
+| `appflow` | 끔 | `AWS-12` | `ec2:DescribeRegions`, `appflow:DescribeConnectorProfiles`, `appflow:ListFlows` |
+| `eventbridge` | 끔 | `AWS-13`, `AWS-15` | `ec2:DescribeRegions`, `events:ListEventSources`, `events:ListEventBuses`, `events:ListApiDestinations`, `events:ListConnections` |
+| `sns` | 끔 | `AWS-14` | `ec2:DescribeRegions`, `sns:ListTopics`, `sns:ListSubscriptions` |
+| `codebuild` | 끔 | `AWS-16` | `ec2:DescribeRegions`, `codebuild:ListProjects`, `codebuild:BatchGetProjects` |
+
+* **비밀·쓰기 권한 제외**: `secretsmanager:GetSecretValue`, `kms:Decrypt`, `s3:GetObject` 와 쓰기 권한(`Put*`, `Create*`, `Delete*`, `Update*`, `Attach*`, `Tag*`)은 포함하지 않습니다.
+* **리전**: 기본 리전(`AWS_REGION`, 기본 `ap-northeast-2`)으로 STS 를 호출하고, `AWS_REGIONS` 가 비어 있으면 `ec2:DescribeRegions` 로 켜진 리전 전체를 수집합니다(SCP 등으로 막힌 리전은 건너뛰고 기록만 남김). IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 결과 리전으로 호출합니다.
+* **알려진 한계**: 단일 계정(`AWS_ACCOUNT_ID` 또는 STS 계정)만 수집하며, 상용 `aws` 파티션(`arn:aws:...`)만 지원합니다(`aws-cn`, `aws-us-gov` 미지원). 조직 SCP·권한 경계가 막는 호출은 `partial`/`failed` 로 남으며, 수집된 IAM·버킷 정책 해석은 `Allow` 문 위주로 펼칩니다.

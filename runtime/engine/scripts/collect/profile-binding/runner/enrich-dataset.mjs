@@ -1,12 +1,13 @@
 // Shared ontology/evidence processing on the already normalized new Profile output.
 // This does not invoke a SaaS normalizer or create objects from legacy catalog rules.
 export async function enrichDataset({ tsImport, raw, objects, relations, profiles, config }) {
-  const [{DatasetV2},{NormalizeContext},{buildIdentityLinksV2},{buildObservations},{applyG4Judgments},{INTERFACE_CONTRACT_VALUES}] = await Promise.all([
+  const [{DatasetV2},{NormalizeContext},{buildIdentityLinksV2},{buildObservations},{applyG4Judgments},{buildAwsResourcePermissions},{INTERFACE_CONTRACT_VALUES}] = await Promise.all([
     tsImport('../../shared/dataset.ts',import.meta.url),
     tsImport('../../shared/context.ts',import.meta.url),
     tsImport('../../shared/identity.ts',import.meta.url),
     tsImport('../../shared/observations.ts',import.meta.url),
     tsImport('../../shared/judgments.ts',import.meta.url),
+    tsImport('../../shared/awsPolicies.ts',import.meta.url),
     tsImport('../../../../src/model/object.ts',import.meta.url),
   ])
   const memlog = label => { if (!process.env.AEGI_NORMALIZE_MEMLOG) return; globalThis.gc?.(); console.error(`[mem] enrich.${label} heap ${(process.memoryUsage().heapUsed / 1e9).toFixed(2)}GB at ${Math.round(process.uptime())}s`) }
@@ -56,6 +57,7 @@ export async function enrichDataset({ tsImport, raw, objects, relations, profile
   buildIdentityLinksV2(ds,ctx,raw)
   memlog('identity')
   applyG4Judgments(ds)
+  buildAwsResourcePermissions(ds,raw)
   buildObservations(raw,ds,ctx)
   memlog('observations')
   for(const [key,o]of ds.objects){

@@ -1,0 +1,37 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: iam
+object_type: SAMLProvider
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: Arn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-SAML-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-07
+        request: {kind: saml_provider}
+        items: (root)
+    id_expr: Arn
+    properties:
+      arn: Arn
+      name: Name
+      entity_id: EntityId
+      sso_url_host: SsoUrlHost
+      create_date: CreateDate
+      valid_until: ValidUntil
+    display: "{Name|Arn}"
+    relations:
+      - type: registered_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]

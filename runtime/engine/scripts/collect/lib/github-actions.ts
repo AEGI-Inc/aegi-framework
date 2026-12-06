@@ -13,9 +13,10 @@ export function summarizeWorkflowContent(body: any): any {
     if (doc.errors.length) throw new Error('invalid_yaml')
     const value = doc.toJS({ maxAliasCount: 100 })
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid_workflow')
-    const secrets = new Set<string>(), variables = new Set<string>(), urls = new Map<string, unknown>()
+    const secrets = new Set<string>(), variables = new Set<string>(), urls = new Map<string, unknown>(), awsRoles = new Set<string>()
     const walk = (v: unknown) => {
       if (typeof v === 'string') {
+        for (const m of v.matchAll(/arn:aws:iam::\d{12}:role\/[\w+=.@\-/]+/g)) awsRoles.add(m[0])
         for (const m of v.matchAll(/\b(secrets|vars)(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])/g)) {
           ;(m[1] === 'secrets' ? secrets : variables).add(m[2] ?? m[3])
         }
@@ -38,6 +39,7 @@ export function summarizeWorkflowContent(body: any): any {
     }
     result.secret_refs = [...secrets].sort(); result.variable_refs = [...variables].sort()
     result.actions = [...actions].sort(); result.environments = [...environments].sort(); result.url_refs = [...urls.values()]
+    result.aws_role_refs = [...awsRoles].sort()
     result.trigger_events = typeof value.on === 'string' ? [value.on] : Array.isArray(value.on) ? value.on.filter((x: unknown) => typeof x === 'string') : Object.keys(value.on ?? {})
     result.job_count = Object.keys(value.jobs ?? {}).length
     // These are references in a definition, not proof of a request or a credential binding.
@@ -53,6 +55,7 @@ export function summarizeVariables(body: any): any {
     const { value, ...metadata } = v
     const text = String(value ?? '')
     const urls = [...text.matchAll(/https?:\/\/[^\s"'<>\\]+/g)].filter(m => !/\$\{|\{\{|%7B/i.test(m[0])).map(m => urlRef(m[0]))
-    return { ...metadata, value_fingerprint: { sha256: sha256Hex(text), len: text.length }, url_refs: urls }
+    const aws_role_refs = [...new Set([...text.matchAll(/arn:aws:iam::\d{12}:role\/[\w+=.@\-/]+/g)].map(m => m[0]))].sort()
+    return { ...metadata, value_fingerprint: { sha256: sha256Hex(text), len: text.length }, url_refs: urls, aws_role_refs }
   }) }
 }

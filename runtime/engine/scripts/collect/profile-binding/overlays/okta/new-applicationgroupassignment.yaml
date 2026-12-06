@@ -105,6 +105,12 @@ runtime_rules:
     properties:
       priority: priority
       lastUpdated: lastUpdated
+      saml_roles:
+        op: null_if_missing
+        of: profile.samlRoles
+      role:
+        op: null_if_missing
+        of: profile.role
     display: "{$vars.app_label|$req.app} ← {$vars.group_name|id}"
     relations:
       - type: has_role_on

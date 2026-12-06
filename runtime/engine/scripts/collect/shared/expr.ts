@@ -38,7 +38,6 @@ export function permissionName(p: any): string {
 
 export function getPath(obj: any, p: string): unknown {
   if (p === '.' || p === '') return obj
-  // Microsoft Graph 의 "@odata.type" 처럼 이름에 점이 든 키는 그대로 먼저 읽는다
   if (obj != null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, p)) return obj[p]
   let cur = obj
   for (const k of p.split('.')) {
@@ -139,13 +138,24 @@ function op(e: ExprObj, sc: Scope): unknown {
     case 'strip_prefix': { const v = of(); return typeof v === 'string' ? v.replace(new RegExp(`^${escapeRe(e.prefix)}`), '') : v }
     case 'replace': { const v = of(); return typeof v === 'string' ? v.replace(new RegExp(e.pattern, e.flags ?? ''), e.with) : v }
     case 'regex': { const v = of(); const m = typeof v === 'string' ? new RegExp(e.pattern).exec(v) : null; return m ? m[e.group ?? 1] : undefined }
+    case 'aws_role_arns': {
+      const found = new Set<string>()
+      const walk = (v: unknown) => {
+        if (typeof v === 'string') {
+          for (const m of v.matchAll(/arn:aws:iam::\d{12}:role\/[\w+=.@\-/]+/g)) found.add(m[0])
+        } else if (Array.isArray(v)) v.forEach(walk)
+        else if (v && typeof v === 'object') Object.values(v).forEach(walk)
+      }
+      walk(of())
+      return [...found].sort()
+    }
     case 'slice': { const v = of(); return typeof v === 'string' ? v.slice(e.start ?? 0, e.end) : v }
     case 'omit_keys': { const v = of() as Record<string, unknown> | undefined; if (!v || typeof v !== 'object') return undefined; const drop = new Set(e.keys as string[]); return Object.fromEntries(Object.entries(v).filter(([k, x]) => !drop.has(k) && x !== undefined).sort(([a], [b]) => a.localeCompare(b))) }
     case 'entries_map': { const v = of() as Record<string, unknown> | undefined; return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, evalExpr(e.value, { ...sc, item: x })])) : undefined }
     case 'true_keys': { const v = of() as Record<string, unknown> | undefined; return v ? Object.entries(v).filter(([k, x]) => k.startsWith(e.prefix ?? '') && x === true).map(([k]) => k.slice((e.prefix ?? '').length)).sort() : [] }
     case 'prefix_fields': { const v = of() as Record<string, unknown> | undefined; return v ? Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith(e.from)).map(([k, x]) => [e.to + k.slice(e.from.length), x])) : {} }
     case 'index': return sc.index?.(e.name, evalExpr(e.key, sc))
-    case 'objects': return sc.objects?.(e.type, e.where_eq ? Object.fromEntries(Object.entries(e.where_eq).map(([k, x]) => [k, evalExpr(x as Expr, sc)])) : undefined, e.where_falsy) ?? []
+    case 'objects': return sc.objects?.(e.type, e.where_eq ? Object.fromEntries(Object.entries(e.where_eq).map(([k, x]) => [k, evalExpr(x, sc)])) : undefined, e.where_falsy) ?? []
     case 'page_count': return sc.pageCount?.(e.source) ?? 0
     case 'has': return !!sc.has?.(e.ref, sc)
     // 목록을 key 식으로 묶어 객체로. mode: count(개수, 기본) | list(value 식 목록, 정렬·중복 제거) | first. 키는 정렬한다

@@ -4,6 +4,9 @@
  */
 import type { CollectorConfig } from '../engine/scripts/collect/config.ts'
 import { normalizeOktaOrgUrl, normalizeSalesforceUrl } from '../engine/scripts/collect/lib/auth.ts'
+import { AWS_SCOPE_BUNDLES } from '../engine/scripts/collect/providers/awsScope.ts'
+
+const VALID_AWS_BUNDLES = new Set<string>(AWS_SCOPE_BUNDLES.map(b => b.id))
 
 const list = (v: string | undefined) => (v ?? '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean)
 const host = (url: string | undefined) => { try { return url ? new URL(url).host : undefined } catch { return undefined } }
@@ -175,6 +178,36 @@ export function collectorConfig(env: Record<string, string>, now = new Date()): 
   if (env.M365_TENANT_ID?.trim()) {
     config.microsoft = {
       tenantId: env.M365_TENANT_ID.trim(),
+    }
+  }
+  const hasAwsCreds = Boolean(
+    env.AWS_ACCESS_KEY_ID?.trim() ||
+    env.AWS_ACCESS_KEY_ID_FILE?.trim() ||
+    env.AWS_SECRET_ACCESS_KEY?.trim() ||
+    env.AWS_SECRET_ACCESS_KEY_FILE?.trim(),
+  )
+  if (hasAwsCreds) {
+    const regions = list(env.AWS_REGIONS)
+    const rawServices = list(env.AWS_SERVICES)
+    const services: string[] = []
+    const unknownServices: string[] = []
+    for (const s of rawServices) {
+      if (VALID_AWS_BUNDLES.has(s)) {
+        if (!services.includes(s)) services.push(s)
+      } else {
+        unknownServices.push(s)
+      }
+    }
+    if (unknownServices.length) {
+      console.warn(`[collectorConfig] 알 수 없는 AWS 수집 묶음 무시: ${unknownServices.join(', ')}`)
+    }
+    config.aws = {
+      region: env.AWS_REGION?.trim() || 'ap-northeast-2',
+      ...(regions.length ? { regions } : {}),
+      ...(services.length ? { services } : {}),
+      ...(env.AWS_ACCOUNT_ID?.trim() ? { accountId: env.AWS_ACCOUNT_ID.trim() } : {}),
+      ...(env.AWS_IDENTITY_CENTER_REGION?.trim() ? { identityCenterRegion: env.AWS_IDENTITY_CENTER_REGION.trim() } : {}),
+      ...(env.AWS_CHATBOT_REGION?.trim() ? { chatbotRegion: env.AWS_CHATBOT_REGION.trim() } : {}),
     }
   }
   return config

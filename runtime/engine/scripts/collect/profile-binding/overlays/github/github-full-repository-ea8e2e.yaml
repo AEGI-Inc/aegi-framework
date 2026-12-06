@@ -55,6 +55,28 @@ runtime_rules:
             environment: $req.environment
             variable: $item
     relations: []
+  - id: workflow_aws_role_refs
+    kind: enrich
+    sources:
+      - call: GH-10
+        endpoint: /contents/
+        items: (root)
+        where:
+          all:
+            - path: $req.repo
+              truthy: true
+            - path:
+                op: count
+                of: workflow_definition.aws_role_refs
+              truthy: true
+    target:
+      type: Repository
+      lookup: name
+      value: $req.repo
+      exists: true
+    append:
+      workflow_aws_role_refs: workflow_definition.aws_role_refs
+    relations: []
 runtime_stub: null
 runtime_key: GH-REPO-{id}
 runtime_identifiers:

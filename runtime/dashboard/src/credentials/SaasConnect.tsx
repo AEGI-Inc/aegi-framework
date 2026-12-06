@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleHelp, Eye, EyeOff, FileText, ShieldCheck, Upload } from 'lucide-react'
 import { CREDENTIAL_GUIDES, OAUTH_REGISTRATION_GUIDES, PROVIDER_REQUIRED_ACCOUNTS } from './credentialGuides'
+import { AWS_SCOPE_BUNDLES, defaultAwsServices } from '../../../engine/scripts/collect/providers/awsScope'
+
+const AWS_BUNDLE_DESCRIPTIONS: Record<string, string> = {
+  identity: 'STS 계정 확인 및 IAM 사용자·역할·그룹·정책·SAML/OIDC 공급자',
+  network: 'VPC, 서브넷, 보안 그룹, EC2 인스턴스 및 인스턴스 프로파일',
+  database: 'RDS DB 인스턴스',
+  storage: 'S3 버킷 목록, 리전, 퍼블릭 액세스 차단 및 버킷 정책',
+  serverless: 'Lambda 함수 및 함수 URL 설정',
+  identity_center: 'IAM Identity Center(SSO) 인스턴스, 권한 세트, 사용자·그룹 배정',
+  secrets_kms: 'KMS 키·별칭 및 Secrets Manager 비밀 메타데이터(값 미수집)',
+  chatbot: 'AWS Chatbot Slack·Microsoft Teams 채널 설정',
+  appflow: 'Amazon AppFlow 커넥터 프로파일 및 플로우',
+  eventbridge: 'EventBridge 이벤트 소스·버스·연결·API 대상',
+  sns: 'Amazon SNS 주제 및 구독',
+  codebuild: 'AWS CodeBuild 프로젝트 및 소스 연결',
+}
 
 const ENABLED = import.meta.env.VITE_AEGI_COLLECTOR_STATUS !== 'off'
 const ENDPOINT = '/__aegi/local-token'
@@ -431,12 +447,15 @@ const GROUPS: Record<string, GroupSpec[]> = {
   aws: [
     {
       id: 'CRED-AWS-01',
-      label: 'AWS 수집 전용 IAM 사용자 Access Key (최소 정책 17종 또는 ReadOnlyAccess)',
+      label: 'AWS 읽기 전용 수집 자격증명 (1순위: 전용 IAM 역할 + External ID 위임 / 2순위: 전용 IAM 사용자 키)',
       fields: [
         { env: 'AWS_ACCESS_KEY_ID', label: 'AWS Access Key ID', placeholder: 'AKIA...' },
         { env: 'AWS_SECRET_ACCESS_KEY', label: 'AWS Secret Access Key', placeholder: '...', secret: true },
+        { env: 'AWS_ROLE_ARN', label: '위임할 역할 ARN (선택 — 1순위 위임 연결 시 입력)', placeholder: 'arn:aws:iam::111122223333:role/aegi-collector-readonly', optional: true },
+        { env: 'AWS_EXTERNAL_ID', label: 'External ID (선택 — 역할 위임 시 권장)', placeholder: 'example', secret: true, optional: true },
         { env: 'AWS_REGION', label: '기본 리전 (선택, 기본 ap-northeast-2)', placeholder: 'ap-northeast-2', optional: true },
-        { env: 'AWS_ACCOUNT_ID', label: 'AWS 계정 ID (선택 — STS 자동 감지)', placeholder: '123456789012', optional: true },
+        { env: 'AWS_REGIONS', label: '수집 리전 목록 (선택, 쉼표 구분, 비우면 켜진 리전 전체)', placeholder: 'ap-northeast-2, us-east-1', optional: true },
+        { env: 'AWS_ACCOUNT_ID', label: 'AWS 계정 ID (선택 — STS 자동 감지)', placeholder: '111122223333', optional: true },
       ],
     },
   ],
@@ -867,6 +886,39 @@ export default function SaasConnect({
   const [loadingGithubOrgs, setLoadingGithubOrgs] = useState(false)
   const lastFetchedPatRef = useRef<string>('')
   const [atlassianSites, setAtlassianSites] = useState<Array<{ url: string; name?: string }>>([])
+  const [awsServices, setAwsServices] = useState<string[]>(() => defaultAwsServices())
+  const [awsCallerPrincipal, setAwsCallerPrincipal] = useState('')
+  const [awsPolicyJson, setAwsPolicyJson] = useState<{ permissionPolicy: unknown; trustPolicy: unknown; callerPolicy: unknown } | null>(null)
+  const [copiedAwsPolicy, setCopiedAwsPolicy] = useState<'permission' | 'trust' | 'caller' | null>(null)
+
+  useEffect(() => {
+    if (!open || provider !== 'aws' || !ENABLED) return
+    const qs = new URLSearchParams()
+    qs.set('services', awsServices.join(','))
+    const roleArn = (values.AWS_ROLE_ARN || hints.AWS_ROLE_ARN || '').trim()
+    const principal = awsCallerPrincipal.trim()
+    const extId = (values.AWS_EXTERNAL_ID || '').trim()
+    if (roleArn) qs.set('roleArn', roleArn)
+    if (roleArn && principal) qs.set('principal', principal)
+    if (extId) qs.set('externalId', extId)
+    let cancelled = false
+    void fetch(`/__aegi/aws/policy?${qs.toString()}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { permissionPolicy?: unknown; trustPolicy?: unknown; callerPolicy?: unknown } | null) => {
+        if (cancelled) return
+        if (d?.permissionPolicy) {
+          setAwsPolicyJson({
+            permissionPolicy: d.permissionPolicy,
+            trustPolicy: d.trustPolicy ?? null,
+            callerPolicy: d.callerPolicy ?? null,
+          })
+        } else if (roleArn) {
+          setAwsPolicyJson(prev => (prev ? { ...prev, trustPolicy: null, callerPolicy: null } : null))
+        }
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [open, provider, awsServices, values.AWS_ROLE_ARN, hints.AWS_ROLE_ARN, values.AWS_EXTERNAL_ID, awsCallerPrincipal])
 
   const focusField = useCallback((envKey: string, msg?: string) => {
     if (msg) setError(msg)
@@ -1001,6 +1053,13 @@ export default function SaasConnect({
           }
           return next
         })
+        if (provider === 'aws' && data.hints.AWS_SERVICES) {
+          const parsed = data.hints.AWS_SERVICES
+            .split(/[\s,]+/)
+            .map(s => s.trim())
+            .filter(Boolean)
+          if (parsed.length > 0) setAwsServices(parsed)
+        }
         if (provider === 'atlassian') {
           const rawUrls = (data.hints.ATLASSIAN_SITE_URLS || data.hints.ATLASSIAN_SITE_URL || '').trim()
           if (rawUrls) {
@@ -1548,11 +1607,25 @@ export default function SaasConnect({
         updates[scopeEnv] = chosen.join(provider === 'gws' ? ' ' : ',')
       }
     }
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
+    }
     await saveCredentialUpdates(updates)
   }
 
   /** 입력한 환경변수 맵을 로컬 서버(/__aegi/credentials)에 저장하고 UI 상태를 갱신한다. */
   const saveCredentialUpdates = async (updates: Record<string, string>) => {
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
+    }
     if (Object.keys(updates).length === 0) {
       setError('입력한 항목이 없습니다.')
       return
@@ -1692,6 +1765,13 @@ export default function SaasConnect({
           updates[scopeEnv] = nextScopes
         }
       }
+    }
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
     }
     if (Object.keys(updates).length === 0) {
       setError('이 단계에서 새로 입력한 항목이 없습니다.')
@@ -3328,6 +3408,176 @@ export default function SaasConnect({
                 </div>
               )
             })()}
+            {provider === 'aws' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                <div className="sc-guide-card" style={{ marginBottom: 0 }}>
+                  <div className="sc-guide-card-head">
+                    <strong className="sc-guide-card-title">
+                      AWS 최소 권한 연결 및 수집 묶음 선택
+                    </strong>
+                    <span className="sc-guide-card-badge">
+                      {awsServices.length}개 묶음 선택됨
+                    </span>
+                  </div>
+                  <div className="sc-guide-step-desc" style={{ marginTop: '4px' }}>
+                    <strong>1순위</strong>: 전용 읽기 전용 IAM 역할 + <code>External ID</code> 위임(AssumeRole) · <strong>2순위</strong>: 전용 IAM 사용자 액세스 키.{' '}
+                    <strong>루트 계정 액세스 키와 AdministratorAccess 등 관리자 키는 절대 사용하지 마세요.</strong>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '6px', marginTop: '10px' }}>
+                    {AWS_SCOPE_BUNDLES.map(bundle => {
+                      const checkedBundle = awsServices.includes(bundle.id)
+                      return (
+                        <label
+                          key={bundle.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '6px',
+                            padding: '6px 8px',
+                            border: '1px solid var(--border-subtle, #e2e8f0)',
+                            borderRadius: '6px',
+                            fontSize: 'var(--font-size-xs)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checkedBundle}
+                            onChange={e => {
+                              const next = e.target.checked
+                                ? [...awsServices, bundle.id]
+                                : awsServices.filter(id => id !== bundle.id)
+                              setAwsServices(next)
+                              if (next.length === 0) {
+                                setError('묶음을 하나 이상 고르세요')
+                              } else if (error === '묶음을 하나 이상 고르세요') {
+                                setError(null)
+                              }
+                            }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 600 }}>
+                              <code>{bundle.id}</code> ({bundle.actions.length}개 action{bundle.defaultEnabled ? ' · 기본' : ''})
+                            </div>
+                            <div style={{ color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
+                              {AWS_BUNDLE_DESCRIPTIONS[bundle.id] ?? bundle.calls.join(', ')}
+                            </div>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                  {Boolean((values.AWS_ROLE_ARN || hints.AWS_ROLE_ARN || '').trim()) && (
+                    <div style={{ marginTop: '10px' }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--font-size-xs)' }}>
+                        <span style={{ fontWeight: 600 }}>호출 주체 ARN(선택, 비우면 같은 계정)</span>
+                        <input
+                          type="text"
+                          value={awsCallerPrincipal}
+                          onChange={e => setAwsCallerPrincipal(e.target.value)}
+                          placeholder="arn:aws:iam::111122223333:user/aegi-caller"
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-subtle, #cbd5e1)',
+                            fontSize: 'var(--font-size-xs)',
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="ex-btn primary"
+                        onClick={() => {
+                          if (!awsPolicyJson?.permissionPolicy) return
+                          void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.permissionPolicy, null, 2))
+                          setCopiedAwsPolicy('permission')
+                          setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                        }}
+                      >
+                        {copiedAwsPolicy === 'permission' ? '최소 권한 정책 복사됨 ✓' : '최소 권한 정책 복사'}
+                      </button>
+                      <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                        역할에 붙임
+                      </span>
+                    </div>
+                    {awsPolicyJson?.trustPolicy && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="ex-btn"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.trustPolicy, null, 2))
+                            setCopiedAwsPolicy('trust')
+                            setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                          }}
+                        >
+                          {copiedAwsPolicy === 'trust' ? '신뢰 정책 복사됨 ✓' : '신뢰 정책 복사'}
+                        </button>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                          역할의 신뢰 관계
+                        </span>
+                      </div>
+                    )}
+                    {awsPolicyJson?.callerPolicy && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="ex-btn"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.callerPolicy, null, 2))
+                            setCopiedAwsPolicy('caller')
+                            setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                          }}
+                        >
+                          {copiedAwsPolicy === 'caller' ? '호출 주체 정책 복사됨 ✓' : '호출 주체 정책 복사'}
+                        </button>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                          액세스 키를 가진 IAM 사용자에 붙임
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                    <a
+                      href="https://console.aws.amazon.com/iam/home#/policies"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ex-btn sc-guide-link"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      IAM 정책 콘솔 열기 ↗
+                    </a>
+                    <a
+                      href="https://console.aws.amazon.com/iam/home#/roles"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ex-btn sc-guide-link"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      IAM 역할 콘솔 열기 ↗
+                    </a>
+                  </div>
+                  {awsPolicyJson?.trustPolicy && (
+                    <pre
+                      style={{
+                        marginTop: '8px',
+                        padding: '8px',
+                        fontSize: '11px',
+                        borderRadius: '6px',
+                        background: 'var(--bg-subtle, #f8fafc)',
+                        overflowX: 'auto',
+                      }}
+                    >
+                      {JSON.stringify(awsPolicyJson.trustPolicy, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            )}
             {(provider === 'github' || provider === 'slack') && renderScopeSelector()}
             {(provider === 'github' && tab === 'manual'
               ? groups.filter(g => g.id === 'CRED-GH-02') // PAT 탭에서는 GitHub App 및 수동 테넌트 숨기고 오직 PAT만 노출!

@@ -14,14 +14,15 @@ export { fetchTransport, parseNextLink, redact, type HttpRequest, type HttpRespo
 export interface Auth {
   /** 자격증명 ID (CRED-GH-01 등). 원본 봉투에 이것만 남긴다 */
   ref: string
-  headers(method: string, url: string): Promise<Record<string, string>>
+  headers(method: string, url: string, body?: string, reqHeaders?: Record<string, string>): Promise<Record<string, string>>
   /** 응답을 보고 한 번 더 보내야 하면 true (Okta DPoP nonce 갱신) */
   retryAfterResponse?(res: HttpResponse): boolean
 }
 
 export class ReadOnlyViolation extends Error {}
 
-export type ReadOnlyPostKind = 'graphql' | 'snowflake-log' | 'gcp-log'
+/** snowflake-log 는 감사 로그의 고정 SELECT 문, snowflake_sql 은 객체 수집(SNOW-04)의 SHOW · DESC 문 하나, aws 는 명시 목록의 List·Describe·Get POST */
+export type ReadOnlyPostKind = 'graphql' | 'snowflake-log' | 'gcp-log' | 'snowflake_sql' | 'aws'
 
 export interface SendOptions {
   method?: 'GET' | 'POST'
@@ -86,7 +87,7 @@ export class HttpLayer {
 
   async send(url: string, auth: Auth | null, options: SendOptions = {}): Promise<HttpResponse> {
     const method = options.method ?? 'GET'
-    if (method !== 'GET' && !isAllowedReadOnlyPost(url, options.body, options.readOnlyPost)) {
+    if (method !== 'GET' && !isAllowedReadOnlyPost(url, options.body, options.readOnlyPost, options.headers)) {
       throw new ReadOnlyViolation(`수집기는 쓰기 요청을 보내지 않는다: ${method} ${url}`)
     }
     let serverRetries = 0
@@ -97,8 +98,11 @@ export class HttpLayer {
       let res: HttpResponse
       try {
         // 토큰 교환도 auth.headers() 안에서 일어난다. 그 연결 끊김도 같이 다시 시도한다
-        const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}), ...(auth ? await auth.headers(method, url) : {}) }
-        if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+        const baseHeaders: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
+        if (options.body !== undefined && !Object.keys(baseHeaders).some(k => k.toLowerCase() === 'content-type')) {
+          baseHeaders['Content-Type'] = 'application/json'
+        }
+        const headers: Record<string, string> = { ...baseHeaders, ...(auth ? await auth.headers(method, url, options.body, baseHeaders) : {}) }
         req = { method, url, headers, body: options.body }
         res = await this.opts.transport(req)
       } catch (err) {
@@ -109,12 +113,13 @@ export class HttpLayer {
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
       }
-      if (res.status === 429 && rateRetries < (this.opts.maxRetry429 ?? 8)) {
+      const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
+      if ((res.status === 429 || awsThrottle) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue
       }
-      if (res.status >= 500 && serverRetries < 3) {
+      if (res.status >= 500 && !awsThrottle && serverRetries < 3) {
         serverRetries++
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
@@ -128,6 +133,33 @@ export class HttpLayer {
       return res
     }
   }
+}
+
+const AWS_THROTTLE_CODES = /^(Throttling|ThrottlingException|ThrottledException|RequestLimitExceeded|TooManyRequestsException|SlowDown|RequestThrottled|RequestThrottledException|ProvisionedThroughputExceededException|BandwidthLimitExceeded|PriorRequestNotComplete|EC2ThrottledException|TransactionInProgressException)$/
+
+function isAwsRequest(req: HttpRequest, readOnlyPost?: ReadOnlyPostKind): boolean {
+  if (readOnlyPost === 'aws') return true
+  const authHeader = req.headers.Authorization ?? req.headers.authorization ?? ''
+  return authHeader.startsWith('AWS4-HMAC-SHA256 ')
+}
+
+function isAwsThrottleResponse(res: HttpResponse): boolean {
+  if (res.status !== 400 && res.status !== 503) return false
+  let code = ''
+  if (res.body && typeof res.body === 'object') {
+    const b = res.body as Record<string, unknown>
+    code = String(b.__type ?? b.Code ?? b.code ?? '')
+  } else if (typeof res.body === 'string') {
+    const m = /<Code>([^<]+)<\/Code>/.exec(res.body)
+    if (m) {
+      code = m[1]
+    } else {
+      const parsed = parseJsonObject(res.body)
+      if (parsed) code = String(parsed.__type ?? parsed.Code ?? parsed.code ?? '')
+    }
+  }
+  const normalized = code.includes('#') ? code.split('#').pop()! : code
+  return AWS_THROTTLE_CODES.test(normalized.trim())
 }
 
 /** 응답을 받지 못한 연결 오류인가 (Node fetch 는 TypeError('fetch failed') 에 cause.code 를 단다) */
@@ -168,10 +200,57 @@ export function isSnowflakeLogStatementRequest(url: string, body: string | undef
   return typeof obj.statement === 'string' && SNOWFLAKE_LOG_STATEMENTS.includes(obj.statement)
 }
 
-export function isAllowedReadOnlyPost(url: string, body: string | undefined, kind: ReadOnlyPostKind | undefined): boolean {
+export const AWS_READ_ONLY_TARGETS = new Set([
+  'SWBExternalService.ListInstances',
+  'SWBExternalService.ListPermissionSets',
+  'SWBExternalService.DescribePermissionSet',
+  'SWBExternalService.ListAccountsForProvisionedPermissionSet',
+  'SWBExternalService.ListAccountAssignments',
+  'AWSIdentityStore.ListUsers',
+  'AWSIdentityStore.ListGroups',
+  'AWSIdentityStore.ListGroupMemberships',
+  'TrentService.ListKeys',
+  'TrentService.DescribeKey',
+  'TrentService.ListAliases',
+  'secretsmanager.ListSecrets',
+  'AWSEvents.ListEventSources',
+  'AWSEvents.ListEventBuses',
+  'AWSEvents.ListApiDestinations',
+  'AWSEvents.ListConnections',
+  'CodeBuild_20161006.ListProjects',
+  'CodeBuild_20161006.BatchGetProjects',
+])
+
+const AWS_READ_ONLY_REST_PATHS: Record<string, Set<string>> = {
+  chatbot: new Set([
+    '/describe-slack-workspaces',
+    '/describe-slack-channel-configurations',
+    '/list-ms-teams-configured-teams',
+    '/list-ms-teams-channel-configurations',
+  ]),
+  appflow: new Set([
+    '/describe-connector-profiles',
+    '/list-flows',
+  ]),
+}
+
+export function isAwsReadOnlyPost(url: string, body: string | undefined, headers?: Record<string, string>): boolean {
+  let u: URL
+  try { u = new URL(url) } catch { return false }
+  if (u.protocol !== 'https:' || !u.hostname.endsWith('.amazonaws.com') || u.hostname.length <= '.amazonaws.com'.length) return false
+  if (body !== undefined && body !== '' && !parseJsonObject(body)) return false
+  const target = Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === 'x-amz-target')?.[1]?.trim()
+  if (target) return AWS_READ_ONLY_TARGETS.has(target)
+  const svc = u.hostname.split('.')[0]
+  return AWS_READ_ONLY_REST_PATHS[svc]?.has(u.pathname) ?? false
+}
+
+export function isAllowedReadOnlyPost(url: string, body: string | undefined, kind: ReadOnlyPostKind | undefined, headers?: Record<string, string>): boolean {
   if (kind === 'graphql') return isGraphqlQuery(body)
   if (kind === 'gcp-log') return isGcpLogListRequest(url, body)
   if (kind === 'snowflake-log') return isSnowflakeLogStatementRequest(url, body)
+  if (kind === 'snowflake_sql') return isSnowflakeReadStatement(body)
+  if (kind === 'aws') return isAwsReadOnlyPost(url, body, headers)
   return false
 }
 
@@ -183,6 +262,20 @@ export function isGraphqlQuery(body: string | undefined): boolean {
   if (typeof query !== 'string') return false
   const q = query.replace(/#[^\n]*/g, '').trim()
   return (q.startsWith('{') || /^query\b/.test(q)) && !/\b(mutation|subscription)\b/.test(q)
+}
+
+/**
+ * Snowflake SQL API(POST /api/v2/statements)는 읽기도 POST 다. SHOW · DESC(DESCRIBE) 문 하나만 읽기로 본다.
+ * 문을 잇는 세미콜론, 결과를 다음 문으로 넘기는 파이프(->>), 주석, $$ 블록은 막는다. 끝의 세미콜론 하나는 허용한다
+ */
+export function isSnowflakeReadStatement(body: string | undefined): boolean {
+  if (!body) return false
+  let statement: unknown
+  try { statement = (JSON.parse(body) as { statement?: unknown }).statement } catch { return false }
+  if (typeof statement !== 'string') return false
+  const s = statement.trim().replace(/;$/, '')
+  if (/;|->>|--|\/\*|\$\$/.test(s)) return false
+  return /^(SHOW|DESC|DESCRIBE)\s/i.test(s)
 }
 
 export function rateLimitRemaining(res: HttpResponse): number | null {

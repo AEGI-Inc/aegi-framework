@@ -146,6 +146,10 @@ export function buildCrosswalkLinks(ds: DatasetV2, ctx: NormalizeContext, raw: R
     ds.addRelation({ provider: source!.canonical.provider, type: r.rt as RelationInputV2['type'], source: r.s, target: r.d, basis: 'stated', obs: obsOf(source), properties: { ...marks, matched_on: matchedOn(...r.via), crosswalk_kind: r.kind } })
   }
   writeAutomationLinks(ds, result.links.filter(l => l.link_kind === 'automation'))
+  writeWorkloadFederationLinks(ds, result.links.filter(l => l.link_kind === 'workload_federation'))
+  writeSamlRoleAssignmentLinks(ds, result.links.filter(l => l.link_kind === 'saml_role_assignment'))
+  writeDisclosedLinks(ds, result.links.filter(l => l.link_kind === 'aws_role_reference'), 'aws_role_reference', 'AWS-ROLE-REF', 'AWS 역할 참조')
+  writeDisclosedLinks(ds, result.links.filter(l => l.link_kind === 'credential_tenant'), 'credential_tenant', 'CRED-TENANT', '자격증명 테넌트')
   writePersonLinks(ds, ctx, result.links.filter(l => !l.link_kind), cw.hubs ?? [], objects, result.addresses)
   writeNotes(ds, result)
   return result
@@ -244,6 +248,44 @@ function writeAutomationLinks(ds: DatasetV2, links: JoinLink[]): void {
       level: weakest(edges.map(e => e.level)) as IdentityLink['level'],
       source: { method: 'deterministic_rule', view_version: 2, basis: `${group[0].kind}: ${matchedOn(...group[0].via)} — 허브를 안 거친 자동화 (Link_Schema_v3 「현재 방법 없음」)` },
       meta: { person_name: `자동화 ${display(members[0])}`, display_name: `${display(members[0])} ↔ ${display(hub)}`, kind: 'automation', edges },
+    })
+  }
+}
+
+function writeWorkloadFederationLinks(ds: DatasetV2, links: JoinLink[]): void {
+  const display = (k: string) => ds.get(k)?.fixture_meta?.display_name ?? k
+  for (const l of links) {
+    const hash = createHash('sha256').update(`${l.a}|${l.b}`).digest('hex').slice(0, 12)
+    ds.links.push({
+      link_id: `LNK-WIF-${hash}`,
+      set: [
+        { provider: ds.get(l.a)!.canonical.provider as IdentityLinkMember['provider'], object_key: l.a },
+        { provider: ds.get(l.b)!.canonical.provider as IdentityLinkMember['provider'], object_key: l.b },
+      ],
+      level: l.level as IdentityLink['level'],
+      source: { method: 'deterministic_rule', view_version: 2, basis: `${l.kind}: ${matchedOn(...l.via)}` },
+      meta: { person_name: `워크로드 페더레이션 ${display(l.a)}`, display_name: `${display(l.b)} → ${display(l.a)}`, kind: 'workload_federation', edges: [edgeOf(l)] },
+    })
+  }
+}
+
+function writeSamlRoleAssignmentLinks(ds: DatasetV2, links: JoinLink[]): void {
+  writeDisclosedLinks(ds, links, 'saml_role_assignment', 'SAML-ROLE', 'AWS 역할 배정')
+}
+
+function writeDisclosedLinks(ds: DatasetV2, links: JoinLink[], kind: string, idPrefix: string, labelPrefix: string): void {
+  const display = (k: string) => ds.get(k)?.fixture_meta?.display_name ?? k
+  for (const l of links) {
+    const hash = createHash('sha256').update(`${l.a}|${l.b}`).digest('hex').slice(0, 12)
+    ds.links.push({
+      link_id: `LNK-${idPrefix}-${hash}`,
+      set: [
+        { provider: ds.get(l.a)!.canonical.provider as IdentityLinkMember['provider'], object_key: l.a },
+        { provider: ds.get(l.b)!.canonical.provider as IdentityLinkMember['provider'], object_key: l.b },
+      ],
+      level: l.level as IdentityLink['level'],
+      source: { method: 'deterministic_rule', view_version: 2, basis: `${l.kind}: ${matchedOn(...l.via)}` },
+      meta: { person_name: `${labelPrefix} ${display(l.a)}`, display_name: `${display(l.a)} → ${display(l.b)}`, kind, edges: [edgeOf(l)] },
     })
   }
 }

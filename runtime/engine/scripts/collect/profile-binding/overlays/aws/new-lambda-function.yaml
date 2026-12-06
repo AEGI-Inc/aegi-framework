@@ -32,6 +32,7 @@ runtime_rules:
       environment_variable_keys: EnvironmentVariableKeys
       vpc_config: VpcConfig
       account_id: AccountId
+      function_url_host: {const: null}
     display: "{FunctionName}"
     relations:
       - type: contained_in
@@ -45,3 +46,14 @@ runtime_rules:
         when: {path: RoleName, present: true}
         basis: stated
         require: [target]
+  - id: function_url_configs
+    kind: enrich
+    sources:
+      - call: AWS-06
+        request: {kind: function_url_configs}
+        items: (root)
+    target:
+      type: LambdaFunction
+      id: $req.function_name
+    set:
+      function_url_host: FunctionUrlHost

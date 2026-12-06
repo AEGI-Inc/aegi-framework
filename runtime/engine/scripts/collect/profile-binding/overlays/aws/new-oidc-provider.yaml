@@ -1,0 +1,35 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: iam
+object_type: OIDCProvider
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: Arn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-OIDC-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-08
+        request: {kind: oidc_provider}
+        items: (root)
+    id_expr: Arn
+    properties:
+      arn: Arn
+      url: Url
+      client_ids: ClientIDList
+      create_date: CreateDate
+    display: "{Url|Arn}"
+    relations:
+      - type: registered_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]

@@ -1,0 +1,41 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: events
+object_type: EventBridgeApiDestination
+interfaces: [Endpoint]
+identity:
+  primary:
+    - {name: id, expr: ApiDestinationArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-EV-APIDEST-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-15
+        request: {kind: eventbridge_api_destinations}
+        items: ApiDestinations
+    id_expr: ApiDestinationArn
+    properties:
+      arn: ApiDestinationArn
+      name: Name
+      invocation_endpoint: InvocationEndpoint
+      slack_team_id: SlackTeamId
+      url_host: {op: url_host, of: InvocationEndpoint}
+      connection_arn: ConnectionArn
+      http_method: HttpMethod
+      state: ApiDestinationState
+      account_id: AccountId
+      region: Region
+    display: "{Name|ApiDestinationArn}"
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]
