@@ -8,7 +8,7 @@
 
 화면과 판정은 `runtime/dashboard/`, `runtime/engine/`에서 직접 관리한다.
 
-수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 밖으로 나가는 요청은 넷뿐이다.
+수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 밖으로 나가는 요청은 넷뿐이다.
 - 각 SaaS의 읽기 API(조회 호출만)
 - Splunk를 연결한 경우 그 Splunk의 검색 REST
 - AI 키를 넣은 경우 그 AI 회사 API. 질문과 함께, AI 가 답하려고 조회한 그래프·감사 로그 결과(계정, 이메일, 권한, 이벤트 등)도 간다. 자격증명은 가지 않는다.

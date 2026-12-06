@@ -15,7 +15,7 @@ import { verifyDataset } from './verify-output.mjs'
 import { runProfileRules } from './profile-runtime.mjs'
 import { applyReviewedReferenceRules } from './reviewed-reference-rules.mjs'
 import { enrichDataset } from './enrich-dataset.mjs'
-import { writeJson } from './json-stream.mjs'
+import { createJsonArrayWriter, writeJson } from './json-stream.mjs'
 import { dashProvider } from './provider-map.mjs'
 import YAML from 'yaml'
 
@@ -825,7 +825,15 @@ runnerReport.cut_actions_shadow = cutActionsShadow(files, products)
 if (runnerReport.cut_actions_shadow.status === 'error') console.warn('cut actions shadow failed: ' + runnerReport.cut_actions_shadow.error)
 // 사건 기록(Activity): 로그 사건을 사건 사전으로 한 모양으로. 보관만 한다(files 와 products 밖이라 판정에 들지 않는다)
 const { buildActivities } = await tsImport('../../shared/activities.ts', import.meta.url)
-const activities = buildActivities(cohortData.raw, objs, { selfClientIds: (process.env.AEGI_GWS_SELF_CLIENT_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean) })
+// 기록은 배열에 모으지 않고 activities.json 에 하나씩 흘려 쓴다(감사 로그가 많으면 기록 배열이 힙을 넘는다). check 면 쓰지 않는다
+if (!options.check) fs.mkdirSync(OUT, { recursive: true })
+const activityWriter = options.check ? null : createJsonArrayWriter(path.join(OUT, 'activities.json'))
+let activities
+try {
+  activities = buildActivities(cohortData.raw, objs, { selfClientIds: (process.env.AEGI_GWS_SELF_CLIENT_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean), onRecord: activityWriter ? a => activityWriter.push(a) : () => {} })
+} finally {
+  activityWriter?.close()
+}
 runnerReport.activities = activities.summary
 if (!options.check) {
   fs.mkdirSync(OUT, { recursive: true })
@@ -835,7 +843,6 @@ write('relations', rels)
 write('links', enriched.links)
 write('observations', enriched.observations)
 write('evidence_links', enriched.evidenceLinks)
-write('activities', activities.records)
 
   write('runner-report', runnerReport)
   write('verify', verification)

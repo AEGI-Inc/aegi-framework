@@ -3,7 +3,7 @@
  *
  * - 데이터 호출은 GET 만. 예외는 GitHub GraphQL 조회(query) 하나이고 mutation 은 막는다.
  * - 토큰 교환(POST)은 auth/ 모듈이 전송 계층을 직접 부른다. 데이터를 바꾸는 호출이 아니다.
- * - 오류 처리 (7.2절): 429 는 Retry-After 만큼(없으면 x-rate-limit-reset 시각까지) 기다려 다시, 5xx 는 최대 3회 다시.
+ * - 오류 처리 (7.2절): 429 는 Retry-After·x-rate-limit-reset·x-ratelimit-reset(ISO) 만큼(없으면 30초 상한 지수 백오프로 최대 8회) 기다려 다시, 5xx 는 최대 3회 다시.
  *   401·403·404 의 판단은 호출 실행기(runner.ts)가 한다.
  */
 import { fetchTransport, parseNextLink, redact, sleep, type HttpRequest, type HttpResponse, type Transport } from '../../setup/core'
@@ -46,12 +46,17 @@ export interface HttpLayerOptions {
 
 /** x-rate-limit-reset 을 따라 기다리는 가장 긴 시간(초). Okta 한도 창은 1분이라, 시계가 어긋나도 이보다 오래 멈추지 않는다 */
 export const RATE_RESET_WAIT_MAX_SECONDS = 120
+/** x-ratelimit-reset(ISO 8601) 을 따라 기다리는 가장 긴 시간(초). Atlassian 한도는 매시 정각에 풀린다 */
+export const RATE_RESET_ISO_WAIT_MAX_SECONDS = 3700
+/** 헤더가 없는 429 지수 백오프의 상한(초) */
+export const RATE_BACKOFF_MAX_SECONDS = 30
 
 /**
  * 429 뒤 다시 보내기 전에 기다릴 초.
  * - Retry-After(초)가 있으면 그만큼. 값이 이상하면 1초.
  * - 없고 x-rate-limit-reset(한도가 풀리는 시각, epoch 초)이 있으면 그 시각 1초 뒤까지 (#436, Okta 는 Retry-After 를 주지 않는다).
- * - 둘 다 없으면(Atlassian Admin API 등) 1, 2, 4, 8, 16 배로 늘린다.
+ * - 없고 x-ratelimit-reset(ISO 8601 시각)이 있으면 그 시각 1초 뒤까지, 최대 3700초 (Atlassian 시간당 한도).
+ * - 모두 없으면 1, 2, 4, 8, 16, 30, 30, 30초로 늘린다(상한 30초).
  */
 export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: number): number {
   const retryAfter = res.headers['retry-after']
@@ -65,7 +70,15 @@ export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: 
     const wait = Math.ceil(reset - nowMs / 1000) + 1
     return Math.min(Math.max(wait, 1), RATE_RESET_WAIT_MAX_SECONDS)
   }
-  return 2 ** (attempt - 1)
+  const isoResetHeader = res.headers['x-ratelimit-reset']
+  if (isoResetHeader !== undefined && !Number.isFinite(Number(isoResetHeader))) {
+    const isoResetMs = Date.parse(isoResetHeader)
+    if (Number.isFinite(isoResetMs)) {
+      const wait = Math.ceil((isoResetMs - nowMs) / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
+  }
+  return Math.min(2 ** (attempt - 1), RATE_BACKOFF_MAX_SECONDS)
 }
 
 export class HttpLayer {
@@ -96,7 +109,7 @@ export class HttpLayer {
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
       }
-      if (res.status === 429 && rateRetries < (this.opts.maxRetry429 ?? 5)) {
+      if (res.status === 429 && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue

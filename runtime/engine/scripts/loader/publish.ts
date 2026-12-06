@@ -82,7 +82,7 @@ async function publish(target: ReturnType<typeof parseTarget>, exec: SqlExecutor
 
   const t0 = Date.now()
   const approvals = await readApprovals(exec)
-  const computed = computeSnapshot(target.datasetDir, { approvals, verifyCuts: true })
+  const computed = computeSnapshot(target.datasetDir, { approvals, verifyCuts: true, verdicts: 'integration' })
   if (approvals.length) console.log(`승인 목록 ${approvals.length}행을 위협 판정에 씀`)
   if (exported) computed.datasetSha256 = exported.datasetSha256
   console.log(`계산: 위협 ${computed.threatsV2.length}, 자격증명 피해 범위 ${computed.blast.length} (${Date.now() - t0}ms)`)
