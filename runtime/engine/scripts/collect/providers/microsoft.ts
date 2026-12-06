@@ -601,10 +601,22 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         }
       }
 
+      // 시스템 DNS 가 127.0.0.1 처럼 응답 없는 로컬 주소면 ECONNREFUSED 가 난다(2026-12-07 로컬 수집).
+      // 공개 리졸버로 한 번 바꿔 다시 묻는다. 주입된 리졸버(시험)는 바꾸지 않는다
+      let switched = !!ctx.dnsResolver
       const queryDns = async <T>(record: string, fn: () => Promise<T>, fallback: T): Promise<{ ok: true; value: T } | { ok: false }> => {
         try {
           return { ok: true, value: await fn() }
         } catch (err: any) {
+          if (err?.code === 'ECONNREFUSED' && !switched) {
+            switched = true
+            const { Resolver } = await import('node:dns/promises')
+            const pub = new Resolver()
+            pub.setServers(['1.1.1.1', '8.8.8.8'])
+            resolver = pub
+            api.note('dns_fallback:1.1.1.1,8.8.8.8')
+            return queryDns(record, fn, fallback)
+          }
           if (err?.code === 'ENODATA' || err?.code === 'ENOTFOUND') return { ok: true, value: fallback }
           const code = typeof err?.code === 'string' && err.code ? err.code : 'unknown'
           api.partial(`dns_error:${record}:${code}`)
