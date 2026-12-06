@@ -59,6 +59,13 @@ runtime_rules:
       lastLoginTime: lastLoginTime
       principal_kind:
         const: human
+      aws_role_arns:
+        if:
+          path:
+            op: count
+            of: {op: aws_role_arns, of: customSchemas}
+          truthy: true
+        then: {op: aws_role_arns, of: customSchemas}
     display: "{$vars.email}"
     relations:
       - type: member_of

@@ -1,0 +1,49 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: chatbot
+object_type: ChatbotTeamsChannelConfiguration
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: chatConfigurationArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-CHATBOT-TEAMS-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-11
+        request: {kind: chatbot_teams_channels}
+        items: teamChannelConfigurations
+    id_expr: chatConfigurationArn
+    properties:
+      arn: chatConfigurationArn
+      team_id: teamId
+      team_name: teamName
+      tenant_id: tenantId
+      channel_id: channelId
+      channel_name: channelName
+      iam_role_arn: iamRoleArn
+      guardrail_policy_arns: guardrailPolicyArns
+      sns_topic_arns: snsTopicArns
+    display:
+      any:
+        - channelName
+        - channelId
+        - chatConfigurationArn
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]
+      - type: acts_as
+        source: $self
+        target: {type: IAMRole, lookup: arn, value: iamRoleArn}
+        basis: stated
+        require: [target]

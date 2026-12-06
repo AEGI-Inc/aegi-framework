@@ -355,7 +355,7 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
 
   return {
     ref: opts.ref,
-    async headers(method: string, url: string) {
+    async headers(method: string, url: string, body?: string, reqHeaders?: Record<string, string>) {
       const u = new URL(url)
       const service = opts.service ?? u.hostname.split('.')[0]
       const signingRegion =
@@ -368,7 +368,7 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
       const amzDate = iso
       const dateStamp = iso.slice(0, 8)
 
-      const payloadHash = sha256Hex('')
+      const payloadHash = sha256Hex(body ?? '')
 
       const rawPath = u.pathname || '/'
       const canonicalUri = rawPath.split('/').map(seg => encodeRfc3986(decodeURIComponent(seg))).join('/') || '/'
@@ -387,6 +387,14 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
       }
       if (opts.sessionToken) {
         headerMap['x-amz-security-token'] = opts.sessionToken
+      }
+      if (reqHeaders) {
+        for (const [k, v] of Object.entries(reqHeaders)) {
+          const lower = k.toLowerCase()
+          if (lower === 'content-type' || lower === 'x-amz-target') {
+            headerMap[lower] = v.trim()
+          }
+        }
       }
 
       const sortedHeaderKeys = Object.keys(headerMap).sort()
@@ -425,6 +433,119 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
         ret['X-Amz-Security-Token'] = opts.sessionToken
       }
       return ret
+    },
+  }
+}
+
+export function isAwsExpiredTokenResponse(res: HttpResponse): boolean {
+  if (res.status !== 400 && res.status !== 401 && res.status !== 403) return false
+  const bodyStr = typeof res.body === 'string' ? res.body : JSON.stringify(res.body ?? {})
+  return /ExpiredToken|ExpiredTokenException|RequestExpired/i.test(bodyStr)
+}
+
+function xmlExtract(xml: string, tag: string): string | undefined {
+  const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(xml)
+  return m ? m[1].trim() : undefined
+}
+
+export function createAwsRoleSession(opts: {
+  ref: string
+  accessKeyId: string
+  secretAccessKey: string
+  sessionToken?: string
+  roleArn: string
+  externalId?: string
+  stsRegion?: string
+  transport: Transport
+  now?: () => number
+}): { forService: (region: string, service?: string) => Auth; invalidate: () => void } {
+  const nowMs = opts.now ?? (() => Date.now())
+  let cached: { accessKeyId: string; secretAccessKey: string; sessionToken: string; exp: number } | null = null
+
+  async function ensureCredentials() {
+    if (cached && cached.exp > nowMs() + 5 * 60_000) return cached
+    const region = opts.stsRegion ?? 'us-east-1'
+    const qs = new URLSearchParams({
+      Action: 'AssumeRole',
+      Version: '2011-06-15',
+      RoleArn: opts.roleArn,
+      RoleSessionName: 'aegi-collector',
+      DurationSeconds: '3600',
+    })
+    if (opts.externalId) qs.set('ExternalId', opts.externalId)
+    const url = `https://sts.${region}.amazonaws.com/?${qs.toString()}`
+    const baseAuth = awsSigV4Auth({
+      ref: opts.ref,
+      accessKeyId: opts.accessKeyId,
+      secretAccessKey: opts.secretAccessKey,
+      sessionToken: opts.sessionToken,
+      region,
+      service: 'sts',
+      now: () => new Date(nowMs()),
+    })
+    const headers = { Accept: 'application/json', ...(await baseAuth.headers('GET', url)) }
+    const res = await opts.transport({ method: 'GET', url, headers })
+    if (res.status !== 200) {
+      throw new TokenError(`AWS AssumeRole 실패 (${res.status})`)
+    }
+    let ak: string | undefined
+    let sk: string | undefined
+    let st: string | undefined
+    let expStr: string | undefined
+    if (typeof res.body === 'string') {
+      ak = xmlExtract(res.body, 'AccessKeyId')
+      sk = xmlExtract(res.body, 'SecretAccessKey')
+      st = xmlExtract(res.body, 'SessionToken')
+      expStr = xmlExtract(res.body, 'Expiration')
+    } else if (res.body && typeof res.body === 'object') {
+      const b = res.body as any
+      const creds = b?.AssumeRoleResponse?.AssumeRoleResult?.Credentials ?? b?.Credentials
+      ak = creds?.AccessKeyId
+      sk = creds?.SecretAccessKey
+      st = creds?.SessionToken
+      expStr = creds?.Expiration
+    }
+    if (!ak || !sk || !st) {
+      throw new TokenError('AWS AssumeRole 응답에 임시 자격증명이 없다')
+    }
+    const exp = expStr ? Date.parse(expStr) : nowMs() + 3600_000
+    cached = {
+      accessKeyId: ak,
+      secretAccessKey: sk,
+      sessionToken: st,
+      exp: Number.isFinite(exp) ? exp : nowMs() + 3600_000,
+    }
+    return cached
+  }
+
+  return {
+    invalidate() {
+      cached = null
+    },
+    forService(region: string, service?: string): Auth {
+      return {
+        ref: opts.ref,
+        async headers(method, url, body, reqHeaders) {
+          const creds = await ensureCredentials()
+          const signer = awsSigV4Auth({
+            ref: opts.ref,
+            accessKeyId: creds.accessKeyId,
+            secretAccessKey: creds.secretAccessKey,
+            sessionToken: creds.sessionToken,
+            region,
+            service,
+            now: () => new Date(nowMs()),
+          })
+          return signer.headers(method, url, body, reqHeaders)
+        },
+        retryAfterResponse(res) {
+          if (isAwsExpiredTokenResponse(res)) {
+            cached = null
+            return true
+          }
+          return false
+        },
+      }
     },
   }
 }

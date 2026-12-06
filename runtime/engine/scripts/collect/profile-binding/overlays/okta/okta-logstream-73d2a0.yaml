@@ -19,6 +19,15 @@ runtime_rules:
       status: status
       created: created
       lastUpdated: lastUpdated
+      aws_account_id:
+        op: null_if_missing
+        of: settings.accountId
+      aws_region:
+        op: null_if_missing
+        of: settings.region
+      event_source_name:
+        op: null_if_missing
+        of: settings.eventSourceName
     display: 로그 스트림 {name|id}
     relations:
       - type: owned_by

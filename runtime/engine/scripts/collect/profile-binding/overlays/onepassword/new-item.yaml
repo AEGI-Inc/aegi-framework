@@ -32,6 +32,9 @@ runtime_rules:
       created_at: created_at
       updated_at: updated_at
       url_count: {op: count, of: urls}
+      urls:
+        if: {path: urls, present: true}
+        then: {op: pluck, field: href, of: urls}
       grant_target: {const: false}
     display: "{title|id}"
     relations:

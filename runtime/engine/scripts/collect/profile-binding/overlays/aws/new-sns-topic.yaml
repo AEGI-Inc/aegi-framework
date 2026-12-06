@@ -1,0 +1,34 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: sns
+object_type: SNSTopic
+interfaces: [Resource]
+identity:
+  primary:
+    - {name: id, expr: TopicArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-SNS-TOPIC-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-14
+        request: {kind: sns_topics}
+        items: (array_or:Topics)
+    id_expr: TopicArn
+    properties:
+      arn: TopicArn
+      account_id: AccountId
+      region: Region
+    display: "{TopicArn}"
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]

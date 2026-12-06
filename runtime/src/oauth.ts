@@ -6,6 +6,7 @@ import { atomicUpdateEnvFile } from '../engine/scripts/collect/config.ts'
 import {
   atlassianBasicAuth,
   awsSigV4Auth,
+  createAwsRoleSession,
   bearerAuth,
   githubAppAuth,
   googleDwdAuthFactory,
@@ -2021,21 +2022,47 @@ export async function testCredentialConnection(
       }
       const region = (merged.AWS_REGION ?? '').trim() || 'ap-northeast-2'
       const sessionToken = (merged.AWS_SESSION_TOKEN ?? '').trim() || undefined
-      const auth = awsSigV4Auth({ ref: 'CRED-AWS-01', accessKeyId, secretAccessKey, sessionToken, region, service: 'sts' })
+      const roleArn = (merged.AWS_ROLE_ARN ?? '').trim() || undefined
+      const externalId = (merged.AWS_EXTERNAL_ID ?? '').trim() || undefined
+      const auth = roleArn
+        ? createAwsRoleSession({
+            ref: 'CRED-AWS-01',
+            accessKeyId,
+            secretAccessKey,
+            sessionToken,
+            roleArn,
+            externalId,
+            stsRegion: region,
+            transport,
+          }).forService(region, 'sts')
+        : awsSigV4Auth({ ref: 'CRED-AWS-01', accessKeyId, secretAccessKey, sessionToken, region, service: 'sts' })
       const url = `https://sts.${region}.amazonaws.com/?Action=GetCallerIdentity&Version=2011-06-15`
-      const headers = await auth.headers('GET', url)
+      let headers: Record<string, string>
+      try {
+        headers = await auth.headers('GET', url)
+      } catch (err) {
+        return { ok: false, detail: err instanceof Error ? err.message : String(err) }
+      }
       const res = await transport({ method: 'GET', url, headers: { Accept: 'application/json', ...headers } })
       const body = res.body as {
         GetCallerIdentityResponse?: { GetCallerIdentityResult?: { Account?: string; Arn?: string } }
         ErrorResponse?: { Error?: { Message?: string; Code?: string } }
-      } | undefined
+      } | string | undefined
       if (res.status !== 200) {
-        const errMsg = body?.ErrorResponse?.Error?.Message || body?.ErrorResponse?.Error?.Code || `HTTP ${res.status}`
+        const errMsg = typeof body === 'string'
+          ? (/<Message>([^<]+)<\/Message>/.exec(body)?.[1] || /<Code>([^<]+)<\/Code>/.exec(body)?.[1] || `HTTP ${res.status}`)
+          : (body?.ErrorResponse?.Error?.Message || body?.ErrorResponse?.Error?.Code || `HTTP ${res.status}`)
         return { ok: false, detail: `AWS STS GetCallerIdentity 실패: ${errMsg}` }
       }
-      const result = body?.GetCallerIdentityResponse?.GetCallerIdentityResult
-      const account = result?.Account ?? '확인됨'
-      const arn = result?.Arn ?? ''
+      const result = typeof body === 'string' ? undefined : body?.GetCallerIdentityResponse?.GetCallerIdentityResult
+      const account = result?.Account ?? (typeof body === 'string' ? /<Account>([^<]+)<\/Account>/.exec(body)?.[1] : undefined) ?? '확인됨'
+      const arn = result?.Arn ?? (typeof body === 'string' ? /<Arn>([^<]+)<\/Arn>/.exec(body)?.[1] : undefined) ?? ''
+      if (arn) {
+        const partition = arn.split(':')[1]
+        if (partition && partition !== 'aws') {
+          return { ok: false, detail: `지원하지 않는 AWS 파티션입니다 (${partition}). 상용 aws 파티션(arn:aws:...)만 지원합니다.` }
+        }
+      }
       return { ok: true, detail: `연결 확인 완료 (AWS 계정: ${account}${arn ? `, ${arn}` : ''}, 리전: ${region})` }
     }
 

@@ -4,7 +4,7 @@ sources:
   format: 1a3d30c(aegi-knowledge#78, 2026-10-27) 처음 적음. 파일 양식 이름
   status: 1a3d30c(#78). 구현 후보 — 엔진 정규화 overlay 로 옮겨 가는 중
   scope: 1a3d30c(#78). 9 interface · 17 관계는 그대로, 수집 레코드 위에 더하는 투영만
-  objects: 1a3d30c(#78) Atlassian AutomationRule · AutomationRequestEndpoint(Atlassian Automation REST rule 문서, references), e0e941e(#231, 2026-11-04) Salesforce FlowSlackActionEndpoint(Tooling API Flow 메타데이터 actionCalls), ba3482d(#233, 2026-11-04) GitHub WorkflowRequestEndpoint(GH-10 기본 브랜치 워크플로 파일 url_refs), 2026-11-24 Slack WorkflowConnectorEndpoint(SL-17 워크플로 단계 inputs, engine#419 재측정)
+  objects: 1a3d30c(#78) Atlassian AutomationRule · AutomationRequestEndpoint(Atlassian Automation REST rule 문서, references), e0e941e(#231, 2026-11-04) Salesforce FlowSlackActionEndpoint(Tooling API Flow 메타데이터 actionCalls), ba3482d(#233, 2026-11-04) GitHub WorkflowRequestEndpoint(GH-10 기본 브랜치 워크플로 파일 url_refs), 2026-11-24 Slack WorkflowConnectorEndpoint(SL-17 워크플로 단계 inputs, engine#419 재측정), 2026-12-01 Slack EventSubscriptionEndpoint(SL-10 매니페스트 settings.event_subscriptions.request_url, docs.slack.dev/reference/app-manifest), 2026-12-02 Salesforce ApexCalloutEndpoint(SF-09 Flow 가 부르는 Apex 본문의 글자 Jira 프로젝트 키 · Confluence 스페이스 키)
   matching: 1a3d30c(#78). incoming webhook 규칙 UUID 짝, Slack 수신 웹훅 주소 지문 짝. crosswalk.yaml request_target · secret_fingerprint 줄과 같은 뜻
   worker_script: 1a3d30c(#78). Cloudflare Workers 설정과 배포 스크립트 GET, 리터럴 POST 경로만. crosswalk.yaml request_target Worker 줄(ingress_post_sha256)이 쓴다
   boundaries: 1a3d30c(#78). 관계를 지어내지 않는 경계(실행 · 성공을 증명하지 않음, 동적 · 가린 · 모호한 대상은 관계 없음)
@@ -45,6 +45,16 @@ objects:
       slack_conversation_id: Literal slackConversationId only; variable or formula inputs stay unresolved and make no relation.
       slack_workspace_id: Literal slackWorkspaceIdForToken (workspace or Enterprise Grid id).
       slack_app_id: Literal slackAppIdForToken, the Slack app whose token posts the message.
+  - provider: salesforce
+    object_type: ApexCalloutEndpoint
+    interfaces: [Endpoint]
+    identity: [apex_class_id, target_kind, target_key]
+    source: Literal Atlassian target written in the body of an Apex class an active Flow calls (Tooling API ApexClass Body; Map literal 'project' => {'key' => X}, 'space' => {'key' => X}, or the same keys in a Jira/Confluence REST path or JSON body). The body is not stored
+    evidence: stated
+    owner: Parent ApexClass via contained_in; the class calls through the Named Credential in its callout:<name> (ApexClass runs_as NamedCredential), not as the class itself.
+    properties:
+      jira_project_key: Literal Jira project key only; keys built from variables or settings make no endpoint.
+      confluence_space_key: Literal Confluence space key only.
   - provider: github
     object_type: WorkflowRequestEndpoint
     interfaces: [Endpoint]
@@ -64,6 +74,18 @@ objects:
       jira_project_key: Literal project key, only with a literal Jira site (cloud id) input.
       gws_file_id: Literal spreadsheet id.
       credential_source: Connector token source (END_USER, BUILDER, DEVELOPER) and user_context_source; the token value is never read.
+  - provider: slack
+    object_type: EventSubscriptionEndpoint
+    interfaces: [Endpoint]
+    identity: [app_id]
+    source: Events API request URL of a Slack app (SL-10 apps.manifest.export settings.event_subscriptions.request_url; host and path only). Apps without a request URL, including Socket Mode apps, make none
+    evidence: stated
+    owner: Parent app (defs_app_id) via owned_by; Slack pushes the subscribed bot_events and user_events to this address, direction out.
+    properties:
+      url_host: Host of the literal request URL.
+      url_path: Path of the literal request URL; the full URL is not stored.
+      bot_events: Subscribed bot event types as listed in the manifest.
+      user_events: Subscribed user event types as listed in the manifest.
 matching:
   incoming_rule:
     kind: request_target
@@ -98,3 +120,4 @@ boundaries:
 references:
   - https://developer.atlassian.com/cloud/automation/rest/api-group-rule-management/
   - https://support.atlassian.com/jira/kb/how-to-trigger-the-user-created-automation-rule-using-system-webhooks/
+  - https://docs.slack.dev/reference/app-manifest/

@@ -32,6 +32,15 @@ runtime_rules:
             ref: {type: ServicePrincipal, id: resourceId}
             prop: appRoles
           where: {path: $item.id, eq_expr: appRoleId}
+    refs:
+      grantee:
+        ref:
+          switch: principalType
+          cases:
+            User: {type: User, id: principalId}
+            Group: {type: Group, id: principalId}
+            ServicePrincipal: {type: ServicePrincipal, id: principalId}
+        value: principalId
     properties:
       app_role_id: appRoleId
       app_role_value: {op: first, of: $vars.app_role_value}

@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { AUTH_KEY, handleMeasured, issueSession, pbkdf2, SESSION_COOKIE, SESSION_TTL_S, type KvLike, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import type { Transport } from '../engine/scripts/collect/lib/http.ts'
+import { AWS_SCOPE_BUNDLES, awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from '../engine/scripts/collect/providers/awsScope.ts'
 import { processOne } from '../engine/scripts/compliance/worker.ts'
 import type { LocalDb } from './db.ts'
 import { accessPassword, assistantEnv, localTokenStatus, reloadEnvFromDisk, saveEnvValues, type AiTestRecord } from './env.ts'
@@ -27,6 +28,21 @@ import type { Wire } from '../engine/scripts/stream/splunk/transport.ts'
 import type { Relay } from '../dashboard/server/splunkRelay.ts'
 
 export const DEFAULT_PORT = 5199
+
+/** 역할 위임 시 액세스 키를 가진 호출 주체(IAM 사용자 등)에 붙일 최소 sts:AssumeRole 정책을 만든다. */
+function awsCallerPolicyFor(roleArn: string): object {
+  return {
+    Version: '2012-10-17',
+    Statement: [
+      {
+        Sid: 'AegiAssumeCollectorRole',
+        Effect: 'Allow',
+        Action: 'sts:AssumeRole',
+        Resource: roleArn,
+      },
+    ],
+  }
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -364,6 +380,43 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
       }
 
       
+      if (url.pathname === '/__aegi/aws/policy') {
+        if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
+        if (req.method !== 'GET') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)
+        const rawServices = url.searchParams.get('services')
+        let services: string[]
+        if (rawServices === null) {
+          services = defaultAwsServices()
+        } else {
+          const requested = rawServices.split(',').map(s => s.trim()).filter(Boolean)
+          const validIds = new Set<string>(AWS_SCOPE_BUNDLES.map(b => b.id))
+          const invalid = requested.filter(s => !validIds.has(s))
+          if (invalid.length) {
+            return send(res, 400, JSON.stringify({ error: 'unknown_aws_services', invalid }), TYPES['.json']!)
+          }
+          services = requested
+        }
+        const roleArn = (url.searchParams.get('roleArn') ?? '').trim()
+        const rawPrincipal = (url.searchParams.get('principal') ?? '').trim()
+        const externalId = (url.searchParams.get('externalId') ?? '').trim() || undefined
+        const roleMatch = roleArn ? /^arn:aws:iam::(\d{12}):role\/[\w+=,.@\-/]+$/.exec(roleArn) : null
+        if (roleArn && !roleMatch) {
+          return send(res, 400, JSON.stringify({ error: 'invalid_role_arn' }), TYPES['.json']!)
+        }
+        if (rawPrincipal && !/^arn:aws:iam::\d{12}:(root|user\/[\w+=,.@\-/]+|role\/[\w+=,.@\-/]+)$/.test(rawPrincipal)) {
+          return send(res, 400, JSON.stringify({ error: 'invalid_principal' }), TYPES['.json']!)
+        }
+        const permissionPolicy = awsPolicyFor(services)
+        let trustPolicy: object | null = null
+        let callerPolicy: object | null = null
+        if (roleMatch) {
+          const effectivePrincipal = rawPrincipal || `arn:aws:iam::${roleMatch[1]}:root`
+          trustPolicy = awsTrustPolicyFor(effectivePrincipal, externalId)
+          callerPolicy = awsCallerPolicyFor(roleArn)
+        }
+        return send(res, 200, JSON.stringify({ services, permissionPolicy, trustPolicy, callerPolicy }), TYPES['.json']!)
+      }
+
       if (url.pathname === '/__aegi/github/orgs') {
         if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
         if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)

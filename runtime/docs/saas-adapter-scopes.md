@@ -1,4 +1,4 @@
-# 6대 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
+# SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
 
 수집 엔진과 카탈로그 수집기가 요구하는 **SaaS별 · 연결 우선순위별 권한 스코프** 전체 목록입니다.
 
@@ -63,3 +63,35 @@
 | **1순위** | **사이트 API Token (권장)**<br>(`CRED-AT-01`, Basic Auth) | **토큰 종류 및 계정 역할** | 일반 API 토큰(`Create API token`, Unscoped) + **Jira Administrators** + **Confluence Administrators** + **Site / Org Admin** | `AT-01`, `JI-02~08`, `CF-01~03`, `JI-90`, `CF-90` + 카탈로그 전체 |
 | **보조 (조직 감사)** | **Organization Admin API Key**<br>(`CRED-AT-ORG-01/02`) | **조직 API Key Scope (7개)** | `read:orgs:admin`, `read:directories:admin`, `read:groups:admin`, `read:events:admin`, `read:domains:admin`, `read:policies:admin`, `read:service-accounts-tokens:admin` | 조직 정보·디렉터리·그룹·도메인·정책·OAuth 클라이언트 및 `AT-90` 조직 감사 이벤트 (`/v1/orgs/{orgId}/events`) |
 | **2순위** | **자체 OAuth 2.0 (3LO) 앱 연동**<br>(`ATLASSIAN_COLLECTOR_REFRESH_TOKEN`) | **3LO 핵심 OAuth Scopes (6개 + `offline_access`)** | `read:jira-user`, `read:jira-work`, `manage:jira-configuration` ✏️(쓰기 가능: 프로젝트·사용자 지정 필드 만들기 같은 Jira 관리 작업. 수집기는 읽기 호출만), `read:space:confluence`, `read:space-details:confluence`, `read:audit-log:confluence`, `offline_access` | `AT-01`, `JI-02~07`, `CF-01~02`, `CF-90` |
+
+---
+
+## 7. AWS (Amazon Web Services)
+
+| 우선순위 | 연결 방식 | 구분 | 필수 권한 / 설정 | 대응 수집 항목 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1순위** | **전용 읽기 전용 IAM 역할 + `ExternalId` 위임 (`AssumeRole`)**<br>(`AWS_ROLE_ARN`, `AWS_EXTERNAL_ID`, `CRED-AWS-01`) | **역할: 신뢰 정책 + 최소 권한 정책 / IAM 사용자: `sts:AssumeRole` 정책만** | 대시보드 **[SaaS 연결 → AWS]** 의 **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 IAM 역할(`arn:aws:iam::111122223333:role/...`)에 붙이고, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙임 | `AWS-01~16` (선택한 묶음 전체) |
+| **2순위** | **전용 IAM 사용자 액세스 키**<br>(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CRED-AWS-01`) | **최소 권한 정책** | 역할 위임이 어려운 경우에만 위 최소 권한 정책을 붙인 **수집 전용 IAM 사용자**의 액세스 키 발급 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**) | `AWS-01~16` (선택한 묶음 전체) |
+
+### 수집 범위(묶음)별 IAM Action (`awsScope.ts` 기준)
+
+대시보드 **[SaaS 연결 → AWS]** 에서 묶음을 체크하면 `AWS_SERVICES` 로 저장되며, **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)·**[호출 주체 정책 복사]**(액세스 키를 가진 IAM 사용자용 `sts:AssumeRole` 정책) 버튼으로 각 대상에 맞는 정책 JSON을 복사할 수 있습니다. 역할 위임 시 IAM 사용자에는 읽기 정책을 붙이지 않습니다.
+
+| 묶음 | 기본 | 호출 | 필요한 IAM action |
+| :--- | :---: | :--- | :--- |
+| `identity` | 켬 | `AWS-01`, `AWS-02`, `AWS-07`, `AWS-08` | `sts:GetCallerIdentity`, `iam:ListUsers`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListGroupsForUser`, `iam:ListRoles`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListGroups`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`, `iam:GetPolicy`, `iam:GetPolicyVersion`, `iam:ListSAMLProviders`, `iam:GetSAMLProvider`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` |
+| `network` | 켬 | `AWS-03` | `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeInstances`, `iam:ListInstanceProfiles` |
+| `database` | 켬 | `AWS-04` | `rds:DescribeDBInstances` |
+| `storage` | 켬 | `AWS-05` | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` |
+| `serverless` | 켬 | `AWS-06` | `lambda:ListFunctions`, `lambda:ListFunctionUrlConfigs` |
+| `identity_center` | 끔 | `AWS-09` | `sso:ListInstances`, `sso:ListPermissionSets`, `sso:DescribePermissionSet`, `sso:ListAccountsForProvisionedPermissionSet`, `sso:ListAccountAssignments`, `identitystore:ListUsers`, `identitystore:ListGroups`, `identitystore:ListGroupMemberships` |
+| `secrets_kms` | 끔 | `AWS-10` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `secretsmanager:ListSecrets` |
+| `chatbot` | 끔 | `AWS-11` | `chatbot:DescribeSlackWorkspaces`, `chatbot:DescribeSlackChannelConfigurations`, `chatbot:ListMicrosoftTeamsConfiguredTeams`, `chatbot:ListMicrosoftTeamsChannelConfigurations` |
+| `appflow` | 끔 | `AWS-12` | `appflow:DescribeConnectorProfiles`, `appflow:ListFlows` |
+| `eventbridge` | 끔 | `AWS-13`, `AWS-15` | `events:ListEventSources`, `events:ListEventBuses`, `events:ListApiDestinations`, `events:ListConnections` |
+| `sns` | 끔 | `AWS-14` | `sns:ListTopics`, `sns:ListSubscriptions` |
+| `codebuild` | 끔 | `AWS-16` | `codebuild:ListProjects`, `codebuild:BatchGetProjects` |
+
+* **비밀·쓰기 권한 제외**: `secretsmanager:GetSecretValue`, `kms:Decrypt`, `s3:GetObject` 와 쓰기 권한(`Put*`, `Create*`, `Delete*`, `Update*`, `Attach*`, `Tag*`)은 포함하지 않습니다.
+* **리전**: 기본 리전(`AWS_REGION`, 기본 `ap-northeast-2`)으로 STS 를 호출하고, `AWS_REGIONS` 가 비어 있으면 기본 리전만 수집합니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 결과 리전으로 호출합니다.
+* **알려진 한계**: 단일 계정(`AWS_ACCOUNT_ID` 또는 STS 계정)만 수집하며, 상용 `aws` 파티션(`arn:aws:...`)만 지원합니다(`aws-cn`, `aws-us-gov` 미지원). 조직 SCP·권한 경계가 막는 호출은 `partial`/`failed` 로 남으며, 수집된 IAM·버킷 정책 해석은 `Allow` 문 위주로 펼칩니다.

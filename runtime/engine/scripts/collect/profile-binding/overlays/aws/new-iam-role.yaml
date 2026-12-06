@@ -39,6 +39,9 @@ runtime_rules:
       trusted_aws_principals: TrustedAwsPrincipals
       trusted_federated: TrustedFederated
       trusted_oidc_repos: TrustedOidcRepos
+      trusted_oidc_github_orgs: TrustedOidcGithubOrgs
+      trusted_oidc_subjects: TrustedOidcSubjects
+      account_role_key: AccountRoleKey
     display: "{RoleName}"
     relations:
       - type: contained_in
@@ -46,6 +49,32 @@ runtime_rules:
         target: {type: Account, id: AccountId}
         basis: stated
         require: [target]
+      - each:
+          any:
+            - TrustedFederated
+          empty_as: []
+        when:
+          has:
+            type: SAMLProvider
+            id: $item
+        type: acts_as
+        source: {type: SAMLProvider, id: $item}
+        target: $self
+        basis: stated
+        stub: false
+      - each:
+          any:
+            - TrustedFederated
+          empty_as: []
+        when:
+          has:
+            type: OIDCProvider
+            id: $item
+        type: acts_as
+        source: {type: OIDCProvider, id: $item}
+        target: $self
+        basis: stated
+        stub: false
   - id: role_attached_policies
     kind: relation
     sources:

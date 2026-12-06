@@ -96,7 +96,11 @@ export interface CollectorConfig {
   }
   aws?: {
     region: string
+    regions?: string[]
+    services?: string[]
     accountId?: string
+    identityCenterRegion?: string
+    chatbotRegion?: string
   }
   gcp?: {
     /** 받을 프로젝트(ID 또는 번호). 이 프로젝트의 Gemini Enterprise 와 IAM 을 받는다. 비우면 discoverProjects 가 켜져 있어야 한다 */
@@ -295,6 +299,7 @@ export type CredentialId = keyof typeof CREDENTIAL_KEYS
 
 /** 필수는 아니지만 있으면 읽는 키. 없어도 그 호출을 건너뛰지 않는다(예: secret 없는 OAuth client 도 있다) */
 export const CREDENTIAL_OPTIONAL_KEYS: Partial<Record<CredentialId, readonly string[]>> = {
+  'CRED-AWS-01': ['AWS_SESSION_TOKEN', 'AWS_ROLE_ARN', 'AWS_EXTERNAL_ID'],
   'CRED-GCP-01': ['GCP_COLLECTOR_CLIENT_SECRET', 'GCP_COLLECTOR_SA_KEY'],
   // 로컬 설치판은 앱 자격증명을 JSON 하나가 아니라 .env 의 세 이름으로 둔다
   'CRED-M365-01': ['M365_TENANT_ID', 'M365_CLIENT_ID', 'M365_CLIENT_SECRET'],

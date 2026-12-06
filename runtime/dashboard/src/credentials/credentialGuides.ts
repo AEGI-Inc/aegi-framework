@@ -411,17 +411,52 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     sources: [{ title: 'Entra 앱 등록 콘솔 ↗', url: 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' }],
   },
   AWS_ACCESS_KEY_ID: {
-    summary: '수집 전용 IAM 사용자 Access Key ID (최소 읽기 17개 액션 또는 ReadOnlyAccess)',
-    steps: [],
+    summary: 'AWS 액세스 키 ID (1순위: 역할 위임용 sts:AssumeRole 전용 IAM 사용자 키 / 2순위: 읽기 전용 IAM 사용자 키)',
+    steps: [
+      '1순위 — 전용 IAM 역할 + External ID 위임: 읽기 전용 정책([최소 권한 정책 복사])은 역할에만 붙이고, 액세스 키를 가진 IAM 사용자에는 읽기 정책이 아니라 [호출 주체 정책 복사]의 sts:AssumeRole 정책만 붙입니다.',
+      '2순위 — 전용 IAM 사용자 액세스 키: 역할 위임이 어려운 경우에만 [최소 권한 정책 복사]의 읽기 정책을 붙인 수집 전용 IAM 사용자의 액세스 키를 발급하세요.',
+      '루트 계정 액세스 키와 AdministratorAccess 등 관리자 키는 절대 사용하지 마세요.',
+    ],
+    notes: [
+      '리전: 기본 리전(ap-northeast-2)으로 STS를 호출하고, 수집 리전 목록(AWS_REGIONS)이 비어 있으면 기본 리전만 수집합니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책은 버킷 리전으로 자동 라우팅됩니다.',
+    ],
     sources: [
+      { title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' },
+      { title: 'AWS IAM 정책 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/policies' },
       { title: 'AWS IAM 사용자 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/users' },
-      { title: 'AWS 액세스 키 문서', url: 'https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html' },
     ],
   },
   AWS_SECRET_ACCESS_KEY: {
-    summary: '수집 전용 IAM 사용자 Secret Access Key',
+    summary: '수집 전용 IAM 주체의 Secret Access Key (루트·관리자 키 금지)',
     steps: [],
     sources: [{ title: 'AWS IAM 사용자 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/users' }],
+  },
+  AWS_ROLE_ARN: {
+    summary: '선택(1순위 권장): 위임할 읽기 전용 IAM 역할 ARN (sts:AssumeRole)',
+    steps: [
+      'IAM → 역할 → 역할 만들기에서 [최소 권한 정책 복사]의 읽기 정책과 [신뢰 정책 복사]의 신뢰 정책을 적용해 생성한 역할 ARN을 입력하세요. 호출자 IAM 사용자에는 [호출 주체 정책 복사]의 sts:AssumeRole 정책만 붙입니다.',
+    ],
+    sources: [{ title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' }],
+  },
+  AWS_EXTERNAL_ID: {
+    summary: '선택(역할 위임 시 권장): 신뢰 정책 sts:ExternalId 조건 값',
+    steps: [],
+    sources: [{ title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' }],
+  },
+  AWS_REGION: {
+    summary: '기본 리전 (기본값: ap-northeast-2). STS 호출 및 AWS_REGIONS 미지정 시 대상 리전',
+    steps: [],
+    sources: [],
+  },
+  AWS_REGIONS: {
+    summary: '선택: 수집할 AWS 리전 목록 (쉼표 구분, 예: ap-northeast-2, us-east-1)',
+    steps: [],
+    sources: [],
+  },
+  AWS_ACCOUNT_ID: {
+    summary: '선택: 12자리 AWS 계정 ID (비우면 STS GetCallerIdentity 결과로 자동 확인)',
+    steps: [],
+    sources: [],
   },
   GCP_COLLECTOR_CLIENT_ID: {
     summary: 'GCP OAuth 2.0 데스크톱 클라이언트 ID (cloud-platform 범위)',

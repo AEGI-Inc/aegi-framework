@@ -30,7 +30,7 @@ export interface CrosswalkField {
   /** This entry must identify at most one distinct opposite endpoint. */
   unique_match?: boolean
   /** email_address: 이메일 칸. 두 끝이 다 이 칸이면 같은 주소는 같은 사람(Crosswalk.email_match) */
-  transform?: Array<string | { strip_suffix: string } | { require_suffix: string } | { map: Record<string, string> } | { path_segment_after: string }>
+  transform?: Array<string | { strip_suffix: string } | { require_suffix: string } | { map: Record<string, string> } | { const: string } | { path_segment_after: string }>
   where?: Expr
   records?: Record<string, string>
   link_material?: boolean
@@ -202,6 +202,8 @@ export function normalize(value: unknown, transform: CrosswalkField['transform']
     if (typeof t === 'object' && 'strip_suffix' in t) v = v.toLowerCase().endsWith(t.strip_suffix.toLowerCase()) ? v.slice(0, v.length - t.strip_suffix.length) : v
     // 표에 있는 값만 그 짝 이름으로, 없으면 빈 값
     else if (typeof t === 'object' && 'map' in t) v = Object.hasOwn(t.map, v) ? String(t.map[v]) : ''
+    // 값이 있는 객체를 고정 키 이름으로 투영 (전역 API 호스트 · 커넥터 데이터 소스 대조용)
+    else if (typeof t === 'object' && 'const' in t) v = String(t.const)
     // 끝이 그 글자면 떼고, 아니면 빈 값(그 칸이 이 종류의 값이 아니다)
     else if (typeof t === 'object' && 'require_suffix' in t) v = v.toLowerCase().endsWith(t.require_suffix.toLowerCase()) ? v.slice(0, v.length - t.require_suffix.length) : ''
     else if (t === 'email_domain') v = v.includes('@') ? v.split('@')[1] : ''
@@ -209,6 +211,66 @@ export function normalize(value: unknown, transform: CrosswalkField['transform']
     else if (t === 'url_host') {
       // 절대 주소의 호스트 이름(소문자, 포트 뺌). 스킴이 없는 값은 빈 값
       try { v = new URL(v).hostname } catch { v = '' }
+    }
+    else if (t === 'oidc_github_repo') {
+      const m = /^repo:([^:]+):/i.exec(v)
+      v = m ? m[1] : ''
+    }
+    else if (t === 'arn_account') {
+      // ARN `arn:<partition>:<service>:<region>:<account>:...` 의 다섯 번째 조각, 12자리 숫자가 아니면 빈 값
+      const parts = v.split(':')
+      v = parts[0] === 'arn' && parts.length >= 6 && /^\d{12}$/.test(parts[4]) ? parts[4] : ''
+    }
+    else if (t === 's3_bucket') {
+      // `s3://` 뒤 첫 조각 (버킷 이름). `s3://` 로 시작하지 않거나 비어 있으면 빈 값
+      const m = /^s3:\/\/([^/]+)/i.exec(v.trim())
+      v = m ? m[1] : ''
+    }
+    else if (t === 'okta_aws_group_role') {
+      // Okta AWS 앱 Group Mapping 기본 정규식 `aws#<라벨>#<역할>#<계정>` → `<계정>:<역할>`
+      const m = /^aws#[^#]+#([^#]+)#(\d{12})$/i.exec(v.trim())
+      v = m ? `${m[2]}:${m[1]}` : ''
+    }
+    else if (t === 'salesforce_org_15') {
+      // Salesforce 15/18자리 조직 ID(`00D...`) 앞 15자리
+      const s = v.trim()
+      v = /^00D[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(s) ? s.slice(0, 15) : ''
+    }
+    else if (t === 'lambda_url_host') {
+      // AWS Lambda Function URL 호스트(`*.lambda-url.<region>.on.aws`)만 통과
+      const s = v.trim().toLowerCase()
+      v = /^[a-z0-9-]+\.lambda-url\.[a-z0-9-]+\.on\.aws$/.test(s) ? s : ''
+    }
+    else if (t === 's3_bucket_host') {
+      // `<bucket>.s3.amazonaws.com` 또는 `<bucket>.s3.<region>.amazonaws.com` → `<bucket>`
+      const m = /^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\.s3(?:\.[a-z0-9-]+)?\.amazonaws\.com$/i.exec(v.trim())
+      v = m ? m[1] : ''
+    }
+    else if (t === 'github_repo_url') {
+      // `https://github.com/<owner>/<repo>(.git)?(/...)` 또는 `git@github.com:<owner>/<repo>(.git)?` → `<owner>/<repo>`
+      const s = v.trim()
+      const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/i.exec(s)
+      v = m ? m[1] : ''
+    }
+    else if (t === 'slack_webhook_team') {
+      // `https://hooks.slack.com/services/<T...>/...` → `<T...>`
+      const m = /^https?:\/\/hooks\.slack\.com\/services\/(T[A-Z0-9]+)(?:\/|$)/i.exec(v.trim())
+      v = m ? m[1] : ''
+    }
+    else if (t === 'aws_identity_store_id') {
+      // Entra loginUrl 안의 AWS Identity Store ID (`d-[a-z0-9]{10}`)
+      const m = /d-[a-z0-9]{10}/.exec(v)
+      v = m ? m[0] : ''
+    }
+    else if (t === 'aws_saml_role_arn') {
+      // `arn:aws:iam::<account>:role/<name>,arn:aws:iam::<account>:saml-provider/<name>` (순서 무관)에서 IAM 역할 ARN 추출
+      const m = /arn:aws:iam::\d{12}:role\/[\w+=.@\-/]+/i.exec(v)
+      v = m ? m[0] : ''
+    }
+    else if (t === 'aws_signin_account') {
+      // `https://<12자리>.signin.aws.amazon.com/...` → 12자리 계정 ID (별칭 주소 제외)
+      const m = /^https?:\/\/(\d{12})\.signin\.aws\.amazon\.com(?:\/|$)/i.exec(v.trim())
+      v = m ? m[1] : ''
     }
     else if (typeof t === 'object' && 'path_segment_after' in t) {
       // 주소 경로를 / 로 나눠 그 글자인 첫 조각의 바로 다음 조각. 없으면 빈 값
@@ -434,7 +496,7 @@ export function runJoin(
         addFrom(row)
         continue
       }
-      const key = `${a}|${objects[b].p}`
+      const key = `${a}|${objects[b].p}|${m.link_kind ?? ''}`
       if (cw.link_one_per_provider && (linked.get(key) ?? name) !== name) {
         result.shadowed.push({ kind: name, a, b })
         continue

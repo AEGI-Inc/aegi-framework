@@ -138,6 +138,12 @@ runtime_rules:
         of: externalId
       created: created
       syncState: syncState
+      saml_roles:
+        op: null_if_missing
+        of: profile.samlRoles
+      role:
+        op: null_if_missing
+        of: profile.role
     display: "{$vars.app_label|$req.app} ← {credentials.userName|id}"
     relations:
       - type: has_role_on

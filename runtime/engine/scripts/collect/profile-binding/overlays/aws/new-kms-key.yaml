@@ -1,0 +1,57 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: kms
+object_type: KMSKey
+interfaces: [Resource]
+identity:
+  primary:
+    - {name: id, expr: Arn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-KMS-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-10
+        request: {kind: kms_key}
+        items: (root)
+    id_expr: Arn
+    properties:
+      arn: Arn
+      key_id: KeyId
+      description: Description
+      key_usage: KeyUsage
+      key_state: KeyState
+      key_manager: KeyManager
+      origin: Origin
+      creation_date: CreationDate
+      account_id: AccountId
+      aliases: {const: []}
+    display:
+      any:
+        - Description
+        - KeyId
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]
+  - id: aliases
+    kind: enrich
+    sources:
+      - call: AWS-10
+        request: {kind: kms_aliases}
+        items: Aliases
+        where: {path: TargetKeyId, present: true}
+    target:
+      type: KMSKey
+      lookup: key_id
+      value: TargetKeyId
+    append:
+      aliases: AliasName

@@ -1,0 +1,82 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: iam
+object_type: IAMGroup
+interfaces: [Principal]
+identity:
+  primary:
+    - {name: id, expr: GroupId, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-GROUP-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-02
+        request: {kind: groups}
+        items: Groups
+    id_expr: GroupId
+    properties:
+      principal_kind: {const: group}
+      account_kind: {const: app}
+      operational_state: {const: active}
+      group_id: GroupId
+      group_name: GroupName
+      arn: Arn
+      path: Path
+      create_date: CreateDate
+      account_id: AccountId
+      attached_policy_names: {const: []}
+      group_policy_names: {const: []}
+    display: "{GroupName}"
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]
+  - id: group_attached_policies
+    kind: enrich
+    sources:
+      - call: AWS-02
+        request: {kind: group_attached_policies}
+        items: (root)
+    target:
+      type: IAMGroup
+      lookup: group_name
+      value: $req.group_name
+    set:
+      attached_policy_names:
+        op: map_each
+        of: AttachedPolicies
+        value: PolicyName
+    relations:
+      - each: AttachedPolicies
+        type: has_role_on
+        source: $self
+        target: $tenant
+        role:
+          name: $item.PolicyName
+        basis: stated
+        membership_enforced: true
+        properties:
+          role: $item.PolicyName
+          policy_arn: $item.PolicyArn
+        require: [target]
+  - id: group_inline_policies
+    kind: enrich
+    sources:
+      - call: AWS-02
+        request: {kind: group_inline_policies}
+        items: (root)
+    target:
+      type: IAMGroup
+      lookup: group_name
+      value: $req.group_name
+    set:
+      group_policy_names: PolicyNames

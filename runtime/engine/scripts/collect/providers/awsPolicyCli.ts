@@ -1,0 +1,37 @@
+import { awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from './awsScope'
+
+function parseArgs(argv: string[]): { services?: string[]; trust?: string; externalId?: string } {
+  let services: string[] | undefined
+  let trust: string | undefined
+  let externalId: string | undefined
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--services' && i + 1 < argv.length) {
+      services = argv[++i].split(',').map(s => s.trim()).filter(Boolean)
+    } else if (a.startsWith('--services=')) {
+      services = a.slice('--services='.length).split(',').map(s => s.trim()).filter(Boolean)
+    } else if (a === '--trust' && i + 1 < argv.length) {
+      trust = argv[++i]
+    } else if (a.startsWith('--trust=')) {
+      trust = a.slice('--trust='.length)
+    } else if (a === '--external-id' && i + 1 < argv.length) {
+      externalId = argv[++i]
+    } else if (a.startsWith('--external-id=')) {
+      externalId = a.slice('--external-id='.length)
+    }
+  }
+  return { services, trust, externalId }
+}
+
+const { services, trust, externalId } = parseArgs(process.argv.slice(2))
+const selected = services ?? defaultAwsServices()
+const permissionPolicy = awsPolicyFor(selected)
+
+if (trust) {
+  console.log(JSON.stringify({
+    permissionPolicy,
+    trustPolicy: awsTrustPolicyFor(trust, externalId),
+  }, null, 2))
+} else {
+  console.log(JSON.stringify(permissionPolicy, null, 2))
+}

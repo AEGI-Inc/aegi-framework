@@ -1,0 +1,48 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: chatbot
+object_type: ChatbotSlackChannelConfiguration
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: chatConfigurationArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-CHATBOT-SLACK-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-11
+        request: {kind: chatbot_slack_channels}
+        items: slackChannelConfigurations
+    id_expr: chatConfigurationArn
+    properties:
+      arn: chatConfigurationArn
+      slack_team_id: slackTeamId
+      slack_team_name: slackTeamName
+      slack_channel_id: slackChannelId
+      slack_channel_name: slackChannelName
+      iam_role_arn: iamRoleArn
+      guardrail_policy_arns: guardrailPolicyArns
+      sns_topic_arns: snsTopicArns
+    display:
+      any:
+        - slackChannelName
+        - slackChannelId
+        - chatConfigurationArn
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]
+      - type: acts_as
+        source: $self
+        target: {type: IAMRole, lookup: arn, value: iamRoleArn}
+        basis: stated
+        require: [target]
