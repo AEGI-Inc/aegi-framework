@@ -87,7 +87,7 @@ aegi-framework/
 
 ### 새 SaaS 추가
 
-Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS는 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)을 따르세요.
+Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS는 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)을 따르세요. AI 코딩 에이전트에게 맡길 때는 [AGENTS.md](AGENTS.md)를 읽히세요.
 
 ## 무결성과 배포 안전성 검증
 
