@@ -1,7 +1,7 @@
 # AEGI 로컬 런타임 (`runtime/`)
 
 회사 PC 한 대에 AEGI를 설치해 쓰는 판이다. 클라우드나 DB 서버 없이 그 PC 안에서 모두 돈다.
-- 9개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password
+- 10개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password, AWS
 - 정규화와 위협 판정
 - 대시보드
 - AI 질문
@@ -101,7 +101,7 @@ macOS, Linux cron(매일 03:00). cron은 `PATH`가 짧으므로 `node`를 전체
 
 ### 6. 감사 로그와 AI (선택)
 
-- **Splunk**: 감사 로그를 쓰는 Timeline, Event Board, AI 로그 검색이 켜진다. Adapters의 「Splunk 연결」 카드나 아래 「Splunk 연결」을 따르세요. 수집하는 9개 SaaS 와 Snowflake 까지 10개의 감사 로그를 해석한다.
+- **Splunk**: 감사 로그를 쓰는 Timeline, Event Board, AI 로그 검색이 켜진다. Adapters의 「Splunk 연결」 카드나 아래 「Splunk 연결」을 따르세요. AWS를 제외한 수집 SaaS 9개와 Snowflake까지 10개의 감사 로그를 해석한다.
 - **AI 키**: Anthropic, Gemini, OpenAI 중 하나를 넣으면 「AEGI AI에게 질문」이 켜진다. Adapters의 「AI 연결」 카드나 `.env`에 넣으세요.
 
 ### 문제 해결
@@ -224,7 +224,7 @@ Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬�
 
 ## 지금 판에 없는 것
 
-- **수집 SaaS**: 이 판은 9개를 수집한다. Snowflake, AWS 수집은 넣지 않았다.
+- **수집 SaaS**: 이 판은 10개를 수집한다. Snowflake 수집은 넣지 않았다.
 - **연결 문서**: Gemini Enterprise, Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
 - **감사 로그 샘플**: 합성 샘플에는 감사 로그가 없다. 로그 화면은 Splunk를 연결해야 채워진다.
 - **규모**: 화면이 그래프 전체를 브라우저로 받는다. 수천 명 규모 tenant는 무거울 수 있다.
