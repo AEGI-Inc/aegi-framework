@@ -154,10 +154,10 @@ python dup_audit.py <p>            # 같은 실체 후보(--send 없이: 규칙�
 `build_registry.py` 는 `registry.json` 을 **모든 SaaS 에 대해** 다시 쓰며, 이 저장소에 원문이 없는 다른 SaaS 를 `missing` 으로 바꿀 뿐 아니라 스냅샷 참조 항목(85개)도 지운다. `<p>` 항목만 꺼내 둔 뒤 아래처럼 원래 `registry.json` 을 되돌리고 `<p>` 항목만 합쳐 커밋한다(`git diff` 로 확인).
 
 ```bash
-# <p> 항목만 따로 뺀 뒤 원본을 복원하고 합친다(ir2/ 기준)
-python -c "import json; d=json.load(open('collect/registry.json',encoding='utf-8')); open('collect/_tmp_p.json','w',encoding='utf-8').write(json.dumps([x for x in d['sources'] if x.get('provider')=='<p>'],ensure_ascii=False,indent=2))"
+# <p> 항목만 따로 뺀 뒤 원본을 복원하고 합친다(ir2/ 기준, 원본 서식: indent=1, sort_keys=True, LF, id 순)
+python -c "import json; d=json.load(open('collect/registry.json',encoding='utf-8')); open('collect/_tmp_p.json','w',encoding='utf-8').write(json.dumps([x for x in d['sources'] if x.get('provider')=='<p>'],ensure_ascii=False,indent=1,sort_keys=True))"
 git checkout -- collect/registry.json
-python -c "import json; r=json.load(open('collect/registry.json',encoding='utf-8')); add=json.load(open('collect/_tmp_p.json',encoding='utf-8')); r['sources']=[x for x in r['sources'] if x.get('provider')!='<p>']+add; open('collect/registry.json','w',encoding='utf-8').write(json.dumps(r,ensure_ascii=False,indent=2)+'\n')"
+python -c "import io,json; r=json.load(open('collect/registry.json',encoding='utf-8')); add=json.load(open('collect/_tmp_p.json',encoding='utf-8')); r['sources']=sorted([x for x in r['sources'] if x.get('provider')!='<p>']+add,key=lambda e:e['id']); io.open('collect/registry.json','w',encoding='utf-8',newline='\n').write(json.dumps(r,ensure_ascii=False,indent=1,sort_keys=True)+'\n')"
 ```
 
 출력 해석:
