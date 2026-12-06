@@ -40,8 +40,11 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
   }
   const t0 = Date.now()
   const objectsFile = path.join(datasetDir, 'objects.json')
-  const rawObjects = fs.existsSync(objectsFile) ? JSON.parse(fs.readFileSync(objectsFile, 'utf8')) : null
-  const isEmpty = Array.isArray(rawObjects) && rawObjects.length === 0
+  // 빈 데이터셋인지만 본다. 큰 objects.json 을 여기서 파싱해 판정 내내 들고 있지 않게 작은 파일만 읽는다
+  const isEmpty = fs.existsSync(objectsFile) && fs.statSync(objectsFile).size < 64 && (() => {
+    const o = JSON.parse(fs.readFileSync(objectsFile, 'utf8'))
+    return Array.isArray(o) && o.length === 0
+  })()
 
   let computed: ComputedSnapshot
   if (isEmpty) {
