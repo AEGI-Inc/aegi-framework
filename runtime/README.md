@@ -120,6 +120,7 @@ doctor는 Node, Python, `.env`, AI 키, SaaS별 자격증명 준비 상태, 현�
 | Overview | 위협 수, 마지막 수집, SaaS별 수집 상태, 우선 위협 |
 | Cross-SaaS Graph | SaaS를 잇는 사람, 그룹, 앱, 자격증명 관계 그래프 |
 | Explorer | SaaS 간 연결 경로와 자산 검색 |
+| 시나리오 매트릭스 | 위협 유형·연동 지점 매트릭스 기반 시나리오 작성 및 엔진 위협 기준 검사 |
 | Threat | 위협 목록과 상세. 조치 지점, Access Gap, 피해 범위, 예외, 「이 위협 다시 확인」 |
 | Event Board | 감사 로그 조사(Splunk 필요) |
 | Compliance | ISMS-P, PIPA, ISO 27001 항목 판정과 근거, 예외 |
