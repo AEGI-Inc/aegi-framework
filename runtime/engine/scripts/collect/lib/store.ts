@@ -95,6 +95,23 @@ export interface LabelEntry extends LabelHit {
   file: string
 }
 
+/**
+ * 이름 바꾸기로 덮어쓴다. Windows 에서는 대상 파일을 다른 프로세스(백신, 동기화)가 잠깐 잡고 있으면 EPERM·EBUSY·EACCES 가 난다
+ * (cursors.json 을 500번 덮어쓰면 14번, 2026-12-06 실측). 잠깐 쉬었다 다시 하고, 끝내 안 되면 오류를 낸다
+ */
+function renameOver(tmp: string, file: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (attempt >= 20 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
+  }
+}
+
 export class CollectStore {
   /** 메모리 모드에서 쓴 파일 (테스트가 들여다본다) */
   memory = new Map<string, string>()
@@ -110,7 +127,10 @@ export class CollectStore {
     }
     const file = path.join(this.dir, rel)
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, text)
+    // 임시 파일에 쓰고 이름을 바꾼다. 쓰는 도중 죽어도 반쯤 쓴 JSON(쪽, cursors.json)이 남지 않는다
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, text)
+    renameOver(tmp, file)
     return rel
   }
 

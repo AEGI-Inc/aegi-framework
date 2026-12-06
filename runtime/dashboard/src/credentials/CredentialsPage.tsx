@@ -100,7 +100,7 @@ function dueOf(c: CollectionCredential, now: Date) {
  *
  * 실측 수집기가 쓰는 자격증명(CRED-…)과 수집 때문에 만든 계정(ACCT-…)의 대장이다. 목록 위에 기한이 지난
  * 항목 수를 크게 두고, 상태와 SaaS 칩으로 거른다. 줄을 누르면 상세에서 발급 · 교체 · 폐기를 이력과 함께 남긴다.
- * dev 서버에서는 이 PC 의 `.env.collector` 가 채워졌는지와 마지막 수집 결과도 붙인다 (값은 보이지 않는다).
+ * dev 서버에서는 이 PC 의 `.env` 가 채워졌는지와 마지막 수집 결과도 붙인다 (값은 보이지 않는다).
  */
 export default function CredentialsPage({ api, now, onLogin, header }: CredentialsPageProps) {
   const { items, storage, status } = api
@@ -117,7 +117,7 @@ export default function CredentialsPage({ api, now, onLogin, header }: Credentia
   const fileInput = useRef<HTMLInputElement>(null)
   const pageRef = useRef<HTMLElement>(null)
 
-  /* 이 PC 의 수집기 준비 상태는 .env.collector 가 있을 때만 줄마다 보인다. 대장만 보는 PC(수집기를 쓰지 않음)에서
+  /* 이 PC 의 수집기 준비 상태는 .env 가 있을 때만 줄마다 보인다. 대장만 보는 PC(수집기를 쓰지 않음)에서
      모든 줄에 「누락」이 뜨면 대장이 틀린 것처럼 보였다 — 그때는 머리 표시 하나만 둔다 */
   const pcStatus = status?.envFile ? status : null
   const readiness = useMemo(() => new Map((pcStatus?.credentials ?? []).map(r => [r.id, r])), [pcStatus])
@@ -267,7 +267,7 @@ export default function CredentialsPage({ api, now, onLogin, header }: Credentia
     )
   const pcBadge = status && (
     <HeadBadge icon={<KeyRound size={14} strokeWidth={2} />} title={collectorTitle(status)}>
-      .env.collector {status.envFile ? '있음' : '없음'}
+      .env {status.envFile ? '있음' : '없음'}
     </HeadBadge>
   )
 
@@ -601,9 +601,9 @@ const stripId = (draft: NewCredential): Partial<CredentialFields> => {
 
 /** 머리 표시에 커서를 올리면 뜨는 이 PC 수집기 상태 (값은 보이지 않는다) */
 function collectorTitle(status: CollectorStatus): string {
-  if (!status.envFile) return '이 PC에 .env.collector가 없어 줄마다 빠진 값, 마지막 수집 같은 준비 상태 미표시. 수집하는 PC에서 열면 표시'
+  if (!status.envFile) return '이 PC에 .env가 없어 줄마다 빠진 값, 마지막 수집 같은 준비 상태 미표시. 수집하는 PC에서 열면 표시'
   return [
-    '이 PC 수집기: .env.collector 있음',
+    '이 PC 수집기: .env 있음',
     `수집 설정 ${status.configFile ? '있음' : '없음'}`,
     `실행 기록 ${status.runs}건`,
     status.lastRun ? `마지막 수집 ${formatDateTime(status.lastRun.at)}` : '',
@@ -711,7 +711,7 @@ function CredentialDetail({
             <p className="lst-none">적힌 권한 없음</p>
           )}
 
-          <h3 className="lst-h3">환경 변수 <small><code>.env.collector</code></small></h3>
+          <h3 className="lst-h3">환경 변수 <small><code>.env</code></small></h3>
           {ready ? (
             <ul className="lst-plain">
               {ready.keys.map(k => (
@@ -835,7 +835,7 @@ function CredentialDetail({
 }
 
 const ACTION_TEXT: Record<ActionKind, { title: string; help: string; confirm: string }> = {
-  activate: { title: '발급 처리', help: '실제로 발급했으면 발급일과 만료일 기록. 값은 .env.collector나 팀 비밀 보관소에 보관', confirm: '발급 처리' },
+  activate: { title: '발급 처리', help: '실제로 발급했으면 발급일과 만료일 기록. 값은 .env나 팀 비밀 보관소에 보관', confirm: '발급 처리' },
   rotate: { title: '교체', help: '비밀값을 새로 발급해 바꿨을 때 기록. 옛 값은 SaaS에서 먼저 폐기', confirm: '교체' },
   revoke: { title: '폐기', help: 'SaaS에서 토큰 삭제, scope 회수, 계정 정지 등을 마친 뒤 한 일을 기록. 기록은 삭제하지 않고 보존', confirm: '폐기로 표시' },
   restore: { title: '복원', help: '폐기로 잘못 표시했거나 다시 발급해 쓰게 됐을 때.', confirm: '복원' },
@@ -1054,7 +1054,7 @@ function CredentialForm({
           </label>
           <label>
             <span>비밀값 보관 위치</span>
-            <input className="ex-input" value={f.storage} maxLength={200} placeholder="팀 비밀 보관소, .env.collector" onChange={e => set('storage', e.target.value)} />
+            <input className="ex-input" value={f.storage} maxLength={200} placeholder="팀 비밀 보관소, .env" onChange={e => set('storage', e.target.value)} />
           </label>
           <label className="wide">
             <span>권한, scope 한 줄에 하나씩</span>

@@ -124,6 +124,12 @@ export interface CallApi {
   note(text: string): void
   cursor(stream: string): CursorState | undefined
   setCursor(stream: string, state: Omit<CursorState, 'last_success_at'>): void
+  /**
+   * 호출 도중 "여기까지는 다 받았다"를 남긴다 (예: 감사 로그의 하루 창 하나가 끝났을 때).
+   * checkpointCursors 실행이면 바로 cursors.json 에 쓴다. 호출이 뒤에서 실패하거나 실행이 죽어도 남고, 다음 실행이 여기서 이어 받는다.
+   * 아니면 setCursor 와 같다(호출이 성공하고 실행이 끝나야 저장).
+   */
+  checkpoint(stream: string, state: Omit<CursorState, 'last_success_at'>): void
   /** 이번 실행에서 앞서 끝난 호출이 저장한 페이지 (정리된 payload). 수집 API 목록 호출의 fanout 이 부모 ID 를 여기서 읽는다 */
   collected(provider: Provider, callId: string): CollectedPage[]
 }
@@ -164,6 +170,11 @@ export interface RunnerOptions {
   period: { since: string; until: string }
   /** true 면 로그 스트림 커서를 무시하고 since 부터 다시 받는다 (최종 전체 수집, T-41). 새 커서는 저장한다 */
   ignoreCursors?: boolean
+  /**
+   * true 면 api.checkpoint 가 실행이 끝나기 전에 커서를 저장한다 (--checkpoint).
+   * 이어 받은 실행에는 그 지점 뒤의 사건만 있다. 앞 실행(끝나지 않았거나 그 호출이 failed 인 것 포함)의 쪽을 함께 읽는 쪽에서만 켠다
+   */
+  checkpointCursors?: boolean
   now?: () => Date
   log?: (line: string) => void
 }
@@ -202,6 +213,8 @@ export class Runner {
     }
     // 받은 쪽을 실행 끝까지 메모리에 두면 큰 tenant 에서 힙이 넘친다(Slack 감사 로그 4GB). 뒤 호출이 읽는 부모 호출 쪽만 둔다
     this.keepPagesOf = new Set(calls.map(c => c.fanoutFrom).filter((id): id is string => !!id))
+    // 첫 호출 도중 죽어도 실행 기록이 남아야 그 실행이 쓴 쪽을 찾을 수 있다
+    this.opts.store.writeRun(run)
     for (const call of calls) {
       const rec = await this.runOne(call)
       run.calls.push(rec)
@@ -504,6 +517,11 @@ export class Runner {
       },
       setCursor(stream, state) {
         cursorUpdates[stream] = { ...state, last_success_at: self.now() }
+      },
+      checkpoint(stream, state) {
+        const saved = { ...state, last_success_at: self.now() }
+        cursorUpdates[stream] = saved
+        if (self.opts.checkpointCursors) self.opts.store.writeCursors({ ...self.opts.store.readCursors(), [stream]: saved })
       },
       collected(provider, callId) {
         return [...(self.pagesByCall.get(`${provider}/${callId}`) ?? [])]

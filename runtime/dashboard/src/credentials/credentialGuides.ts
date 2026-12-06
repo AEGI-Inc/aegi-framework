@@ -462,9 +462,19 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     steps: [],
     sources: [],
   },
-  GCP_COLLECTOR_CLIENT_ID: {
-    summary: 'GCP OAuth 2.0 데스크톱 클라이언트 ID (cloud-platform 범위)',
+  GCP_COLLECTOR_SA_KEY: {
+    summary: '기본 방법: GCP 서비스 계정 JSON 키 (한 줄 JSON · 갱신 토큰보다 먼저 사용)',
     steps: [
+      '1. Google Cloud 콘솔 → IAM 및 관리자 → 서비스 계정에서 수집 전용 서비스 계정을 만들고 [키] → [키 추가] → [새 키 만들기(JSON)]로 키 파일을 내려받습니다.',
+      '2. 아래 읽기 전용 역할을 부여합니다. (프로젝트 기준, 조직 범위 유효 IAM·workforce pool 은 조직에도 부여): GCP-01 roles/browser · roles/cloudasset.viewer / GCP-02 roles/iam.securityReviewer / GCP-03 roles/discoveryengine.viewer / GCP-04·05 각 서비스 Viewer 역할 / GCP-06 roles/aiplatform.viewer / GCP-07 roles/logging.privateLogViewer',
+      '3. 내려받은 JSON 파일을 끌어다 놓거나 붙여넣으면 한 줄로 저장됩니다. 조직 정책(iam.disableServiceAccountKeyCreation 등)으로 키 생성이 막힌 조직만 [OAuth (키 생성 불가 조직)] 탭을 쓰세요.',
+    ],
+    sources: [GCP_KEYS],
+  },
+  GCP_COLLECTOR_CLIENT_ID: {
+    summary: '대안(키 생성 불가 조직): GCP OAuth 2.0 데스크톱 클라이언트 ID (cloud-platform 범위)',
+    steps: [
+      '조직 정책으로 서비스 계정 키를 만들 수 없는 경우에만 OAuth 동의 흐름을 사용합니다.',
       'Antigravity(선택): 사용 기록까지 수집하려면 businessaicode.googleapis.com API를 사용 설정하고, 데이터 접근 감사 로그(businessaicode.googleapis.com DATA_READ·DATA_WRITE)를 켜며, 동의 계정에 roles/logging.privateLogViewer(감사 로그)와 roles/logging.viewer(inference_response)를 부여합니다.',
     ],
     notes: [
