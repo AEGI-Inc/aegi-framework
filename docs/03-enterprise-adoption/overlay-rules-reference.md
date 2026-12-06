@@ -59,6 +59,7 @@ sources:
 | 키 | 뜻 |
 | --- | --- |
 | `id_expr` | 객체 식별값을 만드는 식 |
+| `mutable_ids` | `{식별자 이름: 식}`(선택). `canonical.identifiers` 에 `stability: mutable` 로 기록된다. 9단계 Splunk 감사 로그의 이메일·로그인·앱 ID 가 그래프 객체에 이어지려면 여기에 선언한다 |
 | `properties` | `{속성 이름: 식}`. 그래프와 판정이 읽는 칸이다 |
 | `judged` | `{계약 칸: 식}`(선택). 판정 엔진이 직접 읽는 `canonical.judged` 로 복사된다(`enrich` 에서도 사용) |
 | `display` | 화면 이름. 문자열이면 틀(`"{name\|email}"`: 앞에서부터 값이 있는 것) |
