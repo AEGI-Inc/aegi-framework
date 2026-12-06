@@ -141,7 +141,7 @@ g2 에서 이 규칙이 만드는 간선은 15개다. 이제 계산에 쓰는 �
 
 문법과 평가기는 `ontology/match.py` 하나다. 자리(source, target, relation, role …)마다 검사(provider, object_type, interface, property, in_table …)를 거는 모양이고, `all`, `any`, `not`, `exists_relation` 으로 묶는다. 조건 갈래는 위에서부터 먼저 맞는 하나를 쓰므로 더 좁은 갈래를 위에 둔다(S8 이 본다). `exists_relation` 의 `target_interface` 는 그 관계 도착의 interface 를 본다(2026-10-21, 결정 반영 2호 초안이 「조직 소유인 토큰」을 「앱 소유인 토큰」과 가르려고 더했다).
 
-S8 이 조건 갈래마다 데이터에서 몇 행에 걸리는지 센다. **Slack 기준선에서는 18개가 하나도 안 걸린다.** Slack 조건 5개는 데이터가 있는데도 0 이다. 기준선의 Slack Profile 은 채널을 `channel` 로 부르고 조건은 `conversation` 을 찾기 때문이다. g2 실측에서는 18개 중 10개가 걸린다.
+S8 이 조건 갈래마다 데이터에서 몇 행에 걸리는지 센다. 아래 수치는 조건 갈래가 18개이던 때의 측정이다(측정일 기록 없음. 지금은 50개이고, `validation/` 이 이 저장소에 없어 다시 세지 않았다). **Slack 기준선에서는 18개가 하나도 안 걸린다.** Slack 조건 5개는 데이터가 있는데도 0 이다. 기준선의 Slack Profile 은 채널을 `channel` 로 부르고 조건은 `conversation` 을 찾기 때문이다. g2 실측에서는 18개 중 10개가 걸린다.
 
 ## SaaS 를 넘는 연결 규칙 (`crosswalk.yaml`, 2026-10-18)
 
