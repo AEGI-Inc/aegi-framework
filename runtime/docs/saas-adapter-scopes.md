@@ -477,7 +477,7 @@
 
 ---
 
-## 7. Google Cloud Platform (GCP & Gemini Enterprise)
+## 7. Gemini Enterprise
 
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Scopes & IAM Roles) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |

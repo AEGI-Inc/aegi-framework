@@ -99,7 +99,7 @@ export const PROVIDER_LABELS: Record<CredentialProvider, string> = {
   gws: 'Google Workspace',
   salesforce: 'Salesforce',
   atlassian: 'Atlassian',
-  gcp: 'GCP (Gemini Enterprise)',
+  gcp: 'Gemini Enterprise',
   onepassword: '1Password',
   microsoft: 'Microsoft 365',
   snowflake: 'Snowflake',
