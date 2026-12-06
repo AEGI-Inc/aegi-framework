@@ -1702,11 +1702,14 @@ export default function EventBoardPage({
     return Array.from(map.values())
   }, [board.sources, board.view.hiddenSources, board.marked, sourceResults])
   allBoardEventsRef.current = allBoardEvents
-  /* 보드가 빈 이유: 불러오는 중, 켜 둔 출처의 조회 기간에 이벤트 없음, 필터에 걸림 */
+  /* 보드가 빈 이유: 불러오는 중, 조회 실패(Splunk 미연결 등), 켜 둔 출처의 조회 기간에 이벤트 없음, 필터에 걸림 */
   const shownSources = board.sources.filter(src => !board.view.hiddenSources.includes(src.id))
+  const shownProblem = shownSources.map(src => (src.kind === 'query' ? sourceResults[src.id]?.problem : null)).find(Boolean)
   const emptyBoardReason = shownSources.some(src => src.kind === 'query' && sourceResults[src.id]?.loading)
     ? '출처에서 이벤트를 불러오는 중입니다.'
-    : allBoardEvents.length > 0
+    : allBoardEvents.length === 0 && shownProblem
+      ? shownProblem
+      : allBoardEvents.length > 0
       ? '필터 조건에 맞는 이벤트가 없습니다.'
       : shownSources.length > 0
         ? `출처 ${shownSources.length}개의 조회 기간에 이벤트가 없습니다.`

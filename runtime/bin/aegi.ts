@@ -25,6 +25,20 @@ import { collectorStatus } from '../src/status.ts'
 import { findPython } from '../src/standards.ts'
 
 const args = process.argv.slice(2)
+const USAGE = `AEGI 로컬 설치판
+
+  aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 명령을 안 쓰면 start
+  aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시
+  aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
+  aegi doctor                                                 Node, Python, .env, AI 키, 수집 자격증명, 데이터, Splunk 연결 점검
+  aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
+  aegi sample                                                 내장 샘플을 다시 올리고 current 로
+  aegi reset --yes                                            data/ 를 지운다(수집 원본, 데이터셋, SQLite)
+  aegi help                                                   이 목록`
+if (args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
 const command = args[0] && !args[0].startsWith('--') ? args[0] : 'start'
 const option = (name: string) => { const i = args.indexOf(name); const v = i >= 0 ? args[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined }
 const log = (line: string) => console.log(`  ${line}`)
@@ -175,7 +189,7 @@ async function main() {
       serving = true
       return
     }
-    throw new Error(`모르는 명령 ${command}. start | collect | import | doctor | splunk | sample | reset`)
+    throw new Error(`모르는 명령 ${command}. start | collect | import | doctor | splunk | sample | reset (aegi help 로 목록)`)
   } finally {
     if (!serving) local.close()
   }

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { Credentials, type CollectorConfig } from './config'
 import { HttpLayer, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
 import { CollectStore, type Envelope } from './lib/store'
-import { Runner } from './lib/runner'
+import { CallError, Runner } from './lib/runner'
 import { slackCalls } from './providers/slack'
 import type { ProviderContext } from './providers/common'
 
@@ -170,4 +170,20 @@ test('실행 기록은 첫 호출이 끝나기 전에도 있다 (중간에 죽�
   await runner().runAll([{ id: 'X-01', provider: 'okta', title: 'x', credential: 'CRED-X', run: async () => { seen = store.memory.get('runs/run-d.json') } }], {})
   assert.ok(seen, '호출이 도는 동안 runs/<id>.json 이 있다')
   assert.equal(JSON.parse(seen!).finished_at, undefined)
+})
+
+test('SaaS 에 꺼진 기능을 부른 호출은 실패가 아니라 건너뜀으로 남는다 (Slack feature_not_enabled, Okta E0000015)', async () => {
+  const user = ['xoxp', '1234567890', 'abcdefghijklmnop'].join('-')
+  const h = harness([
+    route('GET', '/api/admin.barriers.list', () => json(200, { ok: false, error: 'feature_not_enabled' })),
+  ], { SLACK_COLLECTOR_USER_TOKEN: user, SLACK_COLLECTOR_BOT_TOKEN: FAKE_BOT })
+  const run = await h.runner().runAll(slackCalls(h.ctx).filter(c => c.id === 'SL-18'), {})
+  const sl18 = run.calls.find(c => c.call_id === 'SL-18')!
+  assert.equal(sl18.completeness, 'skipped')
+  assert.match(sl18.reasons[0], /^feature_not_enabled:/)
+
+  const { runner } = harness([], {}, new CollectStore(null, 'run-f'))
+  const okta = await runner().runAll([{ id: 'OK-X', provider: 'okta', title: 'x', credential: 'CRED-OK-01', run: async () => { throw new CallError('forbidden', 401, 'feature_not_enabled', 'E0000015') } }], {})
+  assert.equal(okta.calls[0].completeness, 'skipped')
+  assert.match(okta.calls[0].reasons[0], /^feature_not_enabled:/)
 })

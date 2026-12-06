@@ -4,6 +4,7 @@
  * 시험은 임시 폴더의 데이터만 쓴다.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -2408,5 +2409,20 @@ test('CRED-GCP-01: 갱신 토큰 교환이 invalid_rapt 또는 invalid_grant(rea
     )
     assert.equal(res.ok, false)
     assert.match(res.detail, /조직의 Google Cloud 재인증 정책에 걸림\. 서비스 계정 키\(GCP_COLLECTOR_SA_KEY\)로 바꾸면 재동의가 필요 없음/)
+  }
+})
+
+test('aegi --help, -h, help 는 서버를 켜지 않고 명령 목록을 보여 주고 끝난다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-help-'))
+  for (const arg of ['--help', '-h', 'help']) {
+    const r = spawnSync(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, '..', 'bin', 'aegi.ts'), arg], {
+      cwd: path.join(import.meta.dirname, '..'),
+      env: { ...process.env, AEGI_DATA_DIR: dir, AEGI_ENV_FILE: path.join(dir, '.env') },
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(r.status, 0, `${arg}: ${r.stderr}`)
+    for (const c of ['start', 'collect', 'import', 'doctor', 'splunk', 'sample', 'reset']) assert.match(r.stdout, new RegExp(`aegi ${c}`), `${arg} 출력에 aegi ${c}`)
+    assert.equal(fs.existsSync(path.join(dir, 'aegi.sqlite')), false, `${arg} 는 DB 를 만들지 않는다`)
   }
 })

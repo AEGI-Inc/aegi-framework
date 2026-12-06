@@ -28,6 +28,8 @@ export const RELATION_PAIR_BASELINE = new Map([
   ['aws authenticates_with Credential>Tenant', 'overlays/aws/new-access-key.yaml'],
   // overlays/gws/new-member.yaml: Member(Assignment)를 거치지 않고 사용자·그룹 → 그룹 has_role_on
   ['gws has_role_on Principal>Principal', 'overlays/gws/new-member.yaml'],
+  // overlays/microsoft/new-group.yaml: Entra 그룹 소유자 → 그룹 has_role_on. GWS 그룹 OWNER 와 같은 미결(relation_semantics open has_role_on.group_manager)
+  ['microsoft has_role_on Principal>Principal', 'overlays/microsoft/new-group.yaml'],
   // overlays/gws/gws-project-7fc925.yaml: Apps Script 프로젝트(Automation) owned_by 작성자. 선언은 Resource>Principal 만
   ['gws owned_by Automation>Principal', 'overlays/gws/gws-project-7fc925.yaml'],
   // 봇 토큰 credential-row:oauth:xoxb 가 모델 v3.2 에서 Policy 라 owned_by 앱이 Policy>Integration. 로컬 relation/slack-bot-token-credential 이 Credential 로 박음
