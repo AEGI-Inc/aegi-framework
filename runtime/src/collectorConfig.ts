@@ -102,7 +102,10 @@ export const DEFAULT_OKTA_SCOPES = [
 export function collectorConfig(env: Record<string, string>, now = new Date()): CollectorConfig {
   const parsedDays = Number(env.AEGI_COLLECT_DAYS || DEFAULT_SINCE_DAYS)
   const days = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : DEFAULT_SINCE_DAYS
-  const since = env.AEGI_COLLECT_SINCE || new Date(now.getTime() - days * 86400_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const fallbackSince = new Date(now.getTime() - days * 86400_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const rawSince = env.AEGI_COLLECT_SINCE?.trim()
+  const parsedSince = rawSince ? Date.parse(rawSince) : Number.NaN
+  const since = Number.isFinite(parsedSince) ? new Date(parsedSince).toISOString().replace(/\.\d+Z$/, 'Z') : fallbackSince
   const gwsScopes = list(env.GWS_GRANTED_SCOPES).map(s => s.replace('https://www.googleapis.com/auth/', ''))
   const hasGwsKey = Boolean(env.GWS_COLLECTOR_SA_KEY || env.GWS_COLLECTOR_SA_KEY_FILE)
   const gwsGrantedScopes = gwsScopes.length ? gwsScopes : (hasGwsKey ? [...DEFAULT_GWS_GRANTED_SCOPES] : [])
