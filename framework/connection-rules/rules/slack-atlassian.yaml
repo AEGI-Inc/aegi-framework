@@ -418,3 +418,26 @@ methods:
   - 'https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/ (event-actions: 조직이 낼 수 있는 action 값 목록. 값 자체는 조직에서 GET /v1/orgs/{orgId}/event-actions 로 읽는다) [Exa]'
   - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference (Slack 감사 로그 action 이름)
   note: 아래는 실측(2026-10-26, CM-16 B)에서 본 것이다. 연결하면 Slack 에 앱 「Atlassian Rovo」(app_installed, user scope 20개·bot scope 22개)가 설치되고 봇 사용자 Rovo 가 만들어지며, Atlassian 감사 rovo_ai_3p_connector_connection_created 가 17초 뒤에 남는다. 연결한 계정은 양쪽에서 같은 이메일이었다. Rovo 채팅이 이 연결로 Slack 을 읽은 것은 Atlassian 감사 rovo_chat_invoked 의 toolsInvoked 에 남는다. 글을 쓸 때는 Slack 쓰기 동의를 한 번 더 받았고 그때 별도 앱 「Atlassian Connector」(app_installed)가 설치되어 그 앱 이름으로 글이 올라갔다. 파일과 canvas 는 검색되지 않는다. 기존 jira_cloud_for_slack, jsm_chat_assist 와는 다른 방법이다
+- id: loom_for_slack
+  type: app_grant
+  what: Loom 관리자가 Loom 워크스페이스를 Slack 에 연결하면(Slack 앱 「Loom & Slack Integration」, 게시자 Loom, 앱 A9G1TH4S2) Slack 에 공유된 Loom 링크가 미리보기로 펼쳐진다. Slack 관리자가 아니라 Loom 관리자가 연결한다
+  identify:
+    api: slack 감사 app_installed (Enterprise), admin.apps.approved.list (Enterprise), team.integrationLogs. Loom 쪽 조회 API 는 문서에 없음
+    when: 앱 이름 Loom & Slack Integration (app_id A9G1TH4S2)
+  points_to:
+  - tier: config_id
+    a: slack 설치 앱 app_id A9G1TH4S2
+    b: atlassian Loom 워크스페이스의 Slack 연결
+    check: Loom 쪽에 그 Slack 워크스페이스가 연결돼 있다
+    if_unreadable: 'Loom 쪽 API 는 문서에 없음. 사람: Loom 관리자 설정 화면'
+  - tier: log_id
+    a: slack 감사 app_installed 의 context.app (문서는 앱 정보가 context 에 든다고만 함. 하위 필드 이름은 예시 JSON 에만 있음)
+    b: Loom 앱 A9G1TH4S2
+    check: a 와 b 가 같다
+  activity:
+  - slack 감사 app_installed, team.integrationLogs
+  sources:
+  - https://support.atlassian.com/loom/docs/use-looms-slack-integration/ (워크스페이스 연결이 링크 미리보기를 켬, Loom 관리자가 설정)
+  - https://slack.com/apps/A9G1TH4S2-loom (앱 이름 Loom & Slack Integration, 게시자 Loom, 앱 A9G1TH4S2)
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference (app_installed)
+  note: 어느 채널의 어느 링크가 펼쳐졌는지는 API 로 읽지 않는다. 이 방법은 Slack 앱 설치까지만 본다

@@ -319,7 +319,7 @@ methods:
   note: 시험 환경에서는 GitHub 쪽 설치까지 되고 Gemini 쪽 연결이 끝나지 않았다 (../test-environment/v3/github-gws.yaml). Google 도움말은 입력창의 「코드 가져오기」를 말하지만 시험 계정에는 그 메뉴가 없었고 커넥터 화면의 「GitHub 연결」만 있었다
 - id: gemini_enterprise_github
   type: app_grant
-  what: Gemini Enterprise(구 Agentspace)의 GitHub 데이터 저장소가 GitHub 를 읽고(검색) 쓴다(Create branch, Merge pull request, Write issue 등 액션). 고객이 GitHub 앱을 직접 만들고(콜백 URL https://vertexaisearch.cloud.google.com/oauth-redirect) Client ID·Secret 과 Organization Name 을 Gemini Enterprise 에 입력한다. GA. Business 에디션은 Settings > Manage team > Connectors 로 같은 커넥터를 켠다
+  what: Gemini Enterprise(구 Agentspace)의 GitHub 데이터 저장소가 GitHub 를 읽고(검색) 쓴다(Create branch, Merge pull request, Write issue 등 액션. 데이터를 바꾸는 액션은 문서에 22개이고 Create gist·Update gist, Push files·Create or update file, Fork repository, Trigger Actions workflow 가 들어 있다). 고객이 GitHub 앱을 직접 만들고(콜백 URL https://vertexaisearch.cloud.google.com/oauth-redirect) Client ID·Secret 과 Organization Name 을 Gemini Enterprise 에 입력한다. GA. Business 에디션은 Settings > Manage team > Connectors 로 같은 커넥터를 켠다
   identify:
     api: github 개발자 설정의 GitHub 앱 (화면), github GET /orgs/{org}/installations; google Cloud Audit Logs discoveryengine.googleapis.com
     when: github 에 콜백 URL 이 vertexaisearch.cloud.google.com/oauth-redirect 인 GitHub 앱이 있음
@@ -341,7 +341,7 @@ methods:
   - google Cloud 감사 google.cloud.discoveryengine.v1.DataConnectorService.SetUpDataConnector, .UpdateDataConnector, DataStoreService.CreateDataStore
   - github 조직 감사 integration_installation.create
   sources:
-  - https://docs.cloud.google.com/gemini/enterprise/docs/connectors/github (GA, 액션)
+  - https://docs.cloud.google.com/gemini/enterprise/docs/connectors/github (GA, Supported actions 표 22개, Required permissions)
   - https://docs.cloud.google.com/gemini/enterprise/docs/connectors/github/github-configuration (GitHub 앱 만들기, 권한, 콜백 URL)
   - https://docs.cloud.google.com/gemini/enterprise/docs/connectors/github/set-up-data-store (Organization Name)
   - https://docs.cloud.google.com/gemini/enterprise/docs/audit-logging (Cloud Audit Logs 메서드 이름)

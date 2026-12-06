@@ -514,3 +514,27 @@ methods:
   sources:
   - 'https://workspace.google.com/marketplace/app/atlassian/331162826608 (Marketplace 앱 「Atlassian」: 게시자 Atlassian, Chat 에서 Confluence 슬래시 명령·알림·링크 미리보기)'
   note: 실측(2026-10-27)에서 연결하면 Atlassian 에 앱 「Atlassian Cloud for Google Workspace」설치 행이 연결한 사용자 이름으로 남았다. Google 쪽에는 Chat 감사 app_invoked 가 슬래시 명령·버튼을 누를 때마다 남고(앱 DM 의 room_id 로 앱을 가린다), 연결 때의 token authorize·Atlassian 설치 행과 몇 초 안에 이어진다. 슬래시 명령을 쓴 기록과 알림 전달 기록은 Atlassian 감사에서 찾지 못했다. Chat 의 Jira 앱(Atlassian Marketplace 의 Chat Jira plugin, https://support.google.com/chat/answer/9575067)은 다른 방법이고 시험하지 않았다
+- id: loom_google_calendar
+  type: app_grant
+  what: Loom(Atlassian) Meetings 에서 사용자가 Google 캘린더를 연결하면 Loom Notetaker 가 기본 캘린더(primary)의 Google Meet 링크 회의에 들어가 녹화한다. 녹화할 회의(전체·내부·선택)와 녹화를 받을 사람(모든 초대자·내부 초대자·나만)은 사용자가 고른다
+  identify:
+    api: gws Directory API GET /admin/directory/v1/users/{userKey}/tokens (admin.directory.user.security) 의 clientId, displayText, scopes. Loom 쪽 조회 API 는 문서에 없음
+    when: scopes 에 calendar.readonly 와 calendar.events 가 있는 Loom 앱 (displayText·clientId 값은 문서에 없어 연결해 보고 읽는다)
+  points_to:
+  - tier: config_name
+    a: gws tokens.list 의 Loom 앱 (displayText, clientId, scopes)
+    b: atlassian Loom 사용자의 캘린더 연결
+    check: 같은 사용자가 Loom 에 캘린더를 연결했다
+    if_unreadable: 'Loom 쪽 API 는 문서에 없음. 사람: loom.com Meetings 화면'
+  - tier: via_person
+    a: gws user primaryEmail
+    b: loom 계정 이메일 (Loom 이 userinfo.email 을 받는다. 계정 이메일을 주는 API 는 문서에 없음)
+    check: a 와 b 가 같다
+  activity:
+  - gws token 감사 authorize (app_name, client_id, scope)
+  sources:
+  - https://support.atlassian.com/loom/docs/loom-meeting-recording-faqs/ (요청 범위 userinfo.email·userinfo.profile·calendar.readonly·calendar.events, primary 캘린더만, Meet 링크 회의 녹화)
+  - https://support.atlassian.com/loom/docs/set-up-automated-meeting-recording/ (Meetings 에서 캘린더 연결, 녹화 대상·받을 사람 선택)
+  - https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens/list (GET users/{userKey}/tokens, admin.directory.user.security)
+  - https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens (clientId, displayText, scopes)
+  note: 로그 등급 없음. Loom 쪽 감사 로그와 조회 API 가 문서에 없어 Google 쪽 동의로만 읽는다

@@ -12,7 +12,7 @@ flowchart LR
   S2["2. Information Map<br/>벤더 API 구조 분석<br/>식별자 연결, 정보 지도"]
   S3["3. IM 오브젝트 모델<br/>V3.2<br/>Interface 9종<br/>Relation 17종"]
   S4["4. IM Profile 정규화<br/>API 응답을 통합 그래프로<br/>Effective Access, Lineage"]
-  S5["5. 판정과 도입<br/>위협 유형 4종<br/>연결 규칙 260개<br/>컴플라이언스, 대시보드"]
+  S5["5. 판정과 도입<br/>위협 유형 4종<br/>연결 규칙 265개<br/>컴플라이언스, 대시보드"]
   S1 --> S2 --> S3 --> S4 --> S5
 ```
 
@@ -41,7 +41,7 @@ aegi-framework/
 │   │   ├── specs/                 Object, Relation, Link, Effective Access, Profile 규격
 │   │   ├── ontology/              YAML 온톨로지
 │   │   └── im-model/              Information Map, IM 추출 도구, V3.2 고정본
-│   ├── connection-rules/          SaaS 쌍 21개, 연결 확인 규칙 260개, 연결 지도
+│   ├── connection-rules/          SaaS 쌍 21개, 연결 확인 규칙 265개, 연결 지도
 │   ├── threat-mapping/            SaaS 객체별 위협 표
 │   │                              Okta, Google Workspace, GitHub, Slack, Salesforce,
 │   │                              Atlassian, Microsoft 365, Gemini, 1Password, Snowflake
