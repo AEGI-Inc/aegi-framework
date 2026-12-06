@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createSign, randomBytes } from 'node:cryp
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { atomicUpdateEnvFile } from '../engine/scripts/collect/config.ts'
+import { atomicUpdateEnvFile, Credentials } from '../engine/scripts/collect/config.ts'
 import {
   atlassianBasicAuth,
   awsSigV4Auth,
@@ -17,8 +17,10 @@ import {
   oktaDpopAuth,
   oktaSswsAuth,
   salesforceClientCredentialsAuth,
+  type Auth,
   type GoogleKey,
 } from '../engine/scripts/collect/lib/auth.ts'
+import { gcpAuthFor } from '../engine/scripts/collect/providers/gcp.ts'
 import { fetchTransport, type Transport } from '../engine/scripts/collect/lib/http.ts'
 import { sha256Hex } from '../engine/scripts/collect/lib/sanitize.ts'
 import { DEFAULT_OKTA_SCOPES } from './collectorConfig.ts'
@@ -515,13 +517,12 @@ export function renderCallbackHtml(port: number, payload: { ok: boolean; provide
 </html>`
 }
 
-export function resolveGwsSaKey(env?: Record<string, string>): string {
-  const currentEnv = env ?? process.env
-  if (currentEnv.GWS_COLLECTOR_SA_KEY?.trim()) {
-    return currentEnv.GWS_COLLECTOR_SA_KEY.trim()
+function resolveSaKey(currentEnv: Record<string, string>, keyName: string, fileKeyName: string): string {
+  if (currentEnv[keyName]?.trim()) {
+    return currentEnv[keyName].trim()
   }
-  if (currentEnv.GWS_COLLECTOR_SA_KEY_FILE?.trim()) {
-    const rawPath = currentEnv.GWS_COLLECTOR_SA_KEY_FILE.trim()
+  if (currentEnv[fileKeyName]?.trim()) {
+    const rawPath = currentEnv[fileKeyName].trim()
     const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(HOME, rawPath)
     if (fs.existsSync(resolvedPath)) {
       try {
@@ -532,6 +533,10 @@ export function resolveGwsSaKey(env?: Record<string, string>): string {
     }
   }
   return ''
+}
+
+export function resolveGwsSaKey(env?: Record<string, string>): string {
+  return resolveSaKey(env ?? process.env, 'GWS_COLLECTOR_SA_KEY', 'GWS_COLLECTOR_SA_KEY_FILE')
 }
 
 function githubAppPemPath(): string {
@@ -1897,20 +1902,35 @@ export async function testCredentialConnection(
     }
 
     if (credentialId === 'CRED-GCP-01') {
+      const saRaw = resolveSaKey(merged, 'GCP_COLLECTOR_SA_KEY', 'GCP_COLLECTOR_SA_KEY_FILE')
       const clientId = (merged.GCP_COLLECTOR_CLIENT_ID ?? '').trim()
       const refreshToken = (merged.GCP_COLLECTOR_REFRESH_TOKEN ?? '').trim()
-      if (!clientId || !refreshToken) {
-        return { ok: false, detail: 'GCP OAuth Client ID와 Refresh Token을 입력하거나 OAuth 연결을 먼저 진행해 주세요.' }
+      if (!saRaw && (!clientId || !refreshToken)) {
+        return { ok: false, detail: 'GCP 서비스 계정 JSON 키(GCP_COLLECTOR_SA_KEY)를 등록하거나, 키 생성이 막힌 조직이면 OAuth 연결을 먼저 진행해 주세요.' }
       }
-      const auth = oauthRefreshTokenAuth({
-        ref: 'CRED-GCP-01',
-        tokenUrl: merged.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token',
-        clientId,
-        clientSecret: merged.GCP_COLLECTOR_CLIENT_SECRET?.trim() || undefined,
-        refreshToken,
-        transport,
-        onRotate: ({ refreshToken: nextToken }) => saveEnvValues({ GCP_COLLECTOR_REFRESH_TOKEN: nextToken }, env, envFile),
-      })
+      let auth: Auth
+      if (saRaw) {
+        let parsed: GoogleKey
+        try {
+          parsed = JSON.parse(saRaw) as GoogleKey
+        } catch {
+          return { ok: false, detail: 'GCP 서비스 계정 JSON 키 형식이 올바르지 않습니다.' }
+        }
+        if (!parsed.client_email || !parsed.private_key) {
+          return { ok: false, detail: 'GCP 서비스 계정 JSON 키에 client_email 또는 private_key가 없습니다.' }
+        }
+        auth = gcpAuthFor({ config: { since: '' }, creds: new Credentials({ ...merged, GCP_COLLECTOR_SA_KEY: saRaw }, HOME), transport })
+      } else {
+        auth = oauthRefreshTokenAuth({
+          ref: 'CRED-GCP-01',
+          tokenUrl: merged.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token',
+          clientId,
+          clientSecret: merged.GCP_COLLECTOR_CLIENT_SECRET?.trim() || undefined,
+          refreshToken,
+          transport,
+          onRotate: ({ refreshToken: nextToken }) => saveEnvValues({ GCP_COLLECTOR_REFRESH_TOKEN: nextToken }, env, envFile),
+        })
+      }
       const url = 'https://cloudresourcemanager.googleapis.com/v3/projects:search?pageSize=5'
       const headers = await auth.headers('GET', url)
       const res = await transport({ method: 'GET', url, headers: { Accept: 'application/json', ...headers } })

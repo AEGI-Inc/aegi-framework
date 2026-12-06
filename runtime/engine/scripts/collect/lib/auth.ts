@@ -311,7 +311,15 @@ export function oauthRefreshTokenAuth(cfg: OAuthRefreshConfig): Auth & { granted
     })
     const body = (res.body ?? {}) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string }
     if (res.status !== 200 || !body.access_token) {
-      throw new TokenError(`${cfg.ref} 토큰 갱신 실패 (${res.status} ${body.error ?? ''} ${body.error_description ?? ''})`.trim())
+      const base = `${cfg.ref} 토큰 갱신 실패 (${res.status} ${body.error ?? ''} ${body.error_description ?? ''})`.trim()
+      const isGcpReauth =
+        cfg.ref === 'CRED-GCP-01' &&
+        (body.error === 'invalid_rapt' || (body.error === 'invalid_grant' && /reauth/i.test(body.error_description ?? '')))
+      throw new TokenError(
+        isGcpReauth
+          ? `${base} — 조직의 Google Cloud 재인증 정책에 걸림. 서비스 계정 키(GCP_COLLECTOR_SA_KEY)로 바꾸면 재동의가 필요 없음`
+          : base,
+      )
     }
     if (typeof body.refresh_token === 'string' && body.refresh_token && body.refresh_token !== currentRefresh) {
       currentRefresh = body.refresh_token

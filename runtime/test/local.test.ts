@@ -2331,3 +2331,82 @@ test('GCP: 프로젝트 ID 를 비우면 자동 탐색한다 (화면 안내 「�
 
   assert.equal(collectorConfig({}).gcp, undefined)
 })
+
+test('CRED-GCP-01: 서비스 계정 키(GCP_COLLECTOR_SA_KEY)만 있어도 준비됨(ready)으로 판정되고 연결 확인이 동작한다', async () => {
+  const { generateKeyPairSync } = await import('node:crypto')
+  const { localTokenStatus, saveEnvValues } = await import('../src/env.ts')
+  const { collectorStatus } = await import('../engine/scripts/collect/credentialStatus.ts')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-gcp-sa-'))
+  try {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const saKeyObj = {
+      type: 'service_account',
+      project_id: 'synthetic-proj',
+      private_key_id: 'key-1',
+      private_key: pem,
+      client_email: 'collector@synthetic-proj.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    }
+    const envPath = path.join(tmpDir, '.env.collector')
+    const memEnv: Record<string, string> = {}
+    saveEnvValues({ GCP_COLLECTOR_SA_KEY: JSON.stringify(saKeyObj, null, 2) }, memEnv, envPath)
+    assert.ok(!memEnv.GCP_COLLECTOR_SA_KEY.includes('\n'), '서비스 계정 JSON 키는 한 줄로 저장된다')
+
+    const tokenState = localTokenStatus(memEnv)
+    assert.equal(tokenState.configured.GCP_COLLECTOR_SA_KEY, true)
+    assert.equal(tokenState.hints.GCP_COLLECTOR_SA_KEY, undefined, '비밀 키 원문은 hints 에 노출되지 않는다')
+
+    fs.mkdirSync(path.join(tmpDir, 'scripts', 'collect'), { recursive: true })
+    fs.writeFileSync(path.join(tmpDir, 'scripts', 'collect', 'collector.config.json'), JSON.stringify({ since: '2026-09-17T00:00:00Z' }))
+    const status = collectorStatus(tmpDir)
+    const gcpCred = status.credentials.find(c => c.id === 'CRED-GCP-01')
+    assert.ok(gcpCred, 'CRED-GCP-01 항목이 존재한다')
+    assert.equal(gcpCred.ready, true, 'GCP_COLLECTOR_SA_KEY 만 있어도 ready=true')
+    assert.deepEqual(gcpCred.keys.map(k => k.name), ['GCP_COLLECTOR_SA_KEY'])
+
+    const seenUrls: string[] = []
+    const res = await testCredentialConnection(
+      'CRED-GCP-01',
+      {},
+      memEnv,
+      envPath,
+      async req => {
+        seenUrls.push(req.url)
+        if (req.url === 'https://oauth2.googleapis.com/token') {
+          return { status: 200, headers: {}, body: { access_token: 'ya29.synthetic', expires_in: 3600 } }
+        }
+        if (req.url.startsWith('https://cloudresourcemanager.googleapis.com/v3/projects:search')) {
+          assert.equal(req.headers?.Authorization, 'Bearer ya29.synthetic')
+          return { status: 200, headers: {}, body: { projects: [{ projectId: 'synthetic-proj' }] } }
+        }
+        return { status: 404, headers: {}, body: {} }
+      },
+    )
+    assert.equal(res.ok, true, res.detail)
+    assert.match(res.detail, /GCP Resource Manager 200 OK/)
+    assert.equal(seenUrls.length, 2)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('CRED-GCP-01: 갱신 토큰 교환이 invalid_rapt 또는 invalid_grant(reauth)로 실패하면 서비스 계정 키 안내가 붙는다', async () => {
+  for (const errBody of [
+    { error: 'invalid_rapt', error_description: 'reauth related error (invalid_rapt)' },
+    { error: 'invalid_grant', error_description: 'Token has been expired or revoked (reauth required)' },
+  ]) {
+    const res = await testCredentialConnection(
+      'CRED-GCP-01',
+      {},
+      {
+        GCP_COLLECTOR_CLIENT_ID: 'synthetic.apps.googleusercontent.com',
+        GCP_COLLECTOR_REFRESH_TOKEN: '1//synthetic-refresh',
+      },
+      undefined,
+      async () => ({ status: 400, headers: {}, body: errBody }),
+    )
+    assert.equal(res.ok, false)
+    assert.match(res.detail, /조직의 Google Cloud 재인증 정책에 걸림\. 서비스 계정 키\(GCP_COLLECTOR_SA_KEY\)로 바꾸면 재동의가 필요 없음/)
+  }
+})

@@ -318,7 +318,20 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 ## Gemini Enterprise
 
-OAuth scope `cloud-platform` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히는 범위는 동의 계정의 IAM 역할이 정한다. 역할 이름은 문서에 없다.
+인증 방법은 두 가지다. 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)를 쓰는 것이고, 키 생성이 조직 정책(`iam.disableServiceAccountKeyCreation` 등)으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope, `GCP_COLLECTOR_REFRESH_TOKEN`)을 쓴다. 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할이 정한다.
+
+**역할 표 (모두 읽기 전용)**
+
+| 호출 | 역할 | 주는 곳 |
+| :--- | :--- | :--- |
+| `GCP-01` 프로젝트·유효 IAM | `roles/browser`, `roles/cloudasset.viewer` | 프로젝트(조직 범위 유효 IAM 은 조직) |
+| `GCP-02` IAM 역할·서비스 계정·키·풀·OAuth 클라이언트 | `roles/iam.securityReviewer` | 프로젝트(workforce pool 은 조직) |
+| `GCP-03` Gemini Enterprise | `roles/discoveryengine.viewer` | 프로젝트 |
+| `GCP-04` Agent Registry, `GCP-05` Agent Identity ✏️ | 각 서비스의 Viewer 역할 | 프로젝트 |
+| `GCP-06` reasoningEngines | `roles/aiplatform.viewer` | 프로젝트 |
+| `GCP-07` 감사 로그(Data Access 포함) | `roles/logging.privateLogViewer` | 프로젝트 |
+
+역할은 실측으로 확인 중. 확인 전 항목은 ✏️ 로 표시.
 
 **호출과 API**
 
