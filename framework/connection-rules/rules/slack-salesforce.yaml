@@ -115,10 +115,10 @@ methods:
   - https://admin.salesforce.com/blog/2023/automate-this-boost-user-productivity-by-integrating-approvals-and-flows-in-slack [Exa] (Salesforce Admins 블로그. Initial Slack Setup, Flow Slack 동작 입력 Slack App·Slack Workspace·Slack Conversation ID)
 - id: named_credential_to_slack_api
   type: stored_credential
-  what: Salesforce 가 Auth. Provider(ProviderType Slack 또는 OpenID Connect) + External Credential + Named Credential(URL https://slack.com/api)로 Slack Web API 를 부름 (Agentforce 커스텀 Slack 액션 예)
+  what: Salesforce 가 Auth. Provider(ProviderType Slack 또는 OpenID Connect) + External Credential + Named Credential(URL https://slack.com/api)로 Slack Web API 를 부름 (Agentforce 커스텀 Slack 액션 예). Auth. Provider 없이 External Credential 의 인증 프로토콜을 Custom 으로 하고 명명된 주체(Named Principal) 매개변수에 Slack 봇 토큰을 넣어 Authorization 헤더(Bearer)로 보내는 방식도 된다. 이 경우 AuthProvider 와 Slack 앱 Client ID 대조는 없다
   identify:
-    api: salesforce SOQL AuthProvider (ProviderType, ConsumerKey), NamedCredential; slack 앱 설정
-    when: Named Credential URL 이 slack.com, AuthProvider 가 Slack
+    api: salesforce SOQL AuthProvider (ProviderType, ConsumerKey), NamedCredential; Tooling ExternalCredential (AuthenticationProtocol, ExternalCredentialParameters 의 ParameterType·ParameterName); slack 앱 설정
+    when: Named Credential URL 이 slack.com 이고 AuthProvider 가 Slack, 또는 그 External Credential 의 AuthenticationProtocol 이 Custom
   points_to:
   - tier: config_id
     a: salesforce AuthProvider.ConsumerKey
@@ -128,6 +128,11 @@ methods:
     a: slack 앱 OAuth & Permissions Redirect URLs
     b: salesforce Setup > Auth. Providers 상세 화면의 Callback URL (AuthProvider 객체 필드에는 없음)
     check: a 와 b 가 같다
+  - tier: config_name
+    a: salesforce slack.com 으로 가는 NamedCredential 과 연결된 ExternalCredential (AuthenticationProtocol Custom, ParameterType NamedPrincipal·AuthHeader)
+    b: slack 앱의 봇 토큰
+    check: 그 External Credential 에 넣은 토큰이 이 앱 것이다 (토큰 값은 API 로 못 읽어 대조하지 못한다)
+    if_unreadable: '토큰 값은 Salesforce 에서 읽을 수 없다. Slack 앱 OAuth & Permissions 의 Bot User OAuth Token 과 화면에서 비교'
   - tier: log_time
     a: slack 감사 external_auth_oauth2_token_fetched (대응은 문서에 없음)
     b: salesforce External Credential 인증 시각
@@ -135,6 +140,9 @@ methods:
   activity:
   - slack app_installed (그 앱), API 호출
   sources:
+  - https://help.salesforce.com/s/articleView?id=xcloud.nc_custom_headers_and_api_keys.htm&language=en_US&type=5 [Exa] (Custom 프로토콜, Named Principal 에 API 키, Authorization 헤더 식, Generate Authorization Header 끔)
+  - https://developer.salesforce.com/docs/atlas.en-us.api_tooling.meta/api_tooling/tooling_api_objects_externalcredential.htm [Exa] (AuthenticationProtocol, ExternalCredentialParameters, ParameterType)
+  - https://docs.slack.dev/authentication/tokens (봇 토큰 xoxb-, Authorization Bearer)
   - https://api.slack.com/docs/apps/custom-slack-actions (Auth. Provider, External Credential, Named Credential slack.com/api, 앱 이름 Agentforce Custom Actions) [Exa]
   - https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_authprovider.htm (ProviderType Slack) [브라우저]
   - https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_namedcredential.htm [Exa]

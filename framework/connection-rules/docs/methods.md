@@ -1,6 +1,6 @@
 # 연결 방법 목록
 
-SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. 방법마다 "무엇이 같으면 이어진 것으로 보는가"를 적었다. API 이름, 필드, 확인 순서, 출처는 `connection-rules/` 폴더의 YAML 에 있다.
+SaaS 두 개가 서로 이어지는 방법 265가지를 한 표로 줄였다. 방법마다 "무엇이 같으면 이어진 것으로 보는가"를 적었다. API 이름, 필드, 확인 순서, 출처는 `connection-rules/` 폴더의 YAML 에 있다.
 
 표 읽는 법:
 
@@ -35,7 +35,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 |---|---|---|
 | saml_sso | Okta 가 GWS 로그인 (SAML) | 앱 domain = GWS 도메인 (이름), GWS SSO 프로필 entityId = Okta entityID (ID), 인증서 (지문) |
 | swa_sign_on | Okta 가 Google 비밀번호를 대신 입력 | 앱 domain = GWS 도메인 (이름) |
-| provisioning_push | Okta → GWS 계정 생성·수정 | 배정 externalId = GWS 사용자 ID (ID), GWS 토큰 목록의 Okta (이름) |
+| provisioning_push | Okta → GWS 계정 생성·수정·정지 | 배정 externalId = GWS 사용자 ID (ID), GWS 토큰 목록의 Okta (이름) |
 | import | GWS 사용자를 Okta 로 가져오기 | 배정 externalId = GWS 사용자 ID (ID), 배정 userName = GWS 이메일 (사람) |
 | oidc_sso | OIDC 로 GWS 로그인 | GWS OIDC 프로필 clientId = Okta 앱 client_id (ID), issuer = Okta 주소 (이름) |
 | google_idp_for_okta | Google 계정으로 Okta 로그인 | Okta IdP 클라이언트 ID = Google OAuth 클라이언트 (ID) |
@@ -125,12 +125,13 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | workflows_atlassian_connector | Okta Workflows Atlassian Admin 커넥터 | 연결의 Directory ID (ID), 감사 actor.auth 토큰 (로그) |
 | email_match | 같은 사람 | Okta login = Atlassian 계정 email (사람) |
 | ema_atlassian_mcp | Okta 가 AI 클라이언트의 Atlassian MCP 서버 접근을 승인 (XAA, ID-JAG) | Atlassian 에 넣은 IdP URL = Okta 조직 주소 (이름), Okta Resource 앱 Audience = Atlassian cloudId (ID), id_jag 발급 ↔ Invoked tool 시각 (로그 시각) |
+| jira_automation_to_okta_workflows | Jira Automation 「Send web request」 → Okta Workflows API Endpoint 흐름 | 규칙의 요청 URL 호스트 = `<조직>.workflows.okta.com` (이름) |
 
 ## GitHub ↔ Atlassian
 
 | 방법 | 무슨 연동 | 같아야 하는 값 |
 |---|---|---|
-| github_for_atlassian_app | GitHub for Atlassian (GitHub App) 이 Jira 에 개발 정보 전달 | GitHub 설치 조직 = Jira 연결 조직 (이름), app_slug (이름), 설치 시각 (로그) |
+| github_for_atlassian_app | GitHub for Atlassian (GitHub App) 이 Jira 에 개발 정보 전달 | GitHub 설치 조직 = Jira 연결 조직 (이름), app_slug (이름), 커밋 작성자 이메일 = Jira 사용자 (사람), 설치 시각 (로그) |
 | dvcs_connector_legacy | Jira DVCS 계정 (GHE OAuth 앱, 레거시) | Client ID (ID), callback = Jira base URL (이름) |
 | actions_to_jira | GitHub Actions 가 Atlassian API 토큰으로 Jira 호출 | 비밀 이름·호출 호스트 (이름), 토큰 소유자 (사람), 토큰 ID·시각 (로그) |
 | jira_automation_to_github | Jira Automation Send web request → api.github.com | 룰 URL (이름), GitHub 토큰 동작 시각 (로그) |
@@ -167,6 +168,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | rovo_agent_in_gemini_enterprise | Gemini Enterprise 에서 Atlassian Rovo 에이전트를 부름 (A2A) | 설치된 Rovo Agent = Atlassian A2A 연결 허용 (이름), 같은 사람 (사람) |
 | gemini_marketplace_atlassian_rovo | Marketplace 의 Atlassian Rovo Integration 을 Gemini 에서 씀 | ADD_APPLICATION APP_ID = 668350057935 (로그 ID), 토큰 승인 ↔ Atlassian 호출 시각 (로그 시각) |
 | workspace_studio_atlassian | Workspace Studio 흐름의 Jira·Confluence 연동 단계 (베타) | Studio 커넥터 설정 = On (이름), Studio 흐름 소유자 = Atlassian 앱 설치자 (사람), Studio 단계 실행 시각 안에 Jira 댓글 (로그 시각) |
+| loom_google_calendar | Loom 이 Google 캘린더 연결로 Meet 회의를 녹화 | GWS 토큰 목록의 Loom 클라이언트·캘린더 범위 (이름), GWS 이메일 = Loom 이메일 (사람) |
 
 ## Slack ↔ Atlassian
 
@@ -187,6 +189,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | slackbot_mcp_atlassian_rovo | Slackbot 이 Atlassian Rovo MCP 서버에 붙음 | Slackbot 의 MCP 서버 = Atlassian MCP 주소 (이름), 도구 호출 ↔ Invoked tool 시각 (로그 시각) |
 | rovo_app_for_slack | Slack 의 Atlassian Rovo 앱으로 Jira·Confluence 를 다룸 | Slack 에서 연결 승인한 사람 = Rovo 질문한 사람 (사람), 질문 시각 ↔ surface = slack 감사 행 (로그 시각) |
 | rovo_connector_slack | Atlassian Teamwork Graph 가 Slack 메시지를 Rovo 에 씀 | 연결한 사람 = Slack 앱 설치자 (사람), Atlassian 연결 ↔ Slack 앱 설치 시각 (로그 시각) |
+| loom_for_slack | Slack 앱 Loom & Slack Integration (A9G1TH4S2) | Slack 승인·설치 앱 ID (ID), 감사 app_installed 의 app (로그 ID) |
 
 ## Okta ↔ Salesforce
 
@@ -230,6 +233,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | workspace_studio_salesforce | Workspace Studio 흐름의 Salesforce 연동 단계 (베타) | Studio 커넥터 설정 = On (이름), Studio 단계 실행 시각에 Salesforce Task, LoginHistory Application = Google Integration (로그 시각) |
 | gmail_integration_chrome_extension | Salesforce Gmail 통합 Chrome 확장으로 Gmail 에서 Salesforce 레코드를 봄 | 같은 사람 (사람), token authorize ↔ LoginHistory 시각 (로그 시각) |
 | agentforce_registry_google_workspace_mcp | Salesforce Agentforce 가 Agentforce Registry 에 등록한 Google Workspace MCP 서버(Gmail·Drive·Calendar·Chat)를 부름 | Registry MCP 서버 URL = *mcp.googleapis.com/mcp/v1 (이름), 외부 자격 증명 Client ID = Google Cloud OAuth 클라이언트 (ID), 같은 사람 (사람), OAuth 로그 시각 (로그 시각) |
+| apps_script_to_salesforce_api | Apps Script 가 저장한 Salesforce 자격으로 Salesforce API 호출 | 코드의 호출 호스트 = My Domain (이름), 스크립트 소유자 = LoginHistory 의 연동 사용자 (사람) |
 
 ## Slack ↔ Salesforce
 
@@ -238,7 +242,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | salesforce_org_connection | Slack 워크스페이스 ↔ Salesforce 조직 연결 (모든 플랜) | org URL = My Domain (이름), Email·SAML NameID 매핑 (사람), 감사 salesforce_org_upserted 시각 (로그) |
 | salesforce_for_slack_apps | Salesforce 제작 Slack 연동 앱 (옛 Slack 제작 앱은 신규 설치 불가) | Slack 앱 ↔ 설치 패키지 (이름), OauthToken.AppName (이름) |
 | flow_slack_action | Salesforce Flow 가 Slack 동작 실행 | 감사 app_flows_execute_slack_action 시각 (로그) |
-| named_credential_to_slack_api | Auth. Provider·Named Credential 로 Slack Web API 호출 | ConsumerKey = Slack 앱 Client ID (ID), Redirect URL (이름) |
+| named_credential_to_slack_api | Auth. Provider 또는 External Credential·Named Credential 로 Slack Web API 호출 | ConsumerKey = Slack 앱 Client ID (ID), Redirect URL (이름) |
 | apex_slack_sdk_app | Salesforce Platform 에서 만든 Slack 앱 (Apex SDK) | 매니페스트 url 의 앱 ID (ID) |
 | slack_workflow_connector_salesforce | Slack 워크플로의 Salesforce 커넥터 | 워크플로 단계 ↔ OauthToken (이름) |
 | person_link | 같은 사람 | Slack 이메일 = Salesforce Email (사람) |
@@ -272,7 +276,7 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | api_token | API 토큰을 밖이 보관 | 토큰 이름만 (이름) |
 | event_hook | Okta → 지정 주소로 이벤트 | 훅 주소 호스트 (이름) |
 | log_stream | System Log → Splunk·AWS | 설정의 계정·호스트 (ID) |
-| identity_provider | 밖의 IdP 로 Okta 로그인 | IdP 클라이언트 ID, issuer (ID) |
+| identity_provider | 밖의 IdP 로 Okta 로그인 | IdP 클라이언트 ID, issuer (ID), 자동 계정 연결의 매칭 속성 (이름) |
 | bookmark_app | Okta 대시보드의 밖 링크 | 링크 주소 (이름) |
 | trusted_origin | Trusted Origins 의 밖 주소 (CORS·리다이렉트·iframe) | origin 호스트 (이름) |
 | authenticator_provider | 밖의 인증 제공자를 Okta 인증기로 | provider 설정 (ID) |
@@ -376,3 +380,4 @@ SaaS 두 개가 서로 이어지는 방법 260가지를 한 표로 줄였다. �
 | installed_package | AppExchange 관리 패키지 | 패키지 이름·네임스페이스 (이름) |
 | api_user_password_token | username + 비밀번호·보안 토큰으로 API 로그인 | LoginHistory SourceIp·Application (로그 ID), Username (이름) |
 | hosted_mcp_server | 외부 AI 클라이언트가 Salesforce 호스팅 MCP 서버를 부름 (External Client App OAuth) | ECA Consumer Key = 클라이언트 설정 Consumer Key (ID), API_CLIENT_CATEGORY = SALESFORCE_HOSTED_MCP 행 ↔ LoginHistory (로그 시각), 같은 사람 (사람) |
+| flow_send_email_external | Flow 「Send Email」·메일 알림이 밖의 주소로 보냄 | 받는 주소의 도메인이 조직 밖 (이름) |
