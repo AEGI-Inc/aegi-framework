@@ -5,7 +5,7 @@
 - 권한 하나에 그 권한으로 부르는 호출과 API 를 모았다. 「카탈로그」는 `api-list.jsonl` 승인 항목(`RG-`) 호출이다.
 - ✏️ 는 쓰기도 허용하는 권한이다. 수집기는 읽기 호출만 보낸다.
 - 주소 앞의 `GET` 은 뺐다. GET 이 아닌 것만 방식을 적었다.
-- 설명 열은 그 호출들이 읽는 것이다. 카탈로그 API 는 `api-list.jsonl` 의 객체 종류 이름(`object_types`)이고, 네 종 이상이면 개수만 적었다. 그 값이 이름이 아니면 응답 필드 이름이나 주소 끝 마디를 적었다.
+- 설명 열은 그 호출들이 읽는 것이다. 카탈로그 API 는 `api-list.jsonl` 의 객체 종류 이름(`object_types`)이다. 그 값이 이름이 아니면 응답 필드 이름이나 주소 끝 마디를 적었다.
 
 ## GitHub
 
@@ -55,7 +55,7 @@
 | `Repository Environments: read` | `GH-25`, `GH-34` | `/repos/{org}/{repo}/environments/{environment}/secrets`<br>`/repos/{org}/{repo}/environments/{environment}/variables` | Actions, Dependabot 비밀값, Actions 변수 메타데이터 |
 | `Repository Issues: read + Repository Pull requests: read` | `GH-12` | `/repos/{org}/{repo}/issues/{number}/timeline` | Pull Request |
 | `Repository Metadata: read` | `GH-05`, `GH-06`, `GH-08`, `GHS-03`, `GHS-04` | `/orgs/{org}/repos`<br>`/repos/{org}/{repo}`<br>`/repos/{org}/{repo}/collaborators`<br>`/repos/{org}/{repo}/rulesets`<br>`/repos/{org}/{repo}/rulesets/{s_id}`<br>`/repos/{org}/{repo}/rules/branches/{default_branch}` | 저장소, 저장소 직접 협업자, 룰셋, 기본 브랜치에 적용되는 규칙 |
-| `Repository Pull requests: read` | `GH-12`, 카탈로그 | `/repos/{org}/{repo}/pulls`<br>`/repos/{org}/{repo}/pulls/{number}/reviews`<br>`/repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers`<br>`/repos/{owner}/{repo}/pulls/{pull_number}/reviews`<br>`/repos/{owner}/{repo}/stacks/{stack_number}`<br>`/repos/{owner}/{repo}/stacks` | Pull Request, 카탈로그 객체 4종 |
+| `Repository Pull requests: read` | `GH-12`, 카탈로그 | `/repos/{org}/{repo}/pulls`<br>`/repos/{org}/{repo}/pulls/{number}/reviews`<br>`/repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers`<br>`/repos/{owner}/{repo}/pulls/{pull_number}/reviews`<br>`/repos/{owner}/{repo}/stacks/{stack_number}`<br>`/repos/{owner}/{repo}/stacks` | Pull Request, pull-request-review-request, pull-request-review, pull-request-stack-pull-request.base.repo, stacks |
 | `Repository Repository security advisories: write` ✏️ | 카탈로그 | `/orgs/{org}/security-advisories` | repository-advisory |
 | `Repository Secrets: read` | `GH-25` | `/repos/{org}/{repo}/actions/secrets` | Actions, Dependabot 비밀값 |
 | `Repository Variables: read` | `GH-34`, 카탈로그 | `/repos/{org}/{repo}/actions/variables`<br>`/repos/{owner}/{repo}/actions/organization-variables` | Actions 변수 메타데이터, actions-variable |
@@ -74,7 +74,22 @@
 | `GH-23` | `POST /graphql` | Enterprise |
 | `GH-31` | `POST /graphql` | IP 허용 목록, 조직 SAML IdP, 검증 도메인 |
 | `GH-33` | `/orgs/{org}/packages` | 패키지 |
-| 카탈로그 | `/agents/repos/{owner}/{repo}/automations`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom/{image_definition_id}/versions`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom`<br>`/enterprises/{enterprise}/actions/hosted-runners`<br>`/enterprises/{enterprise}/actions/oidc/customization/properties/repo`<br>`/enterprises/{enterprise}/actions/policies`<br>`/enterprises/{enterprise}/actions/runner-groups`<br>`/enterprises/{enterprise}/announcement`<br>`/enterprises/{enterprise}/audit-log/streams`<br>`/enterprises/{enterprise}/bypass-requests/secret-scanning`<br>`/enterprises/{enterprise}/code-scanning/alerts`<br>`/enterprises/{enterprise}/code-security/configurations`<br>`/enterprises/{enterprise}/dismissal-requests/secret-scanning`<br>`/enterprises/{enterprise}/network-configurations`<br>`/enterprises/{enterprise}/secret-scanning/alerts`<br>`/enterprises/{enterprise}/secret-scanning/custom-patterns` | 카탈로그 객체 17종 |
+| 카탈로그 | `/agents/repos/{owner}/{repo}/automations` | automations |
+| 카탈로그 | `/enterprises/{enterprise}/actions/hosted-runners/images/custom/{image_definition_id}/versions` | actions-hosted-runner-custom-image-version |
+| 카탈로그 | `/enterprises/{enterprise}/actions/hosted-runners/images/custom` | actions-hosted-runner-custom-image |
+| 카탈로그 | `/enterprises/{enterprise}/actions/hosted-runners` | actions-hosted-runner |
+| 카탈로그 | `/enterprises/{enterprise}/actions/oidc/customization/properties/repo` | repo |
+| 카탈로그 | `/enterprises/{enterprise}/actions/policies` | actions-policy |
+| 카탈로그 | `/enterprises/{enterprise}/actions/runner-groups` | runner-groups-enterprise |
+| 카탈로그 | `/enterprises/{enterprise}/announcement` | announcement-banner, announcement |
+| 카탈로그 | `/enterprises/{enterprise}/audit-log/streams` | get-audit-log-stream-config |
+| 카탈로그 | `/enterprises/{enterprise}/bypass-requests/secret-scanning` | secret-scanning-bypass-request |
+| 카탈로그 | `/enterprises/{enterprise}/code-scanning/alerts` | code-scanning-alert |
+| 카탈로그 | `/enterprises/{enterprise}/code-security/configurations` | code-security-configuration |
+| 카탈로그 | `/enterprises/{enterprise}/dismissal-requests/secret-scanning` | secret-scanning-dismissal-request |
+| 카탈로그 | `/enterprises/{enterprise}/network-configurations` | network-configuration |
+| 카탈로그 | `/enterprises/{enterprise}/secret-scanning/alerts` | secret-scanning-alert-with-metadata |
+| 카탈로그 | `/enterprises/{enterprise}/secret-scanning/custom-patterns` | custom-patterns |
 
 ## Okta
 
@@ -83,9 +98,9 @@
 | `okta.agentPools.read` | `OK-23` | `/api/v1/agentPools` | 에이전트 풀 |
 | `okta.apiTokens.read` | `OK-16` | `/api/v1/api-tokens` | API 토큰 |
 | `okta.appGrants.read` | 카탈로그 | `/api/v1/apps/{appId}/grants` | OAuth2ScopeConsentGrant |
-| `okta.apps.read` | `OK-07`, `OK-08`, `OK-13`, 카탈로그 | `/api/v1/apps`<br>`/api/v1/apps/{a_id}/groups`<br>`/api/v1/apps/{a_id}/users`<br>`/.well-known/app-authenticator-configuration`<br>`/api/v1/apps/{a_id}/credentials/jwks`<br>`/oauth2/v1/clients`<br>`/api/v1/apps/{a_id}/group-push/mappings`<br>`/api/v1/apps/{appId}/connections/default`<br>`/api/v1/apps/{appId}/credentials/csrs`<br>`/api/v1/apps/{appId}/credentials/jwks`<br>`/api/v1/apps/{appId}/credentials/keys`<br>`/api/v1/apps/{appId}/cwo/connections`<br>`/api/v1/apps/{appId}/federated-claims` | 앱·앱 사용자·앱 그룹 배정, OAuth 클라이언트·앱 공개 키, Group Push 매핑, 카탈로그 객체 7종 |
+| `okta.apps.read` | `OK-07`, `OK-08`, `OK-13`, 카탈로그 | `/api/v1/apps`<br>`/api/v1/apps/{a_id}/groups`<br>`/api/v1/apps/{a_id}/users`<br>`/.well-known/app-authenticator-configuration`<br>`/api/v1/apps/{a_id}/credentials/jwks`<br>`/oauth2/v1/clients`<br>`/api/v1/apps/{a_id}/group-push/mappings`<br>`/api/v1/apps/{appId}/connections/default`<br>`/api/v1/apps/{appId}/credentials/csrs`<br>`/api/v1/apps/{appId}/credentials/jwks`<br>`/api/v1/apps/{appId}/credentials/keys`<br>`/api/v1/apps/{appId}/cwo/connections`<br>`/api/v1/apps/{appId}/federated-claims` | 앱·앱 사용자·앱 그룹 배정, OAuth 클라이언트·앱 공개 키, Group Push 매핑, ProvisioningConnectionResponse, Csr, OAuth2ClientJsonEncryptionKeyResponse, OAuth2ClientJsonWebKeyECResponse, JsonWebKey, OrgCrossAppAccessConnection, FederatedClaimRequestBody |
 | `okta.authenticators.read` | `OK-22`, 카탈로그 | `/api/v1/authenticators`<br>`/api/v1/authenticators/{a_id}/aaguids`<br>`/api/v1/authenticators/{authenticatorId}/methods` | 인증기, 신뢰 출처, 기기 보증 정책, 네트워크 영역, AuthenticatorMethodBase |
-| `okta.authorizationServers.read` | `OK-90`, 카탈로그 | `/api/v1/authorizationServers`<br>`/api/v1/authorizationServers/{authServerId}/claims`<br>`/api/v1/authorizationServers/{authServerId}/credentials/keys`<br>`/api/v1/authorizationServers/{authServerId}/policies/{policyId}/rules`<br>`/api/v1/authorizationServers/{authServerId}/policies`<br>`/api/v1/authorizationServers/{authServerId}/resourceservercredentials/keys`<br>`/api/v1/authorizationServers/{authServerId}/scopes` | 존재 확인, 카탈로그 객체 6종 |
+| `okta.authorizationServers.read` | `OK-90`, 카탈로그 | `/api/v1/authorizationServers`<br>`/api/v1/authorizationServers/{authServerId}/claims`<br>`/api/v1/authorizationServers/{authServerId}/credentials/keys`<br>`/api/v1/authorizationServers/{authServerId}/policies/{policyId}/rules`<br>`/api/v1/authorizationServers/{authServerId}/policies`<br>`/api/v1/authorizationServers/{authServerId}/resourceservercredentials/keys`<br>`/api/v1/authorizationServers/{authServerId}/scopes` | 존재 확인, OAuth2Claim, AuthorizationServerJsonWebKey, AuthorizationServerPolicyRule, AuthorizationServerPolicy, OAuth2ResourceServerJsonWebKey, OAuth2Scope |
 | `okta.behaviors.read` | `OK-90` | `/api/v1/behaviors` | 존재 확인 |
 | `okta.brands.read` | 카탈로그 | `/api/v1/brands/{brandId}/themes`<br>`/api/v1/brands` | ThemeResponse, BrandWithEmbedded |
 | `okta.captchas.read` | `OK-90` | `/api/v1/captchas` | 존재 확인 |
@@ -94,7 +109,7 @@
 | `okta.deviceAssurance.read` | `OK-22` | `/api/v1/device-assurances` | 인증기, 신뢰 출처, 기기 보증 정책, 네트워크 영역 |
 | `okta.deviceIntegrations.read` | 카탈로그 | `/api/v1/device-integrations` | DeviceIntegrations |
 | `okta.devicePostureChecks.read` | 카탈로그 | `/api/v1/device-posture-checks/default` | DevicePostureCheck |
-| `okta.devices.read` | `OK-90`, 카탈로그 | `/api/v1/devices`<br>`/api/v1/devices/{deviceId}/os-accounts` | 존재 확인, 카탈로그 객체 4종 |
+| `okta.devices.read` | `OK-90`, 카탈로그 | `/api/v1/devices`<br>`/api/v1/devices/{deviceId}/os-accounts` | 존재 확인, AccountLinkedEnrollment, MacOSAccountProfile, OSAccountMacOS, WindowsOSAccountProfile |
 | `okta.domains.read` | `OK-90` | `/api/v1/domains` | 존재 확인 |
 | `okta.emailDomains.read` | `OK-90` | `/api/v1/email-domains` | 존재 확인 |
 | `okta.emailServers.read` | `OK-21` | `/api/v1/email-servers` | 보안 이벤트 수신, SSF 송신 스트림, 메일 서버 |
@@ -124,7 +139,7 @@
 | `okta.threatInsights.read` | `OK-90` | `/api/v1/threats/configuration` | 존재 확인 |
 | `okta.trustedOrigins.read` | `OK-22` | `/api/v1/trustedOrigins` | 인증기, 신뢰 출처, 기기 보증 정책, 네트워크 영역 |
 | `okta.uischemas.read` | 카탈로그 | `/api/v1/meta/uischemas` | UISchemasResponseObject |
-| `okta.users.read` | `OK-02`, `OK-04`, `OK-09`, 카탈로그 | `/api/v1/users`<br>`/api/v1/users/{u_id}/factors`<br>`/api/v1/users/{u_id}/clients`<br>`/api/v1/users/{u_id}/clients/{client_id}/tokens`<br>`/api/v1/org/factors/yubikey_token/tokens`<br>`/api/v1/users/{id}/appLinks`<br>`/api/v1/users/{userId}/authenticator-enrollments`<br>`/webauthn-registration/api/v1/users/{userId}/enrollments` | 사용자, 사용자 인증 수단, 사용자 위임 앱 토큰, 카탈로그 객체 4종 |
+| `okta.users.read` | `OK-02`, `OK-04`, `OK-09`, 카탈로그 | `/api/v1/users`<br>`/api/v1/users/{u_id}/factors`<br>`/api/v1/users/{u_id}/clients`<br>`/api/v1/users/{u_id}/clients/{client_id}/tokens`<br>`/api/v1/org/factors/yubikey_token/tokens`<br>`/api/v1/users/{id}/appLinks`<br>`/api/v1/users/{userId}/authenticator-enrollments`<br>`/webauthn-registration/api/v1/users/{userId}/enrollments` | 사용자, 사용자 인증 수단, 사용자 위임 앱 토큰, UserFactorYubikeyOtpToken, AssignedAppLink, AuthenticatorEnrollment_2, enrollments |
 | `okta.userTypes.read` | 카탈로그 | `/api/v1/meta/types/user` | UserType |
 | `ssf.read` | `OK-21` | `/api/v1/ssf/stream` | 보안 이벤트 수신, SSF 송신 스트림, 메일 서버 |
 
@@ -132,7 +147,49 @@
 
 | 호출 | API | 설명 |
 | :--- | :--- | :--- |
-| 카탈로그 | `/.well-known/apple-app-site-association`<br>`/.well-known/webauthn`<br>`/governance/api/v1/campaigns`<br>`/governance/api/v1/delegates`<br>`/governance/api/v1/entitlement-bundles`<br>`/governance/api/v1/labels`<br>`/governance/api/v1/principal-access`<br>`/governance/api/v1/principal-entitlements`<br>`/governance/api/v1/request-types`<br>`/governance/api/v1/requests`<br>`/governance/api/v1/resource-owners/catalog/resources`<br>`/governance/api/v1/resource-owners`<br>`/governance/api/v1/reviews/{reviewId}`<br>`/governance/api/v1/reviews`<br>`/governance/api/v1/risk-rules`<br>`/governance/api/v1/settings/certification`<br>`/governance/api/v1/settings/integrations`<br>`/governance/api/v1/teams`<br>`/governance/api/v2/collections/assignments`<br>`/governance/api/v2/collections/{collectionId}/resources`<br>`/governance/api/v2/collections`<br>`/governance/api/v2/request-settings`<br>`/governance/api/v2/requests/{requestId}`<br>`/governance/api/v2/requests`<br>`/oauth2/v1/keys`<br>`/resource-servers/api/v1/a2a-servers/{a2aServerId}/authorization-servers`<br>`/resource-servers/api/v1/a2a-servers`<br>`/resource-servers/api/v1/api-servers`<br>`/resource-servers/api/v1/client-auth-settings`<br>`/resource-servers/api/v1/mcp-servers/{mcpServerId}/tools`<br>`/resource-servers/api/v1/mcp-servers`<br>`/resource-servers/api/v1/virtual-mcp-servers/{virtualMcpServerId}/tools`<br>`/resource-servers/api/v1/virtual-mcp-servers`<br>`/workload-principals/api/v1/ai-agent-providers/priorities`<br>`/workload-principals/api/v1/ai-agent-providers/{providerId}/staging`<br>`/workload-principals/api/v1/ai-agent-providers`<br>`/workload-principals/api/v1/ai-agents/{agentId}/credentials/jwks`<br>`/workload-principals/api/v1/ai-agents`<br>`/workload-principals/api/v1/delegation-links`<br>`/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections/{connectionId}/capabilities`<br>`/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections/{connectionId}`<br>`/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections`<br>`/workload-principals/api/v1/virtual-mcp-servers` | 카탈로그 객체 52종 |
+| 카탈로그 | `/.well-known/apple-app-site-association` | PublicAppleAppSiteWellKnownURI |
+| 카탈로그 | `/.well-known/webauthn` | PublicWebauthnSiteWellKnownURI |
+| 카탈로그 | `/governance/api/v1/campaigns` | campaign-full |
+| 카탈로그 | `/governance/api/v1/delegates` | delegate-appointment, delegate-appointment-delegate |
+| 카탈로그 | `/governance/api/v1/entitlement-bundles` | entitlement-bundle-full-with-entitlements |
+| 카탈로그 | `/governance/api/v1/labels` | label |
+| 카탈로그 | `/governance/api/v1/principal-access` | bundle, target-resource |
+| 카탈로그 | `/governance/api/v1/principal-entitlements` | entitlements-full-with-parent |
+| 카탈로그 | `/governance/api/v1/request-types` | request-type-full |
+| 카탈로그 | `/governance/api/v1/requests` | request-full-api-compatible |
+| 카탈로그 | `/governance/api/v1/resource-owners/catalog/resources` | resource-owner-resource |
+| 카탈로그 | `/governance/api/v1/resource-owners` | resource-owner-principal |
+| 카탈로그 | `/governance/api/v1/reviews/{reviewId}` | note, reviewer-entitlement-bundle, reviewer-entitlement-value, reviewer-group-profile, reviewer-level-info-full |
+| 카탈로그 | `/governance/api/v1/reviews` | review-full, reviewer-entitlement |
+| 카탈로그 | `/governance/api/v1/risk-rules` | risk-rule-response |
+| 카탈로그 | `/governance/api/v1/settings/certification` | org-certification-settings |
+| 카탈로그 | `/governance/api/v1/settings/integrations` | integrations |
+| 카탈로그 | `/governance/api/v1/teams` | team |
+| 카탈로그 | `/governance/api/v2/collections/assignments` | assignments |
+| 카탈로그 | `/governance/api/v2/collections/{collectionId}/resources` | collection-resource-full-v2 |
+| 카탈로그 | `/governance/api/v2/collections` | collection-full |
+| 카탈로그 | `/governance/api/v2/request-settings` | SlackIntegrationSettings |
+| 카탈로그 | `/governance/api/v2/requests/{requestId}` | requested |
+| 카탈로그 | `/governance/api/v2/requests` | request-full |
+| 카탈로그 | `/oauth2/v1/keys` | JsonWebKey_2 |
+| 카탈로그 | `/resource-servers/api/v1/a2a-servers/{a2aServerId}/authorization-servers` | A2AServerAuthorizationServer |
+| 카탈로그 | `/resource-servers/api/v1/a2a-servers` | A2AServer |
+| 카탈로그 | `/resource-servers/api/v1/api-servers` | ApiServer |
+| 카탈로그 | `/resource-servers/api/v1/client-auth-settings` | ClientAuthSettings |
+| 카탈로그 | `/resource-servers/api/v1/mcp-servers/{mcpServerId}/tools` | MCPServerTool |
+| 카탈로그 | `/resource-servers/api/v1/mcp-servers` | MCPServer |
+| 카탈로그 | `/resource-servers/api/v1/virtual-mcp-servers/{virtualMcpServerId}/tools` | VirtualMCPCapabilityBase |
+| 카탈로그 | `/resource-servers/api/v1/virtual-mcp-servers` | VirtualMCPAttachedAgentSummary, VirtualMCPResourceConnectionSummary.resource, VirtualMCPServerResource |
+| 카탈로그 | `/workload-principals/api/v1/ai-agent-providers/priorities` | AIAgentProviderSourcePriority |
+| 카탈로그 | `/workload-principals/api/v1/ai-agent-providers/{providerId}/staging` | AIAgentStaging |
+| 카탈로그 | `/workload-principals/api/v1/ai-agent-providers` | AIAgentProvider |
+| 카탈로그 | `/workload-principals/api/v1/ai-agents/{agentId}/credentials/jwks` | credentials |
+| 카탈로그 | `/workload-principals/api/v1/ai-agents` | AIAgent |
+| 카탈로그 | `/workload-principals/api/v1/delegation-links` | DelegationLinkWithLinks |
+| 카탈로그 | `/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections/{connectionId}/capabilities` | VirtualMCPCapability |
+| 카탈로그 | `/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections/{connectionId}` | ManagedSTSAccessTokenApiServerResourceData |
+| 카탈로그 | `/workload-principals/api/v1/virtual-mcp-servers/{virtualMcpServerId}/connections` | STSAccessTokenConnection_2 |
+| 카탈로그 | `/workload-principals/api/v1/virtual-mcp-servers` | VirtualMCP |
 
 ## Slack
 
@@ -195,10 +252,10 @@
 | `drive.labels.readonly` | 카탈로그 | `https://drivelabels.googleapis.com/v2/labels/{labelsId}/permissions`<br>`https://drivelabels.googleapis.com/v2/labels` | permissions, GoogleAppsDriveLabelsV2Label |
 | `drive.metadata.readonly` | `GW-07`, `GW-19` | `https://www.googleapis.com/drive/v3/files`<br>`https://www.googleapis.com/drive/v3/files/{f_id}/permissions`<br>`https://www.googleapis.com/drive/v3/files/{d_id}/permissions` | Drive 파일·권한, 공유 드라이브 및 권한 |
 | `drive.readonly` | `GW-19`, 카탈로그 | `https://www.googleapis.com/drive/v3/drives`<br>`https://www.googleapis.com/drive/v3/teamdrives` | 공유 드라이브 및 권한, TeamDrive |
-| `ediscovery.readonly` | 카탈로그 | `https://vault.googleapis.com/v1/matters/{matterId}/holds/{holdId}/accounts`<br>`https://vault.googleapis.com/v1/matters/{matterId}/holds`<br>`https://vault.googleapis.com/v1/matters/{matterId}/savedQueries`<br>`https://vault.googleapis.com/v1/matters` | 카탈로그 객체 4종 |
+| `ediscovery.readonly` | 카탈로그 | `https://vault.googleapis.com/v1/matters/{matterId}/holds/{holdId}/accounts`<br>`https://vault.googleapis.com/v1/matters/{matterId}/holds`<br>`https://vault.googleapis.com/v1/matters/{matterId}/savedQueries`<br>`https://vault.googleapis.com/v1/matters` | accounts, Hold, SavedQuery, Matter |
 | `forms.body.readonly` | `GW-08` | `https://forms.googleapis.com/v1/forms/{f_id}` | Form |
 | `gmail.labels` ✏️ | 카탈로그 | `https://gmail.googleapis.com/gmail/v1/users/{userId}/labels` | Label |
-| `gmail.settings.basic` ✏️ | `GW-15`, 카탈로그 | `https://gmail.googleapis.com/gmail/v1/users/me/settings/autoForwarding`<br>`https://gmail.googleapis.com/gmail/v1/users/me/settings/delegates`<br>`https://gmail.googleapis.com/gmail/v1/users/me/settings/forwardingAddresses`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/cse/identities`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/cse/keypairs`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/filters`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/sendAs/{sendAsEmail}/smimeInfo`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/sendAs` | Gmail 자동 전달 설정, 전달 주소, 메일 위임, 카탈로그 객체 5종 |
+| `gmail.settings.basic` ✏️ | `GW-15`, 카탈로그 | `https://gmail.googleapis.com/gmail/v1/users/me/settings/autoForwarding`<br>`https://gmail.googleapis.com/gmail/v1/users/me/settings/delegates`<br>`https://gmail.googleapis.com/gmail/v1/users/me/settings/forwardingAddresses`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/cse/identities`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/cse/keypairs`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/filters`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/sendAs/{sendAsEmail}/smimeInfo`<br>`https://gmail.googleapis.com/gmail/v1/users/{userId}/settings/sendAs` | Gmail 자동 전달 설정, 전달 주소, 메일 위임, CseIdentity, CseKeyPair, Filter, SmimeInfo, SendAs |
 | `script.deployments.readonly` | `GW-11` | `https://script.googleapis.com/v1/projects/{sc_id}/deployments` | Apps Script 배포 |
 | `script.processes` | `GW-09`, `GW-13`, `GW-16` | `https://script.googleapis.com/v1/processes` | Apps Script 프로젝트·코드 지문·실행 이력 |
 | `script.projects.readonly` | `GW-09`, `GW-12` | `https://script.googleapis.com/v1/projects/{sc_id}`<br>`https://script.googleapis.com/v1/projects/{sc_id}/content`<br>`https://script.googleapis.com/v1/projects/{sc_id}/versions` | Apps Script 프로젝트·코드 지문·실행 이력, Apps Script 버전·버전별 매니페스트 |
@@ -232,9 +289,9 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
-| `사이트 API 토큰` | 카탈로그 | `/admin-key`<br>`/rest/agile/1.0/board`<br>`/rest/agile/1.0/board/{boardId}/configuration`<br>`/rest/agile/1.0/board/{boardId}/quickfilter`<br>`/rest/api/3/applicationrole`<br>`/rest/api/3/classification-levels`<br>`/rest/api/3/configuration/timetracking/list`<br>`/rest/api/3/dashboard`<br>`/rest/api/3/fieldconfigurationscheme`<br>`/rest/api/3/issuesecurityschemes/level`<br>`/rest/api/3/issuesecurityschemes/level/member`<br>`/rest/api/3/issuetypescreenscheme`<br>`/rest/api/3/issuetypescreenscheme/{issueTypeScreenSchemeId}/project`<br>`/rest/api/3/notificationscheme`<br>`/rest/api/3/permissions`<br>`/rest/api/3/plans/plan`<br>`/rest/api/3/plans/plan/{planId}/team`<br>`/rest/api/3/priorityscheme`<br>`/rest/api/3/project/{projectIdOrKey}/components`<br>`/rest/api/3/project/{projectIdOrKey}/features`<br>`/rest/api/3/project/{projectIdOrKey}/statuses`<br>`/rest/api/3/project/{projectIdOrKey}/versions`<br>`/rest/api/3/project/{projectKeyOrId}/issuesecuritylevelscheme`<br>`/rest/api/3/projectCategory`<br>`/rest/api/3/screens`<br>`/rest/api/3/screens/{screenId}/tabs`<br>`/rest/api/3/uiModifications`<br>`/rest/api/3/webhook`<br>`/rest/api/3/workflows/defaultEditor`<br>`/rest/api/3/workflowscheme`<br>`/rest/api/3/workflowscheme/{id}/default`<br>`/rest/servicedeskapi/info`<br>`/space-roles`<br>`/wiki/rest/api/settings/systemInfo`<br>`/wiki/rest/api/template/blueprint`<br>`/wiki/rest/api/user/{userId}/property`<br>`/wiki/rest/api/user/current` | 카탈로그 객체 38종 |
+| `사이트 API 토큰` | 카탈로그 | `/admin-key`<br>`/rest/agile/1.0/board`<br>`/rest/agile/1.0/board/{boardId}/configuration`<br>`/rest/agile/1.0/board/{boardId}/quickfilter`<br>`/rest/api/3/applicationrole`<br>`/rest/api/3/classification-levels`<br>`/rest/api/3/configuration/timetracking/list`<br>`/rest/api/3/dashboard`<br>`/rest/api/3/fieldconfigurationscheme`<br>`/rest/api/3/issuesecurityschemes/level`<br>`/rest/api/3/issuesecurityschemes/level/member`<br>`/rest/api/3/issuetypescreenscheme`<br>`/rest/api/3/issuetypescreenscheme/{issueTypeScreenSchemeId}/project`<br>`/rest/api/3/notificationscheme`<br>`/rest/api/3/permissions`<br>`/rest/api/3/plans/plan`<br>`/rest/api/3/plans/plan/{planId}/team`<br>`/rest/api/3/priorityscheme`<br>`/rest/api/3/project/{projectIdOrKey}/components`<br>`/rest/api/3/project/{projectIdOrKey}/features`<br>`/rest/api/3/project/{projectIdOrKey}/statuses`<br>`/rest/api/3/project/{projectIdOrKey}/versions`<br>`/rest/api/3/project/{projectKeyOrId}/issuesecuritylevelscheme`<br>`/rest/api/3/projectCategory`<br>`/rest/api/3/screens`<br>`/rest/api/3/screens/{screenId}/tabs`<br>`/rest/api/3/uiModifications`<br>`/rest/api/3/webhook`<br>`/rest/api/3/workflows/defaultEditor`<br>`/rest/api/3/workflowscheme`<br>`/rest/api/3/workflowscheme/{id}/default`<br>`/rest/servicedeskapi/info`<br>`/space-roles`<br>`/wiki/rest/api/settings/systemInfo`<br>`/wiki/rest/api/template/blueprint`<br>`/wiki/rest/api/user/{userId}/property`<br>`/wiki/rest/api/user/current` | AdminKeyResponse, board, filter, quickfilter, ApplicationRole, DataClassificationTagBean, TimeTrackingProvider, Dashboard, fieldconfigurationscheme, SecurityLevel, SecurityLevelMember, issuetypescreenscheme, ProjectDetails, NotificationScheme, Permissions, GetPlanResponse, GetTeamResponseForPage, priorityscheme, ProjectComponent, features, IssueTypeWithStatus, Version, SecurityScheme, ProjectCategory, screens, tabs, uiModifications, Webhook, DefaultWorkflowEditorResponse, WorkflowScheme, DefaultWorkflow, SoftwareInfoDTO, space-roles, SystemInfoEntity, ContentTemplate, property, space, version |
 | `스페이스 보기 권한` | `CF-02` | `/wiki/api/v2/spaces/{s_id}/permissions` | Confluence 스페이스 권한 |
-| `조직 API 키` | 카탈로그 | `/orgs/{orgId}/oauth-clients`<br>`/orgs/{orgId}/service-accounts`<br>`/v1/orgs`<br>`/v1/orgs/{orgId}/domains`<br>`/v1/orgs/{orgId}/policies` | 카탈로그 객체 5종 |
+| `조직 API 키` | 카탈로그 | `/orgs/{orgId}/oauth-clients`<br>`/orgs/{orgId}/service-accounts`<br>`/v1/orgs`<br>`/v1/orgs/{orgId}/domains`<br>`/v1/orgs/{orgId}/policies` | OAuthClient, service-accounts, Org, Domain, Policy |
 | `조직 API 키 · read:directories:admin` | `AT-02`, `AT-03` | `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories`<br>`https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users`<br>`https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users/{accountId}/role-assignments` | 조직 디렉터리와 조직 사용자, 조직 사용자 역할 배정 |
 | `조직 API 키 · read:events:admin` | `AT-90` | `https://api.atlassian.com/admin/v1/orgs/{orgId}/events` | Atlassian 조직 감사 기록(Guard) |
 | `조직 API 키 · read:groups:admin` | `AT-04` | `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/groups` | 조직 그룹 |
