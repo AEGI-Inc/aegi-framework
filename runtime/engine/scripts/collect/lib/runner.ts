@@ -281,6 +281,10 @@ export class Runner {
           rec.reasons.push(reason)
           this.aborted.set(credKey, call.id)
           this.abortedCredCode.set(credKey, { code: err.code, reason })
+        } else if (err.kind === 'forbidden' && /(^|_)feature_not_enabled$/.test(err.code)) {
+          // tenant 에 없는 기능(Slack feature_not_enabled, Okta E0000015)은 받을 것이 없을 뿐 오류가 아니다
+          rec.completeness = 'skipped'
+          rec.reasons.push(`feature_not_enabled:${err.message}`)
         } else {
           rec.reasons.push(err.message)
           if (err.kind === 'auth') abortCredential()

@@ -39,6 +39,7 @@ export const LOG_ERROR_TEXT: Record<string, string> = {
   login_required: '로그인이 필요합니다',
   connector_outdated: '조회 서버가 화면보다 오래된 버전이라 결과를 읽을 수 없습니다',
   still_running: '조회가 아직 끝나지 않았습니다. 잠시 뒤 다시 조회하세요',
+  splunk_not_configured: 'Splunk가 연결되지 않아 이벤트를 조회할 수 없습니다. Adapters 화면의 「Splunk 연결」에서 설정하세요',
 }
 const errorText = (code: string | undefined) => LOG_ERROR_TEXT[code ?? ''] ?? `조회 실패${code ? ` (${code})` : ''}`
 
