@@ -186,8 +186,8 @@ async function normalizeAndPublish(local: LocalDb, rawDir: string, runId: string
   fs.rmSync(out, { recursive: true, force: true })
   // 엔진 정규화(IM Profile)를 같은 프로세스에서 부른다. CLI(npm run normalize)와 같은 옵션 검사를 거친다
   const options = parseOptions(['--raw', rawDir, '--run', runId, '--out', out, '--model', IM_MODEL_DIR])
-  const normalized = await normalizeProfiles(options)
-  const c = normalized.report.counts
+  // 정규화 결과(files)는 객체·관계 전체라 받지 않고 건수만 남긴다. 판정은 데이터셋 파일을 다시 읽는다(같은 프로세스에서 메모리를 두 벌 쓰지 않게)
+  const c = (await normalizeProfiles(options)).report.counts
   log(`객체 ${c.objects}, 관계 ${c.relations}, 동일인 연결 ${c.links}, 증거 ${c.observations} (원본 기록 ${c.records})`)
 
   log(`${step + 1}/${total} 판정과 게시`)

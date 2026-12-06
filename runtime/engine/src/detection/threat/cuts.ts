@@ -135,23 +135,33 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
   // 같은 사람의 다른 위협은 처음 묶음이 같은 그래프를 다시 판정한다. 판정은 입력이 같으면 결과가 같다
   // 직접 권한이 읽는 간선을 지우지 않은 다시 판정은 연결 요소 전체 색인의 직접 권한 계산을 함께 쓴다(Index 의 direct)
   const rejudged = new Map<JudgeGraph, { no: Map<JudgeEdge, number>; rows: Map<string, JudgedThreat[]>; ix?: Index }>()
+  // 간선을 지운 다시 판정 결과는 지금 위협을 처리하는 동안만 두고 다음 위협으로 넘어갈 때 비운다
+  const threatRows = new Map<JudgeGraph, Map<string, JudgedThreat[]>>()
   const rejudge = (comp: JudgeGraph, accounts: Set<string>, removed: Set<JudgeEdge>): JudgedThreat[] => {
     let c = rejudged.get(comp)
     if (!c) rejudged.set(comp, (c = { no: new Map(comp.edges.map((e, i) => [e, i])), rows: new Map() }))
     const no = c.no
     const k = `${[...accounts].sort().join('\u0001')}\u0002${[...removed].map(e => no.get(e)!).sort((a, b) => a - b).join(',')}`
-    let rows = c.rows.get(k)
+    let cache = c.rows
+    if (removed.size) {
+      let m = threatRows.get(comp)
+      if (!m) threatRows.set(comp, (m = new Map()))
+      cache = m
+    }
+    let rows = cache.get(k)
     if (!rows) {
       const directFrom = [...removed].some(e => DIRECT_KINDS.has(e.kind)) ? undefined : (c.ix ??= new Index(comp))
       rows = judge({ ...comp, edges: removed.size ? comp.edges.filter(e => !removed.has(e)) : comp.edges }, { persons: accounts, keepAll: true, callers, threatsOnly: true, directFrom }).threats
-      c.rows.set(k, rows)
+      cache.set(k, rows)
     }
     return rows
   }
 
   for (const t of threats) {
+    // 추적성 상실은 차단 지점 대신 기록 이름과 실행 가능 인원(trace)을 보인다(2026-12-02 결정)
+    if (t.primaryType === '추적성 상실') continue
+    try {
     const comp = compOf(t.point)
-    if (t.primaryType === '추적성 상실') { t.cuts = traceCuts(comp, t); continue }
     const persons = [...new Set(t.subjects.map(s => s.person))]
     const accounts = new Set(persons.flatMap(p => [p, ...others(g.nodes[p]?.same)]))
     const targets = new Set(t.targets)
@@ -245,6 +255,7 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
       }
     }
     t.cuts = cuts
+    } finally { threatRows.clear() }
   }
   // 같은 간선(조합)이 모두 닫는 다른 위협 수. 조치 하나로 함께 닫히는 위협을 보인다
   const sig = (c: ThreatCutV2) => [c.at, ...(c.with ?? []).map(w => w.at)].map(hopKey).sort().join('')
@@ -254,25 +265,4 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
     const n = (full.get(sig(c)) ?? 0) - (c.verified ? 1 : 0)
     if (n > 0) c.alsoCloses = n
   }
-}
-
-/**
- * 추적성 상실: 고정 실행 신원으로 도는 자동화를 호출자 권한으로 돌리거나(실행 신원), 자원 안 자격증명을 빼면(자격증명의 범위) 그 신원의 추적성 상실이 사라지는지 다시 판정한다.
- * 실행 신원 간선이나 자격증명의 범위 간선이 설정으로 회수 가능할 때만 낸다
- */
-function traceCuts(comp: JudgeGraph, t: ThreatV2): ThreatCut[] {
-  const id = t.point
-  const still = (edges: JudgeEdge[]) => judge({ ...comp, edges }).trace.some(x => x.identity === id)
-  const runAs = comp.edges.filter(e => e.kind === '실행 신원' && e.from === id && (e.mode ?? 'fixed') === 'fixed')
-  if (runAs.length) {
-    if (!runAs.every(e => e.revocable)) return []
-    const closed = !still(comp.edges.map(e => (runAs.includes(e) ? { ...e, mode: 'caller' } : e)))
-    return [{ at: { kind: '실행 신원', from: id, to: runAs[0].to }, action: 'caller-identity', closes: closed ? 1 : 0, of: 1, verified: closed }]
-  }
-  // 그 신원으로 인증하는 자격증명(또는 신원 자신이 자격증명)이 자원 안에 든 범위 간선
-  const creds = new Set([id, ...comp.edges.filter(e => e.kind === '실행 신원' && e.to === id && comp.nodes[e.from]?.credential).map(e => e.from)])
-  const held = comp.edges.filter(e => e.kind === '범위' && creds.has(e.from) && comp.nodes[e.from]?.credential && comp.nodes[e.to]?.kind === 'res')
-  if (!held.length || !held.every(e => e.revocable)) return []
-  const closed = !still(comp.edges.filter(e => !held.includes(e)))
-  return [{ at: toHop(held[0]), action: 'remove-credential', ...(held.length > 1 ? { with: held.slice(1).map(e => ({ at: toHop(e), action: 'remove-credential' as const })) } : {}), closes: closed ? 1 : 0, of: 1, verified: closed }]
 }

@@ -249,6 +249,8 @@ export interface Derived {
   column(t: string): (p: string) => Readonly<FullCell> | undefined
   /** 자동화마다 호출하는 사람 */
   inv: Map<string, Set<string>>
+  /** 사람 p 가 자동화 a 를 부르게 된 자리(확정 경로 먼저). from: 그 자리 노드, how: 소속(mem), 다른 자동화가 부름(call), 그 자리 쓰기 수준(level) */
+  callVia(p: string, a: string): { from: string; how: 'mem' | 'call' | 'level' } | undefined
   /** 실행 신원 간선이 주는 수준. capped 면 동작 범위로 자르고, 범위를 모르면 표시. scope 가 있으면 그 대상만 */
   idgrant(r: JudgeEdge, capped: boolean, scope?: string[]): [AccMap, string[]]
   /**
@@ -814,10 +816,16 @@ export function derivedAccess(input: DerivedInput): Derived {
   interface Lender {
     a: string
     lend(acc: AccMap): AccMap
+    /** 상한과 관리 범위가 없으면 lend(own) 이 호출자마다 같아 재사용한다 */
+    plain: boolean
     base: readonly string[]
     bundles: Map<string, Bundle>
     /** 호출자마다 넣은 묶음. 호출의 모름 사유가 줄면 새 묶음에 다시 넣는다. 옛 묶음 몫은 같은 수준에서 지므로 남겨 둔다 */
     seen: Map<string, string>
+    /** 고칠 수 있는 사람이 없을 때 쌓아 두는 호출자 변화. 처음 생기면 차례대로 addCaller 로 재생한다 */
+    pending: [string, readonly string[], string][]
+    /** 고칠 수 있는 사람이 없을 때 마지막으로 기록한 호출자 사유 키 */
+    logged: Map<string, string>
     /** 이 자동화로 빌린 수준의 단계 */
     step: Step
   }
@@ -855,7 +863,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     editors.set(a, new Set())
     lenders.push({
-      a, lend, base: [...(node(a)?.obs_borrow ? NONE : ['실행 기록 없음']), ...(callerEdges.every(r => r.chainUnsure?.length) ? CHAIN : NONE)], bundles: new Map(), seen: new Map(),
+      a, lend, plain: !capped && !adminOnly, base: [...(node(a)?.obs_borrow ? NONE : ['실행 기록 없음']), ...(callerEdges.every(r => r.chainUnsure?.length) ? CHAIN : NONE)], bundles: new Map(), seen: new Map(), pending: [], logged: new Map(),
       step: stepFor({ kind: '접속자 권한 차용', point: a, at: a, need: { d: 1, lim: 2 } }),
     })
   }
@@ -868,6 +876,8 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (lenders.length) people.set(p, s)
   }
 
+  /** 상한과 관리 범위가 없는 차용 자동화가 같이 쓰는 호출자별 0 제외한 직접 권한 */
+  const plainLend = new Map<string, AccMap>()
   /**
    * 호출자 한 명의 빌려 줄 수준을 그 호출의 모름 사유 묶음에 더한다. 호출자는 늘기만 하므로 더하기만 한다.
    * 누구나 공유를 뺀 직접 권한(Dself)을 빌린다. 누구나 공유 읽기는 모든 사람에게 이미 있고, 거기서 시작하는 파생은 누구나 노드가 낸다(2026-11-17 결정)
@@ -878,7 +888,13 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (!own) return
     let bd = b.bundles.get(key)
     if (!bd) b.bundles.set(key, (bd = { rs, top: new Map(), given: new Map() }))
-    for (const [t, l] of b.lend(own)) {
+    let lent: AccMap
+    if (b.plain) {
+      let cached = plainLend.get(q)
+      if (!cached) plainLend.set(q, (cached = b.lend(own)))
+      lent = cached
+    } else lent = b.lend(own)
+    for (const [t, l] of lent) {
       let tt = bd.top.get(t)
       if (!tt) bd.top.set(t, (tt = [{ b1: 0, who: '', n: 0, b2: 0 }, { b1: 0, who: '', n: 0, b2: 0 }]))
       for (let d = 0; d < 2; d++) {
@@ -892,10 +908,21 @@ export function derivedAccess(input: DerivedInput): Derived {
   }
   /** 호출자: 이번 판정에서 부르는 사람과 앞선 전체 판정이 준 호출자. 앞선 판정의 호출자는 이번에 계산하지 않았으면 확정으로 본다 */
   const syncCallers = (b: Lender) => {
+    const active = editors.get(b.a)!.size > 0
+    if (active && b.pending.length) {
+      for (const [q, rs, key] of b.pending) addCaller(b, q, rs, key)
+      b.pending.length = 0
+      b.logged.clear()
+    }
     for (const q of [...inv.get(b.a)!, ...(input.callers?.get(b.a) ?? [])]) {
       const rs = people.get(q)?.callWhy(b.a) ?? NONE
       const key = rs.join('\u0001')
-      if (b.seen.get(q) !== key) addCaller(b, q, rs, key)
+      if (active) {
+        if (b.seen.get(q) !== key) addCaller(b, q, rs, key)
+      } else if (b.logged.get(q) !== key) {
+        b.logged.set(q, key)
+        b.pending.push([q, rs, key])
+      }
     }
   }
 
@@ -1061,5 +1088,10 @@ export function derivedAccess(input: DerivedInput): Derived {
     return { hops, chain: { steps, open: open!, relayed } }
   }
 
-  return { tables, cellOf, dvAt, column, inv, idgrant, lead, chain, stepHops }
+  const callVia = (p: string, a: string) => {
+    const t = TRAIL.get(p)
+    const v = t?.callSure.get(a) ?? t?.call.get(a)
+    return v ? { from: v.from, how: v.how } : undefined
+  }
+  return { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead, chain, stepHops }
 }

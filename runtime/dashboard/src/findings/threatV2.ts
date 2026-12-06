@@ -9,6 +9,7 @@ import type { EvidenceStore } from '../model/evidence'
 import type { GraphStoreV2 } from '../model/graph'
 import type { AccessLevelV2, FindingV2, ThreatAccessGapV2, ThreatHeadcountV2, ThreatPathV2, ThreatSubjectV2, ThreatTypeNameV2 } from '../model/findingV2'
 import { headcountText, subjectParticle } from './headcount'
+import { providerName } from './providers'
 import type { Provider } from '../model/object'
 
 export type ThreatTypeV2 = ThreatTypeNameV2
@@ -50,6 +51,16 @@ export interface ThreatV2 {
   cuts?: ThreatCutV2[]
   /** Access Gap 벤(엔진 threatGap.ts). 비인가 접근, 권한 상승, 데이터 반출 위협에만 */
   accessGap?: ThreatAccessGapV2
+  /**
+   * 추적성 상실만(엔진 contract.ts, 2026-12-02). 감사 기록에 남는 실행 신원 runAs, 자동화 automations,
+   * 그 이름으로 실행할 수 있는 사람 callers(부르는 자동화, 호출 자리 via), 화면 인원 headcount
+   */
+  trace?: {
+    runAs: string[]
+    automations: string[]
+    callers: { person: string; automation: string; via?: { from: string; how: 'mem' | 'call' | 'level' | 'read' } }[]
+    headcount: ThreatHeadcountV2
+  }
 }
 
 type Hop = { kind: string; from: string; to: string }
@@ -231,6 +242,8 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
   const title = t.primaryType === '추적성 상실'
     ? `${name(t.point)} 실행 기록에 호출자 없음`
     : `${name(t.point)} 경유 ${target} ${t.primaryType}`
+  // 추적성 상실은 차단 지점을 보이지 않는다(2026-12-02 결정). 재게시 전 행에 남은 차단 지점도 버린다
+  const cuts = t.primaryType === '추적성 상실' ? [] : cutViews(t, name)
   return {
     // 화면 주소와 AI 계획이 받는 위협 번호 모양(FND-영문3-16진수8)에 맞춘다
     id: `FND-THR-${t.id.replace(/^threat:/, '').slice(0, 8).toUpperCase()}`,
@@ -257,13 +270,48 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     ...threatEvidence(t, evidenceStore),
     affectedIdentityKeys: people,
     providerSet: providers,
-    remediation: cutItems(cutViews(t, name)),
+    remediation: cutItems(cuts),
     ...(t.primaryType === '추적성 상실' ? {} : { threatHeadline: { people: t.severityFactors.people, count, point: name(t.point), target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
-    threatCuts: cutViews(t, name),
+    threatCuts: cuts,
     ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),
+    ...(t.trace ? { threatTrace: traceView(t.trace, graph, name) } : {}),
     fingerprint: t.fingerprint,
     checks: reasonChecks(t),
     controls: [],
+  }
+}
+
+/**
+ * 추적성 상실 실행 가능 인원 표. 호출 자리는 소속(mem), 다른 자동화 호출(call), 권한(level), 자격증명 읽기(read).
+ * 누구나가 설문 권한으로 들어오면 응답자 범위를 모르는 설문(knowledge open_respondent_resources)이라 「설문 응답자」로 부른다
+ */
+function traceView(tr: NonNullable<ThreatV2['trace']>, graph: GraphStoreV2, name: (k: string) => string): NonNullable<FindingV2['threatTrace']> {
+  const providerOf = (k: string) => String(graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.provider ?? 'external')
+  const isForm = (k?: string) => !!k && graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.object_type === 'Form'
+  const isPrincipal = (k: string) => !!graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.interfaces?.includes('Principal')
+  const formResponder = (c: NonNullable<ThreatV2['trace']>['callers'][number]) => c.person === '@everyone' && isForm(c.via?.from)
+  const viaText = (c: NonNullable<ThreatV2['trace']>['callers'][number]) => {
+    const v = c.via
+    if (!v) return ''
+    if (formResponder(c)) return `${name(v.from)} 응답`
+    // 호출 자리가 사람 계정(Principal)이면 그 계정으로 직접 부른다. 그룹, 워크스페이스면 그 소속
+    if (v.how === 'mem') return isPrincipal(v.from) ? `${providerName(providerOf(v.from))} 계정으로 호출` : `${name(v.from)} 소속`
+    if (v.how === 'call') return `${name(v.from)} 호출`
+    if (v.how === 'read') return `${name(v.from)} 읽기`
+    return `${name(v.from)} 권한`
+  }
+  const responder = tr.callers.some(formResponder)
+  const { people, everyone } = tr.headcount
+  return {
+    runAs: tr.runAs.map(k => ({ key: k, label: name(k), provider: providerOf(k) })),
+    people: tr.callers.map(c => ({
+      key: c.person,
+      label: formResponder(c) ? '설문 응답자' : name(c.person),
+      provider: c.person === '@everyone' ? 'external' : providerOf(c.person),
+      via: viaText(c),
+      automation: name(c.automation),
+    })),
+    count: everyone && responder ? (people ? `${people}명과 설문 응답자` : '설문 응답자') : headcountText(tr.headcount),
   }
 }
 
