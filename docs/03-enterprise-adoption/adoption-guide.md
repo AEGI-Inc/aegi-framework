@@ -27,7 +27,7 @@ AEGI Framework는 기업의 보안 성숙도와 인프라 여건에 따라 1단�
 ## 2단계 실제 SaaS 테넌트 파일럿
 
 지원 SaaS 중 자사가 쓰는 SaaS만 골라 읽기 전용으로 수집하세요.
-- **수집, 정규화, 판정 지원 9개**: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Google Cloud / Gemini Enterprise, 1Password
+- **수집, 정규화, 판정 지원 10개**: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Google Cloud / Gemini Enterprise, 1Password, AWS
 
 1. **최소 읽기 권한 확인과 발급**
    - [SaaS 수집 가이드](../../runtime/docs/saas-collection-guide.md)
