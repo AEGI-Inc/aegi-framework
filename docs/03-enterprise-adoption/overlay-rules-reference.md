@@ -27,6 +27,8 @@ runtime_rules: [...]                # 아래
 
 `runtime_rules` 의 규칙은 `runtime-config.json` 의 `providers.<p>.order` 에 `<object_type>.<rule id>` 로 적은 순서대로 돈다. `order` 가 있으면 거기 없는 규칙은 돌지 않는다. `order` 가 없으면 파일 순서대로 모든 규칙이 돌지만, 객체를 만드는 규칙이 가리키는 규칙보다 앞선다는 보장이 없으니 늘 `order` 를 적는다.
 
+정규화 결과 객체에는 `runtime_key` 외에 `fixture_key`(`im:<provider>:<object_type>:<id>`)도 함께 만들어진다. 8단계 컴플라이언스 스크립트(`aegi_common.in_graph`)는 `runtime_key` 가 아니라 이 `fixture_key` 로 그래프 존재 여부를 확인한다.
+
 ## 규칙 종류
 
 | `kind` | 하는 일 | 꼭 있는 키 |
@@ -68,7 +70,7 @@ sources:
 | `parent` | `{ref: <참조>}`. 포함 관계의 부모 |
 | `refs` | `{이름: [{value: 식, each, when}]}`. 다른 객체를 가리키는 참조 칸 |
 
-`principal_kind`, `account_kind`, `operational_state` 같은 공용 속성 이름과 값은 같은 Interface 를 가진 기존 overlay 를 보고 맞춘다(예: 사람 계정은 `principal_kind: human`, 상태는 `active`/`suspended`/`unknown`).
+`principal_kind`, `account_kind`, `operational_state`(Principal)나 `credential_kind`, `material_location`, `rotation`(Credential) 같은 공용 속성 이름과 값은 같은 Interface 를 가진 기존 overlay 를 보고 맞춘다(예: 사람 계정은 `principal_kind: human`, 상태는 `active`/`suspended`/`unknown`, API 토큰은 `credential_kind: bearer_token`).
 
 ## `enrich` 규칙의 키
 
