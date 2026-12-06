@@ -13,7 +13,7 @@ AEGI는 정규화된 Cross-SaaS 그래프 위에서 위협 유형 4종 판정, C
 | **`unauthorized_access`** (비인가 접근) | 퇴사자, 외부 게스트, 미관리 계정이나 과도한 공유를 통한 보호 자원 접근 |
 | **`accountability_loss`** (추적성 상실) | 공유 계정, 익명 토큰, 감사 로그 누락 등으로 행위 주체를 추적할 수 없는 상태 |
 
-각 위협마다 차단 지점(`cut`), Access Gap(기준선 대비 초과 권한), 피해 범위(Blast Radius)를 함께 계산한다.
+각 위협마다 조치 지점(`cut`), Access Gap(기준선 대비 초과 권한), 피해 범위(Blast Radius)를 함께 계산한다.
 - 온톨로지 정의: [threat_types.yaml](../../framework/schema/ontology/threat_types.yaml)
 - 위협 판정 V2 명세: [AEGI_THREAT_JUDGMENT_V2.md](../../specs/AEGI_THREAT_JUDGMENT_V2.md)
 - 범용 접근 엔진 명세: [AEGI_GENERIC_ACCESS_ENGINE_V1.md](../../specs/AEGI_GENERIC_ACCESS_ENGINE_V1.md)
