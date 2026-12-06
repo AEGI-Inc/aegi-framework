@@ -483,14 +483,14 @@
 
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Scopes & IAM Roles) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1순위** | **데스크톱 OAuth 2.0 (사람 동의형)**<br>(`CRED-GCP-01`, `GCP_COLLECTOR_REFRESH_TOKEN`) | **OAuth Scope (1개)** | `https://www.googleapis.com/auth/cloud-platform` *(범위 자체는 쓰기를 포함하며, 실제 API 권한은 동의 계정의 IAM 역할로 제한)* | `GCP-01~07` |
-| | | **동의 계정 IAM 역할** | IAM 역할 7종 + `listUserLicenses` 맞춤 역할 + API 7개 활성화 *(연결 화면 안내 기준)*<br>*(선택·Antigravity 사용 기록: `roles/logging.privateLogViewer`(감사 로그), `roles/logging.viewer`(추론 응답))* | 프로젝트 IAM·서비스 계정·Cloud Asset·Cloud Logging·Gemini Enterprise(Discovery Engine) 에이전트 |
+| **1순위 (기본)** | **서비스 계정 JSON 키**<br>(`CRED-GCP-01`, `GCP_COLLECTOR_SA_KEY` · `GCP_COLLECTOR_SA_KEY_FILE`) | **읽기 전용 IAM 역할** | `roles/browser`, `roles/cloudasset.viewer` *(프로젝트 · 조직 범위 유효 IAM은 조직)*, `roles/iam.securityReviewer` *(프로젝트 · workforce pool은 조직)*, `roles/discoveryengine.viewer`, `roles/aiplatform.viewer`, `roles/logging.privateLogViewer`, Agent Registry(`GCP-04`)·Agent Identity(`GCP-05`) 각 서비스 Viewer 역할<br>*(선택·Antigravity 사용 기록: `roles/logging.privateLogViewer`(감사 로그), `roles/logging.viewer`(추론 응답))* | `GCP-01~07` (프로젝트 IAM·서비스 계정·Cloud Asset·Cloud Logging·Gemini Enterprise 에이전트) |
+| **2순위 (대안 · 키 생성 불가 조직)** | **데스크톱 OAuth 2.0 (사람 동의형)**<br>(`GCP_COLLECTOR_CLIENT_ID` · `GCP_COLLECTOR_CLIENT_SECRET` · `GCP_COLLECTOR_REFRESH_TOKEN`) | **OAuth Scope (1개)** | 조직 정책(`iam.disableServiceAccountKeyCreation` 등)으로 키 생성이 막힌 조직만 사용. `https://www.googleapis.com/auth/cloud-platform` *(범위 자체는 쓰기를 포함하며, 실제 API 권한은 동의 계정의 위 읽기 전용 IAM 역할로 제한)* | `GCP-01~07` |
 
 ### 호출별 API와 필요한 권한
 
 호출 7개(`GCP-`)가 부르는 주소다.
 
-- 모든 호출은 OAuth scope `cloud-platform` 하나로 나간다. 실제로 읽히는 범위는 동의 계정의 IAM 역할(위 표)이 정한다.
+- 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)이며, 키 생성이 조직 정책으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope)을 쓴다. 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할(위 표)이 정한다.
 - 호출별 IAM 권한은 코드에 기록이 없다.
 - `GCP-07` 만 POST 이고, 로그를 조회하는 읽기 호출이다. 나머지는 GET 이다.
 
