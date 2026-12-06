@@ -2,7 +2,7 @@
 
 수집 엔진과 카탈로그 수집기가 요구하는 **SaaS별 · 연결 우선순위별 권한 스코프** 전체 목록입니다.
 
-각 절의 「호출별 API와 필요한 권한」 표는 수집기가 실제로 부르는 주소와 그 주소에 필요한 권한입니다. 수집 호출은 GET 과 조회용 POST(GitHub GraphQL, Cloud Logging 로그 조회)뿐입니다. 권한 값이 코드에서 온 것인지 벤더 문서에서 온 것인지는 표마다 적었습니다.
+각 절의 「호출별 API와 필요한 권한」 표는 수집기가 실제로 부르는 주소와 그 주소에 필요한 권한입니다. 수집 호출은 GET 과 조회용 POST(GitHub GraphQL, Cloud Logging 로그 조회)이고, 1Password 는 CLI·SDK 읽기 명령, `M365-34` 는 DNS 조회입니다. 권한 값이 코드에서 온 것인지 벤더 문서에서 온 것인지는 표마다 적었습니다.
 
 ---
 
@@ -178,7 +178,7 @@
 |  |  | GET `/api/v1/realms` | `okta.realms.read` |
 |  |  | GET `/api/v1/threats/configuration` | `okta.threatInsights.read` |
 
-카탈로그 호출(`RG-`, `engine/scripts/collect/api-list/api-list.jsonl` 의 승인 항목 90개)은 scope 별로 묶으면 다음과 같다. scope 는 그 파일의 `scopes.required` 값이고, Okta 문서에서 옮긴 것이다.
+카탈로그 호출(`RG-`, `engine/scripts/collect/api-list/api-list.jsonl` 의 승인 항목 90개)은 scope 별로 묶으면 다음과 같다. scope 는 그 파일의 `scopes.required` 값이고, Okta 문서에서 옮긴 것이다. OAuth 연결에서 그 scope 를 하나도 받지 못한 항목은 실행 때 건너뛴다.
 
 | 필요한 scope (대장) | 호출하는 API |
 | :--- | :--- |
@@ -319,7 +319,7 @@
 | `GW-90` | 존재 확인 (수집하지 않는 종류) | GET `https://admin.googleapis.com/admin/directory/v1/customer/my_customer/devices/chromeos` | `admin.directory.device.chromeos.readonly` |
 |  |  | GET `https://admin.googleapis.com/admin/directory/v1/customer/my_customer/devices/mobile` | `admin.directory.device.mobile.readonly` |
 
-카탈로그 호출(`RG-`, `engine/scripts/collect/api-list/api-list.jsonl` 의 승인 항목 36개)은 scope 별로 묶으면 다음과 같다. scope 는 코드가 API 별로 정한 값이다(`engine/scripts/collect/api-list/sources.ts`).
+카탈로그 호출(`RG-`, `engine/scripts/collect/api-list/api-list.jsonl` 의 승인 항목 36개)은 scope 별로 묶으면 다음과 같다. scope 는 코드가 API 별로 정한 값이다(`engine/scripts/collect/api-list/sources.ts`). 허용 목록에 없는 scope 가 필요한 항목은 실행 때 건너뛴다.
 
 | 필요한 scope (코드) | 호출하는 API |
 | :--- | :--- |
@@ -399,7 +399,7 @@
 
 - 사이트 API 토큰(1순위)은 scope 가 없고 발급 계정의 권한을 그대로 쓴다. 그래서 「필요한 계정 권한」 열에 Atlassian 문서가 그 주소에 요구한다고 적은 계정 권한을 적었다.
 - 출처는 Atlassian 이 공개한 REST 명세(OpenAPI)의 각 주소 항목이다([Jira v3](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/), [Confluence v2](https://developer.atlassian.com/cloud/confluence/rest/v2/intro/), [Confluence v1](https://developer.atlassian.com/cloud/confluence/rest/v1/intro/), [조직 Admin API](https://developer.atlassian.com/cloud/admin/organization/rest/intro/)). 코드에는 호출별 권한이 없다.
-- OAuth(3LO) scope 는 명세가 현재 값으로 적은 scope 다. Automation 규칙 API 는 문서에 scope 와 권한 문장이 없다.
+- OAuth(3LO) scope 는 명세가 현재 값으로 적은 scope 다. [Automation 규칙 API](https://developer.atlassian.com/cloud/automation/rest/intro/) 명세에는 scope 와 권한 표기가 없다.
 
 | 호출 | 읽는 것 | 호출하는 API | 필요한 계정 권한·키 범위 (문서) | OAuth(3LO) scope (문서) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -411,8 +411,8 @@
 | `CF-01` | Confluence 스페이스 | GET `/wiki/api/v2/spaces` | Confluence 사이트 접근 (Can use), 볼 수 있는 스페이스만 반환 | `read:space:confluence` |
 | `CF-02` | Confluence 스페이스 권한 | GET `/wiki/api/v2/spaces/{s_id}/permissions` | 스페이스 보기 권한 | `read:space:confluence` |
 | `CF-03` | Confluence 사용자별 소속 그룹 | GET `/wiki/rest/api/user/memberof` | Confluence 사이트 접근 (Can use) | `read:confluence-user` |
-| `CF-10` | Confluence Automation 규칙 목록·정의 참조 | GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/summary`<br>GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/{id}` | 문서에 권한 문장 없음 | 문서에 scope 없음 |
-|  |  | GET `{site}/_edge/tenant_info` (cloudId 조회) | 문서에 항목 없음 | 문서에 항목 없음 |
+| `CF-10` | Confluence Automation 규칙 목록·정의 참조 | GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/summary`<br>GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/{id}` | 명세에 권한 표기 없음 | 명세에 scope 표기 없음 |
+|  |  | GET `{site}/_edge/tenant_info` (cloudId 조회) | 확인 못 함 | 확인 못 함 |
 | `CF-90` | Confluence 감사 기록 | GET `/wiki/rest/api/audit` | Confluence Administrator (전역) | `read:audit-log:confluence` |
 | `JI-02` | Jira 사용자 | GET `/rest/api/3/users/search` | Browse users and groups (전역) | `read:jira-user` |
 | `JI-03` | 그룹과 회원 | GET `/rest/api/3/group/bulk` | Browse users and groups (전역) | `read:jira-user` |
@@ -422,8 +422,8 @@
 | `JI-06` | 권한 스킴과 프로젝트별 스킴 | GET `/rest/api/3/permissionscheme` | Jira 접근 권한 | `read:jira-work` |
 |  |  | GET `/rest/api/3/project/{p_id}/permissionscheme` | Administer Jira (전역) 또는 Administer Projects (프로젝트) | `read:jira-work` |
 | `JI-07` | 필터와 공유 | GET `/rest/api/3/filter/search` | 없음 (볼 수 있는 필터만 반환) | `read:jira-work` |
-| `JI-10` | Jira Automation 규칙 목록·정의 참조 | GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/summary`<br>GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/{id}` | 문서에 권한 문장 없음 | 문서에 scope 없음 |
-|  |  | GET `{site}/_edge/tenant_info` (cloudId 조회) | 문서에 항목 없음 | 문서에 항목 없음 |
+| `JI-10` | Jira Automation 규칙 목록·정의 참조 | GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/summary`<br>GET `https://api.atlassian.com/automation/public/{product}/{cloudId}/rest/v1/rule/{id}` | 명세에 권한 표기 없음 | 명세에 scope 표기 없음 |
+|  |  | GET `{site}/_edge/tenant_info` (cloudId 조회) | 확인 못 함 | 확인 못 함 |
 | `JI-11` | 워크플로와 워크플로별 편집 규칙 | GET `/rest/api/3/workflow/search` | Administer Jira (전역) | `manage:jira-project` |
 |  |  | GET `/rest/api/3/workflows/capabilities` | Administer Jira (전체 워크플로) 또는 Administer Projects (프로젝트 범위 워크플로) | `manage:jira-configuration` |
 | `JI-90` | Jira 감사 기록 | GET `/rest/api/3/auditing/record` | Administer Jira (전역) | `manage:jira-configuration` |
@@ -536,7 +536,7 @@
 
 호출 34개(`M365-`)가 부르는 주소와 필요한 권한이다. 경로만 적은 주소 앞에는 `https://graph.microsoft.com/v1.0` 이 붙는다.
 
-- 권한 열의 출처는 Microsoft Graph 권한 데이터다([permissions.json](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)). 그 주소를 GET 으로 읽을 수 있다고 적힌 애플리케이션 권한 중 읽기 전용만 적었고, 여러 개면 그중 하나로 된다. 코드에는 호출별 권한이 없다.
+- 권한 열의 출처는 Microsoft Graph 권한 데이터다([permissions.json](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)). 그 주소를 GET 으로 읽을 수 있다고 적힌 애플리케이션 권한 중 읽기 전용만 전부 적었다. 권한마다 돌려주는 범위가 같은지는 확인하지 않았다. 코드에는 호출별 권한이 없다.
 - 「권한 데이터에 이 주소 없음」은 그 데이터에 해당 주소가 없어 확인하지 못한 것이다.
 
 | 호출 | 읽는 것 | 호출하는 API | 읽을 수 있는 애플리케이션 권한 (문서) |
