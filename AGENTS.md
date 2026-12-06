@@ -368,7 +368,7 @@ node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <
 - SAML entityID, OAuth client id, 웹훅 호스트, 외래 키 같은 다른 연결은 `kinds` 의 이름과 `meaning` 을 읽고 고른다. 견본은 같은 키 종류를 쓰는 기존 줄이다(예: `grep -n "kind: workload_federation" crosswalk.yaml`).
 - **`kinds`, `hubs`, `email_match` 는 고치지 않는다.** 맞는 키 종류가 없으면 멈추고 담당자에게 보고한다(어휘 확장은 AEGI 와 함께 정한다).
 - 같은 줄을 정본 `framework/schema/ontology/crosswalk.yaml` 에도 더한다.
-- `framework/connection-rules/rules/<p>-*.yaml` 을 더하면 쌍 수와 규칙 수가 바뀌어 `npm run check:docs` 가 8개 문서(`README.md`, `docs/01-overview/architecture.md`, `docs/01-overview/pipeline.md`, `docs/02-methodology/03-im-object-modeling.md`, `docs/02-methodology/05-threat-and-compliance.md`, `docs/03-enterprise-adoption/adoption-guide.md`, `framework/connection-rules/docs/how-to-read.md`, `framework/schema/README.md`)의 수치 불일치를 보고한다. `check:docs` 출력에 뜬 문서만 직접 고치고 `check-docs-sync.mjs --fix` 는 쓰지 않는다.
+- `framework/connection-rules/rules/<p>-*.yaml` 을 더하면 쌍 수와 규칙 수가 바뀌어 `npm run check:docs` 가 8개 문서(`README.md`, `docs/01-overview/architecture.md`, `docs/01-overview/pipeline.md`, `docs/02-methodology/03-im-object-modeling.md`, `docs/02-methodology/05-threat-and-compliance.md`, `docs/03-enterprise-adoption/adoption-guide.md`, `framework/connection-rules/docs/how-to-read.md`, `framework/schema/README.md`)의 수치 불일치를 보고한다. `check:docs` 출력에 뜬 문서의 수치를 직접 고치거나 `node scripts/check-docs-sync.mjs --fix` 로 맞춰도 된다(정해진 수치 표기만 로컬에서 바꾼다). `--ai` 는 쓰지 않는다(문서 내용을 외부 LLM 으로 보낸다).
 
 줄이 읽히는지 확인(`runtime/` 기준):
 
@@ -453,7 +453,7 @@ Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다. 
 1. `framework/threat-mapping/<p>/` 에 `README.md`, `threats.csv`, `objects.csv` 를 규격의 열대로 만든다. `aegi_object` 칸은 5단계 overlay 의 `object_type`, `collection_path` 는 4단계 호출 ID 다. 위협 0건인 객체도 `objects.csv` 에 남긴다. 약어는 `threat-mapping/README.md` 표에 더한다.
 2. 다른 SaaS 를 거쳐 이 SaaS 에서 끝나는 경로는 `scenarios.csv` 에 적는다.
 3. SaaS 설정 점검을 컴플라이언스에 붙이려면 `runtime/engine/scripts/standards/aegi_<p>.py` 를 `aegi_okta.py` 처럼 만들고(공용 함수는 `aegi_common.py`), `run_all.py` 의 `PROVIDERS` 에 `"aegi_<p>": "<p>"` 를 더한다. 수집 원본이 없는 SaaS 는 실패가 아니라 「해당 없음」으로 남는다. 점검 기준 항목은 `framework/compliance/scope/` 를 따른다.
-   - `aegi_common.Standard` 를 쓰려면 점검 ID 를 `runtime/engine/scripts/standards/defs/` 세 파일(`standards_items_all.json`, `findings_unique_all.json`, `remediations_all.json`)에 등록해야 한다(`standards_items_all.json` 에 `source == std` 항목이 없으면 즉시 `SystemExit` 로 종료된다). 공식 기준 정의를 `defs/` 에 넣기 전이라면 `Standard.finish()` 와 같은 JSON 모양을 직접 출력하게 작성한다.
+   - `aegi_common.Standard` 를 쓰려면 점검 ID 를 `runtime/engine/scripts/standards/defs/` 의 `standards_items_all.json`(기준 항목)과 `findings_unique_all.json`(항목과 점검 결과 ID 연결)에 등록해야 한다(`standards_items_all.json` 에 `source == std` 항목이 없으면 즉시 `SystemExit` 로 종료된다). 조치 추천까지 붙이려면 `remediations_all.json` 에도 더하고, 개수를 고정한 `remediations_test.py` 의 기대값을 함께 고친다. 공식 기준 정의를 `defs/` 에 넣기 전이라면 `Standard.finish()` 와 같은 JSON 모양을 직접 출력하게 작성한다.
    - `aegi_common.in_graph(key)` 는 `runtime_key` 가 아니라 정규화가 만든 `fixture_key`(`im:<p>:<object_type>:<id>`)로 대조한다.
    - `build_standard_results.py` 는 항목 제목의 가운뎃점(`·`) 등 금지 문자를 검사하므로 제목은 간결한 명사형으로 쓴다.
    - Compliance 화면의 기준 항목 연결(`framework/compliance/scope/catalog-mapping/checks/item-findings.jsonl`, `runtime/dashboard/src/compliance/checkLinks.snapshot.json`)은 기존 줄을 고쳐야 하고 스냅샷 생성기가 없으므로 임의로 고치지 말고 보고서에 남겨 AEGI 와 함께 정한다.
@@ -464,7 +464,8 @@ Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다. 
 
 Splunk 로 이 SaaS 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/`(`eventClasses.ts`, `mapper.ts`, `query/events.ts`, `types.ts`)와 `runtime/splunk.sources.example.json` 에 출처를 더한다.
 
-- 이벤트 활동 이름은 `activity_types.yaml` 이 아니라 `runtime/engine/ontology/splunk-event-labels-v1.json` 에 `<provider>|<event_type>` 키로 넣는다(`mapper.ts` 와 `eventLabelCoverage.ts` 가 이 파일을 읽는다).
+- 화면에 보이는 이벤트 이름(한국어 표시 이름)은 `runtime/engine/ontology/splunk-event-labels-v1.json` 에 `<provider>|<event_type>` 키로 넣는다(`mapper.ts` 와 `eventLabelCoverage.ts` 가 이 파일을 읽는다).
+- 사건의 행위·효과·원본 칸 위치는 사건 사전 `activity_types.yaml` 에 호출(`calls`) 줄과 종류(`types`) 줄로 더하고 `npm run ontology:gen` 을 돌린다. 정본 `framework/schema/ontology/` 와 사본 `runtime/engine/ontology/` 두 곳에 같이 넣는다(함정 1). 정규화(`normalize.mjs`)가 수집한 감사 로그로 사건 기록(Activity)을 만들 때 이 사전을 읽고, 사전에 없는 종류는 건수만 세고 기록을 만들지 않는다.
 - 감사 로그의 행위자·대상 이메일, 로그인, 앱 ID 등이 그래프 객체에 이어지려면 5단계 overlay 의 `mutable_ids` 에 해당 식별자 칸을 함께 선언해야 한다([overlay 규칙 참고서](docs/03-enterprise-adoption/overlay-rules-reference.md) 참고).
 
 ## 완료 조건
@@ -502,7 +503,7 @@ node --import tsx bin/aegi.ts collect --only <p>
 12. **SaaS 하나만 게시하지 않는다.** `--only <p>` 수집은 다른 SaaS 의 최근 원본을 붙여 게시한다. 다른 SaaS 원본이 없는 PC 에서 처음 시험하면 그래프에 이 SaaS 만 보이는 것이 정상이다.
 13. **수집 원본은 쌓인다.** `data/collected/` 는 자동으로 지워지지 않고 Git 에 넣지 않는다.
 14. **`check-public-safety.mjs` 는 벤더 원문도 스캔한다.** 1단계 벤더 OpenAPI 원문(예시 개인 메일 포함)이 저장소 안에 남아 있으면 `npm run check:safety` 가 실패한다. 원문은 저장소 밖에 두고 `manifest.jsonl`(URL·해시)만 남긴다. 2단계가 만드는 `framework/schema/im-model/extraction/ir2/out2/` 는 `.gitignore` 된 산출물이라 검사에서 뺀다.
-15. **`check:docs` 수치 불일치와 `--fix` 금지.** 6단계(`framework/connection-rules/rules/<p>-*.yaml`)나 8단계(`framework/threat-mapping/<p>/`) 파일을 더하면 저장소 내 연결 쌍·규칙·위협 매핑 SaaS 개수가 바뀌어 `npm run verify` 의 `check:docs` 가 실패한다. `npm run check:docs` 출력에 나온 해당 문서(6단계의 8개 문서 중 불일치 항목)만 직접 고치고, 일괄 치환이나 외부 전송 위험이 있는 `check-docs-sync.mjs --fix` 는 쓰지 않는다.
+15. **`check:docs` 수치 불일치.** 6단계(`framework/connection-rules/rules/<p>-*.yaml`)나 8단계(`framework/threat-mapping/<p>/`) 파일을 더하면 저장소 내 연결 쌍·규칙·위협 매핑 SaaS 개수가 바뀌어 `npm run verify` 의 `check:docs` 가 실패한다. `npm run check:docs` 출력에 나온 문서(6단계의 8개 문서 중 불일치 항목)의 수치를 직접 고치거나 `node scripts/check-docs-sync.mjs --fix` 로 맞춰도 된다(정해진 수치 표기만 로컬에서 바꾼다). `--ai` 는 쓰지 않는다(문서 내용을 외부 LLM 으로 보낸다).
 16. **`--check` 직후 `verify-output.mjs` 실행.** `normalize.mjs --check` 는 dry-run 이라 출력 폴더에 파일을 쓰지 않는다. `verify-output.mjs` 를 돌리기 전에 `--check` 없이 `normalize.mjs` 를 한 번 실행한다.
 17. **`api.collected()` 와 `fanoutFrom`.** 자식 `CallDef` 에 `fanoutFrom` 이 없으면 `Runner.runAll` 이 부모 호출 페이지를 메모리에 보관하지 않아 `api.collected()` 가 빈 배열을 돌려준다.
 
