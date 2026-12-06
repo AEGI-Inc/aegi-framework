@@ -56,3 +56,15 @@ test('check-public-safety.mjs는 .gitignore된 ir2/out2 산출물을 스캔에�
     }
   }
 })
+
+test('SaasConnect.tsx 화면에 노출되는 모든 env 키가 runtime/.env.example에 정의되어 있다', () => {
+  const saasConnect = fs.readFileSync(
+    path.join(REPO_ROOT, 'runtime', 'dashboard', 'src', 'credentials', 'SaasConnect.tsx'),
+    'utf8',
+  )
+  const envExample = fs.readFileSync(path.join(REPO_ROOT, 'runtime', '.env.example'), 'utf8')
+  const uiKeys = [...new Set([...saasConnect.matchAll(/env:\s*'([A-Z0-9_]+)'/g)].map(m => m[1]))]
+  const exampleKeys = new Set([...envExample.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map(m => m[1]))
+  const missing = uiKeys.filter(k => !exampleKeys.has(k))
+  assert.deepEqual(missing, [], `.env.example 누락 키: ${missing.join(', ')}`)
+})
