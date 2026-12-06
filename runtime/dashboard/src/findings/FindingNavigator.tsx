@@ -3,8 +3,7 @@ import { useState, useMemo } from 'react'
 import type { FindingV2 } from '../model/findingV2'
 import { ArrowRight, ChevronRight, TriangleAlert, Search, X } from 'lucide-react'
 import { scenarioTag, findingTagKey, findingGroupKey, tagClass, classificationSearchTerms, tagOptions, type ThreatGroupKey } from './scenarioTags'
-import { sortBySeverity } from './severity'
-import SeverityDot from './SeverityDot'
+import { sortThreats } from './threatRows'
 import { BASE_PROVIDERS, providerLogoId, providerName, sortProviders } from './providers'
 import ProviderLogo from '../ProviderLogo'
 import { ChipGroup } from '../ui/ListScreen'
@@ -49,11 +48,10 @@ export default function FindingNavigator({
   const [providerFilter, setProviderFilter] = useState<Provider[]>([])
   const toggleIn = <K,>(list: K[], key: K) => (list.includes(key) ? list.filter(k => k !== key) : [...list, key])
 
-  // 어느 화면에서 보든 심각한 것이 위에 온다. 정렬 규칙은 severity.ts
-  // 한 곳에 있고, 같은 심각도 안에서는 id 순으로 고정해 목록을 다시
-  // 그려도 줄 순서가 흔들리지 않는다.
+  // 어느 화면에서 보든 위협 목록과 같은 순서다. 정렬 규칙은 threatOrder.ts 한 곳에 있고,
+  // 연동 지점 안에서는 id 순으로 고정해 목록을 다시 그려도 줄 순서가 흔들리지 않는다.
   const filteredFindings = useMemo(() => {
-    return sortBySeverity(findings).filter(f => {
+    return sortThreats(findings).filter(f => {
       if (groupFilter.length && !groupFilter.some(key => key === findingGroupKey(f))) return false
       if (providerFilter.length && !f.providerSet.some(p => providerFilter.includes(p))) return false
       if (searchQuery.trim()) {
@@ -197,9 +195,8 @@ export default function FindingNavigator({
                   />
                 </label>
                 <button type="button" className="fn-finding-content" onClick={() => onOpenFindingDetail(f.id)} title="그래프에서 이 위협만 강조하고 요약 보기">
-                  {/* 심각도는 늘 맨 앞이다. 오른쪽 끝은 위협이 지나는 SaaS */}
+                  {/* 분류가 맨 앞이다. 오른쪽 끝은 위협이 지나는 SaaS */}
                   <span className="fn-row-topline">
-                    <SeverityDot severity={f.severity} />
                     <span className={`scenario-tag-badge ${tagClass(findingTagKey(f))}`} title={scenarioTag(findingTagKey(f)).description}>
                       {scenarioTag(findingTagKey(f)).label}
                     </span>

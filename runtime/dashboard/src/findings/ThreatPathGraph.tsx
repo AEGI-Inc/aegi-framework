@@ -26,11 +26,11 @@ export interface ThreatPathGraphProps {
   selectedId: string | null
   onSelect: (id: string) => void
   onClearSelection: () => void
-  /** 선 id 마다 차단 지점 번호(위협 판정 V2). 선 이름표 앞에 「차단 N」 배지를 단다 */
+  /** 선 id 마다 조치 지점 번호(위협 판정 V2). 선 이름표 앞에 「조치 N」 배지를 단다 */
   cutMarks?: Map<string, number[]>
-  /** 노드 id 마다 차단 지점 번호. 간선이 자기 자신인 조치(실행 신원을 호출자 권한으로)는 노드 이름 앞에 단다 */
+  /** 노드 id 마다 조치 지점 번호. 간선이 자기 자신인 조치(작성자 실행 전환)는 노드 이름 앞에 단다 */
   nodeCutMarks?: Map<string, number[]>
-  /** 차단 지점 목록에서 고른 번호. 그 차단 지점의 선과 양 끝 노드만 빨갛게 두고 나머지는 흐리게 한다 */
+  /** 조치 지점 목록에서 고른 번호. 그 조치 지점의 선과 양 끝 노드만 빨갛게 두고 나머지는 흐리게 한다 */
   hotCut?: number | null
 }
 
@@ -260,7 +260,7 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
               }}
             >
               {edge.step && <em aria-label={`${edge.step}번째`}>{edge.step}</em>}
-              {(cutMarks?.get(edge.id) ?? []).map(no => <i key={no} className="tpg-cut-no">차단 {no}</i>)}
+              {(cutMarks?.get(edge.id) ?? []).map(no => <i key={no} className="tpg-cut-no">조치 {no}</i>)}
               <span>
                 {edge.label && <b>{edge.label}</b>}
                 {edge.time && <small>{edge.time}</small>}
@@ -300,7 +300,7 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
                 <Glyph size={20} strokeWidth={2.2} aria-hidden="true" />
               </span>
               {nodeCutMarks?.has(node.id) && (
-                <span className="tpg-node-cut">{nodeCutMarks.get(node.id)!.map(no => <i key={no} className="tpg-cut-no">차단 {no}</i>)}</span>
+                <span className="tpg-node-cut">{nodeCutMarks.get(node.id)!.map(no => <i key={no} className="tpg-cut-no">조치 {no}</i>)}</span>
               )}
               <span className="tpg-name">
                 <b title={node.label}>{node.label}</b>

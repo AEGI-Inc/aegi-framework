@@ -229,7 +229,7 @@ export interface DerivedInput {
   autos: string[]
   accountsOf(p: string): string[]
   isMember(p: string, k: string): boolean
-  /** 누구나 공유를 뺀 직접 권한(확정 근거만). 차단 지점 확인은 물을 때 센다 */
+  /** 누구나 공유를 뺀 직접 권한(확정 근거만). 조치 지점 확인은 물을 때 센다 */
   Dself: Pick<ReadonlyMap<string, AccMap>, 'get'>
   /** 접속자 권한으로 도는 자동화마다 앞선 전체 판정의 호출자(judge opts.callers) */
   callers?: Map<string, Set<string>>
@@ -258,14 +258,14 @@ export interface Derived {
    * sure 면 확정 경로만 따른다. 앞 단계가 고리로 돌아오면 그 자리에서 사람 계정의 권한 간선으로 끊는다
    */
   lead(p: string, s: Step, sure: boolean): Hop[]
-  /** lead 와 같은 길의 단계와 첫 자리(심각도 가능성 신호) */
+  /** lead 와 같은 길의 단계와 첫 자리(들어오는 길 사실값) */
   chain(p: string, s: Step, sure: boolean): Chain
   /** 단계 s 가 연동 지점에서 대상 t 까지 가는 간선 */
   stepHops(s: Step, t: string): Hop[]
 }
 
 /**
- * 사람이 자기 권한으로 처음 서는 자리(lead 의 시작). 심각도 가능성 요소 규모, 기회가 이 자리로 정해진다(명세 「심각도」).
+ * 사람이 자기 권한으로 처음 서는 자리(lead 의 시작). 들어오는 길의 설 수 있는 사람과 필요한 수준이 이 자리로 정해진다(명세 「맞춤 심각도 재료」).
  * level: at 에 차원 d 가 lim 이상인 직접 권한으로 선다. call: at(사람 계정, 소속 주체, 직접 권한이 닿는 객체)에서 자동화를 부른다.
  * cut: 자취가 없거나 고리라 사람 계정의 권한 간선으로 끊은 자리(생기지 않아야 한다). to: call 만, 부르는 자동화
  */
@@ -685,7 +685,7 @@ export function derivedAccess(input: DerivedInput): Derived {
       if (!rs.length && !trail.flowSure.has(x)) trail.flowSure.set(x, step)
       if (!better(rs, flowRead.get(x))) return
       flowRead.set(x, rs)
-      if (node(x)?.kind === 'auto') touch(x)
+      if (node(x)?.kind === 'auto' || node(x)?.credential) touch(x)
     }
 
     /** 노드 x 에서 나가는(데이터 흐름은 들어오는) 파생 간선을 지금 수준으로 다시 본다. 같은 노드를 여러 번 봐도 결과가 같다 */
@@ -749,17 +749,20 @@ export function derivedAccess(input: DerivedInput): Derived {
         }
       }
       // 자동화로 들어간 데이터는 자동화가 내보내는 곳을 볼 수 있는 사람이 본다. 하류 데이터 흐름으로 얻은 읽기만 센다(자동화 설정을 읽는 것으로는 못 봄).
+      // 자격증명(웹훅 주소, 토큰, 비밀번호 항목)으로 들어간 데이터도 같다. 자격증명은 데이터가 지나가는 통로라 쥔 사람은 지나간 데이터를 못 본다.
+      // 그 자격증명이 데이터를 넣는 곳(받는 채널 등)을 보는 사람만 본다(2026-12-02 결정)
       // 내보내는 흐름이 없으면 결과를 호출자에게 돌려주는 것으로 보고 호출자가 본다.
       // 내보내는 흐름이 있는데 호출자가 그 끝을 못 보면, 결과를 호출자에게도 돌려주는지는 수집하지 않아 미확정
+      const pass = auto || !!node(x)?.credential
       for (const e of ix.inOf('데이터 흐름', x)) {
         const via = viaReads(e)
         if (!via.ok) continue
         const point = e.via ?? e.to
-        const reads = auto ? flowRead.has(x) : E(x)[0] >= 1
+        const reads = pass ? flowRead.has(x) : E(x)[0] >= 1
         let rsRead: readonly string[] | undefined
         if (reads) {
-          rsRead = reasons(via.why, auto ? flowRead.get(x) : why(x, 0, 1))
-          const st = stepFor({ kind: '데이터 흐름', point, at: x, need: auto ? 'flow' : { d: 0, lim: 1 }, edge: e })
+          rsRead = reasons(via.why, pass ? flowRead.get(x) : why(x, 0, 1))
+          const st = stepFor({ kind: '데이터 흐름', point, at: x, need: pass ? 'flow' : { d: 0, lim: 1 }, edge: e })
           readByFlow(e.from, rsRead, st)
           put(e.from, [1, 0], fs(['데이터 흐름', ...rsRead], point, st))
         }
@@ -979,7 +982,7 @@ export function derivedAccess(input: DerivedInput): Derived {
 
   /**
    * 사람 계정에서 소속 주체 x 까지 소속 사슬. 너비 우선으로 가장 짧은 것, 계정과 간선은 키 차례.
-   * 겹친 그룹이면 그룹마다 간선을 그린다(간선마다 근거와 차단 지점이 따로 있다). 닿지 않으면 undefined
+   * 겹친 그룹이면 그룹마다 간선을 그린다(간선마다 근거와 조치 지점이 따로 있다). 닿지 않으면 undefined
    */
   const memberChain = (p: string, x: string): Hop[] | undefined => {
     const acct = accountsOf(p)
@@ -1002,7 +1005,7 @@ export function derivedAccess(input: DerivedInput): Derived {
   }
   /**
    * 직접 닿는 자리. 소속으로 닿으면 그 계정에서 소속 사슬, 아니면 필요한 수준을 가진 계정의 권한 간선.
-   * 계정이 여럿이면 그 간선을 실제로 가진 계정이다(그 계정의 간선이 차단 지점이 된다).
+   * 계정이 여럿이면 그 간선을 실제로 가진 계정이다(그 계정의 간선이 조치 지점이 된다).
    * 권한 간선에는 그 자리에 필요한 수준을 단다(게시 때 근거 간선을 고른다)
    */
   const directHop = (p: string, x: string, d: 0 | 1, lim: number): Hop[] => {

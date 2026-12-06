@@ -5,8 +5,6 @@ import type { GraphStoreV2 } from '../model/graph'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId, providerName } from '../findings/providers'
 import { scenarioTag, tagClass } from '../findings/scenarioTags'
-import { severityClass, severityLabel } from '../findings/severity'
-import type { Severity } from '../findings/severity'
 import { objectLabel } from '../blast-radius/blastLabels'
 import { complianceForFinding, complianceHash } from '../compliance/findingCompliance'
 import { remediationFor } from '../compliance/remediations'
@@ -59,13 +57,11 @@ function StatusBadge({ status }: { status: string }) {
 
 /**
  * Threat 목록의 설정 행 상세. 기준별 판정 이력의 finding 을 그대로 읽어 보인다. 판정은 하지 않는다.
- * 순서: 머리(심각도, 분류, 요약), 처리 상태, 현재 값과 기준(대상별), 기준별 판정, 판정 근거, ISMS-P.
+ * 순서: 머리(분류, 요약), 처리 상태, 현재 값과 기준(대상별), 기준별 판정, 판정 근거, ISMS-P.
  */
-export default function ConfigFindingDetail({ finding, graph, severity, generatedAt, pager, handlingSlot, backLabel, onBack, onSelectObject, onOpenEvents }: {
+export default function ConfigFindingDetail({ finding, graph, generatedAt, pager, handlingSlot, backLabel, onBack, onSelectObject, onOpenEvents }: {
   finding: Finding
   graph: GraphStoreV2
-  /** 위협 목록 설정 행과 같은 심각도(threatRows.configRows) */
-  severity?: Severity
   /** 판정 시각(기준별 판정 이력의 generated_at) */
   generatedAt?: string
   pager?: { index: number; total: number; onPrev?: () => void; onNext?: () => void }
@@ -108,8 +104,6 @@ export default function ConfigFindingDetail({ finding, graph, severity, generate
       <header className="finding-detail-header">
         <div className="fd-header-meta">
           <div className="fd-tags-row">
-            {/* 심각도는 늘 분류 앞에 둔다 */}
-            {severity && <span className={`fn-severity-badge ${severityClass(severity)}`}>{severityLabel(severity)}</span>}
             <span className={`scenario-tag-badge lg ${tagClass('config_gap')}`} title={tag.description}>{tag.label}</span>
           </div>
           <h2 className="fd-title cfgd-title">

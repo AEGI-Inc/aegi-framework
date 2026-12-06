@@ -35,6 +35,8 @@ export interface FindingControlItem {
  */
 export interface FindingCheck {
   id: string
+  /** 엔진 판정 사유 그대로(위협 판정 V2 reasons, 미확정 유형과 수준은 접두어를 붙인다). 화면 문구가 바뀌어도 그대로라 저장하는 값은 이것을 쓴다 */
+  key?: string
   label: string
   state: 'confirmed' | 'inferred' | 'unknown'
   /** 판정 근거 표의 행. route 권한을 얻는 경로, level 얻는 권한 수준, unknown 미수집, inferred 추정 */
@@ -72,7 +74,8 @@ export type ThreatTypeNameV2 = ThreatTypeName
 export interface ThreatPathV2 {
   point: string
   target: string
-  hops: { kind: ThreatHopKindV2; from: string; to: string }[]
+  /** refs: 엔진이 그 단계의 근거로 적은 기록(엔진 contract.ts HopRef). relation, observation, evidence(증적 연결) 등 */
+  hops: { kind: ThreatHopKindV2; from: string; to: string; refs?: { type: string; id: string }[] }[]
 }
 
 /** 위협 판정 V2 화면 인원(엔진 계약 headcount, 2026-11-20 결정). 누구나를 뺀 서로 다른 사람 수와 누구나 여부 */
@@ -96,6 +99,8 @@ export interface ThreatSubjectV2 {
   outside: boolean
   /** 이 사람이 point 에 닿는 간선 종류. 없으면 직접 공유 */
   entry?: ThreatHopKindV2
+  /** 이 사람이 point 에 닿기까지의 간선(엔진 contract.ts lead). 누구나가 들어온 길을 이름으로 부를 때 첫 간선을 본다 */
+  lead?: { kind: ThreatHopKindV2; from: string; to: string }[]
 }
 
 export type AccessLevelV2 = '읽기' | '쓰기' | '관리'
@@ -106,16 +111,16 @@ export interface ThreatGapPersonV2 {
   person: string
   direct: AccessLevelV2 | null
   derived: AccessLevelV2 | null
-  /** 직접 권한보다 높아진 수준(새로 생긴 권한) */
+  /** 직접 권한보다 높아진 수준(신규 권한) */
   gained: AccessLevelV2[]
   certainty?: '확정' | '미확정'
   /** 확정 사람이어도 미확정 판정 줄에서만 얻은 수준(gained 에도 들어 있음, 엔진 threatGap.ts, 2026-11-19) */
   unconfirmedGained?: AccessLevelV2[]
-  /** 새로 생긴 권한이 있지만 수에서 뺀 이유 */
-  excluded?: '관리자' | '승인됨'
+  /** 신규 권한이 있지만 수에서 뺀 이유 */
+  excluded?: '관리자' | '승인됨' | '공개 접수' | '정해진 동작' | '담당'
   /** 직접 수준이 누구나 공유에서만 와서 직접 권한 원 밖. 벤에서 파생 접근 원에만 둔다 */
   publicOnly?: true
-  /** 조직 밖 사람의 직접 공유 수준(엔진 share, 2026-11-18). 승인 범위 밖은 기준선 밖이라 새로 생긴 권한 */
+  /** 조직 밖 사람의 직접 공유 수준(엔진 share, 2026-11-18). 승인 범위 밖은 기준선 밖이라 신규 권한 */
   share?: AccessLevelV2
   /** 대상에 직접 권한을 받은 이 사람의 계정 키(엔진 directAccounts, 2026-11-20). 대표 계정이 아니라 실제로 받은 계정 */
   directAccounts?: string[]
@@ -125,7 +130,7 @@ export interface ThreatGapPersonV2 {
 
 /**
  * Access Gap 벤(엔진 계약 accessGap). 위협 하나에 하나. 비인가 접근, 권한 상승, 데이터 반출(조직 밖 직접 공유 포함) 위협만.
- * 권한 없는 접근자(unauthorized): 새로 생긴 권한이 있고 직접 권한이 없는 사람. 권한 초과 접근자(excess): 직접 권한이 있는 사람
+ * 권한 없는 접근자(unauthorized): 신규 권한이 있고 직접 권한이 없는 사람. 권한 초과 접근자(excess): 직접 권한이 있는 사람
  */
 export interface ThreatAccessGapV2 {
   directCount: number
@@ -150,23 +155,26 @@ export interface FindingV2 {
   threatCertainty?: '확정' | '미확정'
   /** 위협 판정 V2 경로. 엔진 계약의 point, target, path.hops 그대로(가상 노드 키 mail:, outside:, attr: 포함) */
   threatPath?: ThreatPathV2
+  /** 연동 지점(threatPath.point) 화면 이름. Threat 목록이 연동 지점별로 묶을 때 머리 글로 쓴다 */
+  threatPointLabel?: string
   /** 위협 판정 V2 대상 전부(엔진 계약 targets). target 이 폴더면 그 아래 객체들이다 */
   threatTargets?: string[]
   /** 위협 판정 V2 사람. 새로 권한이 생기는 사람(엔진 계약 subjects) */
   threatSubjects?: ThreatSubjectV2[]
   /** 위협 판정 V2 화면 인원(엔진 계약 headcount, 2026-11-20). 옛 게시 행과 추적성 상실에는 없다 */
   threatHeadcount?: ThreatHeadcountV2
-  /** 위협 판정 V2 차단 지점(엔진 계약 cuts). 다시 판정으로 해결을 확인한 것이 앞, 순서와 번호는 권장 조치와 같다 */
+  /** 이 위협의 누구나를 부르는 이름(설문 응답자, 링크가 있는 사용자, 웹 앱 접속자, 2026-12-02). 누구나가 없으면 없다 */
+  threatEveryone?: string
+  /** 위협 판정 V2 조치 지점(엔진 계약 cuts). 다시 판정으로 해결을 확인한 것이 앞, 순서와 번호는 권장 조치와 같다 */
   threatCuts?: ThreatCutView[]
   /** 위협 판정 V2 요약 문장의 조각. 위협 상세 제목 아래 문장에서 이름을 굵게, 유형을 배지로 보인다. 추적성 상실은 없다 */
   threatHeadline?: { people: number; count: string; point: string; target: string; types: string[] }
   /** 위협 판정 V2 Access Gap 벤(엔진 계약 accessGap). Access Gaps 화면이 쓴다 */
   threatAccessGap?: ThreatAccessGapV2
-  /** 추적성 상실의 감사 기록에 남는 이름과 그 이름으로 실행할 수 있는 사람(엔진 계약 trace, 2026-12-02). 차단 지점 대신 보인다 */
+  /** 추적성 상실의 감사 기록에 남는 이름과 그 이름으로 실행할 수 있는 사람(엔진 계약 trace, 2026-12-02). 조치 지점 대신 보인다 */
   threatTrace?: ThreatTraceView
 
   title: string
-  severity: 'critical' | 'high' | 'medium' | 'low' | 'info'
   status: 'open' | 'resolved' | 'accepted'
 
   summary: string
@@ -204,7 +212,7 @@ export interface FindingV2 {
 }
 
 /**
- * 위협 판정 V2 차단 지점 한 개. 엔진이 지운 그래프를 다시 판정해 닫힌 사람 수(closes)를 센다.
+ * 위협 판정 V2 조치 지점 한 개. 엔진이 지운 그래프를 다시 판정해 닫힌 사람 수(closes)를 센다.
  * with 가 있으면 함께 끊어야 닫히는 조합이고, 다 안 닫히면 남은 사람이 닿는 다른 연동 지점(remainVia)이 있다
  */
 export interface ThreatCutView {
@@ -218,7 +226,7 @@ export interface ThreatCutView {
   closedText?: string
   ofText?: string
   title: string
-  /** 조치 이름(권한 축소 등), 조치할 곳, 그 범위. 차단 지점 표에서 칸으로 나눠 보인다 */
+  /** 조치 이름(권한 축소 등), 조치 대상, 그 범위. 조치 지점 표에서 칸으로 나눠 보인다 */
   action?: string
   target?: string
   scope?: string

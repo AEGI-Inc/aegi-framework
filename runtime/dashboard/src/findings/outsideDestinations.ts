@@ -102,7 +102,7 @@ export function outsideDestinations(findings: FindingV2[], graph: GraphStoreV2):
         } else if (key.startsWith(`${EVERYONE}|`)) {
           const point = key.slice(EVERYONE.length + 1)
           dest = {
-            key, kind: 'everyone', name: '누구나',
+            key, kind: 'everyone', name: finding.threatEveryone ?? '누구나',
             kindLabel: graph.objectsByKey.has(point) ? objectPhrase(graph, point, false) : point,
             objectKey: point, providers: [], findingIds: [], targets: [], data: '', targetSet: new Set(), providerSet: new Set(), forward: false,
           }

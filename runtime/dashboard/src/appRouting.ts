@@ -59,7 +59,7 @@ export function legacyHash(hash: string): string | null {
     return query.startsWith('?') ? `${PAGE_HASH.Threat}?view=exceptions&${query.slice(1)}` : `${PAGE_HASH.Threat}?view=exceptions`
   }
   if (/^#threat\?(?:.*&)?view=approvals(?:&|$)/.test(lower)) return `${PAGE_HASH.Threat}?view=exceptions`
-  /* 조치 보기와 조치 상세는 없앴다. 위협 판정 V2 의 권장 조치는 위협 상세의 차단 지점이다 */
+  /* 조치 보기와 조치 상세는 없앴다. 위협 판정 V2 의 권장 조치는 위협 상세의 조치 지점이다 */
   if (/^#remediation(?:\?|$)/.test(lower)) {
     const finding = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '').get('finding')
     return finding ? `${PAGE_HASH.Threat}?finding=${encodeURIComponent(finding)}` : PAGE_HASH.Threat

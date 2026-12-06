@@ -21,7 +21,6 @@ import {
 } from '../model/exception'
 import type { OutsideDestination } from '../findings/outsideDestinations'
 import { scenarioTag, findingTagKey, tagClass } from '../findings/scenarioTags'
-import { severityClass, severityLabel } from '../findings/severity'
 import { applyExceptions, type FindingView } from './applyExceptions'
 import { buildExceptions, type DraftScope, type ExceptionDraft } from './useExceptions'
 import { loadActor } from './store'
@@ -209,7 +208,6 @@ export default function ExceptionDialog({ view, dataset, now, onCancel, onSubmit
           <div className="ex-dialog-title">
             <h2 id="ex-dialog-title">예외 처리</h2>
             <span className="ex-dialog-tags">
-              <b className={`fn-severity-badge ${severityClass(view.finding.severity)}`}>{severityLabel(view.finding.severity)}</b>
               <span className={`scenario-tag-badge ${tagClass(findingTagKey(finding))}`}>{tag.label}</span>
               <small>{finding.id}</small>
             </span>

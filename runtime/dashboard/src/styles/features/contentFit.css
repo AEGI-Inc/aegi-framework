@@ -19,11 +19,12 @@
 
 /* ---- Threat Analysis 목록 (threatAnalysis.css 1100px, 760px) ---- */
 .app-content.cw-lt-900 .ti-head,
-.app-content.cw-lt-900 .ti-row {
-  grid-template-columns: 96px minmax(0, 1fr) 150px 110px 56px;
+.app-content.cw-lt-900 .ti-row,
+.app-content.cw-lt-900 .ti-group-row {
+  grid-template-columns: minmax(0, 1fr) 150px 110px 56px;
 }
 
-.app-content.cw-lt-900 .ti-head span:nth-child(5),
+.app-content.cw-lt-900 .ti-head span:nth-child(4),
 .app-content.cw-lt-900 .ti-cell-evidence {
   display: none;
 }
@@ -37,7 +38,6 @@
   row-gap: 8px;
 }
 
-.app-content.cw-lt-560 .ti-cell-severity,
 .app-content.cw-lt-560 .ti-cell-main,
 .app-content.cw-lt-560 .ti-cell-saas,
 .app-content.cw-lt-560 .ti-cell-handling {

@@ -123,7 +123,7 @@ function factsFor(context: KgContext, result: AssistantResult): Omit<KgFact, 'id
       const f = context.findings.find(f => f.id === e.ref)
       // providers 는 탐지 경로 그림의 SaaS 다(App.tsx withPathProviders)
       // certainty, basis: 위협 판정의 확실도(확인, 추정)와 근거 종류(실행 기록, 구성 기반). 없으면 미확인
-      if (f) data = { severity: f.severity, category: categoryOf(f), ...(f.types ? { types: f.types } : {}), certainty: certaintyOf(f), basis: basisOf(f), providers: f.providerSet,
+      if (f) data = { category: categoryOf(f), ...(f.threatPointLabel ? { point: f.threatPointLabel } : {}), ...(f.types ? { types: f.types } : {}), certainty: certaintyOf(f), basis: basisOf(f), providers: f.providerSet,
         summary: clip(f.summary, 1500), objectKeys: f.involvedObjectKeys, relationKeys: f.involvedRelationKeys, observationIds: f.evidenceObservationIds,
         checks: (f.checks ?? []).map(c => ({ label: clip(c.label), state: c.state, detail: clip(c.detail, 1000) })) }
     } else if (['access', 'remediation', 'credential', 'reference'].includes(e.kind)) detail = clip(e.detail, 2000)
@@ -148,7 +148,7 @@ function gapData(graph: GraphStoreV2, f: FindingV2, limit: number) {
   const g = f.threatAccessGap!, path = f.threatPath
   const people = [...g.people].sort((a, b) => Number(isGapPerson(b)) - Number(isGapPerson(a)) || Number(!!b.excluded) - Number(!!a.excluded) || Number(!!b.derived) - Number(!!a.derived))
   const byColumn = g.people.reduce<Record<string, number>>((n, p) => ({ ...n, [gapColumn(p)]: (n[gapColumn(p)] ?? 0) + 1 }), {})
-  return { gapId: f.id, threat: clip(f.title), type: f.primaryType ?? null, severity: f.severity,
+  return { gapId: f.id, threat: clip(f.title), type: f.primaryType ?? null,
     ...(path ? { point: { key: path.point, label: gapKeyLabel(graph, path.point) }, target: { key: path.target, label: gapKeyLabel(graph, path.target) } } : {}),
     directCount: g.directCount, derivedCount: g.derivedCount, unauthorized: g.unauthorized, excess: g.excess, counts: gapCountText(g), peopleByColumn: byColumn,
     people: people.slice(0, limit).map(p => ({ name: gapKeyLabel(graph, p.person), column: gapColumn(p), direct: gapDirect(p), derived: p.derived ?? '없음',
@@ -580,15 +580,15 @@ export function executeKgTool(context: KgContext, call: KgCall, index: number): 
       } else result = empty('현재 KG에 해당 객체 키가 없습니다. search_objects로 실제 키를 조회하세요.')
     } else if (name === 'findings' && !args.findingId) {
       // 조건으로 고르는 일은 코드가 한다. 관련 SaaS 는 탐지 경로 그림의 SaaS
-      const all = findings.filter(f => (!args.key || f.involvedObjectKeys.includes(String(args.key))) && (!args.severity || f.severity === args.severity)
+      const all = findings.filter(f => (!args.key || f.involvedObjectKeys.includes(String(args.key)))
         && (!args.category || categoryOf(f) === args.category || !!f.types?.includes(args.category as never)) && (!args.provider || f.providerSet.includes(args.provider as Provider)))
       all.slice(offset, offset + limit).forEach(f => builder.add('finding', f.id, f.title, f.summary))
       truncated = offset + limit < all.length
       // 목록 전체를 코드가 센다. 모델이 페이지를 직접 세다 틀리지 않게
       const tally = (values: string[]) => entriesText(countEntries(values))
-      const conditions = [args.severity && `심각도 ${args.severity}`, args.category && `종류 ${args.category}`, args.provider && `관련 SaaS ${args.provider}`].filter(Boolean)
+      const conditions = [args.category && `종류 ${args.category}`, args.provider && `관련 SaaS ${args.provider}`].filter(Boolean)
       const scope = conditions.length ? `조건(${conditions.join(', ')})에 맞는 탐지 ${all.length}개(현재 표시 범위 전체 ${findings.length}개 중)` : `현재 표시 범위의 탐지 ${all.length}개`
-      result = builder.result(`${scope}, offset ${offset}, 최대 ${limit}개 표시. 아래 수는 이 조회 전체 ${all.length}개 기준입니다.\n심각도별: ${tally(all.map(f => f.severity))}\n종류별: ${tally(all.map(categoryOf))}\n확실도별: ${tally(all.map(certaintyOf))}\n근거별: ${tally(all.map(basisOf))}\n관련 SaaS별(탐지에 걸린 객체의 SaaS, 한 탐지가 여러 SaaS에 들어감): ${tally(all.flatMap(f => [...new Set(f.providerSet)]))}`)
+      result = builder.result(`${scope}, offset ${offset}, 최대 ${limit}개 표시. 아래 수는 이 조회 전체 ${all.length}개 기준입니다.\n연동 지점별: ${tally(all.map(f => f.threatPointLabel ?? '없음'))}\n종류별: ${tally(all.map(categoryOf))}\n확실도별: ${tally(all.map(certaintyOf))}\n근거별: ${tally(all.map(basisOf))}\n관련 SaaS별(탐지에 걸린 객체의 SaaS, 한 탐지가 여러 SaaS에 들어감): ${tally(all.flatMap(f => [...new Set(f.providerSet)]))}`)
     } else if (parsedPlan) {
       if (args.key && !graph.objectsByKey.has(String(args.key)) || args.targetKey && !graph.objectsByKey.has(String(args.targetKey))) result = empty('현재 KG에 해당 객체 키가 없습니다. search_objects로 실제 키를 조회하세요.')
       // 동일인 연결은 사람 계정에만 계산한다. 봇, 그룹, 서비스 계정을 「객체 없음」으로 답하지 않는다

@@ -1,11 +1,11 @@
 /**
  * 자동 생성 파일이다. 손으로 고치지 않는다.
- * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ 960acd5 (사본은 이 저장소 ontology/)
+ * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ 11a57e6 (사본은 이 저장소 ontology/)
  * 다시 만들기: npm run ontology:gen    사전 새로 가져오기: npm run ontology:sync -- <aegi-knowledge 경로>
  */
 import type { CoverageFamily } from '../detection/v2/engine/accessModel'
 
-export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: '960acd5f8b11bd0f642725c51be636515e8c64cb', path: 'schema/ontology/' } as const
+export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: '11a57e67e3556667f430d6245a6fbe6913ded5ce', path: 'schema/ontology/' } as const
 
 // ---- 개념 타입, 관계 타입 (interfaces.yaml, relation_types.yaml)
 

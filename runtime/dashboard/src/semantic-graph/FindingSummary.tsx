@@ -1,6 +1,5 @@
 import { ArrowRight, Check, X } from 'lucide-react'
 import type { FindingV2 } from '../model/findingV2'
-import SeverityDot from '../findings/SeverityDot'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId, providerName } from '../findings/providers'
 import { findingTagKey, scenarioTag, tagClass } from '../findings/scenarioTags'
@@ -37,9 +36,8 @@ export default function FindingSummary({ finding, onClose, onOpenThreat }: {
         </div>
       </div>
 
-      {/* 심각도는 맨 앞, 그다음 분류와 위협이 지나는 SaaS. 탐지 결과 줄과 같은 순서 */}
+      {/* 분류가 맨 앞, 그다음 위협이 지나는 SaaS. 탐지 결과 줄과 같은 순서 */}
       <div className="szi-identity-line">
-        <SeverityDot severity={finding.severity} />
         <span className={`scenario-tag-badge ${tagClass(findingTagKey(finding))}`} title={tag.description}>{tag.label}</span>
         <span className="szi-finding-path" aria-label={finding.providerSet.map(providerName).join(' → ')}>
           {finding.providerSet.map((p, i) => (

@@ -805,7 +805,7 @@
 }
 
 
-/* 위협 판정 V2 차단 지점: 탐지 경로 그래프 아래 표. 칸이 다섯이라 화면 폭과 상관없이 그래프 아래 전체 폭에 둔다 */
+/* 위협 판정 V2 조치 지점: 탐지 경로 그래프 아래 표. 칸이 다섯이라 화면 폭과 상관없이 그래프 아래 전체 폭에 둔다 */
 .fd-graph-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -816,7 +816,7 @@
   border-top: 1px solid var(--color-border);
 }
 
-/* 「차단 지점 보기」로 왔을 때 표를 잠깐 두른다 */
+/* 「조치 지점 보기」로 왔을 때 표를 잠깐 두른다 */
 .fd-cut-side.is-flash {
   outline: 3px solid var(--color-danger);
   outline-offset: -3px;
@@ -895,7 +895,7 @@
   outline-offset: -2px;
 }
 
-/* 고른 줄은 번호 배지가 빨갛게. 그래프에서도 그 차단 지점만 빨갛게 남는다 */
+/* 고른 줄은 번호 배지가 빨갛게. 그래프에서도 그 조치 지점만 빨갛게 남는다 */
 .fd-cut-table tr.is-hot .tpg-cut-no {
   background: var(--color-danger);
   border-color: var(--color-danger);
@@ -986,7 +986,7 @@
   border-color: var(--color-text-primary);
 }
 
-/* 추적성 상실 실행 가능 인원 표(2026-12-02). 차단 지점 표 자리에 두고 글씨, 선은 차단 지점 표와 같게 */
+/* 추적성 상실 실행 가능 인원 표(2026-12-02). 조치 지점 표 자리에 두고 글씨, 선은 조치 지점 표와 같게 */
 .fd-trace-logo {
   width: 16px;
   height: 16px;

@@ -9,7 +9,6 @@ import { Activity, ArrowRight, Check, Copy, History, ShieldOff, Waypoints } from
 import { DetailButton, DetailCrumb, DetailGroup, DetailPager } from './ui/DetailBar'
 import { useRelatedEventCount } from './timeline/relatedEvents'
 import { scenarioTag, findingTagKey, tagClass } from './findings/scenarioTags'
-import { severityClass, severityLabel } from './findings/severity'
 import { providerLogoId, providerName } from './findings/providers'
 import { evidenceFieldLabel, evidenceFieldValue, groupEvidence, type EvidenceGroup } from './findings/evidenceGroups'
 import ThreatPathGraph from './findings/ThreatPathGraph'
@@ -104,7 +103,7 @@ export default function FindingDetail({
   onSelectFinding,
 }: FindingDetailProps) {
   const [revoking, setRevoking] = useState(false)
-  /** 차단 지점 목록에서 고른 번호. 「차단 지점 보기」는 우선 조치인 차단 1을 고르고 목록 상자를 잠깐 빨갛게 두른다 */
+  /** 조치 지점 목록에서 고른 번호. 「조치 지점 보기」는 우선 조치인 조치 1을 고르고 목록 상자를 잠깐 빨갛게 두른다 */
   const [hotCut, setHotCut] = useState<number | null>(null)
   const [cutFlash, setCutFlash] = useState(false)
   useEffect(() => { setHotCut(null); setCutFlash(false) }, [finding.id])
@@ -152,7 +151,7 @@ export default function FindingDetail({
   useEffect(() => {
     setSelectedElementId(null)
     // 증적 연결이 없는 Finding(설정만으로 성립하는 위협)은 관측 경로가 비어 잠재 경로를 먼저 보인다.
-    // 위협 판정 V2 위협은 증적이 있어도 엔진 경로(사람과 차단 지점)를 그린 잠재 경로를 먼저 보인다
+    // 위협 판정 V2 위협은 증적이 있어도 엔진 경로(사람과 조치 지점)를 그린 잠재 경로를 먼저 보인다
     setPathView(finding.ruleId !== 'threat-v2' && finding.evidenceLinkIds.length ? 'observed' : 'possible')
   }, [finding.id, finding.ruleId, finding.evidenceLinkIds.length])
 
@@ -196,7 +195,7 @@ export default function FindingDetail({
   )
 
   /**
-   * 위협 판정 V2 차단 지점. 번호는 권장 조치 순서와 같다. 그림에 그 간선이 있으면 선 이름표에 번호를 단다.
+   * 위협 판정 V2 조치 지점. 번호는 권장 조치 순서와 같다. 그림에 그 간선이 있으면 선 이름표에 번호를 단다.
    * 호출 제한(from *)은 사람마다 선이 있어 「호출」 이름이 붙은 선 하나에만 단다
    */
   const cuts = useMemo(() => finding.threatCuts ?? [], [finding])
@@ -206,7 +205,7 @@ export default function FindingDetail({
     const nodeMarks = new Map<string, number[]>()
     // 함께 끊는 조합은 간선마다 같은 번호를 단다
     cuts.forEach((c, i) => [c.at, ...(c.with ?? [])].forEach(at => {
-      // 실행 신원을 호출자 권한으로 바꾸는 조치처럼 간선이 자기 자신이면 선이 없어 그 노드에 단다
+      // 작성자 실행 전환처럼 간선이 자기 자신이면 선이 없어 그 노드에 단다
       if (at.from === at.to) {
         const node = layout.nodes.find(n => n.id === at.from) ?? layout.nodes.find(n => n.refId === at.from)
         if (node) nodeMarks.set(node.id, [...(nodeMarks.get(node.id) ?? []), i + 1])
@@ -217,7 +216,7 @@ export default function FindingDetail({
     }))
     return [marks, nodeMarks]
   }, [cuts, layout])
-  /** 새 위협의 권장 조치가 차단 지점뿐이면 오른쪽 권장 조치 칸을 숨긴다. 같은 조치가 그래프 옆 목록에 있다 */
+  /** 새 위협의 권장 조치가 조치 지점뿐이면 오른쪽 권장 조치 칸을 숨긴다. 같은 조치가 그래프 옆 목록에 있다 */
   const actionsInCuts = finding.ruleId === 'threat-v2' && cuts.length > 0 && finding.remediation.every(step => step.id.startsWith('cut-'))
 
   const selectedNodeDetail = useMemo(() => {
@@ -420,8 +419,6 @@ export default function FindingDetail({
 
         <div className="fd-header-meta">
           <div className="fd-tags-row">
-            {/* 심각도는 늘 분류 앞에 둔다 */}
-            <span className={`fn-severity-badge ${severityClass(finding.severity)}`}>{severityLabel(finding.severity)}</span>
             <span className={`scenario-tag-badge lg ${tagClass(findingTagKey(finding))}`} title={scenarioTag(findingTagKey(finding)).description}>
               {scenarioTag(findingTagKey(finding)).label}
             </span>
@@ -572,7 +569,7 @@ export default function FindingDetail({
               <div className="fd-summary-cell fd-summary-main">
                 <span>우선 조치</span>
                 <b>{first.title}</b>
-                {/* 권장 조치 칸을 뺐다. 차단 지점이면 그래프 옆 목록으로 간다. 아니면 단추를 두지 않는다 */}
+                {/* 권장 조치 칸을 뺐다. 조치 지점이면 그래프 옆 목록으로 간다. 아니면 단추를 두지 않는다 */}
                 {actionsInCuts && (
                   <button
                     type="button"
@@ -583,7 +580,7 @@ export default function FindingDetail({
                       setCutFlash(true)
                     }}
                   >
-                    차단 지점 보기
+                    조치 지점 보기
                   </button>
                 )}
               </div>
@@ -663,7 +660,7 @@ export default function FindingDetail({
               ) : (
                 <p className="tpg-empty">{pathView === 'observed' ? '관측된 경로 없음' : '경로 없음'}</p>
               )}
-              {/* 추적성 상실은 차단 지점 대신 감사 기록에 남는 이름과 실행 가능 인원(2026-12-02 결정) */}
+              {/* 추적성 상실은 조치 지점 대신 감사 기록에 남는 이름과 실행 가능 인원(2026-12-02 결정) */}
               {finding.primaryType === '추적성 상실' ? (
                 finding.threatTrace && (
                   <aside className="fd-cut-side" aria-label="실행 가능 인원">
@@ -671,7 +668,7 @@ export default function FindingDetail({
                   </aside>
                 )
               ) : (cuts.length > 0 || finding.ruleId === 'threat-v2') && (
-                <aside className={`fd-cut-side ${cutFlash ? 'is-flash' : ''}`} aria-label="차단 지점">
+                <aside className={`fd-cut-side ${cutFlash ? 'is-flash' : ''}`} aria-label="조치 지점">
                   <CutTable cuts={cuts} hotCut={hotCut} setHotCut={setHotCut} />
                 </aside>
               )}
@@ -736,7 +733,7 @@ export default function FindingDetail({
 
               {/* 규칙에 딸린 산문 설명. 위의 조건 목록과 같은 이야기라 접어
                   두고, 보고서에 옮겨 적을 때만 펴 보게 한다. */}
-              {/* 보고서에 그대로 붙이는 한 줄: 심각도, 분류, 제목, 근거, 권장 조치, 수집 시각 */}
+              {/* 보고서에 그대로 붙이는 한 줄: 분류, 제목, 근거, 권장 조치, 수집 시각 */}
               <details className="fd-rail-note">
                 <summary>보고서용 문장</summary>
                 <p className="fd-report-text">{reportSentence(finding, evidenceStore, collectedAt)}</p>
@@ -768,9 +765,7 @@ export default function FindingDetail({
                   className="fd-similar-btn"
                   onClick={() => onSelectFinding?.(item.id)}
                 >
-                  <span className={`fn-severity-badge ${severityClass(item.severity)}`}>
-                    {severityLabel(item.severity)}
-                  </span>
+                  <span className={`scenario-tag-badge ${tagClass(findingTagKey(item))}`}>{scenarioTag(findingTagKey(item)).label}</span>
                   <span className="fd-similar-title">{item.title}</span>
                 </button>
               </li>
@@ -990,9 +985,9 @@ function EvidenceRaw({ observation }: { observation: EvidenceObservation }) {
 }
 
 /**
- * 차단 지점 표. 머리에 전원 차단, 일부 차단 건수를 두고, 줄마다 번호, 조치, 조치할 곳, 범위, 차단 인원을 칸으로 나눈다.
+ * 조치 지점 표. 머리에 전원 차단, 일부 차단 건수를 두고, 줄마다 번호, 조치, 조치 대상, 범위, 차단 인원을 칸으로 나눈다.
  * 예전에는 「X의 Y 권한 축소」 한 문장에 긴 계정 이름이 섞여 세 칸 격자에서 줄이 들쭉날쭉했고, 일부 차단은 접혀 있었다.
- * 번호는 그래프의 「차단 N」과 같다. 줄을 누르면 그 차단 지점만 그래프에 빨갛게 남는다.
+ * 번호는 그래프의 「조치 N」과 같다. 줄을 누르면 그 조치 지점만 그래프에 빨갛게 남는다.
  */
 function CutTable({ cuts, hotCut, setHotCut }: { cuts: ThreatCutView[]; hotCut: number | null; setHotCut: (f: (prev: number | null) => number | null) => void }) {
   const full = cuts.filter(c => c.verified).length
@@ -1000,19 +995,19 @@ function CutTable({ cuts, hotCut, setHotCut }: { cuts: ThreatCutView[]; hotCut: 
   return (
     <>
       <div className="fd-cut-head">
-        <h4>차단 지점</h4>
+        <h4>조치 지점</h4>
         <span><b>{full}</b>전원 차단</span>
         <span><b>{cuts.length - full}</b>일부 차단</span>
       </div>
       {cuts.length === 0 ? (
-        <p className="fd-cut-none">차단 가능 지점 없음</p>
+        <p className="fd-cut-none">조치 불가</p>
       ) : (
         <table className="fd-cut-table">
           <thead>
             <tr>
               <th>번호</th>
               <th>조치</th>
-              <th>조치할 곳</th>
+              <th>조치 대상</th>
               <th>범위</th>
               <th>차단 인원</th>
             </tr>
@@ -1033,9 +1028,9 @@ function CutTable({ cuts, hotCut, setHotCut }: { cuts: ThreatCutView[]; hotCut: 
                   }}
                   tabIndex={0}
                   aria-pressed={hotCut === no}
-                  aria-label={`차단 ${no}, ${c.title}${cutOutcome(c) ? `, ${cutOutcome(c)}` : ''}`}
+                  aria-label={`조치 ${no}, ${c.title}${cutOutcome(c) ? `, ${cutOutcome(c)}` : ''}`}
                 >
-                  <td><i className="tpg-cut-no">차단 {no}</i></td>
+                  <td><i className="tpg-cut-no">조치 {no}</i></td>
                   <td><b>{c.action ?? c.title}</b></td>
                   <td>
                     <span className="fd-cut-name" title={c.target}>{c.target ?? ''}</span>
