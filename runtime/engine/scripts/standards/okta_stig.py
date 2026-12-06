@@ -33,7 +33,7 @@ policies = {x["id"]: x for rp, x in load("OK-10") if not rp.get("policy") and "i
 rules = {}
 for rp, x in load("OK-10"):
     if rp.get("policy") and "id" in x: rules.setdefault(rp["policy"], []).append(x)
-for v in rules.values(): v.sort(key=lambda r: r.get("priority", 99))
+for v in rules.values(): v.sort(key=lambda r: r.get("priority") if r.get("priority") is not None else 9999)
 authenticators = [x for _, x in load("OK-22", "authenticators")]
 zones = [x for _, x in load("OK-22", "zones")]
 idps = [x for _, x in load("OK-18")]
@@ -55,14 +55,14 @@ def worst(ts):
     return max((t["status"] for t in ts), key=lambda s: order[s]) if ts else "unknown"
 
 # 1) 비밀번호 정책: 활성 PASSWORD 정책마다 본다. 하나라도 어기면 위반
-PW = [("OKTA-APP-000170", "settings.password.lockout.maxAttempts", lambda v: v == 3, "== 3"),
+PW = [("OKTA-APP-000170", "settings.password.lockout.maxAttempts", lambda v: 1 <= v <= 3, "1..3"),
       ("OKTA-APP-000650", "settings.password.complexity.minLength", lambda v: v >= 15, ">= 15"),
       ("OKTA-APP-000670", "settings.password.complexity.minUpperCase", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000680", "settings.password.complexity.minLowerCase", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000690", "settings.password.complexity.minNumber", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000700", "settings.password.complexity.minSymbol", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000740", "settings.password.age.minAgeMinutes", lambda v: v >= 1440, ">= 1440"),
-      ("OKTA-APP-000745", "settings.password.age.maxAgeDays", lambda v: v == 60, "== 60"),
+      ("OKTA-APP-000745", "settings.password.age.maxAgeDays", lambda v: 1 <= v <= 60, "1..60"),
       ("OKTA-APP-002980", "settings.password.complexity.dictionary.common.exclude", lambda v: v is True, "== true"),
       ("OKTA-APP-003010", "settings.password.age.historyCount", lambda v: v >= 5, ">= 5")]
 pw = [p for p in policies.values() if p.get("type") == "PASSWORD" and p.get("status") == "ACTIVE"]
@@ -74,11 +74,12 @@ for iid, path, ok, want in PW:
     emit(iid, worst(ts), {"source": "OK-10 PASSWORD 정책", "field": path, "condition": want, "combine": "활성 정책마다 보고 하나라도 어기면 위반"}, want, ts)
 
 # 2) 전역 세션 정책(Default Policy): 1순위 규칙이 Default Rule 이 아닌 별도 규칙이어야 하고 그 값을 본다
-SO = [("OKTA-APP-000020", "actions.signon.session.maxSessionIdleMinutes", lambda v: v == 15, "== 15"),
-      ("OKTA-APP-001665", "actions.signon.session.maxSessionLifetimeMinutes", lambda v: v == 1080, "== 1080"),
+SO = [("OKTA-APP-000020", "actions.signon.session.maxSessionIdleMinutes", lambda v: 1 <= v <= 15, "1..15"),
+      ("OKTA-APP-001665", "actions.signon.session.maxSessionLifetimeMinutes", lambda v: 1 <= v <= 1080, "1..1080"),
       ("OKTA-APP-001710", "actions.signon.session.usePersistentCookie", lambda v: v is False, "== false")]
 default = next((p for p in policies.values() if p.get("type") == "OKTA_SIGN_ON" and p.get("name") == "Default Policy"), None)
-top = (rules.get(default["id"]) or [None])[0] if default else None
+active_default_rules = [r for r in rules.get(default["id"], []) if r.get("status") == "ACTIVE"] if default else []
+top = (active_default_rules or [None])[0]
 for iid, path, ok, want in SO:
     rule = {"source": "OK-10 Global Session Policy 규칙", "field": path, "condition": f"1순위 규칙이 Default Rule 이 아니고 {want}", "combine": "구조 조건을 어기면 값과 무관하게 위반"}
     if not default: emit(iid, "unknown", rule, want, note="Default Policy 없음"); continue
@@ -137,12 +138,14 @@ emit("OKTA-APP-003242", "fail" if net in (None, "ANYWHERE") else "org_policy",
      "", [{**key("PolicyRule", top["id"]), "name": top.get("name"), "value": net, "status": "fail" if net in (None, "ANYWHERE") else "unknown"}] if top else [])
 ts = []
 for a in apps:
+    if a.get("status") != "ACTIVE" or a.get("signOnMode") in ("BOOKMARK", None):
+        continue
     pid = (get(a, "_links.accessPolicy.href") or "").rstrip("/").split("/")[-1]
     rs = rules.get(pid, [])
     has = any(get(r, "conditions.network.connection") not in (None, "ANYWHERE") for r in rs if r.get("status") == "ACTIVE")
     ts.append({**key("Application", a["id"]), "name": a["label"], "value": [get(r, "conditions.network.connection") for r in rs], "status": "pass" if has else "fail"})
 emit("OKTA-APP-003244", worst(ts), {"source": "OK-07 앱, OK-10 앱 로그인 정책 규칙", "field": "앱의 accessPolicy 규칙 conditions.network.connection", "condition": "활성 규칙 중 하나라도 네트워크 영역 조건이 있음",
-     "combine": "앱 하나라도 네트워크 조건이 없으면 위반. 필요한 허용·차단 목록이 다 들어 있는지는 보지 않음"}, "", ts)
+     "combine": "활성 앱(BOOKMARK 제외) 하나라도 네트워크 조건이 없으면 위반. 필요한 허용·차단 목록이 다 들어 있는지는 보지 않음"}, "", ts)
 
 # 7) API 토큰
 ts = [{**key("ApiToken", t["id"]), "name": t.get("name"), "value": get(t, "network.connection"), "status": "fail" if get(t, "network.connection") in (None, "ANYWHERE") else "pass"} for t in tokens]

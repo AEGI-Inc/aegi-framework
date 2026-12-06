@@ -17,11 +17,12 @@ def pages(root, call):
         e = json.load(open(f, encoding="utf-8")); yield e.get("request_params") or {}, e["payload"], e
 
 org = next(p for _, p, _ in pages(RAW, "GH-01"))
-repos = next(p for _, p, _ in pages(RAW, "GH-05"))
-collected_at = next(e["collected_at"] for _, _, e in pages(RAW, "GH-05"))
+repos = [r for _, p, _ in pages(RAW, "GH-05") if isinstance(p, list) for r in p]
+active_repos = [r for r in repos if not r.get("archived")]
+collected_at = next((e["collected_at"] for _, _, e in pages(RAW, "GH-05") if e.get("collected_at")), "1970-01-01T00:00:00Z")
 rules = {rp["repo"]: p or [] for rp, p, _ in pages(EXTRA, "GHS-03") if rp.get("repo")}
-actions = next(p for _, p, _ in pages(EXTRA, "GHS-01"))
-workflow = next(p for _, p, _ in pages(EXTRA, "GHS-02"))
+actions = next((p for _, p, _ in pages(EXTRA, "GHS-01")), None)
+workflow = next((p for _, p, _ in pages(EXTRA, "GHS-02")), None)
 owners = [m for rp, p, _ in pages(RAW, "GH-02") if rp.get("role") == "admin" for m in p]
 hooks = [h for _, p, _ in pages(RAW, "GH-15") for h in (p if isinstance(p, list) else [p]) if isinstance(h, dict) and "id" in h]
 insts = [i for _, p, _ in pages(RAW, "GH-14") for i in (p if isinstance(p, list) else p.get("installations", []) if isinstance(p, dict) else []) if isinstance(i, dict) and "app_slug" in i]
@@ -48,7 +49,7 @@ manual("1.1.2", "코드 변경을 작업 관리 시스템과 연결", "SaaS 설�
 # ---- 1.1 기본 브랜치 보호:저장소마다 기본 브랜치에 적용되는 규칙. 규칙이 하나도 없으면 CIS Audit 대로 위반 ----
 def branch(iid, desc, test, want, note=""):
     ts = []
-    for r in repos:
+    for r in active_repos:
         rs = rules.get(r["name"])
         if rs is None: v, st = "수집 없음", "unknown"
         elif not rs: v, st = "규칙 없음", "fail"
@@ -94,8 +95,12 @@ manual("1.2.6", "공개 범위 변경 추적", "감사 로그(GH-17)는 수집�
 now = datetime.datetime.fromisoformat(collected_at.replace("Z", "+00:00"))
 ts = []
 for r in repos:
-    days = (now - datetime.datetime.fromisoformat(r["pushed_at"].replace("Z", "+00:00"))).days
-    st = "pass" if r.get("archived") or days <= 90 else ("fail" if days > 180 else "unknown")
+    raw_ts = r.get("pushed_at") or r.get("created_at")
+    if not raw_ts:
+        days, st = None, ("pass" if r.get("archived") else "unknown")
+    else:
+        days = (now - datetime.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))).days
+        st = "pass" if r.get("archived") or days <= 90 else ("fail" if days > 180 else "unknown")
     ts.append({**tkey(f"im:github:Repository:{r['id']}"), "name": r["name"], "value": {"pushed_days_ago": days, "archived": r.get("archived")}, "status": st})
 emit("1.2.7", worst(ts), {"source": "GH-05 /orgs/{org}/repos", "field": "pushed_at, archived", "condition": "최근 3~6개월 안에 활동했거나 보관됨", "combine": "90일 안이면 통과, 180일 넘으면 위반, 그 사이는 판정 못 함"},
      "3~6개월", ts, note=f"기준 시각은 수집 시각 {collected_at}")
@@ -198,12 +203,18 @@ manual("1.5.6", "라이선스 스캔 도구")
 for iid in ("2.1.1", "2.1.2", "2.1.3", "2.1.4", "2.1.6", "2.1.8", "2.1.9", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8",
             "2.3.1", "2.3.2", "2.3.3", "2.3.4", "2.3.6", "2.3.7", "2.4.1", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6"):
     manual(iid, "빌드 파이프라인 운영", "SaaS 설정값이 아니다")
-emit("2.1.5", "org_policy", {"source": "GHS-01 /orgs/{org}/actions/permissions", "field": "enabled_repositories, allowed_actions", "condition": "알려진·승인된 사용자만 빌드 환경 접근", "combine": ""},
-     targets=[{**ORG, "value": actions, "status": "unknown"}], note="누가 승인된 사용자인지는 조직이 정한다")
+if actions is None:
+    emit("2.1.5", "not_collected", {"source": "GHS-01 /orgs/{org}/actions/permissions", "field": "enabled_repositories, allowed_actions", "condition": "알려진·승인된 사용자만 빌드 환경 접근", "combine": ""}, note="GHS-01 원본이 수집에 없다")
+else:
+    emit("2.1.5", "org_policy", {"source": "GHS-01 /orgs/{org}/actions/permissions", "field": "enabled_repositories, allowed_actions", "condition": "알려진·승인된 사용자만 빌드 환경 접근", "combine": ""},
+         targets=[{**ORG, "value": actions, "status": "unknown"}], note="누가 승인된 사용자인지는 조직이 정한다")
 manual("2.1.7", "빌드 시크릿 저장 방식")
 emit("2.1.11", "org_policy", {"source": "GH-02 role=admin", "field": "소유자 수", "condition": "최소 인원", "combine": ""}, note=f"소유자 {len(owners)}명")
-emit("2.3.5", "org_policy", {"source": "GHS-01, GHS-02", "field": "enabled_repositories, can_approve_pull_request_reviews", "condition": "필요한 사람만 파이프라인 실행", "combine": ""},
-     targets=[{**ORG, "value": {**actions, **workflow}, "status": "unknown"}])
+if actions is None and workflow is None:
+    emit("2.3.5", "not_collected", {"source": "GHS-01, GHS-02", "field": "enabled_repositories, can_approve_pull_request_reviews", "condition": "필요한 사람만 파이프라인 실행", "combine": ""}, note="GHS-01, GHS-02 원본이 수집에 없다")
+else:
+    emit("2.3.5", "org_policy", {"source": "GHS-01, GHS-02", "field": "enabled_repositories, can_approve_pull_request_reviews", "condition": "필요한 사람만 파이프라인 실행", "combine": ""},
+         targets=[{**ORG, "value": {**(actions or {}), **(workflow or {})}, "status": "unknown"}])
 
 # ---- 3 의존성, 4 산출물, 5 배포 ----
 for iid in ("3.1.1", "3.1.2", "3.1.3", "3.1.4", "3.1.5", "3.1.6", "3.1.7", "3.1.8", "3.2.1", "3.2.3", "3.2.4", "4.1.1", "4.1.2", "4.1.3", "4.2.1",

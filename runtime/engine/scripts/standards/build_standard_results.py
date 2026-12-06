@@ -108,7 +108,7 @@ def fill_empty_fail_targets(it, provider, tenants):
     return targets
 
 
-CALL_ID = re.compile(r"\b[A-Z]{2,3}-\d{2,3}\b")  # GH-33, GHS-03, SFS-01, GW-24 ...
+CALL_ID = re.compile(r"\b(?:[A-Z]{2,3}-\d{2,3}|RG-[A-Z]{2,3}-[A-Za-z0-9_.]+)\b")  # GH-33, GHS-03, SFS-01, GW-24, RG-GW-* ...
 
 
 def load_call_states(paths):
