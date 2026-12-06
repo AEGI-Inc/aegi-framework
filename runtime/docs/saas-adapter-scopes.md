@@ -530,7 +530,7 @@
 
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Application Permissions) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 34종 + Office 365 Management API 권한 3종 (관리자 동의, 이름은 아래 「부여할 권한 목록」)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 34종과 Office 365 Management APIs 권한 3종 부여 후 Admin consent 승인 | `M365-01~34` |
+| **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 26종 + Office 365 Management API 권한 3종 (관리자 동의, 이름은 아래 「부여할 권한 목록」)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 26종과 Office 365 Management APIs 권한 3종 부여 후 Admin consent 승인 | `M365-01~34` |
 
 ### 호출별 API와 필요한 권한
 
@@ -603,11 +603,10 @@
 
 Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣고 관리자 동의를 누른다. 전부 읽기 전용이다.
 
-- 이 목록은 시험 테넌트의 수집 앱에 부여해 둔 권한이다(Microsoft Graph 34종, Office 365 Management APIs 3종). 이 상태로 2026-11-29 에 `M365-01`~`M365-33` 을 수집했고, 실행 기록에 401·403 은 없다. `M365-34` 는 DNS 조회라 권한이 필요 없다.
+- 시험 테넌트의 수집 앱에 부여해 둔 권한 중 수집 호출이 쓰는 것만 적었다(Microsoft Graph 26종, Office 365 Management APIs 3종). 시험 수집 앱에는 수집 호출이 쓰지 않는 Graph 권한 8종이 더 있었고, 그 상태로 2026-11-29 에 `M365-01`~`M365-33` 을 수집했을 때 실행 기록에 401·403 은 없다. 이 26종만으로 수집해 보지는 않았다. `M365-34` 는 DNS 조회라 권한이 필요 없다.
 - 「읽을 수 있는 호출」 열은 [Microsoft Graph 권한 데이터](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)에서 그 권한으로 읽을 수 있다고 적힌 호출이다. 한 호출을 여러 권한으로 읽을 수 있으면 모두에 적었다.
-- 목록에서 권한을 빼고 수집해 보지는 않았다.
 
-**Microsoft Graph: 수집 호출이 쓰는 권한 (26종)**
+**Microsoft Graph (26종)**
 
 | 권한 | 이 권한으로 읽을 수 있는 호출 |
 | :--- | :--- |
@@ -642,21 +641,6 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 - `OnPremDirectorySynchronization.Read.All`: Microsoft 문서의 [onPremisesDirectorySynchronization 조회](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 애플리케이션 권한을 지원하지 않는다고 적는다. 2026-11-29 수집에서는 이 권한이 있는 앱으로 `M365-21` 이 200 으로 받아졌다.
 - `M365-15` 의 `/drives/{id}/root/children`, `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 Graph 권한 데이터에 주소가 없어 대조하지 못했다.
 - Graph 권한 데이터는 `M365-20` 에 `DelegatedAdminRelationship.Read.All`, `M365-25` 의 `federationConfiguration` 에 `Domain-InternalFederation.Read.All`, `M365-26` 의 `permissionGrants` 에 `TeamsAppInstallation.Read.All` 을 적는데, 이 셋은 목록에 없다. 2026-11-29 수집에서 `M365-20` 과 `M365-26` 의 `permissionGrants` 는 200(0건), `federationConfiguration` 은 404 였다.
-
-**Microsoft Graph: 수집 호출이 쓰지 않는 권한 (8종)**
-
-시험 수집 앱에는 있지만 수집 코드에 이 권한으로 읽는 호출이 없다(코드와 Graph 권한 데이터 기준). 빼고 수집해 보지는 않았다.
-
-| 권한 |
-| :--- |
-| `AuditLogsQuery.Read.All` |
-| `ChannelMember.Read.All` |
-| `IdentityRiskEvent.Read.All` |
-| `IdentityRiskyUser.Read.All` |
-| `ReportSettings.Read.All` |
-| `Reports.Read.All` |
-| `SecurityEvents.Read.All` |
-| `ThreatHunting.Read.All` |
 
 **Office 365 Management APIs (3종)**
 
