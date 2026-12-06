@@ -539,7 +539,7 @@
 호출 34개(`M365-`)가 부르는 주소와 필요한 권한이다. 경로만 적은 주소 앞에는 `https://graph.microsoft.com/v1.0` 이 붙는다.
 
 - 권한 열의 출처는 Microsoft Graph 권한 데이터다([permissions.json](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)). 그 주소를 GET 으로 읽을 수 있다고 적힌 애플리케이션 권한 중 읽기 전용만 전부 적었다. 권한마다 돌려주는 범위가 같은지는 확인하지 않았다. 코드에는 호출별 권한이 없다.
-- 「권한 데이터에 이 주소 없음」은 그 데이터에 해당 주소가 없어 확인하지 못한 것이다.
+- 권한 데이터에 주소가 없는 4개는 Microsoft 문서의 권한 표로 적고 「(문서)」로 표시했다.
 
 | 호출 | 읽는 것 | 호출하는 API | 읽을 수 있는 애플리케이션 권한 (문서) |
 | :--- | :--- | :--- | :--- |
@@ -570,14 +570,14 @@
 |  |  | GET `/teams/{tid}/channels` | `Channel.ReadBasic.All`, `ChannelSettings.Read.All`, `Directory.Read.All`, `Group.Read.All` |
 |  |  | GET `/teams/{tid}/members` | `TeamMember.Read.All` |
 | `M365-15` | Drive items and sharing permissions | GET `/drives/{driveId}/items/{item_id}/children`<br>GET `/drives/{driveId}/items/{item_id}/permissions`<br>GET `/users/{u_id}/drive` | `Files.Read.All`, `Sites.Read.All` |
-|  |  | GET `/drives/{driveId}/root/children` | 권한 데이터에 이 주소 없음 |
+|  |  | GET `/drives/{driveId}/root/children` | `Files.Read.All`, `Sites.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/driveitem-list-children)) |
 | `M365-16` | SignIn logs | GET `/auditLogs/signIns` | `AuditLog.Read.All` |
 | `M365-17` | Directory audit logs | GET `/auditLogs/directoryAudits` | `AuditLog.Read.All`, `Directory.Read.All` |
 | `M365-18` | Security alerts and incidents | GET `/security/alerts_v2` | `SecurityAlert.Read.All` |
 |  |  | GET `/security/incidents` | `SecurityIncident.Read.All` |
 | `M365-19` | Cross-tenant access policy | GET `/policies/crossTenantAccessPolicy`<br>GET `/policies/crossTenantAccessPolicy/default`<br>GET `/policies/crossTenantAccessPolicy/partners`<br>GET `/policies/crossTenantAccessPolicy/partners/{tenantId}/identitySynchronization` | `Policy.Read.All` |
 | `M365-20` | Delegated admin relationships | GET `/tenantRelationships/delegatedAdminRelationships` | `DelegatedAdminRelationship.Read.All` |
-| `M365-21` | Directory synchronization | GET `/directory/onPremisesSynchronization` | 권한 데이터에 이 주소 없음 |
+| `M365-21` | Directory synchronization | GET `/directory/onPremisesSynchronization` | `OnPremDirectorySynchronization.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 위임 권한만 적음. 아래 참고) |
 | `M365-22` | Role management policies | GET `/policies/roleManagementPolicies`<br>GET `/policies/roleManagementPolicyAssignments` | `RoleManagement.Read.All`, `RoleManagement.Read.Directory` |
 | `M365-23` | Tenant authorization and authentication policies | GET `/policies/adminConsentRequestPolicy` | `Directory.Read.All`, `Policy.Read.All` |
 |  |  | GET `/policies/authenticationMethodsPolicy` | `Policy.Read.All`, `Policy.Read.AuthenticationMethod` |
@@ -586,7 +586,7 @@
 |  |  | GET `/policies/permissionGrantPolicies/{pid}/excludes`<br>GET `/policies/permissionGrantPolicies/{pid}/includes` | `Directory.Read.All`, `Policy.Read.PermissionGrant` |
 | `M365-24` | Application token and sign-in policies | GET `/policies/tokenLifetimePolicies`<br>GET `/policies/tokenIssuancePolicies`<br>GET `/policies/claimsMappingPolicies`<br>GET `/policies/homeRealmDiscoveryPolicies`<br>GET `/policies/activityBasedTimeoutPolicies` | `Policy.Read.All` |
 |  |  | GET `/policies/tokenLifetimePolicies/{id}/appliesTo`<br>GET `/policies/tokenIssuancePolicies/{id}/appliesTo`<br>GET `/policies/claimsMappingPolicies/{id}/appliesTo`<br>GET `/policies/homeRealmDiscoveryPolicies/{id}/appliesTo` | `Application.Read.All`, `Directory.Read.All`, `Policy.Read.All` |
-|  |  | GET `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` | 권한 데이터에 이 주소 없음 |
+|  |  | GET `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` | v1.0 문서에 이 호출 없음. 정책 조회는 `Policy.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/activitybasedtimeoutpolicy-get)) |
 | `M365-25` | Domain federation and certificate-based auth | GET `/domains/{d_id}/federationConfiguration` | `Domain-InternalFederation.Read.All` |
 |  |  | GET `/organization/{tenantId}/certificateBasedAuthConfiguration` | `Organization.Read.All` |
 | `M365-26` | Teams apps and resource-specific consent | GET `/teams/{tid}/installedApps` | `Directory.Read.All`, `Group.Read.All`, `TeamsAppInstallation.Read.All` |
@@ -595,7 +595,7 @@
 | `M365-28` | SharePoint tenant settings | GET `/admin/sharepoint/settings` | `SharePointTenantSettings.Read.All` |
 | `M365-29` | Mailbox rules and settings | GET `/users/{uid}/mailFolders/inbox/messageRules`<br>GET `/users/{uid}/mailboxSettings` | `MailboxSettings.Read` |
 | `M365-30` | Directory group settings | GET `/groupSettings` | `Directory.Read.All`, `Group.Read.All`, `GroupSettings.Read.All` |
-| `M365-31` | BitLocker and LAPS metadata | GET `/directory/deviceLocalCredentials` | 권한 데이터에 이 주소 없음 |
+| `M365-31` | BitLocker and LAPS metadata | GET `/directory/deviceLocalCredentials` | `DeviceLocalCredential.ReadBasic.All`, `DeviceLocalCredential.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/directory-list-devicelocalcredentials)) |
 |  |  | GET `/informationProtection/bitlocker/recoveryKeys` | `BitlockerKey.Read.All`, `BitlockerKey.ReadBasic.All` |
 | `M365-32` | Authentication method registration details | GET `/reports/authenticationMethods/userRegistrationDetails` | `AuditLog.Read.All` |
 | `M365-33` | Unified audit log (Management Activity API) | GET `https://manage.office.com/api/v1.0/{tenantId}/activity/feed/subscriptions/content`<br>GET 응답의 `contentUri` (`https://manage.office.com/...`) | Office 365 Management APIs 권한 (Graph 권한 데이터 대상 아님) |
@@ -641,7 +641,7 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 
 - `DeviceLocalCredential.ReadBasic.All` 은 Microsoft 문서의 [deviceLocalCredentials 목록](https://learn.microsoft.com/en-us/graph/api/directory-list-devicelocalcredentials) 권한 표 기준이다.
 - `OnPremDirectorySynchronization.Read.All`: Microsoft 문서의 [onPremisesDirectorySynchronization 조회](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 애플리케이션 권한을 지원하지 않는다고 적는다. 2026-11-29 수집에서는 이 권한이 있는 앱으로 `M365-21` 이 200 으로 받아졌다.
-- `M365-15` 의 `/drives/{id}/root/children`, `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 Graph 권한 데이터에 주소가 없어 대조하지 못했다.
+- `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 v1.0 문서의 activityBasedTimeoutPolicy 메서드 목록에 없고 관계도 「None」이다. 그래서 이 호출에 필요한 권한은 문서로 정할 수 없다.
 - Graph 권한 데이터는 `M365-20` 에 `DelegatedAdminRelationship.Read.All`, `M365-25` 의 `federationConfiguration` 에 `Domain-InternalFederation.Read.All`, `M365-26` 의 `permissionGrants` 에 `TeamsAppInstallation.Read.All` 을 적는데, 이 셋은 목록에 없다. 2026-11-29 수집에서 `M365-20` 과 `M365-26` 의 `permissionGrants` 는 200(0건), `federationConfiguration` 은 404 였다.
 
 **Office 365 Management APIs (3종)**
