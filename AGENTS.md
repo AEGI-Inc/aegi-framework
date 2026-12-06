@@ -240,8 +240,8 @@ export function acmeCalls(ctx: ProviderContext): CallDef[] {
 
 알아 둘 것:
 
-- `CallApi`: `get`(한 번), `list`(페이지 넘김, `paginate.kind` 는 `none`, `link` 등 `runner.ts` 참고), `stream`(감사 로그처럼 큰 것), `optional`(없어도 되는 부가 조회), `partial(사유)`(일부 실패), `record`(CLI·SDK 결과), `note`, `cursor`, `collected(callId)`.
-- `api.collected(부모 호출 ID)` 를 쓰려면 자식 `CallDef` 에 `fanoutFrom: '<부모 호출 ID>'` 를 꼭 적는다. `Runner.runAll` 은 메모리 절약을 위해 `fanoutFrom` 으로 지정된 부모 호출의 페이지만 메모리에 남긴다. 여러 부모 호출의 ID 가 필요하면 `<p>Calls` 안의 클로저 배열로 넘겨도 된다.
+- `CallApi`: `get`(한 번), `list`(페이지 넘김, `paginate.kind` 는 `none`, `link` 등 `runner.ts` 참고), `stream`(감사 로그처럼 큰 것), `optional`(없어도 되는 부가 조회), `partial(사유)`(일부 실패), `record`(CLI·SDK 결과), `note`, `cursor`, `collected(provider, callId)`.
+- `api.collected('<p>', 부모 호출 ID)` 를 쓰려면 자식 `CallDef` 에 `fanoutFrom: '<부모 호출 ID>'` 를 꼭 적는다. `Runner.runAll` 은 메모리 절약을 위해 `fanoutFrom` 으로 지정된 부모 호출의 페이지만 메모리에 남긴다. 여러 부모 호출의 ID 가 필요하면 `<p>Calls` 안의 클로저 배열로 넘겨도 된다.
 - `get`/`list` 의 `params` 는 **요청에 붙지 않는다.** 원본 봉투의 `request_params` 에만 적히는 꼬리표다. 실제 질의 문자열은 `url` 에 직접 넣는다. 한 호출 ID 가 여러 종류의 응답을 남길 때(위 `ACME-03` 의 그룹 목록과 그룹별 구성원) `params` 로 갈라 두면 5단계 overlay 가 `request:` 로 골라 읽는다. 부모 ID(`group_id`)도 여기에 적어야 overlay 가 `$req.group_id` 로 쓴다.
 - 원본은 `<out>/raw/<run id>/<p>/<호출 ID>-0001.json`, 호출별 결과는 `<out>/runs/<run id>.json` 에 남는다.
 
@@ -260,7 +260,7 @@ node --import tsx scripts/collect/run.ts --only <p> \
   --config <설정 JSON> --env <자격증명 .env> --out <출력 폴더>
 ```
 
-설정 JSON 은 `{"since": "2026-11-01T00:00:00Z", "okta": {}, "<p>": {...}}` 모양이다(`tenant.ts` 의 `oktaTenantMismatch` 가 `config.okta.orgHost` 를 읽으므로 `"okta": {}` 를 함께 넣는다). 자격증명 `.env` 에는 합성 값만 넣는다.
+설정 JSON 은 `{"since": "2026-11-01T00:00:00Z", "<p>": {...}}` 모양이다. 자격증명 `.env` 에는 합성 값만 넣는다.
 
 가짜 transport 로 `Runner` 를 직접 시험하는 최소 뼈대(`runtime/test/<p>.test.ts`):
 
@@ -268,13 +268,27 @@ node --import tsx scripts/collect/run.ts --only <p> \
 import { Runner } from '../engine/scripts/collect/lib/runner'
 import { HttpLayer, type Transport } from '../engine/scripts/collect/lib/http'
 import { CollectStore } from '../engine/scripts/collect/lib/store'
+import type { CollectorConfig, Credentials } from '../engine/scripts/collect/config'
+import { acmeCalls } from '../engine/scripts/collect/providers/acme'
 
-const transport: Transport = async (url, init) => ({ status: 200, headers: new Headers(), text: JSON.stringify({ id: 'org-1' }) })
-const store = new CollectStore(null, 'test-run')
-const http = new HttpLayer({ transport })
-const runner = new Runner({ store, http, period: { from: '2026-11-01T00:00:00Z', to: '2026-12-06T00:00:00Z' } })
-const results = await runner.runAll(acmeCalls({ config, creds, http, transport }))
+// 응답 body 는 JSON 을 푼 값이다(fetchTransport 와 같은 모양)
+const transport: Transport = async req => ({
+  status: 200,
+  headers: { 'content-type': 'application/json' },
+  body: req.url.endsWith('/api/org') ? { id: 'org-1' } : { users: [{ id: 'u-1' }, { id: 'u-2' }] },
+})
+const config = { since: '2026-11-01T00:00:00Z', acme: { orgId: 'org-1' } } as CollectorConfig
+const creds: Credentials = new Map([['ACME_BASE_URL', 'https://acme.example.test'], ['ACME_API_TOKEN', 'synthetic-token']])
+const runner = new Runner({
+  store: new CollectStore(null, 'test-run'),
+  http: new HttpLayer({ transport, retryDelayMs: 0 }),
+  period: { since: config.since, until: '2026-12-06T00:00:00Z' },
+})
+const run = await runner.runAll(acmeCalls({ config, creds, transport }), {})
+// run.calls[i].completeness 가 'full' 인지, record_count 가 합성 응답 수와 같은지 본다
 ```
+
+`creds` 의 키 이름은 `config.ts` 의 `CREDENTIAL_KEYS['CRED-<P>-01']` 에 더한 이름이어야 한다. 없으면 `missingCredential` 이 예외를 던진다.
 
 완료: `runtime/test/<p>.test.ts` 에서 합성 응답을 주는 가짜 transport(`ProviderContext.transport`)로 `<p>Calls` 를 돌리는 시험과 연결 테스트(`runtime/test/aws.test.ts` 본뜸)가 통과하고, 시험 테넌트(없으면 가짜 서버)에서 수집이 끝나 `runs/<run id>.json` 에 호출별 결과가 남는다.
 
@@ -471,11 +485,10 @@ node --import tsx bin/aegi.ts collect --only <p>
 11. **타입 검사의 기존 오류.** `runtime/dashboard` 에서 `tsc` 를 돌리면 이 작업과 무관한 기존 오류가 나온다. 새 SaaS 이름이 든 오류만 본다.
 12. **SaaS 하나만 게시하지 않는다.** `--only <p>` 수집은 다른 SaaS 의 최근 원본을 붙여 게시한다. 다른 SaaS 원본이 없는 PC 에서 처음 시험하면 그래프에 이 SaaS 만 보이는 것이 정상이다.
 13. **수집 원본은 쌓인다.** `data/collected/` 는 자동으로 지워지지 않고 Git 에 넣지 않는다.
-14. **`check-public-safety.mjs` 는 `.gitignore` 경로와 벤더 원문도 스캔한다.** 2단계가 만드는 `framework/schema/im-model/extraction/ir2/out2/` 와 1단계 벤더 OpenAPI 원문(예시 개인 메일 포함)이 저장소 안에 남아 있으면 `npm run check:safety` 가 실패한다. 원문과 `ir2/out2/` 는 검증·커밋 전에 저장소 밖으로 치우고 `manifest.jsonl`(URL·해시)만 남긴다.
+14. **`check-public-safety.mjs` 는 벤더 원문도 스캔한다.** 1단계 벤더 OpenAPI 원문(예시 개인 메일 포함)이 저장소 안에 남아 있으면 `npm run check:safety` 가 실패한다. 원문은 저장소 밖에 두고 `manifest.jsonl`(URL·해시)만 남긴다. 2단계가 만드는 `framework/schema/im-model/extraction/ir2/out2/` 는 `.gitignore` 된 산출물이라 검사에서 뺀다.
 15. **`check:docs` 수치 불일치.** 6단계(`framework/connection-rules/rules/<p>-*.yaml`)나 8단계(`framework/threat-mapping/<p>/`) 파일을 더하면 저장소 내 연결 쌍·규칙·위협 매핑 SaaS 개수가 바뀌어 `npm run verify` 의 `check:docs` 가 실패한다. `node scripts/check-docs-sync.mjs --fix` 로 문서 수치를 맞추거나 해당 문서를 함께 갱신한다.
-16. **단독 수집 설정 JSON 의 `"okta": {}`.** `runtime/engine/scripts/collect/tenant.ts` 가 `config.okta.orgHost` 를 읽으므로 `run.ts --only <p>` 용 최소 설정 JSON 에 `"okta": {}` 가 빠지면 `TypeError` 로 멈춘다.
-17. **`--check` 직후 `verify-output.mjs` 실행.** `normalize.mjs --check` 는 dry-run 이라 출력 폴더에 파일을 쓰지 않는다. `verify-output.mjs` 를 돌리기 전에 `--check` 없이 `normalize.mjs` 를 한 번 실행한다.
-18. **`api.collected()` 와 `fanoutFrom`.** 자식 `CallDef` 에 `fanoutFrom` 이 없으면 `Runner.runAll` 이 부모 호출 페이지를 메모리에 보관하지 않아 `api.collected()` 가 빈 배열을 돌려준다.
+16. **`--check` 직후 `verify-output.mjs` 실행.** `normalize.mjs --check` 는 dry-run 이라 출력 폴더에 파일을 쓰지 않는다. `verify-output.mjs` 를 돌리기 전에 `--check` 없이 `normalize.mjs` 를 한 번 실행한다.
+17. **`api.collected()` 와 `fanoutFrom`.** 자식 `CallDef` 에 `fanoutFrom` 이 없으면 `Runner.runAll` 이 부모 호출 페이지를 메모리에 보관하지 않아 `api.collected()` 가 빈 배열을 돌려준다.
 
 ## 사례: AWS 를 넣은 순서
 
