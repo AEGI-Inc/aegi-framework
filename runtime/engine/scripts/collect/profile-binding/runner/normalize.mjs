@@ -449,7 +449,8 @@ function emitRecord(P, rec, ctx, obs, use) {
     const meta = objects.get(key).fixture_meta.im_profile
     meta.legacy_keys = [...new Set([...(meta.legacy_keys ?? []),probeKey])]
   }
-  pending.push(item)
+  if (P.prof.references?.length || P.prof.relation_plans?.length) pending.push(item)
+  else if (P.prof.tenant_binding?.type) pending.push({ P, key })
   return item
 }
 
@@ -784,6 +785,7 @@ const manifest = {
 }
 const write = (n, v) => writeJson(path.join(OUT, `${n}.json`), v)
 const perProfile = [...stats.entries()].map(([f, s]) => ({ profile: f, records: s.records, objects: s.objects.size, rejected: s.rejected, ...(s.reference_only ? { reference_only: s.reference_only } : {}), roles: s.roles })).sort((a, b) => b.objects - a.objects)
+const runtimeUsedPages = new Set(runtime.usedPages)
 const runnerReport = {
   mediated_service_paths: mediatedPaths,
   invoker_gates: invokerGates,
@@ -791,7 +793,7 @@ const runnerReport = {
   enrich_notes: enriched.notes,
   relation_rules: report.relation_rules,
   model_decisions: report.model_decisions,
-  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtime.usedPages.includes(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
+  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtimeUsedPages.has(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
   reference_outcomes: report.reference_outcomes,
   relation_outcomes: report.relation_outcomes,
   rule_source_units: runtime.outcomes,

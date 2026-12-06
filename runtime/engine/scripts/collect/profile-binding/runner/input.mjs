@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import v8 from 'node:v8'
 import { dashProvider } from './provider-map.mjs'
 
 export async function loadCohort(cohort, tsImport) {
@@ -16,7 +17,16 @@ export async function loadCohort(cohort, tsImport) {
   const dir = path.join(cohort.root, 'raw', cohort.run), pages = []
   if (!fs.existsSync(dir)) throw new Error('Collection run has no raw directory')
   const calls = new Set(record.calls.map(c => `${c.provider}\0${c.call_id}`))
-  const payloads = payloadCache(Number(process.env.AEGI_NORMALIZE_PAYLOAD_CACHE_MB ?? 256) * 1e6)
+  const envCacheMb = process.env.AEGI_NORMALIZE_PAYLOAD_CACHE_MB
+  const budget = envCacheMb != null && envCacheMb !== ''
+    ? Number(envCacheMb) * 1e6
+    : Math.min(256e6, Math.floor(v8.getHeapStatistics().heap_size_limit / 16))
+  const payloads = payloadCache(budget)
+  const pageFile = new WeakMap()
+  const payloadDescriptor = {
+    enumerable: true,
+    get() { return payloads.get(pageFile.get(this)) },
+  }
   for (const provider of fs.readdirSync(dir).sort()) {
     const providerDir = path.join(dir, provider)
     if (!fs.statSync(providerDir).isDirectory() || without.includes(provider)) continue
@@ -31,7 +41,8 @@ export async function loadCohort(cohort, tsImport) {
       // 내용(payload)은 메모리에 두지 않는다. 읽을 때 파일에서 다시 불러오고 크기 한도 안에서만 기억한다(원본 전체가 힙에 올라가 2,000명에서 죽었다)
       const { payload, ...head } = env
       const page = { ...head, __file: `${provider}/${file}` }
-      Object.defineProperty(page, 'payload', { enumerable: true, get: () => payloads.get(full) })
+      pageFile.set(page, full)
+      Object.defineProperty(page, 'payload', payloadDescriptor)
       pages.push(page)
     }
   }
