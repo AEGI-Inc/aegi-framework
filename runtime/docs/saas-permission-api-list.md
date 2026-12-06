@@ -5,7 +5,7 @@
 - 권한 하나에 그 권한으로 부르는 호출과 API 를 모았다. 「카탈로그」는 `api-list.jsonl` 승인 항목(`RG-`) 호출이다.
 - ✏️ 는 쓰기도 허용하는 권한이다. 수집기는 읽기 호출만 보낸다.
 - 주소 앞의 `GET` 은 뺐다. GET 이 아닌 것만 방식을 적었다.
-- 설명 열은 그 호출들이 읽는 것이다. 카탈로그 API 는 `api-list.jsonl` 의 객체 종류 이름(`object_types`)이고, 네 종 이상이면 개수만 적었다.
+- 설명 열은 그 호출들이 읽는 것이다. 카탈로그 API 는 `api-list.jsonl` 의 객체 종류 이름(`object_types`)이고, 네 종 이상이면 개수만 적었다. 그 값이 이름이 아니면 응답 필드 이름이나 주소 끝 마디를 적었다.
 
 ## GitHub
 
@@ -16,8 +16,8 @@
 | `Enterprise Enterprise billing: read` | 카탈로그 | `/enterprises/{enterprise}/settings/billing/budgets` | get-budget |
 | `Enterprise Enterprise bypass requests: read` | 카탈로그 | `/enterprises/{enterprise}/bypass-requests/push-rules` | push-rule-bypass-request |
 | `Enterprise Enterprise Licensing: read` | 카탈로그 | `/enterprises/{enterprise}/visual-studio-subscriptions` | visual-studio-subscriptions |
-| `Enterprise Enterprise organization installations: read` | 카탈로그 | `/enterprises/{enterprise}/apps/organizations/{org}/installations` |  |
-| `Enterprise Enterprise SCIM: read` | 카탈로그 | `/scim/v2/enterprises/{enterprise}/Groups` |  |
+| `Enterprise Enterprise organization installations: read` | 카탈로그 | `/enterprises/{enterprise}/apps/organizations/{org}/installations` | installations |
+| `Enterprise Enterprise SCIM: read` | 카탈로그 | `/scim/v2/enterprises/{enterprise}/Groups` | Groups |
 | `Organization Administration: read` | `GH-14`, `GH-17`, `GH-22`, `GHS-01`, `GHS-02` | `/orgs/{org}/installations`<br>`/orgs/{org}/audit-log`<br>`/orgs/{org}/credential-authorizations`<br>`/orgs/{org}/actions/permissions`<br>`/orgs/{org}/actions/permissions/workflow` | App 설치, 조직 감사 로그, SAML 자격증명 승인, 조직 Actions 권한, 조직 워크플로 기본 권한 |
 | `Organization Administration: read + Organization Custom repository roles: read` | `GH-07` | `/orgs/{org}/custom-repository-roles` | 조직 사용자 정의 저장소 역할 |
 | `Organization Administration: write` ✏️ | `GH-08`, 카탈로그 | `/orgs/{org}/rulesets`<br>`/orgs/{org}/rulesets/{s_id}`<br>`/orgs/{org}/rulesets/rule-suites` | 룰셋, rule-suite |
@@ -28,7 +28,7 @@
 | `Organization GitHub Copilot Business: read` | 카탈로그 | `/orgs/{org}/copilot-spaces/{space_number}/collaborators` | {}_2 |
 | `Organization Issue Fields: read` | 카탈로그 | `/orgs/{org}/issue-fields` | issue-fields |
 | `Organization Issue Types: read` | 카탈로그 | `/orgs/{org}/issue-types` | issue-types |
-| `Organization Members: read` | `GH-02`, `GH-04`, `GH-27`, `GH-29`, `GH-35`, 카탈로그 | `/orgs/{org}/members`<br>`/orgs/{org}/teams`<br>`/orgs/{org}/teams/{slug}/members`<br>`/orgs/{org}/teams/{slug}/repos`<br>`/orgs/{org}/organization-roles/{role_id}/teams`<br>`/orgs/{org}/organization-roles/{role_id}/users`<br>`/orgs/{org}/invitations`<br>`/orgs/{org}/outside_collaborators`<br>`/scim/v2/organizations/{org}/Users` | 조직 멤버, 팀·팀 멤버·팀 저장소, 조직 역할과 배정, 조직 초대, 외부 협력자 |
+| `Organization Members: read` | `GH-02`, `GH-04`, `GH-27`, `GH-29`, `GH-35`, 카탈로그 | `/orgs/{org}/members`<br>`/orgs/{org}/teams`<br>`/orgs/{org}/teams/{slug}/members`<br>`/orgs/{org}/teams/{slug}/repos`<br>`/orgs/{org}/organization-roles/{role_id}/teams`<br>`/orgs/{org}/organization-roles/{role_id}/users`<br>`/orgs/{org}/invitations`<br>`/orgs/{org}/outside_collaborators`<br>`/scim/v2/organizations/{org}/Users` | 조직 멤버, 팀·팀 멤버·팀 저장소, 조직 역할과 배정, 조직 초대, 외부 협력자, Users |
 | `Organization Members: write` ✏️ | `GH-28` | `/orgs/{org}/external-group/{group_id}`<br>`/orgs/{org}/external-groups` | 외부 그룹 |
 | `Organization Organization codespaces secrets: read` | `GH-90`, 카탈로그 | `/orgs/{org}/codespaces/secrets` | 존재 확인 (수집하지 않는 종류) |
 | `Organization Organization dependabot secrets: read` | `GH-25` | `/orgs/{org}/dependabot/secrets`<br>`/orgs/{org}/dependabot/secrets/{name}/repositories` | Actions, Dependabot 비밀값 |
@@ -74,7 +74,7 @@
 | `GH-23` | `POST /graphql` | Enterprise |
 | `GH-31` | `POST /graphql` | IP 허용 목록, 조직 SAML IdP, 검증 도메인 |
 | `GH-33` | `/orgs/{org}/packages` | 패키지 |
-| 카탈로그 | `/agents/repos/{owner}/{repo}/automations`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom/{image_definition_id}/versions`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom`<br>`/enterprises/{enterprise}/actions/hosted-runners`<br>`/enterprises/{enterprise}/actions/oidc/customization/properties/repo`<br>`/enterprises/{enterprise}/actions/policies`<br>`/enterprises/{enterprise}/actions/runner-groups`<br>`/enterprises/{enterprise}/announcement`<br>`/enterprises/{enterprise}/audit-log/streams`<br>`/enterprises/{enterprise}/bypass-requests/secret-scanning`<br>`/enterprises/{enterprise}/code-scanning/alerts`<br>`/enterprises/{enterprise}/code-security/configurations`<br>`/enterprises/{enterprise}/dismissal-requests/secret-scanning`<br>`/enterprises/{enterprise}/network-configurations`<br>`/enterprises/{enterprise}/secret-scanning/alerts`<br>`/enterprises/{enterprise}/secret-scanning/custom-patterns` | 카탈로그 객체 15종 |
+| 카탈로그 | `/agents/repos/{owner}/{repo}/automations`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom/{image_definition_id}/versions`<br>`/enterprises/{enterprise}/actions/hosted-runners/images/custom`<br>`/enterprises/{enterprise}/actions/hosted-runners`<br>`/enterprises/{enterprise}/actions/oidc/customization/properties/repo`<br>`/enterprises/{enterprise}/actions/policies`<br>`/enterprises/{enterprise}/actions/runner-groups`<br>`/enterprises/{enterprise}/announcement`<br>`/enterprises/{enterprise}/audit-log/streams`<br>`/enterprises/{enterprise}/bypass-requests/secret-scanning`<br>`/enterprises/{enterprise}/code-scanning/alerts`<br>`/enterprises/{enterprise}/code-security/configurations`<br>`/enterprises/{enterprise}/dismissal-requests/secret-scanning`<br>`/enterprises/{enterprise}/network-configurations`<br>`/enterprises/{enterprise}/secret-scanning/alerts`<br>`/enterprises/{enterprise}/secret-scanning/custom-patterns` | 카탈로그 객체 17종 |
 
 ## Okta
 
@@ -139,25 +139,25 @@
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
 | `admin (User 토큰)` ✏️ | `SL-09` | `team.integrationLogs` | 연동 기록 |
-| `admin.apps:read (User 토큰)` | `SL-08`, `SL-19`, 카탈로그 | `admin.apps.approved.list`<br>`admin.apps.restricted.list`<br>`admin.apps.config.lookup`<br>`admin.apps.requests.list` | 앱 승인·제한 목록, 앱 설정 |
+| `admin.apps:read (User 토큰)` | `SL-08`, `SL-19`, 카탈로그 | `admin.apps.approved.list`<br>`admin.apps.restricted.list`<br>`admin.apps.config.lookup`<br>`admin.apps.requests.list` | 앱 승인·제한 목록, 앱 설정, app_requests |
 | `admin.barriers:read (User 토큰)` | `SL-18` | `admin.barriers.list` | 정보 차단 |
-| `admin.conversations:read (User 토큰)` | `SL-03`, 카탈로그 | `admin.conversations.search`<br>`admin.conversations.ekm.listOriginalConnectedChannelInfo` | 채널 |
+| `admin.conversations:read (User 토큰)` | `SL-03`, 카탈로그 | `admin.conversations.search`<br>`admin.conversations.ekm.listOriginalConnectedChannelInfo` | 채널, channels |
 | `admin.roles:read (User 토큰)` | `SL-16` | `admin.roles.listAssignments` | 관리 역할 배정 |
-| `admin.teams:read (User 토큰)` | `SL-00`, 카탈로그 | `admin.teams.list`<br>`admin.teams.settings.info` | 엔터프라이즈·워크스페이스 |
+| `admin.teams:read (User 토큰)` | `SL-00`, 카탈로그 | `admin.teams.list`<br>`admin.teams.settings.info` | 엔터프라이즈·워크스페이스, team_2 |
 | `admin.usergroups:read (User 토큰)` | `SL-13` | `admin.usergroups.listChannels` | 조직 IdP 그룹 기본 채널 |
-| `admin.users:read (User 토큰)` | `SL-01`, 카탈로그 | `admin.users.list`<br>`admin.auth.policy.getEntities` | 사용자 |
+| `admin.users:read (User 토큰)` | `SL-01`, 카탈로그 | `admin.users.list`<br>`admin.auth.policy.getEntities` | 사용자, entities |
 | `admin.workflows:read (User 토큰)` | `SL-17`, `SL-20` | `admin.workflows.search`<br>`admin.functions.list` | 워크플로, 앱이 등록한 함수 |
 | `app_configurations:read (Configuration 토큰)` | `SL-10` | `apps.manifest.export` | 앱 매니페스트 |
 | `auditlogs:read (User 토큰)` | `SL-11` | `https://api.slack.com/audit/v1/logs` | 감사 로그 |
 | `channels:history (Bot 토큰)` | `SL-05` | `conversations.history`<br>`conversations.replies` | 채널 메시지 |
 | `channels:read (Bot 토큰)` | `SL-03`, `SL-04` | `conversations.list`<br>`conversations.members` | 채널, 채널 멤버 |
-| `conversations.connect:manage (Bot 토큰)` ✏️ | `SL-90`, 카탈로그 | `team.externalTeams.list`<br>`conversations.listConnectInvites`<br>`conversations.requestSharedInvite.list` | 존재 확인 (수집하지 않는 종류) |
+| `conversations.connect:manage (Bot 토큰)` ✏️ | `SL-90`, 카탈로그 | `team.externalTeams.list`<br>`conversations.listConnectInvites`<br>`conversations.requestSharedInvite.list` | 존재 확인 (수집하지 않는 종류), invites, invite_requests |
 | `groups:history (Bot 토큰)` | `SL-05` | `conversations.history`<br>`conversations.replies` | 채널 메시지 |
 | `groups:read (Bot 토큰)` | `SL-03`, `SL-04` | `conversations.list`<br>`conversations.members` | 채널, 채널 멤버 |
 | `team:read (Bot 토큰)` | `SL-00`, `SL-90`, 카탈로그 | `team.info`<br>`team.externalTeams.list` | 엔터프라이즈·워크스페이스, 존재 확인 (수집하지 않는 종류) |
 | `usergroups:read (Bot 토큰)` | `SL-06`, `SL-15` | `usergroups.list`<br>`usergroups.users.list` | 사용자 그룹, 사용자 그룹 멤버 |
 | `users:read (Bot 토큰)` | `SL-02`, `SL-07` | `users.list`<br>`bots.info` | 사용자·봇, 봇 정보 |
-| `users.profile:read (User 토큰)` | 카탈로그 | `users.profile.get` |  |
+| `users.profile:read (User 토큰)` | 카탈로그 | `users.profile.get` | profile |
 
 ## Google Workspace
 
@@ -179,11 +179,11 @@
 | `admin.directory.user.security` ✏️ | `GW-05`, `GW-18` | `https://admin.googleapis.com/admin/directory/v1/users/{u_id}/tokens`<br>`https://admin.googleapis.com/admin/directory/v1/users/{u}/asps` | 사용자 승인 서드파티 앱 토큰, 사용자 앱 비밀번호 |
 | `admin.reports.audit.readonly` | `GW-10`, `GW-14` | `https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/{app}`<br>`https://admin.googleapis.com/admin/reports/v1/activity/users/{user}/applications/token` | Reports 감사 로그, 웹앱 실행 시각의 토큰 사용 기록 |
 | `apps.alerts` ✏️ | 카탈로그 | `https://alertcenter.googleapis.com/v1beta1/alerts` | Alert |
-| `apps.groups.settings` ✏️ | `GW-21`, 카탈로그 | `https://www.googleapis.com/groups/v1/groups/{email}`<br>`https://www.googleapis.com/groups/v1/groups/{groupUniqueId}` | 그룹 설정 |
+| `apps.groups.settings` ✏️ | `GW-21`, 카탈로그 | `https://www.googleapis.com/groups/v1/groups/{email}`<br>`https://www.googleapis.com/groups/v1/groups/{groupUniqueId}` | 그룹 설정, Groups |
 | `apps.licensing` ✏️ | `GW-25` | `https://licensing.googleapis.com/apps/licensing/v1/product/{product}/users` | 라이선스 배정 |
 | `calendar.acls.readonly` | `GW-22` | `https://www.googleapis.com/calendar/v3/calendars/primary/acl` | 캘린더 공유 규칙 |
-| `calendar.readonly` | 카탈로그 | `https://www.googleapis.com/calendar/v3/calendars/{calendarId}`<br>`https://www.googleapis.com/calendar/v3/colors`<br>`https://www.googleapis.com/calendar/v3/users/me/calendarList` |  |
-| `chrome.management.appdetails.readonly` | 카탈로그 | `https://chromemanagement.googleapis.com/v1/customers/{customersId}/apps:countChromeAppRequests` |  |
+| `calendar.readonly` | 카탈로그 | `https://www.googleapis.com/calendar/v3/calendars/{calendarId}`<br>`https://www.googleapis.com/calendar/v3/colors`<br>`https://www.googleapis.com/calendar/v3/users/me/calendarList` | Calendar, Colors, CalendarListEntry |
+| `chrome.management.appdetails.readonly` | 카탈로그 | `https://chromemanagement.googleapis.com/v1/customers/{customersId}/apps:countChromeAppRequests` | apps:countChromeAppRequests |
 | `chrome.management.connectors.readonly` | 카탈로그 | `https://chromemanagement.googleapis.com/v1/customers/{customersId}/connectorConfigs` | GoogleChromeManagementVersionsV1ConnectorConfig |
 | `chrome.management.profiles.readonly` | 카탈로그 | `https://chromemanagement.googleapis.com/v1/customers/{customersId}/profiles` | GoogleChromeManagementVersionsV1ChromeBrowserProfile |
 | `chrome.management.telemetry.readonly` | 카탈로그 | `https://chromemanagement.googleapis.com/v1/customers/{customersId}/telemetry/devices`<br>`https://chromemanagement.googleapis.com/v1/customers/{customersId}/telemetry/notificationConfigs`<br>`https://chromemanagement.googleapis.com/v1/customers/{customersId}/telemetry/users` | GoogleChromeManagementV1TelemetryDevice, notificationConfigs, GoogleChromeManagementV1TelemetryUser |
@@ -191,10 +191,10 @@
 | `cloud-identity.devices.readonly` | 카탈로그 | `https://cloudidentity.googleapis.com/v1/devices/{devicesId}/deviceUsers`<br>`https://cloudidentity.googleapis.com/v1/devices` | GoogleAppsCloudidentityDevicesV1DeviceUser, GoogleAppsCloudidentityDevicesV1Device |
 | `cloud-identity.inboundsso.readonly` | `GW-17` | `https://cloudidentity.googleapis.com/v1/inboundOidcSsoProfiles`<br>`https://cloudidentity.googleapis.com/v1/inboundSamlSsoProfiles`<br>`https://cloudidentity.googleapis.com/v1/inboundSsoAssignments`<br>`https://cloudidentity.googleapis.com/v1/{name}/idpCredentials` | SSO 프로필, IdP 인증서, SSO 배정 |
 | `cloud-identity.policies.readonly` | `GW-24` | `https://cloudidentity.googleapis.com/v1/policies` | 관리 정책 |
-| `drive.apps.readonly` | 카탈로그 | `https://www.googleapis.com/drive/v3/apps` |  |
+| `drive.apps.readonly` | 카탈로그 | `https://www.googleapis.com/drive/v3/apps` | App |
 | `drive.labels.readonly` | 카탈로그 | `https://drivelabels.googleapis.com/v2/labels/{labelsId}/permissions`<br>`https://drivelabels.googleapis.com/v2/labels` | permissions, GoogleAppsDriveLabelsV2Label |
 | `drive.metadata.readonly` | `GW-07`, `GW-19` | `https://www.googleapis.com/drive/v3/files`<br>`https://www.googleapis.com/drive/v3/files/{f_id}/permissions`<br>`https://www.googleapis.com/drive/v3/files/{d_id}/permissions` | Drive 파일·권한, 공유 드라이브 및 권한 |
-| `drive.readonly` | `GW-19`, 카탈로그 | `https://www.googleapis.com/drive/v3/drives`<br>`https://www.googleapis.com/drive/v3/teamdrives` | 공유 드라이브 및 권한 |
+| `drive.readonly` | `GW-19`, 카탈로그 | `https://www.googleapis.com/drive/v3/drives`<br>`https://www.googleapis.com/drive/v3/teamdrives` | 공유 드라이브 및 권한, TeamDrive |
 | `ediscovery.readonly` | 카탈로그 | `https://vault.googleapis.com/v1/matters/{matterId}/holds/{holdId}/accounts`<br>`https://vault.googleapis.com/v1/matters/{matterId}/holds`<br>`https://vault.googleapis.com/v1/matters/{matterId}/savedQueries`<br>`https://vault.googleapis.com/v1/matters` | 카탈로그 객체 4종 |
 | `forms.body.readonly` | `GW-08` | `https://forms.googleapis.com/v1/forms/{f_id}` | Form |
 | `gmail.labels` ✏️ | 카탈로그 | `https://gmail.googleapis.com/gmail/v1/users/{userId}/labels` | Label |
@@ -232,7 +232,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
-| `사이트 API 토큰` | 카탈로그 | `/admin-key`<br>`/rest/agile/1.0/board`<br>`/rest/agile/1.0/board/{boardId}/configuration`<br>`/rest/agile/1.0/board/{boardId}/quickfilter`<br>`/rest/api/3/applicationrole`<br>`/rest/api/3/classification-levels`<br>`/rest/api/3/configuration/timetracking/list`<br>`/rest/api/3/dashboard`<br>`/rest/api/3/fieldconfigurationscheme`<br>`/rest/api/3/issuesecurityschemes/level`<br>`/rest/api/3/issuesecurityschemes/level/member`<br>`/rest/api/3/issuetypescreenscheme`<br>`/rest/api/3/issuetypescreenscheme/{issueTypeScreenSchemeId}/project`<br>`/rest/api/3/notificationscheme`<br>`/rest/api/3/permissions`<br>`/rest/api/3/plans/plan`<br>`/rest/api/3/plans/plan/{planId}/team`<br>`/rest/api/3/priorityscheme`<br>`/rest/api/3/project/{projectIdOrKey}/components`<br>`/rest/api/3/project/{projectIdOrKey}/features`<br>`/rest/api/3/project/{projectIdOrKey}/statuses`<br>`/rest/api/3/project/{projectIdOrKey}/versions`<br>`/rest/api/3/project/{projectKeyOrId}/issuesecuritylevelscheme`<br>`/rest/api/3/projectCategory`<br>`/rest/api/3/screens`<br>`/rest/api/3/screens/{screenId}/tabs`<br>`/rest/api/3/uiModifications`<br>`/rest/api/3/webhook`<br>`/rest/api/3/workflows/defaultEditor`<br>`/rest/api/3/workflowscheme`<br>`/rest/api/3/workflowscheme/{id}/default`<br>`/rest/servicedeskapi/info`<br>`/space-roles`<br>`/wiki/rest/api/settings/systemInfo`<br>`/wiki/rest/api/template/blueprint`<br>`/wiki/rest/api/user/{userId}/property`<br>`/wiki/rest/api/user/current` | 카탈로그 객체 36종 |
+| `사이트 API 토큰` | 카탈로그 | `/admin-key`<br>`/rest/agile/1.0/board`<br>`/rest/agile/1.0/board/{boardId}/configuration`<br>`/rest/agile/1.0/board/{boardId}/quickfilter`<br>`/rest/api/3/applicationrole`<br>`/rest/api/3/classification-levels`<br>`/rest/api/3/configuration/timetracking/list`<br>`/rest/api/3/dashboard`<br>`/rest/api/3/fieldconfigurationscheme`<br>`/rest/api/3/issuesecurityschemes/level`<br>`/rest/api/3/issuesecurityschemes/level/member`<br>`/rest/api/3/issuetypescreenscheme`<br>`/rest/api/3/issuetypescreenscheme/{issueTypeScreenSchemeId}/project`<br>`/rest/api/3/notificationscheme`<br>`/rest/api/3/permissions`<br>`/rest/api/3/plans/plan`<br>`/rest/api/3/plans/plan/{planId}/team`<br>`/rest/api/3/priorityscheme`<br>`/rest/api/3/project/{projectIdOrKey}/components`<br>`/rest/api/3/project/{projectIdOrKey}/features`<br>`/rest/api/3/project/{projectIdOrKey}/statuses`<br>`/rest/api/3/project/{projectIdOrKey}/versions`<br>`/rest/api/3/project/{projectKeyOrId}/issuesecuritylevelscheme`<br>`/rest/api/3/projectCategory`<br>`/rest/api/3/screens`<br>`/rest/api/3/screens/{screenId}/tabs`<br>`/rest/api/3/uiModifications`<br>`/rest/api/3/webhook`<br>`/rest/api/3/workflows/defaultEditor`<br>`/rest/api/3/workflowscheme`<br>`/rest/api/3/workflowscheme/{id}/default`<br>`/rest/servicedeskapi/info`<br>`/space-roles`<br>`/wiki/rest/api/settings/systemInfo`<br>`/wiki/rest/api/template/blueprint`<br>`/wiki/rest/api/user/{userId}/property`<br>`/wiki/rest/api/user/current` | 카탈로그 객체 38종 |
 | `스페이스 보기 권한` | `CF-02` | `/wiki/api/v2/spaces/{s_id}/permissions` | Confluence 스페이스 권한 |
 | `조직 API 키` | 카탈로그 | `/orgs/{orgId}/oauth-clients`<br>`/orgs/{orgId}/service-accounts`<br>`/v1/orgs`<br>`/v1/orgs/{orgId}/domains`<br>`/v1/orgs/{orgId}/policies` | 카탈로그 객체 5종 |
 | `조직 API 키 · read:directories:admin` | `AT-02`, `AT-03` | `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories`<br>`https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users`<br>`https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users/{accountId}/role-assignments` | 조직 디렉터리와 조직 사용자, 조직 사용자 역할 배정 |
