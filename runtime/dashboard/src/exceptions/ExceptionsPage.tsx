@@ -18,7 +18,6 @@ import {
   type ThreatException,
 } from '../model/exception'
 import { scenarioTag, tagOptions, tagGroupKey, tagClass, type ThreatGroupKey } from '../findings/scenarioTags'
-import SeverityDot from '../findings/SeverityDot'
 import { STATUS_LABELS, type ExceptionResult, type ExceptionStatus } from './applyExceptions'
 import { buildExport, loadActor, previewImport, type ImportPreview } from './store'
 import { ExpiryPicker, expiryFromChoice, type ExpiryChoice } from './ExceptionDialog'
@@ -1025,17 +1024,6 @@ function ExceptionDetail({
                     {current ? (
                       <button type="button" className="lst-link" onClick={() => onOpenFinding(current.id)}>{current.id} 보기</button>
                     ) : <span className="exd-badge">탐지되지 않음</span>}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">심각도</th>
-                  <td><span className="exd-sev"><SeverityDot severity={exc.snapshot.severity} /></span></td>
-                  <td className={current && current.severity !== exc.snapshot.severity ? 'is-changed' : ''}>
-                    {current ? (
-                      <span className="exd-sev">
-                        <SeverityDot severity={current.severity} />
-                      </span>
-                    ) : '—'}
                   </td>
                 </tr>
                 {checkIds.map(id => (

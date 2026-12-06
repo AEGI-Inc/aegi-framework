@@ -387,7 +387,7 @@
 .fd-graph-legend i.tpg-key-identity { width: 18px; height: 3px; background: radial-gradient(circle, #1e1b4b 1.4px, transparent 1.6px) 0 50% / 6px 3px repeat-x; } /* rules-ok: 범례의 선 모양 견본(동일인 연결은 Cross-SaaS Graph와 같은 점선) */
 
 
-/* 위협 판정 V2 차단 지점: 선 이름표의 번호 배지 */
+/* 위협 판정 V2 조치 지점: 선 이름표의 번호 배지 */
 .tpg-edge.is-cut:not(.is-selected) path:first-child {
   stroke-width: 2.6;
 }
@@ -397,7 +397,7 @@
   border-color: var(--color-text-primary);
 }
 
-/* 노드에 다는 차단 번호. 위협 대상 배지와 같은 자리, 둘 다 있으면 그 위 */
+/* 노드에 다는 조치 번호. 위협 대상 배지와 같은 자리, 둘 다 있으면 그 위 */
 .tpg-node-cut {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -436,7 +436,7 @@
   border-radius: 0;
 }
 
-/* 차단 지점 목록에서 고른 차단 지점. 그 선과 양 끝 노드만 빨갛게, 나머지는 흐리게 */
+/* 조치 지점 목록에서 고른 조치 지점. 그 선과 양 끝 노드만 빨갛게, 나머지는 흐리게 */
 .tpg-canvas.has-hot .tpg-edge:not(.is-hot),
 .tpg-canvas.has-hot .tpg-edge-label:not(.is-hot),
 .tpg-canvas.has-hot .tpg-node:not(.is-hot) {

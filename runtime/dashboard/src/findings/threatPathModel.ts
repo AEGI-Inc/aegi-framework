@@ -481,7 +481,7 @@ export function buildThreatPath(
  * 위협 판정 V2 위협의 잠재 경로.
  *
  * 엔진이 준 경로(path.hops)를 그대로 그린다. 칸은 시작(위협 사람), 경유(point 와 실행 신원 같은 중간 객체),
- * 대상(target), 권한이 생기는 인원이다. 선 이름은 간선 종류(호출, 실행 신원, 권한, 데이터 흐름 등)이고,
+ * 대상(target), 권한 획득 인원이다. 선 이름은 간선 종류(호출, 실행 신원, 권한, 데이터 흐름 등)이고,
  * 사람에서 point 로 가는 선은 그 사람의 entry 종류다. 마지막 칸은 새로 권한이 생기는 사람(subjects)과
  * 대상에 원래 직접 닿는 사람을 두 점으로 나눈다. 직접 접근 인원은 그래프의 소속, 역할 관계로 센다(directAccessPeople).
  */
@@ -508,7 +508,7 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
       const obj = objectOf(owner)
       return { ref: owner, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? objectName(graph, owner) : '사용자 속성', sub: '사용자 속성' }
     }
-    if (key === '@everyone') return { ref: key, provider: 'external', label: '누구나', sub: '' }
+    if (key === '@everyone') return { ref: key, provider: 'external', label: finding.threatEveryone ?? '누구나', sub: '' }
     const obj = objectOf(key)
     return { ref: key, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? objectName(graph, key) : key, sub: kindNoun(obj), obj }
   }
@@ -583,9 +583,9 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     link(id, path.point, 'possible', entries.length === 1 ? entryLabel(entries[0]) : undefined, virtual(rest[0].person).ref)
   }
 
-  /* ---------- 차단 지점 선. 엔진은 사람이 대상에 닿는 모든 경로에서 차단 지점을 찾는데 그림은 대표 경로 하나다.
-     그림에 없는 차단 선과 그 끝 객체를 경유 칸에 더해, 차단 지점 표의 줄을 누르면 그 선이 빨갛게 남게 한다.
-     11-13 실측에서 차단 선 35개 중 대표 경로에 있던 것은 5개였다 ---------- */
+  /* ---------- 조치 지점 선. 엔진은 사람이 대상에 닿는 모든 경로에서 조치 지점을 찾는데 그림은 대표 경로 하나다.
+     그림에 없는 조치 선과 그 끝 객체를 경유 칸에 더해, 조치 지점 표의 줄을 누르면 그 선이 빨갛게 남게 한다.
+     11-13 실측에서 조치 선 35개 중 대표 경로에 있던 것은 5개였다 ---------- */
   const shownNode = (key: string) => (drafts.has(`person:${key}`) ? `person:${key}` : key)
   for (const cut of finding.threatCuts ?? []) for (const at of [cut.at, ...(cut.with ?? [])]) {
     const id = `${at.from}|${at.to}`
@@ -598,11 +598,11 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     edges.set(id, { id, from, to, kind: 'possible', label: at.kind, refIds: [relationBetween(virtual(at.from).ref, virtual(at.to).ref) ?? virtual(at.to).ref] })
   }
 
-  /* ---------- 권한이 생기는 인원: 위협 사람, 직접 접근 ---------- */
+  /* ---------- 권한 획득 인원: 위협 사람, 직접 접근 ---------- */
   const targetDraft = drafts.get(target)!
   if (subjects.length) {
     const id = 'people-derived'
-    drafts.set(id, { id, refId: virtual(subjects[0].person).ref, role: 'reader', provider: targetDraft.provider, label: finding.threatHeadcount ? headcountText(finding.threatHeadcount) : `${subjects.length}명`, sub: '', title: subjects.map(s => virtual(s.person).label).join(', '), observed: false, isTarget: false, contents: new Map() })
+    drafts.set(id, { id, refId: virtual(subjects[0].person).ref, role: 'reader', provider: targetDraft.provider, label: finding.threatHeadcount ? headcountText(finding.threatHeadcount, finding.threatEveryone) : `${subjects.length}명`, sub: '', title: subjects.map(s => virtual(s.person).label).join(', '), observed: false, isTarget: false, contents: new Map() })
     column.set(id, 3)
     rank.set(id, 0)
     edges.set(`${target}|${id}`, { id: `${target}|${id}`, from: target, to: id, kind: 'possible', label: gainLabel(subjects), refIds: [targetDraft.refId] })
@@ -619,7 +619,7 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     edges.set(`${target}|${id}`, { id: `${target}|${id}`, from: target, to: id, kind: 'relation', label: '원래 접근', refIds: [direct[0]] })
   }
 
-  const COLUMN_LABEL: Record<number, string> = { 0: '시작', 1: '경유', 2: '대상', 3: '권한이 생기는 인원' }
+  const COLUMN_LABEL: Record<number, string> = { 0: '시작', 1: '경유', 2: '대상', 3: '권한 획득 인원' }
   // 대상 칸을 넓혀 대상에서 인원 두 점으로 가는 선 이름이 대상 이름과 겹치지 않게 한다
   const layout = place([...drafts.values()], [...edges.values()], draft => column.get(draft.id) ?? 1, draft => rank.get(draft.id) ?? 0, at => COLUMN_LABEL[at], { 2: V2_TARGET_COLUMN_WIDTH, 3: V2_PEOPLE_COLUMN_WIDTH })
   return { ...layout, variant: 'v2' }

@@ -7,8 +7,6 @@ import type { Provider } from '../model/object'
 import { PROVIDER_COLOR, keyName, objectName, realKey } from './accessGapNames'
 import { isGapPerson } from './AccessGapVenn'
 import ThreatAccessGapPanel from './ThreatAccessGapPanel'
-import SeverityDot from './SeverityDot'
-import type { Severity } from './severity'
 import { providerName, PROVIDERS_WITH_LOGO } from './providers'
 import ProviderLogo from '../ProviderLogo'
 import type { ProviderId } from '../providerOverviewData'
@@ -47,11 +45,10 @@ function listName(key: string, graph: GraphStoreV2): string {
   return name
 }
 
-function itemEnd(key: string, graph: GraphStoreV2, severity?: Severity) {
+function itemEnd(key: string, graph: GraphStoreV2) {
   const real = realKey(key)
   return (
     <span className="agl-item-ends">
-      {severity && <SeverityDot severity={severity} />}
       {real ? providerMark(real, graph) : <i className="agl-dot" style={{ background: '#94a3b8' }} aria-hidden="true" />}
       <span className="agl-item-name" title={keyName(key, graph)}>{key === real ? listName(key, graph) : keyName(key, graph)}</span>
     </span>
@@ -251,7 +248,7 @@ export default function AccessGapsPage({ onOpenEvents, graph, findings, onOpenFi
                 onClick={() => openGap(f.id)}
               >
                 {itemEnd(path.point, graph)}
-                {itemEnd(path.target, graph, f.severity as Severity)}
+                {itemEnd(path.target, graph)}
                 <span className="agl-c-finding" data-label="유형">{f.primaryType}</span>
                 <span className="agl-c-num" data-label="직접 권한">{g.directCount}명</span>
                 <span className="agl-c-num" data-label="파생 접근">{g.derivedCount}명</span>

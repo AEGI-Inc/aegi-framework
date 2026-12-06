@@ -2,13 +2,13 @@
 //
 // 화면의 위협은 엔진이 snap_findings 에 실은 새 위협 행(rule_id threat-v2)뿐이다. 없으면 위협은 0건이다.
 // 경로(path.hops)와 사람(subjects)은 탐지 경로 그림(threatPathModel buildThreatV2Path)이 쓰도록 그대로 싣는다.
-// 차단 지점(cuts)은 조치 목록과 탐지 경로 그래프 번호로, 판정 이유(reasons)는 판정 근거 확인 항목으로 옮긴다.
+// 조치 지점(cuts)은 조치 목록과 탐지 경로 그래프 번호로, 판정 이유(reasons)는 판정 근거 확인 항목으로 옮긴다.
 import { objectLabel } from '../detection/v2/scope'
 import { kindNounFromKey } from '../utils/objectPhrase'
 import type { EvidenceStore } from '../model/evidence'
 import type { GraphStoreV2 } from '../model/graph'
 import type { AccessLevelV2, FindingV2, ThreatAccessGapV2, ThreatHeadcountV2, ThreatPathV2, ThreatSubjectV2, ThreatTypeNameV2 } from '../model/findingV2'
-import { headcountText, subjectParticle } from './headcount'
+import { everyoneKindAt, everyoneLabel, headcountText, subjectParticle, threatEveryoneLabel } from './headcount'
 import { providerName } from './providers'
 import type { Provider } from '../model/object'
 
@@ -33,19 +33,8 @@ export interface ThreatV2 {
   subjects: ThreatSubjectV2[]
   /** 화면 인원(엔진 contract.ts, 2026-11-20). 누구나를 뺀 사람 수와 누구나 여부. 옛 게시 행과 추적성 상실에는 없다 */
   headcount?: ThreatHeadcountV2
-  /** 엔진이 OWASP Risk Rating 으로 정한 등급(엔진 assemble severityOf, 2026-11-18, 2026-11-19 값 재조정). 확실성은 쓰지 않는다. 화면은 등급만 보인다 */
-  severity: 'critical' | 'high' | 'medium' | 'low'
   /**
-   * 등급을 정한 사람(추적성 상실은 길)의 요소 점수 0~9 와 평균 score(엔진 contract.ts).
-   * people 은 사람 수(같은 등급 안 정렬, 추적성 상실은 0). 영향은 해당하는 요소만 있고 책임 추적성은 추적성 상실에만 있다
-   */
-  severityFactors: {
-    people: number
-    likelihood: { size: number; opportunity: number; exploit: number; detection: number; score: number }
-    impact: { confidentiality?: number; integrity?: number; availability?: number; accountability?: number; score: number }
-  }
-  /**
-   * 차단 지점(엔진 cuts.ts). 지운 그래프를 다시 판정해 닫힌 사람 수가 closes, 모두 닫히면 verified.
+   * 조치 지점(엔진 cuts.ts). 지운 그래프를 다시 판정해 닫힌 사람 수가 closes, 모두 닫히면 verified.
    * with 는 함께 끊어야 닫히는 간선, remainVia 는 다 안 닫힐 때 남은 사람이 닿는 다른 연동 지점
    */
   cuts?: ThreatCutV2[]
@@ -88,14 +77,16 @@ function objectKeyOf(key: string): string | undefined {
   return key
 }
 
-/** 차단 지점을 조치 문장으로. 조치 종류는 엔진이 간선 종류로 정한다(cuts.ts). 다시 판정으로 해결을 확인한 조치가 앞 */
+/** 조치 지점을 조치 문장으로. 조치 종류는 엔진이 간선 종류와 양 끝 노드 종류로 정한다(cuts.ts remedyOf, 2026-12-02 결정). 다시 판정으로 해결을 확인한 조치가 앞 */
 const CUT_TITLE: Record<string, (at: { from: string; to: string }, name: (k: string) => string) => string> = {
   'remove-member': (at, n) => `${n(at.to)} 구성원에서 ${n(at.from)} 제외`,
   'reduce-grant': (at, n) => `${n(at.from)}의 ${n(at.to)} 권한 축소`,
-  'caller-identity': (at, n) => `${n(at.from)} 실행 신원을 호출자 권한으로 변경`,
-  'stop-flow': (at, n) => `${n(at.from)}에서 ${n(at.to)}로 가는 데이터 흐름 중단`,
-  'remove-credential': (at, n) => `${n(at.from)}에 보관한 자격증명 제거와 교체`,
-  'limit-effect': (at, n) => `${n(at.from)}에서 ${n(at.to)}로 가는 자동 반영 중단`,
+  'caller-identity': (at, n) => `${n(at.from)}의 실행 신원 ${n(at.to)} 교체`,
+  'fixed-identity': (at, n) => `${n(at.from)} 작성자 실행 전환`,
+  'change-destination': (at, n) => `${n(at.from)}의 목적지 ${n(at.to)} 변경`,
+  'remove-credential': (at, n) => `${n(at.to)} 내 ${n(at.from)} 폐기, 재발급`,
+  'make-private': (at, n) => `${n(at.to)} 비공개 전환`,
+  'disable-account': (at, n) => `${n(at.from)} 계정 비활성화`,
   'limit-condition': (at, n) => `${n(at.to)} 규칙 조건에서 본인이 고칠 수 있는 값 제외`,
 }
 
@@ -104,6 +95,14 @@ const CUT_TITLE: Record<string, (at: { from: string; to: string }, name: (k: str
  * group 은 판정 근거 표의 행: 권한을 얻는 경로, 얻는 권한 수준, 미수집, 추정
  */
 type Check = NonNullable<FindingV2['checks']>[number]
+/** 같은 사람 계정 연결 근거의 엔진 사유. 오탐 판정 재사용(exceptions/falsePositiveHints.ts)이 쓴다 */
+export const IDENTITY_REASON_KEYS = ['같은 사람 연결 약함'] as const
+
+/** 엔진 사유의 화면 문구. 문구로 저장된 옛 기록을 사유로 되돌릴 때 쓴다 */
+export function reasonLabel(key: string): string {
+  return REASON[key]?.label ?? key
+}
+
 const REASON: Record<string, Pick<Check, 'label' | 'state' | 'group'>> = {
   '실행 신원': { label: '고정 실행 신원의 권한을 빌림', state: 'confirmed', group: 'route' },
   '자동화 편집': { label: '자동화를 고쳐 실행 신원 권한을 얻음', state: 'confirmed', group: 'route' },
@@ -123,10 +122,11 @@ const REASON: Record<string, Pick<Check, 'label' | 'state' | 'group'>> = {
   '결과 반환 모름': { label: '자동화 결과가 호출자에게 돌아가는지 미수집', state: 'unknown', group: 'unknown' },
   '직접 수준 모름': { label: '기존 권한 수준 미수집', state: 'unknown', group: 'unknown' },
   '조직 경계 모름': { label: '받는 쪽 조직 경계 미수집', state: 'unknown', group: 'unknown' },
+  '실행 신원 수준 모름': { label: '실행 신원 권한 수준 미수집', state: 'unknown', group: 'unknown' },
   '실행 기록 없음': { label: '실행 기록 없음', state: 'inferred', group: 'inferred' },
+  '실행 신원 연결 추정': { label: '실행 신원 연결이 추정됨', state: 'inferred', group: 'inferred' },
   '같은 사람 연결 약함': { label: '같은 사람 계정 연결이 약함', state: 'inferred', group: 'inferred' },
   // 연결 없는 계정이 다른 직원과 같은 사람일 수 있어 그 직원 권한과 합치면 사라지는 유형(엔진 demote)
-  '같은 사람 연결 없음': { label: '같은 사람 계정 연결 없음', state: 'inferred', group: 'inferred' },
 }
 
 /** 표에 없는 사유는 문구 그대로 확인 항목으로 두고 경로 행에 넣는다 */
@@ -134,42 +134,52 @@ const reasonCheck = (r: string): Pick<Check, 'label' | 'state' | 'group'> => REA
 
 function reasonChecks(t: ThreatV2): Check[] {
   return [
-    ...t.reasons.map((r, i) => ({ id: `reason-${i}`, ...reasonCheck(r), detail: '' })),
+    ...t.reasons.map((r, i) => ({ id: `reason-${i}`, key: r, ...reasonCheck(r), detail: '' })),
     // 확정 위협이어도 미확정 경로에서만 나온 유형은 「추정」, 미확인으로 보인다
-    ...(t.unconfirmedTypes ?? []).map((ty, i) => ({ id: `unconfirmed-${i}`, label: `${ty} 추정`, state: 'unknown' as const, group: 'inferred' as const, detail: '' })),
+    ...(t.unconfirmedTypes ?? []).map((ty, i) => ({ id: `unconfirmed-${i}`, key: `unconfirmed-type:${ty}`, label: `${ty} 추정`, state: 'unknown' as const, group: 'inferred' as const, detail: '' })),
     // 유형 이름이 같아도(쓰기는 확정 비인가 접근, 읽기는 미확정 비인가 접근) 미확정 판정 줄에서만 얻은 수준은 「읽기 추정」
-    ...(t.unconfirmedLevels ?? []).map((lv, i) => ({ id: `unconfirmed-level-${i}`, label: `${lv} 추정`, state: 'unknown' as const, group: 'inferred' as const, detail: '' })),
+    ...(t.unconfirmedLevels ?? []).map((lv, i) => ({ id: `unconfirmed-level-${i}`, key: `unconfirmed-level:${lv}`, label: `${lv} 추정`, state: 'unknown' as const, group: 'inferred' as const, detail: '' })),
   ]
 }
 
 /** 엔진 순서 그대로: 모두 막는 조합, 많이 막는 것 순. 권장 조치와 그래프 번호가 같은 순서를 쓴다 */
 const sortedCuts = (t: ThreatV2) => [...(t.cuts ?? [])].sort((a, b) => Number(b.verified) - Number(a.verified))
-/** 차단 지점 조치 이름. 목록에서 누구에게 하는 조치인지와 따로 보인다 */
+/** 조치 지점 조치 이름. 목록에서 누구에게 하는 조치인지와 따로 보인다 */
 const CUT_ACTION: Record<string, string> = {
   'remove-member': '구성원 제외',
   'reduce-grant': '권한 축소',
-  'caller-identity': '호출자 권한으로 실행',
-  'stop-flow': '데이터 흐름 중단',
-  'remove-credential': '자격증명 제거',
-  'limit-effect': '자동 반영 중단',
+  'caller-identity': '실행 신원 교체',
+  'fixed-identity': '작성자 실행 전환',
+  'change-destination': '목적지 변경',
+  'remove-credential': '자격증명 재발급',
+  'make-private': '비공개 전환',
+  'disable-account': '계정 비활성화',
   'limit-condition': '규칙 조건 수정',
-  'limit-callers': '호출 허용 범위 축소',
+  'limit-callers': '호출 제한',
 }
 
-const hopTitle = (at: Hop, action: string, name: (k: string) => string) =>
-  action === 'limit-callers' ? `${name(at.to)} 호출 허용 범위 축소` : (CUT_TITLE[action] ?? CUT_TITLE['reduce-grant'])(at, name)
+/** 조치 대상이 간선의 끝(to)인 조치. 호출 제한은 부르는 쪽 묶음이 아니라 불리는 자동화를, 비공개 전환은 테넌트가 아니라 채널을 고친다 */
+const ACT_ON_TO: ReadonlySet<string> = new Set(['limit-callers', 'make-private'])
 
-/** 차단 인원 문장. 「14명 중 8명 차단 가능」, 「8명과 누구나 중 5명 차단 가능」. 다른 경유는 cutVia 로 따로. 인원을 세지 않은 옛 게시 행은 적지 않는다 */
+/** 실행 신원으로 쓰는 자격증명은 「X의 Y 폐기, 재발급」, 자원에 든 자격증명(범위 간선, from 자격증명, to 담은 자원)은 「자원 내 자격증명 폐기, 재발급」 */
+const hopTitle = (at: Hop, action: string, name: (k: string) => string) =>
+  action === 'limit-callers' ? `${name(at.to)} 호출 제한`
+    : action === 'remove-credential' && at.kind === '실행 신원' ? `${name(at.from)}의 ${name(at.to)} 폐기, 재발급`
+      : (CUT_TITLE[action] ?? CUT_TITLE['reduce-grant'])(at, name)
+
+/** 차단 인원 문장. 「차단 8/14명」, 「차단 5명/8명과 누구나」. 우회 경로는 cutVia 로 따로. 인원을 세지 않은 옛 게시 행은 적지 않는다 */
 export function cutOutcome(c: { closes?: number; of: number; closedText?: string; ofText?: string }): string {
-  return c.closes === undefined ? '' : `${c.ofText ?? `${c.of}명`} 중 ${c.closedText ?? `${c.closes}명`} 차단 가능`
+  if (c.closes === undefined) return ''
+  const closed = c.closedText ?? `${c.closes}명`, of = c.ofText ?? `${c.of}명`
+  return /^\d+명$/.test(closed) && /^\d+명$/.test(of) ? `차단 ${closed.slice(0, -1)}/${of}` : `차단 ${closed}/${of}`
 }
 
 /** 남은 사람이 같은 대상에 닿는 다른 연동 지점 */
 export function cutVia(c: { remainVia?: string[] }): string {
-  return c.remainVia?.length ? `다른 경유: ${c.remainVia.join(', ')}` : ''
+  return c.remainVia?.length ? `우회 경로: ${c.remainVia.join(', ')}` : ''
 }
 
-function cutViews(t: ThreatV2, name: (k: string) => string): NonNullable<FindingV2['threatCuts']> {
+function cutViews(t: ThreatV2, name: (k: string) => string, everyone?: string): NonNullable<FindingV2['threatCuts']> {
   const of = t.subjects.length
   return sortedCuts(t).map(c => ({
     at: { kind: c.at.kind, from: c.at.from, to: c.at.to },
@@ -177,12 +187,12 @@ function cutViews(t: ThreatV2, name: (k: string) => string): NonNullable<Finding
     verified: c.verified,
     ...(c.closes !== undefined ? { closes: c.closes } : c.verified ? { closes: of } : {}),
     of: c.of ?? of,
-    ...(c.closed && t.headcount ? { closedText: headcountText(c.closed), ofText: headcountText(t.headcount) } : {}),
+    ...(c.closed && t.headcount ? { closedText: headcountText(c.closed, everyone), ofText: headcountText(t.headcount, everyone) } : {}),
     title: hopTitle(c.at, c.action, name),
     action: CUT_ACTION[c.action] ?? CUT_ACTION['reduce-grant'],
-    // 호출 허용 범위 축소는 호출받는 쪽(to)을 고친다. 나머지는 간선의 시작(from)이 조치할 곳, 끝(to)이 범위
-    target: name(c.action === 'limit-callers' ? c.at.to : c.at.from),
-    scope: name(c.action === 'limit-callers' ? c.at.from : c.at.to),
+    // 호출 제한은 불리는 자동화(to), 비공개 전환은 채널(to)을 고친다. 나머지는 간선의 시작(from)이 조치 대상, 끝(to)이 범위
+    target: name(ACT_ON_TO.has(c.action) ? c.at.to : c.at.from),
+    scope: name(ACT_ON_TO.has(c.action) ? c.at.from : c.at.to),
     ...(c.remainVia?.length ? { remainVia: c.remainVia.map(name) } : {}),
     ...(c.alsoCloses ? { alsoCloses: c.alsoCloses } : {}),
   }))
@@ -197,25 +207,32 @@ function cutItems(views: NonNullable<FindingV2['threatCuts']>): FindingV2['remed
 }
 
 /**
- * 위협 증적. 연동 지점(point) 객체에 걸린 관측과, 그 객체나 그 관측을 잇는 증적 연결.
- * 접근 기록처럼 경로 전체에 걸친 간접 기록은 넣지 않는다
+ * 위협 증적. 엔진이 경로 단계(path.hops)의 근거(refs)로 적은 관측과 증적 연결만 붙인다.
+ * 증적 연결은 그 연결이 가리키는 관측도 함께 붙인다. 같은 객체에 걸린 기록이어도 엔진이 판정에 쓰지 않았으면 넣지 않는다
  */
 function threatEvidence(t: ThreatV2, evidenceStore?: EvidenceStore): Pick<FindingV2, 'evidenceObservationIds' | 'evidenceLinkIds'> {
-  const point = objectKeyOf(t.point)
-  if (!evidenceStore || !point) return { evidenceObservationIds: [], evidenceLinkIds: [] }
+  if (!evidenceStore) return { evidenceObservationIds: [], evidenceLinkIds: [] }
   const obsIds = new Set<string>()
-  for (const obs of evidenceStore.observationsById.values()) if (obs.objectKeys.includes(point)) obsIds.add(obs.id)
-  const touches = (end: { kind: string; id: string }) => end.kind === 'object' ? end.id === point : obsIds.has(end.id)
-  const linkIds: string[] = []
-  for (const link of evidenceStore.evidenceLinksById.values()) if (touches(link.from) || touches(link.to)) linkIds.push(link.id)
-  return { evidenceObservationIds: [...obsIds], evidenceLinkIds: linkIds }
+  const linkIds = new Set<string>()
+  const addObservation = (id: string) => { if (evidenceStore.observationsById.has(id)) obsIds.add(id) }
+  for (const ref of (t.path?.hops ?? []).flatMap(hop => hop.refs ?? [])) {
+    if (ref.type === 'observation') addObservation(ref.id)
+    if (ref.type !== 'evidence') continue
+    const link = evidenceStore.evidenceLinksById.get(ref.id)
+    if (!link) continue
+    linkIds.add(link.id)
+    for (const end of [link.from, link.to]) if (end.kind === 'observation') addObservation(end.id)
+  }
+  return { evidenceObservationIds: [...obsIds], evidenceLinkIds: [...linkIds] }
 }
 
 export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStore?: EvidenceStore): FindingV2 {
   const keys = [...new Set([t.point, t.target, ...t.targets].map(objectKeyOf).filter((k): k is string => !!k && graph.objectsByKey.has(k)))]
   const people = t.subjects.map(s => s.person).filter(k => graph.objectsByKey.has(k))
   const providers = [...new Set(keys.map(k => graph.objectsByKey.get(k)!.canonical.provider))] as Provider[]
+  const everyone = threatEveryoneLabel(t.subjects, t.point, t.target, graph)
   const name = (k: string) => {
+    if (k === '@everyone') return everyone ?? '누구나'
     // 사용자 속성(attr:계정:속성)은 그 계정의 속성 이름으로
     if (k.startsWith('attr:')) {
       const rest = k.slice('attr:'.length)
@@ -237,13 +254,13 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     return k.length > 8 && !k.includes(' ') ? `${k.slice(0, 8)}…` : k
   }
   const target = t.targets.length > 1 ? `${name(t.target)} 아래 ${t.targets.length}개` : name(t.target)
-  // 화면 인원은 엔진 headcount. 그 칸이 없는 옛 게시 행만 정렬용 사람 수를 적는다
-  const count = t.headcount ? headcountText(t.headcount) : `${t.severityFactors.people}명`
+  // 화면 인원은 엔진 headcount. 그 칸이 없는 옛 게시 행은 사람(subjects) 수를 적는다
+  const count = t.headcount ? headcountText(t.headcount, everyone) : `${t.subjects.length}명`
   const title = t.primaryType === '추적성 상실'
     ? `${name(t.point)} 실행 기록에 호출자 없음`
     : `${name(t.point)} 경유 ${target} ${t.primaryType}`
-  // 추적성 상실은 차단 지점을 보이지 않는다(2026-12-02 결정). 재게시 전 행에 남은 차단 지점도 버린다
-  const cuts = t.primaryType === '추적성 상실' ? [] : cutViews(t, name)
+  // 추적성 상실은 조치 지점을 보이지 않는다(2026-12-02 결정). 재게시 전 행에 남은 조치 지점도 버린다
+  const cuts = t.primaryType === '추적성 상실' ? [] : cutViews(t, name, everyone)
   return {
     // 화면 주소와 AI 계획이 받는 위협 번호 모양(FND-영문3-16진수8)에 맞춘다
     id: `FND-THR-${t.id.replace(/^threat:/, '').slice(0, 8).toUpperCase()}`,
@@ -253,11 +270,12 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     occurrence: t.occurrence,
     threatCertainty: t.certainty,
     threatPath: { point: t.point, target: t.target, hops: t.path?.hops ?? [] },
+    threatPointLabel: name(t.point),
     threatTargets: t.targets,
     threatSubjects: t.subjects,
     ...(t.headcount ? { threatHeadcount: t.headcount } : {}),
+    ...(everyone ? { threatEveryone: everyone } : {}),
     title,
-    severity: t.severity,
     status: 'open',
     summary: t.primaryType === '추적성 상실'
       ? '여러 사람이 같은 고정 신원으로 실행해 대상 기록에 실제 요청자가 남지 않을 수 있음'
@@ -271,7 +289,7 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     affectedIdentityKeys: people,
     providerSet: providers,
     remediation: cutItems(cuts),
-    ...(t.primaryType === '추적성 상실' ? {} : { threatHeadline: { people: t.severityFactors.people, count, point: name(t.point), target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
+    ...(t.primaryType === '추적성 상실' ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point: name(t.point), target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
     threatCuts: cuts,
     ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),
     ...(t.trace ? { threatTrace: traceView(t.trace, graph, name) } : {}),
@@ -283,35 +301,35 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
 
 /**
  * 추적성 상실 실행 가능 인원 표. 호출 자리는 소속(mem), 다른 자동화 호출(call), 권한(level), 자격증명 읽기(read).
- * 누구나가 설문 권한으로 들어오면 응답자 범위를 모르는 설문(knowledge open_respondent_resources)이라 「설문 응답자」로 부른다
+ * 누구나는 호출 자리로 들어온 길을 부른다(everyone.ts). 응답자 범위를 모르는 설문이면 설문 응답자
  */
 function traceView(tr: NonNullable<ThreatV2['trace']>, graph: GraphStoreV2, name: (k: string) => string): NonNullable<FindingV2['threatTrace']> {
   const providerOf = (k: string) => String(graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.provider ?? 'external')
-  const isForm = (k?: string) => !!k && graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.object_type === 'Form'
   const isPrincipal = (k: string) => !!graph.objectsByKey.get(objectKeyOf(k) ?? k)?.canonical.interfaces?.includes('Principal')
-  const formResponder = (c: NonNullable<ThreatV2['trace']>['callers'][number]) => c.person === '@everyone' && isForm(c.via?.from)
-  const viaText = (c: NonNullable<ThreatV2['trace']>['callers'][number]) => {
+  type Caller = NonNullable<ThreatV2['trace']>['callers'][number]
+  const kindOf = (c: Caller) => (c.via ? everyoneKindAt(objectKeyOf(c.via.from) ?? c.via.from, graph, c.via.how === 'call' ? '호출' : undefined) : undefined)
+  const everyoneName = (c: Caller) => { const k = kindOf(c); return k ? everyoneLabel([k]) : '누구나' }
+  const viaText = (c: Caller) => {
     const v = c.via
     if (!v) return ''
-    if (formResponder(c)) return `${name(v.from)} 응답`
+    if (c.person === '@everyone' && kindOf(c) === 'form') return `${name(v.from)} 응답`
     // 호출 자리가 사람 계정(Principal)이면 그 계정으로 직접 부른다. 그룹, 워크스페이스면 그 소속
     if (v.how === 'mem') return isPrincipal(v.from) ? `${providerName(providerOf(v.from))} 계정으로 호출` : `${name(v.from)} 소속`
     if (v.how === 'call') return `${name(v.from)} 호출`
     if (v.how === 'read') return `${name(v.from)} 읽기`
     return `${name(v.from)} 권한`
   }
-  const responder = tr.callers.some(formResponder)
-  const { people, everyone } = tr.headcount
+  const kinds = tr.callers.filter(c => c.person === '@everyone').map(kindOf).filter((k): k is NonNullable<typeof k> => !!k)
   return {
     runAs: tr.runAs.map(k => ({ key: k, label: name(k), provider: providerOf(k) })),
     people: tr.callers.map(c => ({
       key: c.person,
-      label: formResponder(c) ? '설문 응답자' : name(c.person),
+      label: c.person === '@everyone' ? everyoneName(c) : name(c.person),
       provider: c.person === '@everyone' ? 'external' : providerOf(c.person),
       via: viaText(c),
       automation: name(c.automation),
     })),
-    count: everyone && responder ? (people ? `${people}명과 설문 응답자` : '설문 응답자') : headcountText(tr.headcount),
+    count: headcountText(tr.headcount, everyoneLabel(kinds)),
   }
 }
 

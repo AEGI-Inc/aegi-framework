@@ -85,13 +85,13 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
     },
     snap_findings: {
       // 위협 판정 V2 위협만 싣는다(rule_id threat-v2). 옛 판정 행은 싣지 않는다
-      columns: ['id', 'ord', 'rule_id', 'category', 'severity', 'status', 'target_keys', 'path_json', 'detail', 'primary_type', 'types', 'occurrence', 'certainty'],
-      rows: c.threatsV2.map((t, i) => [t.id, i, 'threat-v2', t.primaryType, t.severity, 'open', JSON.stringify([t.target, t.point]),
+      columns: ['id', 'ord', 'rule_id', 'category', 'status', 'target_keys', 'path_json', 'detail', 'primary_type', 'types', 'occurrence', 'certainty'],
+      rows: c.threatsV2.map((t, i) => [t.id, i, 'threat-v2', t.primaryType, 'open', JSON.stringify([t.target, t.point]),
         null, JSON.stringify(t), t.primaryType, JSON.stringify(t.types), t.occurrence, t.certainty]),
     },
     snap_expected_findings: {
       // 옛 정답지 표. 표와 마이그레이션은 두고 행은 싣지 않는다
-      columns: ['id', 'ord', 'rule_id', 'severity', 'detail'],
+      columns: ['id', 'ord', 'rule_id', 'detail'],
       rows: [],
     },
     snap_effective_access: {

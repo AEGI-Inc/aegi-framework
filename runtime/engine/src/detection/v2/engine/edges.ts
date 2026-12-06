@@ -237,14 +237,19 @@ export class EdgeIndex {
     const byCall = new Map(file.calls.map(c => [c.call_id, c]))
     for (const [callId, families] of Object.entries(COVERAGE_CALLS)) {
       const call = byCall.get(callId)
-      const reason = !call ? `not_collected:${callId}` : call.completeness !== 'full' ? `coverage:${callId}:${call.completeness}` : undefined
-      if (!reason) {
-        for (const f of families) for (const t of f.objectTypes) this.coverageClosed.add(`${f.family}|${f.provider}|${t}`)
-        continue
-      }
+      const callReason = !call ? `not_collected:${callId}` : call.completeness !== 'full' ? `coverage:${callId}:${call.completeness}` : undefined
       for (const f of families) {
+        // partial 의 사유가 전부 이 묶음을 채우지 않는 하위 요청(사유의 첫 마디)이면 이 묶음은 끝까지 받은 것이다 (providers.yaml coverage_calls ignoreParts)
+        const parts = call?.reasons ?? []
+        const ignored = call?.completeness === 'partial' && !!f.ignoreParts?.length && parts.length > 0
+          && parts.every(r => f.ignoreParts!.includes(r.split(':')[0]))
+        const reason = ignored ? undefined : callReason
         for (const t of f.objectTypes) {
           const k = `${f.family}|${f.provider}|${t}`
+          if (!reason) {
+            this.coverageClosed.add(k)
+            continue
+          }
           const list = this.coverageOpen.get(k) ?? []
           list.push(reason)
           this.coverageOpen.set(k, list)

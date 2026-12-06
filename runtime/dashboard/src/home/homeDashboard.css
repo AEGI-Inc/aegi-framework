@@ -182,7 +182,7 @@
 
 .hp-rows li + li { border-top: 1px solid var(--color-card-line); }
 
-/* 좁은 오른쪽 칸이라 첫 줄에 심각도, 분류, SaaS를 두고 제목은 둘째 줄을 다 쓴다 */
+/* 좁은 오른쪽 칸이라 첫 줄에 분류, SaaS를 두고 제목은 둘째 줄을 다 쓴다 */
 .hp-row {
   display: grid;
   gap: 6px;

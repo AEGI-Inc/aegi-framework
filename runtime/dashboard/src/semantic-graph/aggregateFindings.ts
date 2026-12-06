@@ -1,24 +1,5 @@
-import type { SemanticLevel, SemanticNode, SemanticEdge, SemanticHierarchy, Severity } from './types'
+import type { SemanticLevel, SemanticNode, SemanticEdge, SemanticHierarchy } from './types'
 import type { FindingV2 } from '../model/findingV2'
-
-const SEVERITY_RANK: Record<Severity, number> = {
-  Critical: 4,
-  High: 3,
-  Medium: 2,
-  Low: 1,
-  Info: 0,
-}
-
-function computeHighestSeverity(severities: Severity[]): Severity | undefined {
-  if (severities.length === 0) return undefined
-  let maxSev = severities[0]
-  for (const s of severities) {
-    if (SEVERITY_RANK[s] > SEVERITY_RANK[maxSev]) {
-      maxSev = s
-    }
-  }
-  return maxSev
-}
 
 /**
  * Aggregates findings (FindingV2[]) across semantic nodes and edges.
@@ -38,8 +19,6 @@ export function aggregateFindings(
     findingId: string
     ruleId: string
     ruleName: string
-    severity: Severity
-    score: number
     title: string
     evidenceKeys: string[]
   }>
@@ -49,29 +28,22 @@ export function aggregateFindings(
   const v2Findings: FindingV2[] = findingsOrEvaluations
 
   const globalFindings = v2Findings.map(f => {
-    const rawSev = f.severity || 'high'
-    const severity = (rawSev.charAt(0).toUpperCase() + rawSev.slice(1).toLowerCase()) as Severity
     return {
       findingId: f.id,
       ruleId: f.ruleId,
       ruleName: f.title,
-      severity,
-      score: 8.0,
       title: f.title,
       evidenceKeys: f.involvedObjectKeys,
     }
   })
 
-  // Map to store finding IDs & severities per semantic node ID
-  const nodeFindingsMap = new Map<string, { ids: Set<string>; severities: Severity[] }>()
+  // Map to store finding IDs per semantic node ID
+  const nodeFindingsMap = new Map<string, { ids: Set<string> }>()
   for (const n of nodes) {
-    nodeFindingsMap.set(n.id, { ids: new Set(), severities: [] })
+    nodeFindingsMap.set(n.id, { ids: new Set() })
   }
 
   for (const f of v2Findings) {
-    const rawSev = f.severity || 'high'
-    const severity = (rawSev.charAt(0).toUpperCase() + rawSev.slice(1).toLowerCase()) as Severity
-
     const involvedKeys = new Set(f.involvedObjectKeys)
 
     for (const objKey of involvedKeys) {
@@ -86,10 +58,7 @@ export function aggregateFindings(
 
       if (nodeId && nodeFindingsMap.has(nodeId)) {
         const entry = nodeFindingsMap.get(nodeId)!
-        if (!entry.ids.has(f.id)) {
-          entry.ids.add(f.id)
-          entry.severities.push(severity)
-        }
+        entry.ids.add(f.id)
       }
     }
   }
@@ -98,7 +67,6 @@ export function aggregateFindings(
   const updatedNodes = nodes.map(node => {
     const entry = nodeFindingsMap.get(node.id)
     const findingIds = entry ? Array.from(entry.ids) : []
-    const highestSeverity = entry ? computeHighestSeverity(entry.severities) : undefined
     const selectedInNode = findingIds.filter(id => selectedFindingIds.includes(id))
 
     return {
@@ -107,19 +75,14 @@ export function aggregateFindings(
       findingCount: findingIds.length,
       selectedFindingIds: selectedInNode,
       selectedFindingCount: selectedInNode.length,
-      highestSeverity,
     }
   })
 
   // Apply to edges
   const updatedEdges = edges.map(edge => {
     const edgeFindingIds = new Set<string>()
-    const edgeSeverities: Severity[] = []
 
     for (const f of v2Findings) {
-      const rawSev = f.severity || 'high'
-      const severity = (rawSev.charAt(0).toUpperCase() + rawSev.slice(1).toLowerCase()) as Severity
-
       let isAffected = false
       // Direct relation key match
       if (edge.relationKeys.some(rk => f.involvedRelationKeys.includes(rk))) {
@@ -133,10 +96,7 @@ export function aggregateFindings(
       // Both endpoints participating in the same Finding does not prove that
       // every edge between them belongs to the evidence path.
 
-      if (isAffected && !edgeFindingIds.has(f.id)) {
-        edgeFindingIds.add(f.id)
-        edgeSeverities.push(severity)
-      }
+      if (isAffected) edgeFindingIds.add(f.id)
     }
 
     const findingIds = Array.from(edgeFindingIds)
@@ -148,7 +108,6 @@ export function aggregateFindings(
       findingCount: findingIds.length,
       selectedFindingIds: selectedInEdge,
       selectedFindingCount: selectedInEdge.length,
-      highestSeverity: computeHighestSeverity(edgeSeverities),
     }
   })
 

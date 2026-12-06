@@ -24,7 +24,6 @@ export interface ThreatCard extends CardBase {
   source: ThreatSource
   refId: string
   title: string
-  severity?: string
   objectKeys: string[]
   relationKeys: string[]
   outsidePeople: string[] // Access Gap 의 정상 대상 밖 사람 계정 키

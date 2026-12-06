@@ -1,5 +1,5 @@
 import type { TagKey } from '../findings/scenarioTags'
-import type { FindingCheck, FindingV2 } from './findingV2'
+import type { FindingCheck } from './findingV2'
 
 /**
  * 위협 예외 (docs/spec/AEGI_THREAT_EXCEPTION_PLAN_V1.md).
@@ -75,7 +75,6 @@ export interface ThreatException {
   snapshot: {
     findingId: string
     title: string
-    severity: FindingV2['severity']
     subjectKeys: string[]
     checkStates: Record<string, FindingCheck['state']>
     /** 오탐 판정 재사용(exceptions/falsePositiveHints.ts)에 쓰는 원인 후보. 경로가 없는 옛 판정과 옛 기록은 없다 */
@@ -223,7 +222,7 @@ export function exceptionProblem(value: unknown): string | null {
   if (v.expiresAt !== null && !isIso(v.expiresAt)) return 'expiresAt'
   if (v.revokedAt !== undefined && !isIso(v.revokedAt)) return 'revokedAt'
   const snap = v.snapshot as Record<string, unknown> | undefined
-  if (!snap || typeof snap !== 'object' || !isStr(snap.findingId) || !isStr(snap.title) || !isStr(snap.severity) || !isStrArray(snap.subjectKeys) || !snap.checkStates || typeof snap.checkStates !== 'object') return 'snapshot'
+  if (!snap || typeof snap !== 'object' || !isStr(snap.findingId) || !isStr(snap.title) || !isStrArray(snap.subjectKeys) || !snap.checkStates || typeof snap.checkStates !== 'object') return 'snapshot'
   if (snap.pattern !== undefined && !isPattern(snap.pattern)) return 'snapshot'
   if (!Array.isArray(v.history) || v.history.some(h => !h || typeof h !== 'object' || !isIso((h as ExceptionHistoryEntry).at) || !isStr((h as ExceptionHistoryEntry).action))) return 'history'
   return null

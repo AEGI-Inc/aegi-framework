@@ -5,8 +5,8 @@ import { PROVIDERS_WITH_LOGO } from './providers'
 
 /**
  * Access Gap 벤(엔진 계약 accessGap, 2026-11-17 시안 1). 왼쪽 원은 대상에 직접 권한이 있는 사람, 오른쪽 원은 이 연동 지점으로 닿는 사람.
- * 사람 칸은 직접 권한만, 둘 다, 파생 접근만 세 열. 새로 생긴 권한이 있는 사람은 빨간 칸과 빨간 수준 글자,
- * 미확정은 점선, 관리자와 승인됨은 검정 테두리와 제외 이유. 두 원은 accessGap.css 의 직접 권한, 파생 접근 색을 쓴다.
+ * 사람 칸은 직접 권한만, 둘 다, 파생 접근만 세 열. 신규 권한이 있는 사람은 빨간 칸과 빨간 수준 글자,
+ * 미확정은 점선, 제외된 사람(관리자, 승인됨, 공개 접수, 정해진 동작, 담당)은 검정 테두리와 제외 이유. 두 원은 accessGap.css 의 직접 권한, 파생 접근 색을 쓴다.
  * 이름 앞 로고는 그 사람이 실제로 대상에 닿는 계정의 SaaS(accessProviders, 2026-11-20).
  */
 export interface VennPerson extends ThreatGapPersonV2 {
@@ -47,7 +47,7 @@ export const isGapPerson = (p: ThreatGapPersonV2) => p.gained.length > 0 && !p.e
 export const isUnsure = (p: ThreatGapPersonV2) => !!p.derived && p.certainty !== '확정'
 
 /**
- * 벤 칸과 아래 표의 사람 순서. 새로 생긴 권한이 있는 사람, 제외된 사람, 나머지 순이고 같은 묶음 안에서는 확정이 미확정보다 앞(2026-11-24).
+ * 벤 칸과 아래 표의 사람 순서. 신규 권한이 있는 사람, 제외된 사람, 나머지 순이고 같은 묶음 안에서는 확정이 미확정보다 앞(2026-11-24).
  * 그다음 파생 접근이 있는 사람, 이름 순. 벤 한 열 안에서는 파생 접근 유무가 같아 이름 순이 된다
  */
 export const byPersonOrder = (a: VennPerson, b: VennPerson) =>

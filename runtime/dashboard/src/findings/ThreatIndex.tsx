@@ -5,31 +5,28 @@ import ProviderLogo from '../ProviderLogo'
 import { providerLogoId, providerName } from './providers'
 import { scenarioTag, scenarioTagsFor, findingTagKey, isThreatGroupKey, THREAT_GROUP_ORDER, type ThreatGroupKey } from './scenarioTags'
 import type { Provider } from '../model/object'
-import { SEVERITY_RANK, severityClass, severityLabel } from './severity'
 import { type FindingView } from '../exceptions/applyExceptions'
-import { engineRow, sortRows, type ThreatRow } from './threatRows'
+import { engineRow, groupRowsByPoint, sortRows, type ThreatRow } from './threatRows'
 import { LiveCount, readListMemory, scrollBox, writeListMemory } from '../ui/ListScreen'
 import { HANDLING_LABEL, HANDLING_STATES, type HandlingState, type ThreatHandling } from '../model/handling'
 import HandlingBadge from '../handling/HandlingBadge'
 import { HINT_LABELS, type FalsePositiveHint } from '../exceptions/falsePositiveHints'
-import type { Severity } from './severity'
-import type { GraphStoreV2 } from '../model/graph'
-import type { EvidenceStore } from '../model/evidence'
 
 /* 목록에서 보던 자리. 상세에 다녀오거나, 다른 화면에 갔다 오거나, 새로고침해도 거르기와 스크롤,
    마지막으로 연 위협이 그대로다. Access Gaps, Exceptions, Credentials 목록과 같은 방식(탭 세션)이다. */
 const MEMORY_KEY = 'aegi:threat-list:v1'
 type ListMemory = {
   showExcepted: boolean
-  /** 위협 판정 V2 미확정 위협도 보임. 기본은 켜짐(확실성은 심각도와 판정에 쓰지 않고 「추정」 표시로만 쓴다) */
+  /** 위협 판정 V2 미확정 위협도 보임. 기본은 켜짐(확실성은 판정에 쓰지 않고 「추정」 표시로만 쓴다) */
   showUnconfirmed?: boolean
   tags: Array<ThreatGroupKey | 'other'>
   saas: Provider[]
   query: string
   scrollTop: number
   lastId: string
-  severities: Severity[]
   handling: HandlingState[]
+  /** 펼쳐 둔 연동 지점 묶음(연동 지점 키). 처음에는 모두 접힘 */
+  openPoints?: string[]
   /** 예전 근거 거르기를 적어 둔 값. 지금은 'config'(설정 점검 탭)로 읽는 데만 쓴다 */
   basis?: string
   /** 설정 점검 탭. 위협 4유형과 섞지 않고 따로 본다. 처음에는 위협 탭 */
@@ -38,10 +35,10 @@ type ListMemory = {
 const memory = () => readListMemory<ListMemory>(MEMORY_KEY)
 const remember = (patch: Partial<ListMemory>) => writeListMemory<ListMemory>(MEMORY_KEY, patch)
 
-/* 거르기는 주소에도 남긴다(#threat?tag=…&saas=…&sev=…&state=…&q=…&excepted=1).
+/* 거르기는 주소에도 남긴다(#threat?tag=…&saas=…&state=…&q=…&excepted=1).
    링크를 받은 사람도, 뒤로 가기로 돌아와도 같은 목록이다. 주소에 거르기가 있으면 탭에 적어 둔 것보다 앞선다 */
-type ListFilters = Pick<ListMemory, 'tags' | 'saas' | 'severities' | 'handling' | 'query' | 'showExcepted' | 'showUnconfirmed' | 'configList'>
-const FILTER_PARAMS = ['tag', 'saas', 'sev', 'state', 'q', 'excepted', 'unconfirmed', 'basis', 'src', 'list']
+type ListFilters = Pick<ListMemory, 'tags' | 'saas' | 'handling' | 'query' | 'showExcepted' | 'showUnconfirmed' | 'configList'>
+const FILTER_PARAMS = ['tag', 'saas', 'state', 'q', 'excepted', 'unconfirmed', 'basis', 'src', 'list']
 
 function filtersFromHash(): Partial<ListFilters> | null {
   const hash = window.location.hash
@@ -52,7 +49,6 @@ function filtersFromHash(): Partial<ListFilters> | null {
   return {
     tags: list('tag').filter(k => k === 'other' || isThreatGroupKey(k)) as ListFilters['tags'],
     saas: list('saas') as Provider[],
-    severities: list('sev').filter((s): s is Severity => s in SEVERITY_RANK),
     handling: list('state').filter((s): s is HandlingState => (HANDLING_STATES as readonly string[]).includes(s)),
     query: params.get('q') ?? '',
     showExcepted: params.get('excepted') === '1',
@@ -66,7 +62,6 @@ function filtersToHash(filters: ListFilters): string {
   const params = new URLSearchParams()
   if (filters.tags.length) params.set('tag', filters.tags.join(','))
   if (filters.saas.length) params.set('saas', filters.saas.join(','))
-  if (filters.severities.length) params.set('sev', filters.severities.join(','))
   if (filters.handling.length) params.set('state', filters.handling.join(','))
   if (filters.query) params.set('q', filters.query)
   if (filters.showExcepted) params.set('excepted', '1')
@@ -77,9 +72,9 @@ function filtersToHash(filters: ListFilters): string {
 }
 
 /** 다른 화면(Overview 분류 단추)에서 이 거르기로 목록을 연다. 나머지 거르기와 스크롤은 처음으로 */
-export function openThreatListWith(patch: Pick<Partial<ListMemory>, 'tags' | 'severities' | 'showUnconfirmed'>) {
+export function openThreatListWith(patch: Pick<Partial<ListMemory>, 'tags' | 'showUnconfirmed'>) {
   // 설정 점검 분류로 열면 설정 점검 탭, 그 밖은 위협 탭
-  remember({ tags: [], saas: [], query: '', severities: [], handling: [], scrollTop: 0, ...patch, configList: Boolean(patch.tags?.includes('config_gap')) })
+  remember({ tags: [], saas: [], query: '', handling: [], scrollTop: 0, ...patch, configList: Boolean(patch.tags?.includes('config_gap')) })
 }
 
 /** 예외 화면의 제목 줄 탭에서 위협이나 설정 점검을 골라 위협 목록 화면을 열 때. 나머지 거르기는 그대로 */
@@ -117,8 +112,6 @@ export interface ThreatIndexProps {
   onOpenConfig?: (row: ThreatRow) => void
   /** 근거 활동 기록 중 합성 기록 수. 0이 아니면 수집 기록 칸에 합성 배지가 붙는다 */
   syntheticOf?: (finding: FindingV2) => number
-  graph?: GraphStoreV2
-  evidenceStore?: EvidenceStore
 }
 
 /**
@@ -127,7 +120,7 @@ export interface ThreatIndexProps {
  * 전에는 이 메뉴를 누르면 곧장 첫 위협 상세로 들어가서, 탐지된 다른
  * Finding이 몇 건인지도 화면에서 알 수 없었다. 담당자가 먼저 보는 건
  * "지금 무엇이 몇 건 떠 있고 어디부터 봐야 하는가"이므로 목록을 앞에
- * 두고, 심각도가 높은 순으로 정렬한다.
+ * 두고, 같은 연동 지점을 지나는 위협을 한 묶음으로 모아 위협이 많은 연동 지점부터 보인다.
  */
 export default function ThreatIndex({
   findings: openFindings,
@@ -142,8 +135,6 @@ export default function ThreatIndex({
   syntheticOf,
   onExport,
   viewSwitch,
-  graph,
-  evidenceStore,
   configRows = [],
   onOpenConfig,
 }: ThreatIndexProps) {
@@ -180,7 +171,6 @@ export default function ThreatIndex({
   const [activeTags, setActiveTags] = useState<Array<ThreatGroupKey | 'other'>>(() => initial.tags)
   const [activeSaas, setActiveSaas] = useState<Provider[]>(() => initial.saas ?? [])
   const [query, setQuery] = useState(() => initial.query ?? '')
-  const [activeSeverities, setActiveSeverities] = useState<Severity[]>(() => initial.severities ?? [])
   const [activeHandling, setActiveHandling] = useState<HandlingState[]>(() => initial.handling ?? [])
   const [showGone, setShowGone] = useState(false)
   const stateOf = (row: ThreatRow): HandlingState => handling.get(row.fingerprint)?.state ?? 'new'
@@ -189,14 +179,14 @@ export default function ThreatIndex({
 
   // 거르기는 바뀔 때마다 탭과 주소에 적어 둔다. 주소는 기록을 쌓지 않고 바꾼다
   useLayoutEffect(() => {
-    const filters = { showExcepted, showUnconfirmed, tags: activeTags, saas: activeSaas, query, severities: activeSeverities, handling: activeHandling, configList }
+    const filters = { showExcepted, showUnconfirmed, tags: activeTags, saas: activeSaas, query, handling: activeHandling, configList }
     remember(filters)
     const hash = window.location.hash
     const next = filtersToHash(filters)
     if (/^#threat(\?|$)/i.test(hash) && !/[?&]finding=/i.test(hash) && hash !== next) {
       window.history.replaceState(window.history.state, '', next)
     }
-  }, [showExcepted, showUnconfirmed, activeTags, activeSaas, query, activeSeverities, activeHandling, configList])
+  }, [showExcepted, showUnconfirmed, activeTags, activeSaas, query, activeHandling, configList])
 
   // 보던 자리로 되돌리고, 굴릴 때마다 적어 둔다
   useLayoutEffect(() => {
@@ -254,13 +244,12 @@ export default function ThreatIndex({
         // 위협의 성격이라 전부 일치를 요구하면 결과가 거의 빈다.
         if (activeSaas.length > 0 && !row.providers.some(p => activeSaas.includes(p))) return false
         if (needle && !row.searchText.includes(needle)) return false
-        if (activeSeverities.length > 0 && !activeSeverities.includes(row.severity)) return false
         if (activeHandling.length > 0 && !activeHandling.includes(stateOf(row))) return false
         return true
       }),
     // stateOf 는 handling 에서 나온다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sorted, configList, activeTags, activeSaas, needle, activeSeverities, activeHandling, handling]
+    [sorted, configList, activeTags, activeSaas, needle, activeHandling, handling]
   )
 
   const toggleTag = (key: ThreatGroupKey) => {
@@ -275,21 +264,154 @@ export default function ThreatIndex({
     setActiveTags([])
     setActiveSaas([])
     setQuery('')
-    setActiveSeverities([])
     setActiveHandling([])
   }
 
-  const toggleSeverity = (level: Severity) =>
-    setActiveSeverities(prev => (prev.includes(level) ? prev.filter(l => l !== level) : [...prev, level]))
   const toggleHandling = (state: HandlingState) =>
     setActiveHandling(prev => (prev.includes(state) ? prev.filter(s => s !== state) : [...prev, state]))
 
-  const severityCounts = (['critical', 'high', 'medium', 'low', 'info'] as Severity[])
-    .map(level => ({ level, count: rows.filter(r => r.severity === level).length }))
-    .filter(entry => entry.count > 0)
   const handlingCount = (state: HandlingState) => rows.filter(r => stateOf(r) === state).length
 
-  const filtered = activeSaas.length > 0 || needle.length > 0 || activeSeverities.length > 0 || activeHandling.length > 0 || (!configList && activeTags.length > 0)
+  const filtered = activeSaas.length > 0 || needle.length > 0 || activeHandling.length > 0 || (!configList && activeTags.length > 0)
+
+  /* 연동 지점별 묶음(threatRows.groupRowsByPoint). 처음에는 모두 접혀 있고, 펼친 묶음은 탭에 적어 둔다.
+     마지막으로 연 위협이 든 묶음은 펼쳐 둔다(상세에서 돌아오면 그 줄이 보이게) */
+  const groups = useMemo(() => groupRowsByPoint(visible), [visible])
+  const [openPoints, setOpenPoints] = useState<Set<string>>(() => {
+    const open = new Set(memory().openPoints ?? [])
+    const recent = lastId ? engineFindings.find(f => f.id === lastId) : undefined
+    if (recent?.threatPath?.point) open.add(recent.threatPath.point)
+    return open
+  })
+  const togglePoint = (key: string) => setOpenPoints(prev => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    remember({ openPoints: [...next] })
+    return next
+  })
+
+  const tableHead = (
+    <div className="ti-head" role="row">
+      <span role="columnheader">위협</span>
+      <span role="columnheader">SaaS</span>
+      <span role="columnheader">처리 상태</span>
+      <span role="columnheader">증적</span>
+      <span role="columnheader"><span className="sr-only">예외 처리</span></span>
+    </div>
+  )
+
+  const renderRow = (row: ThreatRow, inGroup = false) => {
+    const finding = row.engine
+    const tags = scenarioTagsFor(finding ? findingTagKey(finding) : row.group === 'other' ? undefined : row.group)
+    const view = finding ? viewById.get(finding.id) : undefined
+    const state = view?.state ?? 'open'
+    const record = handling.get(row.fingerprint)
+    // 행 전체가 상세로 가는 줄이다. 안에 예외 단추를 두어야 해서 <button> 이 아니라 표의 줄(role="row")로 두고
+    // 초점과 Enter, Space 로 연다(단추 안에 단추는 둘 수 없다).
+    // 설정 행은 onOpenConfig 가 없으면(데모 모드) 갈 상세가 없으므로 누를 수 없는 줄로 둔다.
+    const openable = Boolean(row.engine || onOpenConfig)
+    return (
+      <div
+        role="row"
+        tabIndex={openable ? 0 : undefined}
+        aria-label={row.title}
+        key={row.key}
+        data-finding-id={row.key}
+        className={`ti-row ${inGroup ? 'in-group' : ''} ${state !== 'open' ? `is-${state}` : ''} ${row.key === lastId ? 'is-recent' : ''} ${openable ? '' : 'is-static'}`}
+        onClick={openable ? () => openRow(row) : undefined}
+        onKeyDown={event => {
+          if (!openable || event.target !== event.currentTarget) return
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            openRow(row)
+          }
+        }}
+      >
+
+        <span className="ti-cell-main" role="gridcell">
+          {/* 분류는 제목 위 줄에 둔다. 제목과 한 줄에 섞으면 분류가
+              늘어날수록 제목이 밀려 들어간다. */}
+          <span className="ti-tag-row">
+            {state === 'excepted' && <span className="ex-state-badge excepted">예외 처리됨</span>}
+            {(() => {
+              const hint = state === 'open' && finding ? fpHints?.get(finding.id) : undefined
+              return hint && (
+                <span className={`ex-state-badge fp-hint is-${hint.strength}`} title={hint.matches[0].because}>
+                  {HINT_LABELS[hint.strength]}
+                </span>
+              )
+            })()}
+            {tags.map(tag => (
+              <span key={tag.key} className={`scenario-tag-badge sc-${tag.key}`} title={tag.description}>
+                {tag.label}
+              </span>
+            ))}
+          </span>
+          <b>
+            {row.title}
+            {row.engine?.threatCertainty === '미확정' && (
+              <i className="fd-record-badge inferred" title="판정에 필요한 값 일부를 수집하지 못함">추정</i>
+            )}
+          </b>
+          {row.config && (
+            <small className="ti-config-items">위반 기준 {[...new Set(row.config.failItems.map(i => i.standard))].join(', ')}</small>
+          )}
+        </span>
+
+        {/* 로고만 흐름 순서로 적는다(Slack → GitHub). 이름은 툴팁 · 읽기 도구로. */}
+        <span className="ti-cell-saas" role="gridcell" aria-label={row.providers.map(providerName).join(' → ')}>
+          <span className="ti-saas-logos">
+            {row.providers.map((provider, index) => (
+              <Fragment key={provider}>
+                {index > 0 && <ArrowRight className="ti-saas-arrow" size={12} strokeWidth={2.2} aria-hidden="true" />}
+                <i title={providerName(provider)}>
+                  <ProviderLogo provider={providerLogoId(provider)} />
+                </i>
+              </Fragment>
+            ))}
+          </span>
+        </span>
+
+        <span className="ti-cell-handling" role="gridcell">
+          <HandlingBadge state={stateOf(row)} />
+          {record?.owner && <small title={`담당 ${record.owner}`}>{record.owner}</small>}
+        </span>
+
+        <span className="ti-cell-evidence" role="gridcell">
+          {finding ? (
+            <>
+              <b>{finding.evidenceObservationIds.length}</b>
+              {(() => {
+                /* 합성 기록을 실제 사고로 읽지 않게. 합성이 0건이면 배지가 없다 */
+                const synthetic = syntheticOf?.(finding) ?? 0
+                return synthetic > 0 && <i className="fd-record-badge synthetic">합성 {synthetic}</i>
+              })()}
+            </>
+          ) : '—'}
+        </span>
+
+        <span className="ti-cell-open" role="gridcell">
+          {finding && onException && state !== 'excepted' && (
+            <button
+              type="button"
+              className="ti-exception-btn"
+              title="예외 처리"
+              aria-label={`${finding.id} 예외 처리`}
+              onClick={event => {
+                event.stopPropagation()
+                onException(finding.id)
+              }}
+              onKeyDown={event => event.stopPropagation()}
+            >
+              <ShieldOff size={14} strokeWidth={2} />
+            </button>
+          )}
+          <ChevronRight size={16} strokeWidth={2} aria-hidden="true" />
+        </span>
+      </div>
+    )
+  }
 
   return (
     <main className="threat-index" ref={pageRef}>
@@ -304,7 +426,7 @@ export default function ThreatIndex({
       </header>
 
       {/* 거르기. 검색 줄에 목록을 넓히는 스위치(예외 포함, 추정 포함)를 두고,
-          아래 흰 칸에 심각도, 처리 상태 / 분류, SaaS 를 두 열로 맞춘다. 고른 조건은 AND 로 겹쳐 걸린다 */}
+          아래 흰 칸에 처리 상태, 분류 / SaaS 를 맞춘다. 고른 조건은 AND 로 겹쳐 걸린다 */}
       <div className="ti-filterbar ti-filterbar-stack">
         <div className="ti-filter-row">
         <div className="ti-search">
@@ -347,19 +469,6 @@ export default function ThreatIndex({
         </div>
 
         <div className="ti-filter-grid">
-        <div className="ti-filter-group" role="group" aria-label="심각도 필터">
-          <span className="ti-filter-legend">심각도</span>
-          {severityCounts.map(({ level, count }) => {
-            const on = activeSeverities.includes(level)
-            return (
-              <button type="button" key={level} className={`ti-filter-chip ti-severity-chip ${on ? 'ti-on' : ''}`} aria-pressed={on} onClick={() => toggleSeverity(level)}>
-                <b className={`fn-severity-badge ${severityClass(level)}`}>{severityLabel(level)}</b>
-                <em>{count}</em>
-              </button>
-            )
-          })}
-        </div>
-
         <div className="ti-filter-group" role="group" aria-label="처리 상태 필터">
           <span className="ti-filter-legend">처리 상태</span>
           {HANDLING_STATES.map(state => {
@@ -382,7 +491,7 @@ export default function ThreatIndex({
         {!configList && <div className="ti-filter-group" role="group" aria-label="분류 필터">
           <span className="ti-filter-legend">분류</span>
           {/* 분류는 늘 같은 위협 4유형이라 0건도 보인다(눌리지 않음). 「비인가 접근 0」이 그 분류가 없는 것과 구별되게. 설정 점검은 탭으로 뺐다.
-              심각도 칩처럼 목록과 같은 분류 배지에 수를 붙인다 */}
+              목록과 같은 분류 배지에 수를 붙인다 */}
           {THREAT_GROUP_ORDER.filter(key => key !== 'config_gap').map(key => {
             const count = countByTag.get(key) ?? 0
             const on = activeTags.includes(key)
@@ -390,7 +499,7 @@ export default function ThreatIndex({
               <button
                 type="button"
                 key={key}
-                className={`ti-filter-chip ti-severity-chip ${on ? 'ti-on' : ''}`}
+                className={`ti-filter-chip ti-tag-chip ${on ? 'ti-on' : ''}`}
                 aria-pressed={on}
                 disabled={count === 0}
                 title={scenarioTag(key).description}
@@ -458,18 +567,8 @@ export default function ThreatIndex({
       )}
 
       <LiveCount count={visible.length} noun={filtered ? '조건에 맞는 위협' : '위협'} />
-      {/* 표 구조(grid). 화면 읽기 프로그램이 줄마다 칸 이름과 값을 같이 읽는다. 줄은 Enter 로 상세를 연다 */}
-      <section className="ti-table" role="grid" aria-label="탐지된 위협 목록" aria-rowcount={visible.length + 1}>
-        <div className="ti-head" role="row">
-          <span role="columnheader">심각도</span>
-          <span role="columnheader">위협</span>
-          <span role="columnheader">SaaS</span>
-          <span role="columnheader">처리 상태</span>
-          <span role="columnheader">증적</span>
-          <span role="columnheader"><span className="sr-only">예외 처리</span></span>
-        </div>
-
-        {visible.length === 0 ? (
+      {visible.length === 0 ? (
+        <section className="ti-table" aria-label="탐지된 위협 목록">
           <p className="ti-empty">
             {filtered ? (
               '조건에 맞는 위협 없음'
@@ -486,129 +585,56 @@ export default function ThreatIndex({
               '탐지된 위협 없음'
             )}
           </p>
-        ) : (
-          visible.map(row => {
-            const finding = row.engine
-            const tags = scenarioTagsFor(finding ? findingTagKey(finding) : row.group === 'other' ? undefined : row.group)
-            const view = finding ? viewById.get(finding.id) : undefined
-            const state = view?.state ?? 'open'
-            const record = handling.get(row.fingerprint)
-            // 행 전체가 상세로 가는 줄이다. 안에 예외 단추를 두어야 해서 <button> 이 아니라 표의 줄(role="row")로 두고
-            // 초점과 Enter, Space 로 연다(단추 안에 단추는 둘 수 없다).
-            // 설정 행은 onOpenConfig 가 없으면(데모 모드) 갈 상세가 없으므로 누를 수 없는 줄로 둔다.
-            const openable = Boolean(row.engine || onOpenConfig)
+        </section>
+      ) : configList ? (
+        <section className="ti-table" role="grid" aria-label="설정 점검 목록" aria-rowcount={visible.length + 1}>
+          {tableHead}
+          {visible.map(row => renderRow(row))}
+        </section>
+      ) : (
+        <section className="ti-table" role="grid" aria-label="탐지된 위협 목록">
+          {tableHead}
+          {groups.map(group => {
+            const open = openPoints.has(group.key)
             return (
-              <div
-                role="row"
-                tabIndex={openable ? 0 : undefined}
-                aria-label={`${severityLabel(row.severity)} ${row.title}`}
-                key={row.key}
-                data-finding-id={row.key}
-                className={`ti-row ${state !== 'open' ? `is-${state}` : ''} ${row.key === lastId ? 'is-recent' : ''} ${openable ? '' : 'is-static'}`}
-                onClick={openable ? () => openRow(row) : undefined}
-                onKeyDown={event => {
-                  if (!openable || event.target !== event.currentTarget) return
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    openRow(row)
-                  }
-                }}
-              >
-                <span className="ti-cell-severity" role="gridcell">
-                  <i className={`ti-severity-dot ${severityClass(row.severity)}`} />
-                  <b className={`fn-severity-badge ${severityClass(row.severity)}`}>
-                    {severityLabel(row.severity)}
-                  </b>
-                </span>
-
-                <span className="ti-cell-main" role="gridcell">
-                  {/* 분류는 제목 위 줄에 둔다. 제목과 한 줄에 섞으면 분류가
-                      늘어날수록 제목이 밀려 들어간다. */}
-                  <span className="ti-tag-row">
-                    {state === 'excepted' && <span className="ex-state-badge excepted">예외 처리됨</span>}
-                    {(() => {
-                      const hint = state === 'open' && finding ? fpHints?.get(finding.id) : undefined
-                      return hint && (
-                        <span className={`ex-state-badge fp-hint is-${hint.strength}`} title={hint.matches[0].because}>
-                          {HINT_LABELS[hint.strength]}
-                        </span>
-                      )
-                    })()}
-                    {tags.map(tag => (
-                      <span key={tag.key} className={`scenario-tag-badge sc-${tag.key}`} title={tag.description}>
-                        {tag.label}
+              <Fragment key={group.key}>
+                {/* 연동 지점 머리 줄. 이름이 먼저 읽히게 크게 두고, 오른쪽에 유형 비율 막대와 유형별 수 */}
+                <div
+                  role="row"
+                  tabIndex={0}
+                  aria-expanded={open}
+                  aria-label={`${group.label}, 위협 ${group.rows.length}건`}
+                  className={`ti-group-row ${open ? 'is-open' : ''}`}
+                  onClick={() => togglePoint(group.key)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      togglePoint(group.key)
+                    }
+                  }}
+                >
+                  <span className="ti-group-name" role="gridcell">
+                    <ChevronRight className="ti-group-chevron" size={16} strokeWidth={2} aria-hidden="true" />
+                    <span className="ti-point-name">{group.label}</span>
+                    <span className="ti-group-mix">
+                      <span className="ti-group-bar" aria-hidden="true">
+                        {group.types.map(([key, n]) => <span key={key} className={`ti-group-seg sc-${key}`} style={{ flexGrow: n }} />)}
                       </span>
-                    ))}
+                      <span className="ti-group-legend">
+                        {group.types.map(([key, n]) => <span key={key}><i className={`sc-${key}`} aria-hidden="true" />{scenarioTag(key).label} <b>{n}</b></span>)}
+                      </span>
+                    </span>
                   </span>
-                  <b>
-                    {row.title}
-                    {row.basis === 'structural' && !row.engine?.occurrence && (
-                      <i className="fd-record-badge inferred" title="실행 기록 없이 권한 연결로만 이어진 경로입니다">추정</i>
-                    )}
-                    {row.engine?.threatCertainty === '미확정' && (
-                      <i className="fd-record-badge inferred" title="판정에 필요한 값 일부를 수집하지 못함">추정</i>
-                    )}
-                  </b>
-                  {row.config && (
-                    <small className="ti-config-items">위반 기준 {[...new Set(row.config.failItems.map(i => i.standard))].join(', ')}</small>
-                  )}
-                </span>
-
-                {/* 로고만 흐름 순서로 적는다(Slack → GitHub). 이름은 툴팁 · 읽기 도구로. */}
-                <span className="ti-cell-saas" role="gridcell" aria-label={row.providers.map(providerName).join(' → ')}>
-                  <span className="ti-saas-logos">
-                    {row.providers.map((provider, index) => (
-                      <Fragment key={provider}>
-                        {index > 0 && <ArrowRight className="ti-saas-arrow" size={12} strokeWidth={2.2} aria-hidden="true" />}
-                        <i title={providerName(provider)}>
-                          <ProviderLogo provider={providerLogoId(provider)} />
-                        </i>
-                      </Fragment>
-                    ))}
+                  <span className="ti-saas-logos" role="gridcell" aria-label={group.providers.map(providerName).join(', ')}>
+                    {group.providers.map(p => <i key={p} title={providerName(p)}><ProviderLogo provider={providerLogoId(p)} /></i>)}
                   </span>
-                </span>
-
-                <span className="ti-cell-handling" role="gridcell">
-                  <HandlingBadge state={stateOf(row)} />
-                  {record?.owner && <small title={`담당 ${record.owner}`}>{record.owner}</small>}
-                </span>
-
-                <span className="ti-cell-evidence" role="gridcell">
-                  {finding ? (
-                    <>
-                      <b>{finding.evidenceObservationIds.length}</b>
-                      {(() => {
-                        /* 합성 기록을 실제 사고로 읽지 않게. 합성이 0건이면 배지가 없다 */
-                        const synthetic = syntheticOf?.(finding) ?? 0
-                        return synthetic > 0 && <i className="fd-record-badge synthetic">합성 {synthetic}</i>
-                      })()}
-                    </>
-                  ) : '—'}
-                </span>
-
-                <span className="ti-cell-open" role="gridcell">
-                  {finding && onException && state !== 'excepted' && (
-                    <button
-                      type="button"
-                      className="ti-exception-btn"
-                      title="예외 처리"
-                      aria-label={`${finding.id} 예외 처리`}
-                      onClick={event => {
-                        event.stopPropagation()
-                        onException(finding.id)
-                      }}
-                      onKeyDown={event => event.stopPropagation()}
-                    >
-                      <ShieldOff size={14} strokeWidth={2} />
-                    </button>
-                  )}
-                  <ChevronRight size={16} strokeWidth={2} aria-hidden="true" />
-                </span>
-              </div>
+                </div>
+                {open && group.rows.map(row => renderRow(row, true))}
+              </Fragment>
             )
-          })
-        )}
-      </section>
+          })}
+        </section>
+      )}
     </main>
   )
 }

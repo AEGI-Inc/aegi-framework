@@ -1,6 +1,5 @@
 import type { FindingV2 } from '../model/findingV2'
 import { daysUntil, decisionKeyOf, EXPIRING_SOON_DAYS, REVIEW_EXPIRY_DAYS, type ThreatException } from '../model/exception'
-import { SEVERITY_RANK } from '../findings/severity'
 import { destinationKeysOf, exfilOnlyDestinationKeys } from '../findings/outsideDestinations'
 
 /**
@@ -157,9 +156,6 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
       // 목적지 전체는 등록한 위협 하나와 견주지 않는다. 가리는 위협이 그때그때 다르다
       if (view && exc.scope !== 'destination') {
         const current = view.original
-        if (SEVERITY_RANK[current.severity] > SEVERITY_RANK[exc.snapshot.severity]) {
-          reviewReasons.push(`규칙 심각도가 ${exc.snapshot.severity.toUpperCase()}에서 ${current.severity.toUpperCase()}로 상승.`)
-        }
         const states = checkStates(current)
         const firmed = Object.entries(exc.snapshot.checkStates).filter(([id, was]) => was === 'inferred' && states[id] === 'confirmed')
         if (firmed.length > 0) {
