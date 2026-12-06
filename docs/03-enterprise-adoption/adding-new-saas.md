@@ -101,11 +101,11 @@ node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <
 
 ## 9단계 감사 로그(선택)
 
-Splunk 로 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/` 에 출처와 이벤트 분류를 더하고 활동 유형을 개념 사전에 더한다.
+Splunk 로 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/` 에 출처와 이벤트 분류를 더하고, 활동 이름은 `runtime/engine/ontology/splunk-event-labels-v1.json` 에 넣는다. 감사 로그의 이메일·앱 ID 가 그래프 객체에 이어지도록 5단계 overlay 의 `mutable_ids` 도 함께 선언한다.
 
 ## 통합 검증
 
-1. 저장소 루트에서 `npm run verify` 로 안전성 검사, 문서 링크 검사, 문서 정합성 검사, IM 모델 무결성을 확인한다. 6·8단계에서 연결 규칙이나 위협 매핑 폴더를 더했으면 `node scripts/check-docs-sync.mjs --fix` 로 문서의 개수 표기를 맞춘다.
+1. 저장소 루트에서 `npm run verify` 로 안전성 검사, 문서 링크 검사, 문서 정합성 검사, IM 모델 무결성을 확인한다. 6·8단계에서 연결 규칙이나 위협 매핑 폴더를 더했으면 `npm run check:docs` 출력에 뜬 문서의 개수 표기를 직접 맞춘다(`check-docs-sync.mjs --fix` 는 쓰지 않는다).
 2. `runtime/` 에서 `npm test` 를 돌린다(Windows PowerShell 에서 `npm.ps1` 이 차단되면 `npm.cmd` 사용).
 3. 새 SaaS 의 읽기 전용 자격증명으로 수집, 정규화, 판정을 차례로 실행하고 대시보드 **Cross-SaaS Graph**, **Threat**, **Compliance** 에서 객체, 연결, 위협이 보이는지 확인한다.
 
