@@ -33,7 +33,7 @@ function main() {
   if (!dir) throw new Error('사용법: npm run derived:write -- <데이터셋 폴더> [--out <파일>]')
   const outAt = args.indexOf('--out')
   const out = outAt >= 0 ? args[outAt + 1] : path.join(dir, 'derived.json')
-  const derived = derivedOf(computeSnapshot(path.resolve(dir)))
+  const derived = derivedOf(computeSnapshot(path.resolve(dir), { verdicts: 'integration' }))
   fs.writeFileSync(out, JSON.stringify(derived) + '\n')
   console.log(`썼다: ${out} (위협 ${(derived.findings as unknown[]).length}, 피해 범위 ${(derived.blast_radius as unknown[]).length})`)
 }

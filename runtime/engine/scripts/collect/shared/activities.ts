@@ -11,6 +11,9 @@
  * 경로 문법(명세 「칸 위치의 경로 문법」): a.b 내려가기, a[] 펼치기, =값 상수, $parent. 바깥 레코드, $env. 원본 봉투, param:이름, . 원소 자신
  */
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { ACTIVITY_CALLS, ACTIVITY_TYPES, ACTIVITY_VOCABULARY, ONTOLOGY_SOURCE, type ActivityCallShape, type ActivityTypeRow } from '../../../src/ontology/generated'
 import { EntityResolver } from '../../stream/splunk/resolver'
 import type { EventProvider, MatchedOn, Unmatched } from '../../stream/splunk/types'
@@ -169,11 +172,16 @@ const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex').s
 const NORMALIZERS: Record<string, (v: string) => string> = { to_18_char: to18, lowercase: v => v.toLowerCase(), trim: v => v.trim() }
 const normalized = (v: string, names: readonly string[] | undefined) => (names ?? []).reduce((x, n) => NORMALIZERS[n]?.(x) ?? x, v)
 
-export function buildActivities(raw: RawSet, objects: GraphObjectLike[], opts: { selfClientIds?: string[] } = {}): { records: Activity[]; summary: ActivitySummary } {
+/**
+ * 사건 기록을 만든다. onRecord 를 주면 기록을 배열에 모으지 않고 같은 순서(시각, id)로 하나씩 넘기고 records 는 빈 배열이다.
+ * 이때 기록은 만들자마자 임시 파일에 적고 (시각, id, 파일 위치)만 남겨 정렬한 뒤 다시 읽어 넘긴다(기록과 원본 행을 사건 수만큼 붙잡지 않게)
+ */
+export function buildActivities(raw: RawSet, objects: GraphObjectLike[], opts: { selfClientIds?: string[]; onRecord?: (a: Activity) => void } = {}): { records: Activity[]; summary: ActivitySummary } {
   const resolver = new EntityResolver(objects, [], { selfClientIds: opts.selfClientIds ?? [] })
   const self = new Set(opts.selfClientIds ?? [])
   const outcomes = new Set(ACTIVITY_VOCABULARY.outcomes)
   const records: Activity[] = []
+  const spill = opts.onRecord ? spillFile() : null
   const summary: ActivitySummary = {
     mapping_version: ACTIVITY_MAPPING_VERSION, records: 0, types: 0, unknown_types: {}, calls_without_shape: {}, by_call: {},
     actor: { present: 0, matched: 0 }, targets: { total: 0, matched: 0, name_only: 0 }, effects: { with_slots: 0, resolved: 0 }, self: 0,
@@ -300,7 +308,9 @@ export function buildActivities(raw: RawSet, objects: GraphObjectLike[], opts: {
             summary.unknown_types[key] = (summary.unknown_types[key] ?? 0) + 1
             return
           }
-          records.push(buildOne(call, provider, et, row, shape, ctx, env, keyVals.some(Boolean) ? dedupe : `${env.payload_sha256 || env.page}#${recIndex}`, childIndex, shape.children !== undefined))
+          const built = buildOne(call, provider, et, row, shape, ctx, env, keyVals.some(Boolean) ? dedupe : `${env.payload_sha256 || env.page}#${recIndex}`, childIndex, shape.children !== undefined)
+          if (spill) spill.add(built)
+          else records.push(built)
           typesSeen.add(key)
           callTypes.add(key)
           stat.records++
@@ -452,7 +462,47 @@ export function buildActivities(raw: RawSet, objects: GraphObjectLike[], opts: {
     }
   }
 
-  summary.records = records.length
   summary.types = typesSeen.size
+  if (spill) {
+    summary.records = spill.count()
+    spill.drain(opts.onRecord!)
+    return { records: [], summary }
+  }
+  summary.records = records.length
   return { records: records.sort((a, b) => (a.occurred_at ?? '').localeCompare(b.occurred_at ?? '') || a.id.localeCompare(b.id)), summary }
+}
+
+/**
+ * 기록을 임시 파일에 JSON 으로 적고 (시각, id, 위치, 길이)만 기억한다. drain 은 records 정렬과 같은 순서로 다시 읽어 넘기고 파일을 지운다
+ */
+function spillFile() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-activities-'))
+  const file = path.join(dir, 'records.jsonl')
+  const fd = fs.openSync(file, 'w+')
+  const ats: string[] = [], ids: string[] = [], pos: number[] = [], len: number[] = []
+  let buf: string[] = [], bufBytes = 0, written = 0
+  const flush = () => { if (!buf.length) return; fs.writeSync(fd, buf.join('')); buf = []; bufBytes = 0 }
+  const cleanup = () => { fs.closeSync(fd); fs.rmSync(dir, { recursive: true, force: true }) }
+  return {
+    add(a: Activity) {
+      const text = JSON.stringify(a)
+      const n = Buffer.byteLength(text)
+      ats.push(a.occurred_at ?? ''); ids.push(a.id); pos.push(written); len.push(n)
+      buf.push(text); bufBytes += n; written += n
+      if (bufBytes >= 1 << 20) flush()
+    },
+    count: () => ids.length,
+    drain(onRecord: (a: Activity) => void) {
+      try {
+        flush()
+        const order = ids.map((_, i) => i).sort((x, y) => ats[x].localeCompare(ats[y]) || ids[x].localeCompare(ids[y]))
+        let b = Buffer.alloc(1 << 16)
+        for (const i of order) {
+          if (len[i] > b.length) b = Buffer.alloc(len[i])
+          fs.readSync(fd, b, 0, len[i], pos[i])
+          onRecord(JSON.parse(b.toString('utf8', 0, len[i])))
+        }
+      } finally { cleanup() }
+    },
+  }
 }

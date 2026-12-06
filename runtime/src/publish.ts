@@ -70,7 +70,7 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
   } else {
     // 운영 게시(engine scripts/loader/publish.ts)와 같이 대시보드 승인 목록을 판정에 넣고 차단 지점을 다시 판정해 확인한다
     const approvals = await readApprovals(exec)
-    computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true })
+    computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true, verdicts: 'integration' })
   }
   const accessGaps = gapSummary(computed.threatsV2).threats
   log(`판정: 위협 ${computed.threatsV2.length}, 권한 차집합 위협 ${accessGaps}, 자격증명 피해 범위 ${computed.blast.length} (${Date.now() - t0}ms)`)
