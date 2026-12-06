@@ -1045,6 +1045,132 @@
    "manage:jira-configuration",
    "read:workflow:jira"
   ],
+  "op:okta_ai_resource_servers_a2aserverregistration:listA2AServerAuthorizationServers": [
+   "okta.aiAgents.read",
+   "okta.authorizationServers.read"
+  ],
+  "op:okta_ai_resource_servers_a2aserverregistration:listA2AServers": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_resource_servers_apiserverregistration:listApiServers": [
+   "okta.resourceServers.apiServers.read"
+  ],
+  "op:okta_ai_resource_servers_mcpserverregistration:listMCPServers": [
+   "okta.resourceServers.mcpServers.read"
+  ],
+  "op:okta_ai_resource_servers_mcpserverregistration:listMCPServerTools": [
+   "okta.resourceServers.mcpServers.read"
+  ],
+  "op:okta_ai_resource_servers_resourceserverclientauthsettings:listClientAuthSettings": [
+   "okta.aiAgents.read",
+   "okta.resourceServers.apiServers.read",
+   "okta.resourceServers.clientAuthSettings.read",
+   "okta.resourceServers.mcpServers.read",
+   "okta.resourceServers.read",
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_resource_servers_virtualmcpserverresource:listVirtualMCPServers": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_resource_servers_virtualmcpserverresource:listVirtualMCPServerTools": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_workload_principals_agentproviders:listAIAgentProviders": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_agentproviders:listAIAgentProviderSourcePriorities": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_agentproviders:listAIAgentProviderStaging": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_agentpublickey:listAgentJwk": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_agentregistration:listAIAgents": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_delegationlinks:listDelegationLinks": [
+   "okta.aiAgents.read"
+  ],
+  "op:okta_ai_workload_principals_virtualmcpconnections:getVirtualMCPConnection": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_workload_principals_virtualmcpconnections:listVirtualMCPConnectionCapabilities": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_workload_principals_virtualmcpconnections:listVirtualMCPConnections": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_ai_workload_principals_virtualmcpregistration:listVirtualMCPs": [
+   "okta.resourceServers.virtualMcpServers.read"
+  ],
+  "op:okta_iga_openapi:getOrgCertificationSettings": [
+   "okta.governance.admin.read"
+  ],
+  "op:okta_iga_openapi:getPrincipalAccess": [
+   "okta.governance.entitlements.read"
+  ],
+  "op:okta_iga_openapi:getPrincipalEntitlements": [
+   "okta.governance.entitlements.read"
+  ],
+  "op:okta_iga_openapi:getReview": [
+   "okta.governance.accessCertifications.read"
+  ],
+  "op:okta_iga_openapi:listCampaigns": [
+   "okta.governance.accessCertifications.read"
+  ],
+  "op:okta_iga_openapi:listCollectionResourcesV2": [
+   "okta.governance.collections.read"
+  ],
+  "op:okta_iga_openapi:listCollectionsAssignmentsV2": [
+   "okta.governance.collections.read"
+  ],
+  "op:okta_iga_openapi:listCollectionsV2": [
+   "okta.governance.collections.read"
+  ],
+  "op:okta_iga_openapi:listDelegateAppointments": [
+   "okta.governance.delegates.read"
+  ],
+  "op:okta_iga_openapi:listEntitlementBundles": [
+   "okta.governance.entitlements.read"
+  ],
+  "op:okta_iga_openapi:listLabels": [
+   "okta.governance.labels.read"
+  ],
+  "op:okta_iga_openapi:listOrgIntegrations": [
+   "okta.governance.settings.read"
+  ],
+  "op:okta_iga_openapi:listResourceOwnerCatalogResources": [
+   "okta.governance.resourceOwner.read"
+  ],
+  "op:okta_iga_openapi:listResourceOwners": [
+   "okta.governance.resourceOwner.read"
+  ],
+  "op:okta_iga_openapi:listReviews": [
+   "okta.governance.accessCertifications.read"
+  ],
+  "op:okta_iga_openapi:listRiskRules": [
+   "okta.governance.riskRule.read"
+  ],
+  "op:okta_iga_requests_v1_openapi:listAllRequests": [
+   "okta.governance.accessRequests.read"
+  ],
+  "op:okta_iga_requests_v1_openapi:listAllRequestTeams": [
+   "okta.governance.accessRequests.read"
+  ],
+  "op:okta_iga_requests_v1_openapi:listAllRequestTypes": [
+   "okta.governance.accessRequests.read"
+  ],
+  "op:okta_iga_requests_v2_openapi:getOrgRequestSettingsV2": [
+   "okta.accessRequests.condition.read"
+  ],
+  "op:okta_iga_requests_v2_openapi:getRequestV2": [
+   "okta.accessRequests.request.read"
+  ],
+  "op:okta_iga_requests_v2_openapi:listAllRequestsV2": [
+   "okta.accessRequests.request.read"
+  ],
   "op:okta_management_openapi:getAllCrossAppAccessConnections": [
    "okta.apps.read"
   ],
