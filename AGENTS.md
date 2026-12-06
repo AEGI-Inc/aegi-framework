@@ -442,8 +442,8 @@ node --import tsx bin/aegi.ts collect --only <p>
 5. **`catalog.yaml` 끝에 붙이지 않는다.** `rules:` 아래로 들어가 깨진다. `sources:` 안에 넣는다.
 6. **`params` 는 요청에 안 붙는다.** 질의 문자열은 URL 에 넣고, `params` 는 overlay 가 응답을 가르는 꼬리표로 쓴다.
 7. **`runtime-config.json` 은 손으로.** 스크립트로 다시 쓰면 다른 SaaS 줄 모양까지 바뀐다.
-8. **상태 화면의 제외 조건.** `runtime/src/status.ts` 에 SaaS 를 빼는 조건이 있다. 2026-12-06 기준 AWS 가 빠져 있어 AWS 호출과 자격증명이 상태 화면에 안 보인다.
-9. **`.env.example` 누락.** `env.ts` 허용 목록에만 넣고 `.env.example` 을 빼먹기 쉽다. 2026-12-06 기준 AWS 칸이 `.env.example` 에 없다.
+8. **상태 화면의 제외 조건.** `runtime/src/status.ts` 에 시험 전용 자격증명을 화면에서 빼는 조건이 있다. 새 SaaS 가 거기 걸리지 않는지 본다(AWS 가 한동안 여기 걸려 상태 화면에 안 보였다).
+9. **`.env.example` 누락.** `env.ts` 허용 목록에만 넣고 `.env.example` 을 빼먹기 쉽다. `env.ts` 에 넣은 이름은 모두 `.env.example` 에도 있어야 한다.
 10. **화면 빌드.** `runtime/dashboard/src` 만 고치고 `npm run web:build` 를 안 하면 설치판 화면은 바뀌지 않는다. `npm ci --omit=dev` 로 설치한 곳에서는 빌드가 안 된다.
 11. **타입 검사의 기존 오류.** `runtime/dashboard` 에서 `tsc` 를 돌리면 이 작업과 무관한 기존 오류가 나온다. 새 SaaS 이름이 든 오류만 본다.
 12. **SaaS 하나만 게시하지 않는다.** `--only <p>` 수집은 다른 SaaS 의 최근 원본을 붙여 게시한다. 다른 SaaS 원본이 없는 PC 에서 처음 시험하면 그래프에 이 SaaS 만 보이는 것이 정상이다.
