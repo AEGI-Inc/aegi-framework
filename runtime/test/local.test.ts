@@ -113,7 +113,6 @@ test('수집 설정: .env 식별값으로 만든다', () => {
     'calendar.readonly',
     'chrome.management.appdetails.readonly',
     'chrome.management.profiles.readonly',
-    'chrome.management.reports.readonly',
     'chrome.management.telemetry.readonly',
     'cloud-identity.devices.readonly',
     'drive.labels.readonly',
@@ -1557,7 +1556,7 @@ test('testCredentialConnection(CRED-GW-01 DWD): 21개 DWD 스코프를 점검해
       return { status: 200, headers: {}, body: {} }
     })
     assert.equal(resFull.ok, true)
-    assert.match(resFull.detail, /40개 DWD 스코프 반영/)
+    assert.match(resFull.detail, /39개 DWD 스코프 반영/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /script\.deployments\.readonly/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /gmail\.settings\.basic/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /forms\.body\.readonly/)
@@ -1584,7 +1583,7 @@ test('testCredentialConnection(CRED-GW-01 DWD): 21개 DWD 스코프를 점검해
       return { status: 200, headers: {}, body: {} }
     })
     assert.equal(resPartial.ok, true)
-    assert.match(resPartial.detail, /39개 DWD 스코프 반영/)
+    assert.match(resPartial.detail, /38개 DWD 스코프 반영/)
     assert.match(resPartial.detail, /DWD 미위임: gmail\.settings\.basic/)
     assert.doesNotMatch(envPartial.GWS_GRANTED_SCOPES, /gmail\.settings\.basic/)
     assert.match(envPartial.GWS_GRANTED_SCOPES, /script\.deployments\.readonly/)

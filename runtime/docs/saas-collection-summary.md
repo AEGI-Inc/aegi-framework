@@ -25,7 +25,7 @@
 ## 4. Google Workspace
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
 | :--- | :--- | :--- |
-| **1순위**: 서비스 계정 JSON 키 + 도메인 전체 위임 (DWD, API 13개 · 위임 scope 40개)<br>• **기업이 직접 해야 하는 일**: Cloud Shell 스크립트 1회 실행(전용 프로젝트 `AEGI Collector`를 만들어 쓰며 이미 있으면 그것을 재사용 · 처음 계정이면 온보딩 후 우측 상단 `>_` 버튼 클릭) + 관리 콘솔 DWD(40개 scope) 등록 | **1순위**: Super Admin (최고 관리자)<br>**후순위**: 위임 관리자 / 일반 계정 (DWD 설정 불가) | 대시보드 `[Cloud Shell 명령어 복사]` → GCP Cloud Shell 실행 → `admin.google.com > 보안 > API 제어 > 도메인 전체 위임`에 Client ID 및 40개 스코프 등록 |
+| **1순위**: 서비스 계정 JSON 키 + 도메인 전체 위임 (DWD, API 13개 · 위임 scope 39개)<br>• **기업이 직접 해야 하는 일**: Cloud Shell 스크립트 1회 실행(전용 프로젝트 `AEGI Collector`를 만들어 쓰며 이미 있으면 그것을 재사용 · 처음 계정이면 온보딩 후 우측 상단 `>_` 버튼 클릭) + 관리 콘솔 DWD(39개 scope) 등록 | **1순위**: Super Admin (최고 관리자)<br>**후순위**: 위임 관리자 / 일반 계정 (DWD 설정 불가) | 대시보드 `[Cloud Shell 명령어 복사]` → GCP Cloud Shell 실행 → `admin.google.com > 보안 > API 제어 > 도메인 전체 위임`에 Client ID 및 40개 스코프 등록 |
 | **2순위**: 자체 GCP OAuth Client (Internal, 관리자 15개 scope) | **1순위**: GCP Owner/Editor + GWS Super Admin<br>**2순위**: User / Groups / Reports Admin (부분 수집) | `GCP Console > Credentials > Create OAuth client ID (데스크톱 앱)` 생성 → Client ID/Secret 입력 및 OAuth 로그인 |
 
 ## 5. Salesforce
