@@ -160,8 +160,9 @@ export default function LiveCollectionModal({
     }
   }, [open, statusLoaded, autoStart, targetProvider, hasStarted, status.state])
 
-  // 상태 폴링 (열려있거나 수집 중일 때 1초 간격)
+  // 상태 폴링 (창이 열려 있을 때만 1초 간격. 닫혀 있을 때는 App 이 수집 여부를 본다)
   useEffect(() => {
+    if (!open) return
     let active = true
 
     const poll = async () => {

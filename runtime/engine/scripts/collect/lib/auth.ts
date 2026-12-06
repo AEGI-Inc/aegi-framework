@@ -7,9 +7,15 @@ import type { Auth, HttpResponse, Transport } from './http'
 
 const b64url = (v: string | Buffer) => Buffer.from(v).toString('base64url')
 
-function signRs256(header: object, claims: object, privateKeyPem: string): string {
+function signRs256(ref: string, header: object, claims: object, privateKeyPem: string): string {
   const unsigned = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`
-  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(privateKeyPem)
+  let sig: Buffer
+  try {
+    sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(privateKeyPem)
+  } catch {
+    // OpenSSL 원문(error:1E08010C:DECODER routines::unsupported 등)은 고칠 방법을 알려 주지 않는다
+    throw new TokenError(`${ref}: 개인 키를 읽지 못함. -----BEGIN ... PRIVATE KEY----- 부터 END 줄까지 전체를 넣었는지, .env 한 줄로 저장했다면 줄바꿈이 \\n 으로 들어갔는지 확인 (JSON 키는 private_key 값)`)
+  }
   return `${unsigned}.${b64url(sig)}`
 }
 
@@ -37,7 +43,7 @@ export function githubAppAuth(opts: { ref: string; appId: string; installationId
   async function token(): Promise<string> {
     if (cached && cached.exp > now() + 5 * 60_000) return cached.token
     const iat = Math.floor(now() / 1000) - 60
-    const jwt = signRs256({ alg: 'RS256', typ: 'JWT' }, { iat, exp: iat + 540, iss: opts.appId }, opts.privateKeyPem)
+    const jwt = signRs256(opts.ref, { alg: 'RS256', typ: 'JWT' }, { iat, exp: iat + 540, iss: opts.appId }, opts.privateKeyPem)
     const res = await opts.transport({
       method: 'POST',
       url: `https://api.github.com/app/installations/${opts.installationId}/access_tokens`,
@@ -175,7 +181,7 @@ export function oktaDpopAuth(cfg: OktaAppConfig): Auth & { grantedScopes(): Prom
     const tokenUrl = `${orgUrl}/oauth2/v1/token`
     for (let attempt = 0; attempt < 2; attempt++) {
       const now = Math.floor(Date.now() / 1000)
-      const assertion = signRs256({ alg: 'RS256', kid: cfg.keyId }, { iss: cfg.clientId, sub: cfg.clientId, aud: tokenUrl, iat: now, exp: now + 300, jti: crypto.randomUUID() }, cfg.privateKeyPem)
+      const assertion = signRs256(cfg.ref, { alg: 'RS256', kid: cfg.keyId }, { iss: cfg.clientId, sub: cfg.clientId, aud: tokenUrl, iat: now, exp: now + 300, jti: crypto.randomUUID() }, cfg.privateKeyPem)
       const res = await cfg.transport({
         method: 'POST',
         url: tokenUrl,
@@ -238,6 +244,7 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
       if (hit && hit.exp > Date.now() + 60_000) return { Authorization: `Bearer ${hit.token}` }
       const now = Math.floor(Date.now() / 1000)
       const assertion = signRs256(
+        opts.ref,
         { alg: 'RS256', typ: 'JWT' },
         { iss: opts.key.client_email, sub: subject, scope: scopes.join(' '), aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 },
         opts.key.private_key,

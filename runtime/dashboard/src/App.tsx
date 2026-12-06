@@ -1126,12 +1126,20 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
   useEffect(() => {
     if (!localCollectEnabled) return
     let active = true
+    let timer = 0
+    // 수집 중에는 2초, 쉬는 동안에는 10초마다 본다. 탭이 가려져 있으면 부르지 않는다
+    let running = false
+    const schedule = () => { if (active) timer = window.setTimeout(tick, running ? 2000 : 10000) }
+    const tick = async () => {
+      if (!document.hidden) await checkStatus()
+      schedule()
+    }
     const checkStatus = async () => {
       try {
         const res = await fetch('/__aegi/collect-status', { cache: 'no-store' })
         if (!res.ok || !active) return
         const d = await res.json()
-        const running = d.state === 'running'
+        running = d.state === 'running'
         setIsCollectingGlobal(running)
         if (running && d.phase1PublishedAt) {
           try {
@@ -1153,11 +1161,10 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
         // ignore
       }
     }
-    void checkStatus()
-    const timer = window.setInterval(checkStatus, 2000)
+    void tick()
     return () => {
       active = false
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
     }
   }, [localCollectEnabled])
 
