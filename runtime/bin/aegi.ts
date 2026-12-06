@@ -19,7 +19,7 @@ import { accessPassword, assistantEnv, loadEnv } from '../src/env.ts'
 import { createLogServices } from '../src/logs.ts'
 import { checkSplunk, tlsLabel } from '../src/splunk.ts'
 import { DATA_DIR, DB_FILE, ENV_FILE, HOME, WEB_DIR } from '../src/paths.ts'
-import { collectAndPublish, importCollection, publishEmpty, publishSample } from '../src/pipeline.ts'
+import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample } from '../src/pipeline.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
 import { collectorStatus } from '../src/status.ts'
 import { findPython } from '../src/standards.ts'
@@ -142,6 +142,14 @@ async function main() {
     if (command === 'doctor') { await doctor(local, env); return }
     if (command === 'splunk') { if (!(await splunk(local, env))) process.exitCode = 1; return }
     if (command === 'sample') { console.log('샘플 게시'); await publishSample(local, log); return }
+    if (command === 'normalize-publish') {
+      const raw = option('--raw')
+      const run = option('--run')
+      if (!raw || !run) throw new Error('aegi normalize-publish --raw <dir> --run <id>')
+      const r = await normalizeAndPublishInProcess(local, path.resolve(raw), run, line => console.log(line), Number(option('--step') ?? '2'), args.includes('--no-prune'))
+      console.log(`__AEGI_RESULT__:${JSON.stringify(r)}`)
+      return
+    }
     if (command === 'collect') {
       console.log('수집과 게시')
       const r = await collectAndPublish(local, env, log, { only: option('--only') })

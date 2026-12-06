@@ -29,7 +29,7 @@ function runtimeVersion(): string | null {
 
 export interface PublishResult { snapshotId: string; reused: boolean; findings: number; accessGaps: number; blast: number }
 
-export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; computeEa?: boolean } = {}): Promise<PublishResult> {
+export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; computeEa?: boolean; skipPrune?: boolean } = {}): Promise<PublishResult> {
   const log = opts.log ?? (() => undefined)
   if (opts.computeEa) {
     const drift = effectiveAccessDrift(datasetDir)
@@ -101,7 +101,7 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
     : bundleFromFiles(datasetDir, publishedAt)
   if (!sameBundle(bundle, fileBundle)) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
   if (head?.snapshot_id !== loaded.id) await setHead(exec, loaded.id, 'publish', undefined, head?.snapshot_id ?? null)
-  await pruneSnapshots(exec)
+  if (!opts.skipPrune) await pruneSnapshots(exec)
   log(`스냅샷 ${loaded.id} ${loaded.reused ? '(이미 있음)' : '적재'} → current`)
   return { snapshotId: loaded.id, reused: loaded.reused, findings: computed.threatsV2.length, accessGaps, blast: computed.blast.length }
 }

@@ -271,6 +271,7 @@ export default function FindingDetail({
     | { state: 'running'; step?: string; elapsed: number }
     | { state: 'done' }
     | { state: 'failed'; error: string }
+    | { state: 'cancelled' }
     | { state: 'conflict' }
 
   const [recheck, setRecheck] = useState<RecheckState>({ state: 'idle' })
@@ -303,11 +304,14 @@ export default function FindingDetail({
       if (status.state === 'done') {
         setActiveJob(null)
         setRecheck({ state: 'done' })
+      } else if (status.state === 'cancelled') {
+        setActiveJob(null)
+        setRecheck({ state: 'cancelled' })
       } else if (status.state === 'failed') {
         setActiveJob(null)
         setRecheck({ state: 'failed', error: status.error || '수집에 실패했습니다.' })
       } else {
-        setRecheck({ state: 'running', step: status.step, elapsed })
+        setRecheck({ state: 'running', step: status.state === 'cancelling' ? '정리 중…' : status.step, elapsed })
       }
     }, 2000)
     return () => clearInterval(interval)
@@ -395,6 +399,11 @@ export default function FindingDetail({
               {recheck.state === 'failed' && (
                 <span className="fd-recheck-status is-error" role="status">
                   {recheck.error}
+                </span>
+              )}
+              {recheck.state === 'cancelled' && (
+                <span className="fd-recheck-status" role="status">
+                  수집이 중지되었습니다
                 </span>
               )}
               {recheck.state === 'conflict' && (

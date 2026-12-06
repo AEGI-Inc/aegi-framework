@@ -28,7 +28,7 @@ export function readRuns(dir = path.join(COLLECTED_DIR, 'runs')): RunRecord[] {
 
 export function collectorStatus(env: Record<string, string>, now = new Date()): CollectorStatus {
   const creds = new Credentials(env, path.dirname(ENV_FILE))
-  const runs = readRuns()
+  const runs = readRuns().filter(r => Boolean(r.finished_at))
   const lastByCall = new Map<string, CallState['last']>()
   for (const run of runs) for (const c of run.calls ?? []) {
     lastByCall.set(c.call_id, { runId: run.run_id, at: c.finished_at ?? c.started_at ?? run.started_at, completeness: c.completeness, reasons: c.reasons ?? [] })

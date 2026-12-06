@@ -1113,11 +1113,20 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
   const localCollectEnabled = !demo && import.meta.env.VITE_AEGI_COLLECTOR_STATUS !== 'off'
   const connectedCount = rows.filter(row => connections[row.provider]).length
 
-  const [liveCollectOpen, setLiveCollectOpen] = useState(false)
+  const [liveCollectOpen, setLiveCollectOpen] = useState(() => {
+    try { return sessionStorage.getItem('aegi_live_collect_open') === '1' } catch { return false }
+  })
   const [liveCollectProvider, setLiveCollectProvider] = useState<string | null>(null)
   const [liveCollectAutoStart, setLiveCollectAutoStart] = useState(false)
   const [isCollectingGlobal, setIsCollectingGlobal] = useState(false)
   const wasCollectingRef = useRef(false)
+
+  useEffect(() => {
+    try {
+      if (liveCollectOpen) sessionStorage.setItem('aegi_live_collect_open', '1')
+      else sessionStorage.removeItem('aegi_live_collect_open')
+    } catch { /* ignore */ }
+  }, [liveCollectOpen])
 
   useEffect(() => {
     if (!localCollectEnabled) return
@@ -1129,8 +1138,18 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
         const d = await res.json()
         const running = d.state === 'running'
         setIsCollectingGlobal(running)
+        if (running && d.phase1PublishedAt) {
+          try {
+            if (sessionStorage.getItem('aegi_phase1_reloaded_at') !== d.phase1PublishedAt) {
+              sessionStorage.setItem('aegi_phase1_reloaded_at', d.phase1PublishedAt)
+              window.location.reload()
+              return
+            }
+          } catch { /* ignore */ }
+        }
         if (wasCollectingRef.current && d.state === 'done') {
           wasCollectingRef.current = false
+          try { sessionStorage.removeItem('aegi_phase1_reloaded_at') } catch { /* ignore */ }
           window.setTimeout(() => window.location.reload(), 800)
           return
         }

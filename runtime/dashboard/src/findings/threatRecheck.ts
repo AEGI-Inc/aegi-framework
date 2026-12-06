@@ -37,7 +37,8 @@ export function getThreatRecheckProviders(
 }
 
 export interface CollectStatusResponse {
-  state: 'idle' | 'running' | 'done' | 'failed'
+  state: 'idle' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
+  phase?: 'collecting' | 'normalizing' | 'publishing' | null
   jobId?: string
   provider?: string
   startedAt?: string

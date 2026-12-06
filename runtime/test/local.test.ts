@@ -762,6 +762,136 @@ test('비동기 수집: 202 즉시 반환, 진행 상태 API, 중복 실행 차�
   }
 })
 
+test('POST /__aegi/collect-cancel 로 실행 중인 수집을 중지하고 state 가 cancelled 로 바뀐다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-collect-cancel-'))
+  const local = openDb(path.join(dir, 'local.sqlite'))
+  await migrate(local)
+
+  let aborted = false
+  let releaseRunner!: () => void
+  const server = await startServer({
+    host: '127.0.0.1',
+    port: 0,
+    env: {},
+    local,
+    logs: null,
+    collectRunner: async (_provider, log, signal) => {
+      log?.('1/4 수집 시작')
+      await new Promise<void>(resolve => {
+        releaseRunner = resolve
+        signal?.addEventListener('abort', () => {
+          aborted = true
+          resolve()
+        }, { once: true })
+      })
+    },
+  })
+
+  try {
+    const addr = server.address() as { port: number }
+    const base = `http://127.0.0.1:${addr.port}`
+
+    // 대기 중 중지 요청은 409
+    const idleCancel = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(idleCancel.status, 409)
+
+    // 수집 시작
+    const startRes = await fetch(`${base}/__aegi/collect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'slack' }),
+    })
+    assert.equal(startRes.status, 202)
+
+    // 중지 요청 -> 200 ok + AbortSignal 전달 + state: cancelled
+    const cancelRes = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(cancelRes.status, 200)
+    assert.equal(aborted, true)
+
+    // finally 정리 대기 후 상태 확인 및 재수집 가능 확인
+    await new Promise(r => setTimeout(r, 30))
+    const st = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string; error: string | null }
+    assert.equal(st.state, 'cancelled')
+    assert.equal(st.error, null)
+
+    const restartRes = await fetch(`${base}/__aegi/collect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'github' }),
+    })
+    assert.equal(restartRes.status, 202)
+    releaseRunner?.()
+  } finally {
+    server.close()
+    local.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('정규화(normalizing) 중 중지는 cancelling → cancelled, 게시(publishing) 중 중지는 409', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-collect-cancel-phase-'))
+  const local = openDb(path.join(dir, 'local.sqlite'))
+  await migrate(local)
+
+  let phaseGate!: () => void
+  let runnerLog!: (line: string) => void
+  let runnerSignal!: AbortSignal
+  const server = await startServer({
+    host: '127.0.0.1',
+    port: 0,
+    env: {},
+    local,
+    logs: null,
+    collectRunner: async (_provider, log, signal) => {
+      runnerLog = log!
+      runnerSignal = signal!
+      await new Promise<void>(resolve => { phaseGate = resolve })
+      if (signal?.aborted) {
+        const { CollectionCancelledError } = await import('../src/pipeline.ts')
+        throw new CollectionCancelledError()
+      }
+      return { snapshotId: 'snap-ok', findings: 1 }
+    },
+  })
+
+  try {
+    const addr = server.address() as { port: number }
+    const base = `http://127.0.0.1:${addr.port}`
+
+    // 1. 정규화 단계 중지 -> 200 state: cancelling -> 종료 후 cancelled
+    const s1 = await fetch(`${base}/__aegi/collect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    assert.equal(s1.status, 202)
+    runnerLog('2/3 정규화 (run r1)')
+    const c1 = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(c1.status, 200)
+    const c1Body = await c1.json() as { ok: boolean; state: string }
+    assert.equal(c1Body.state, 'cancelling')
+    assert.equal(runnerSignal.aborted, true)
+    phaseGate()
+    await new Promise(r => setTimeout(r, 30))
+    const st1 = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string }
+    assert.equal(st1.state, 'cancelled')
+
+    // 2. 게시 단계 중지 -> 409 publishing, 이후 정상 done
+    const s2 = await fetch(`${base}/__aegi/collect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    assert.equal(s2.status, 202)
+    runnerLog('3/3 판정과 게시')
+    const c2 = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(c2.status, 409)
+    const c2Body = await c2.json() as { error: string }
+    assert.equal(c2Body.error, 'publishing')
+    assert.equal(runnerSignal.aborted, false)
+    phaseGate()
+    await new Promise(r => setTimeout(r, 30))
+    const st2 = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string }
+    assert.equal(st2.state, 'done')
+  } finally {
+    server.close()
+    local.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('빈 시작 데이터셋, POST /__aegi/sample 전환, Splunk/AI 설정 저장 및 Splunk 연결 점검', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-empty-settings-'))
   const envFile = process.env.AEGI_ENV_FILE!
