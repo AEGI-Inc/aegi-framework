@@ -4,6 +4,8 @@
 
 각 절의 「호출별 API와 필요한 권한」 표는 수집기가 실제로 부르는 주소와 그 주소에 필요한 권한입니다. 수집 호출은 GET 과 조회용 POST(GitHub GraphQL, Cloud Logging 로그 조회)이고, 1Password 는 CLI·SDK 읽기 명령, `M365-34` 는 DNS 조회입니다. 권한 값이 코드에서 온 것인지 벤더 문서에서 온 것인지는 표마다 적었습니다.
 
+같은 내용을 권한 기준으로 묶은 목록은 [saas-permission-api-list.md](saas-permission-api-list.md) 에 있습니다.
+
 ---
 
 ## 1. GitHub
