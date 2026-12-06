@@ -11,4 +11,4 @@
 
 ## scenarios.csv
 
-다른 SaaS에서 출발해 마지막 위협이 Gemini Enterprise 객체에서 일어나는 Cross-SaaS 시나리오 후보 39건이다. 열은 [threat-mapping/README.md](../README.md#scenarioscsv)의 양식을 따른다. `threats.csv`의 위협을 끝점(`end_threat_ids`)으로 두고, 경로에 드는 다른 SaaS 폴더의 위협 ID는 `notes`에 적었다. 성립 여부를 가리지 않고 나올 수 있는 경로를 모은 목록이라 모두 실행 전 후보다. 자기 권한 안에서만 도는 `SC-GEM-14`는 위협으로 보지 않아 뺐다. Gemini에서 출발해 다른 SaaS에서 끝나는 후보 53건은 [scenarios-backlog/](../scenarios-backlog/README.md)에 `GEMS-…`로 있다.
+다른 SaaS에서 출발해 마지막 위협이 Gemini Enterprise 객체에서 일어나는 Cross-SaaS 시나리오 후보 39건이다. 열은 [threat-mapping/README.md](../README.md#scenarioscsv)의 양식을 따른다. `threats.csv`의 위협을 끝점(`end_threat_ids`)으로 두고, 경로에 드는 다른 SaaS 폴더의 위협 ID는 `notes`에 적었다. 성립 여부를 가리지 않고 나올 수 있는 경로를 모은 목록이라 모두 실행 전 후보다. 자기 권한 안에서만 도는 `SC-GEM-14`는 위협으로 보지 않아 뺐다. Gemini에서 출발해 다른 SaaS에서 끝나는 후보는 [scenarios-backlog/](../scenarios-backlog/README.md)에 `BL-…`로 있다(옛 번호 `GEMS-…`는 그 줄의 `notes`에 남아 있다).

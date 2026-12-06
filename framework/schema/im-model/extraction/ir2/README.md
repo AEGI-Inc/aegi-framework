@@ -14,6 +14,8 @@ python carto_audit.py m365        # Cartography 노드 대조 -> out2/carto_audi
 python -m unittest test_norm_m365 test_map3_navigation
 ```
 
+이 README 가 적은 시험 파일(`test_norm_m365.py`, `test_map3_navigation.py`, `test_model_v1.py`, `test_map3.py`, `test_relation_contracts.py`)은 이 저장소에 옮겨지지 않았다. 그래서 `unittest` 명령과, 안에서 `test_map3`·`test_relation_contracts` 를 부르는 `verify_stage2.py` 는 그대로는 실패한다.
+
 - 출처(`collect/catalog.yaml` 의 `m365_*`): Graph v1.0 OpenAPI 와 CSDL, Graph 문서의 권한 표, Management Activity 스키마, Copilot 감사 스키마, Purview 감사 활동, Entra 감사 활동. 원문 스냅샷은 저장소 밖 로컬 폴더(`m365-docs/snapshot_2026-11-20`, 출처별 커밋은 그 폴더 manifest)에 있다.
 - 범위(`lexicons/m365.yaml`): 신원과 접근, 메일, OneDrive, SharePoint, Teams, 기기, 보안. OneNote, Planner, Forms, Loop, Lists 는 사용자 결정(11-20)으로 뺐다. `/me` 는 `/users/{id}` 별칭이라 뺐다.
 - `norm_m365.py`: 키는 CSDL `Key`(BaseType 사슬)와 `AlternateKeys`, EntitySet/Singleton 이면 global. 싱글턴에서 단일 포함 탐색만 거쳐 컬렉션 하나로 끝나는 타입은 global(transform). 바인딩은 `x-ms-docs-key-type`, 권한은 문서 권한 표, 감사는 카탈로그. 테넌트 실측(4순위) 폴더가 있으면 `tenant_log.ingest` 로 넣는다.

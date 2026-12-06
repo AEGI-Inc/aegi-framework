@@ -17,7 +17,7 @@
 ## 필요한 것
 
 - **Node.js 22.13 이상**
-- **Python 3**(표준 라이브러리만): 컴플라이언스의 「관리자 인증 보호」 검사에 쓴다. 없으면 그 검사만 실패로 기록된다.
+- **Python 3**(표준 라이브러리만): 컴플라이언스의 「관리자 인증 보호」 검사와 기준별 설정 판정(Config Findings)에 쓴다. 없으면 관리자 인증 검사는 실패로 기록되고, 설정 판정은 건너뛴다.
 - 1Password 를 수집할 때만 **1Password CLI(`op`)**: 수집기가 사용자·그룹 목록을 `op` 로 읽는다. 없으면 Adapters 카드에 「op CLI 미설치」가 뜬다. 설치: https://developer.1password.com/docs/cli/get-started/
 - 저장소를 clone해 쓰는 경우에만 **Git**과 처음 한 번 패키지를 받을 **인터넷**이 필요하다. 배포 zip은 바로 실행된다.
 
@@ -213,7 +213,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | 운영 | 설치판 | 방법 |
 | --- | --- | --- |
 | Cloudflare KV Vault (자격증명) | `.env` 하나 | 엔진 수집기가 원래 `.env` 형식을 읽는다. tenant 식별값도 `.env` 에서 수집 설정으로 만든다 (`src/collectorConfig.ts`) |
-| Cloudflare D1 (스냅샷, 예외, 조치, 로그 캐시) | `data/aegi.sqlite` (`node:sqlite`) | D1Like, SqlExecutor 어댑터 (`src/db.ts`). 마이그레이션은 운영과 같은 세 묶음 |
+| Cloudflare D1 (스냅샷, 예외, 조치, 로그 캐시) | `data/aegi.sqlite` (`node:sqlite`) | D1Like, SqlExecutor 어댑터 (`src/db.ts`). 마이그레이션은 운영과 같은 네 묶음 |
 | `npm run publish` (D1 REST) | `src/publish.ts` | 엔진 `computeSnapshot`, `loadSnapshot`, 번들 대조, `setHead` 를 같은 순서로 |
 | Pages + Function, 지역 AI Worker | Node HTTP 서버 하나 (`src/server.ts`) | 대시보드 `handleMeasured` 를 그대로 부르고 바인딩만 로컬로 |
 | KV 로그인 기록 | 메모리 | 비밀번호가 없으면 서버가 서명한 세션을 붙인다. 운영의 공개 접속은 로그 검색을 막기 때문이다 |
@@ -221,7 +221,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 
 Timeline, AI `search_logs`/`read_logs` 는 운영과 같은 코드가 같은 Splunk REST 요청을 보낸다.
 
-Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬에서 돌고 Python 3 이 필요하다. 다른 Python 은 `AEGI_PYTHON` 으로 지정한다. Python 이 없으면 검사가 실패로 기록된다.
+Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬에서 돌고 Python 3 이 필요하다. 다른 Python 은 `AEGI_PYTHON` 으로 지정한다. Python 이 없으면 검사가 실패로 기록된다. 기준별 설정 판정도 같은 Python 을 쓰며, 없으면 그 단계만 건너뛴다.
 
 ## 지금 판에 없는 것
 

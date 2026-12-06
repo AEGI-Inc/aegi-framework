@@ -27,7 +27,7 @@
 | `uncertainty.yaml` | 「모름」 15행과 원본 enum 셋 | 명세 `Relation_Schema_v3`, `Object_Schema_v4.1`, `Profile_Schema_v4.2` |
 | | 엔진의 불확실, 열림 사유 (`engine_reasons`). EA 못 푼 구간 사유 넷은 엔진 `effectiveAccess/types.ts`에서 | 대시보드, adapter-engine |
 | `activities.yaml` | 관측 9종, 증거 관계 7종 | 대시보드 |
-| `activity_types.yaml` | **사건 사전** (초안). 원본 사건 종류(`provider|event_type`) 449줄마다 행위, 효과(관계 17종 이름과 자리), 수집 호출마다 원본 칸 위치. 형식은 명세 `Activity_Schema_v1`, 검사는 `validation/check_activity_types.py`. 엔진은 생성 코드로 읽어 사건 기록(Activity)과 Okta 감사 관측을 만든다 | **이 파일이 정본** (초안). 11-04 운영 로그 418종 분류를 씨앗으로 옮겼다 |
+| `activity_types.yaml` | **사건 사전** (초안). 원본 사건 종류(`provider|event_type`) 498줄마다 행위, 효과(관계 17종 이름과 자리), 수집 호출마다 원본 칸 위치. 형식은 명세 `Activity_Schema_v1`, 검사는 `validation/check_activity_types.py`. 엔진은 생성 코드로 읽어 사건 기록(Activity)과 Okta 감사 관측을 만든다 | **이 파일이 정본** (초안). 11-04 운영 로그 418종 분류를 씨앗으로 옮겼다 |
 | `threat_types.yaml` | **위협 유형 넷**. 비인가 접근, 권한 상승, 데이터 반출, 추적성 상실의 뜻, 기준선, 방향, 가르는 기준과 대표 유형 순서, 조직 밖 표시. 엔진은 사본에서 생성한 `THREAT_TYPES`, `THREAT_TYPE_ORDER`로 읽는다 | **이 파일이 정본** (aegi-knowledge#346, 2026-11-19). 그 전에는 엔진 `contract.ts`와 위협 판정 명세 5절 「유형 표」 |
 | `policies.yaml` | 위협 제목 규칙과 제목 검사. 위협 판정은 엔진 [위협 판정 명세 V2](../../../specs/AEGI_THREAT_JUDGMENT_V2.md)를 따른다 | 대시보드, adapter-engine 위협 제목 |
 | `judgments.yaml` | EA level 넷 | 명세 `Effective_Access_Schema_v1` |

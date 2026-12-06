@@ -19,16 +19,16 @@ Profile overlay 변경은 하지 않았다. Google 사용자와 Okta 정책·규
 
 ## 대시보드 로컬 실행 연동
 
-로컬 개발에서는 `local_service.py --objects <기존 objects.json> --db <별도 sqlite 경로> --dashboard-origin <대시보드 origin>`으로 검사 서비스를 `127.0.0.1`에서 실행한다. 대시보드 Vite 개발 서버의 `AEGI_COMPLIANCE_LOCAL=1`은 `/api/compliance`를 이 서비스에 프록시한다. 기준 저장, 검사 실행 및 고정된 입력 Object 기반 이력 조회를 제공하며 SaaS 수집은 하지 않는다. 관리자 인증 한 항목만 등록돼 있다.
+로컬 개발에서는 `local_service.py --objects <기존 objects.json> --db <별도 sqlite 경로> --dashboard-origin <대시보드 origin>`으로 검사 서비스를 `127.0.0.1`에서 실행한다. 대시보드 Vite 개발 서버의 `AEGI_COMPLIANCE_LOCAL=1`은 `/api/compliance`를 이 서비스에 프록시한다. 기준 저장, 검사 실행 및 고정된 입력 Object 기반 이력 조회를 제공하며 SaaS 수집은 하지 않는다. 등록된 검사는 관리자 인증(`admin_auth`)과 관리자 권한 변경 알림(`admin_privilege_alert`) 두 개다.
 
 이 연결은 로컬 시연용이다. SQLite는 로컬 DB이고 기존 D1 검사 이력이 아니다. 운영 인증·테넌트 격리, 회사 기준 권한·버전, 생산 엔진 실행 경로와 D1 저장, 배포 설정은 아직 연결되지 않았다. 로컬 HTTP를 운영 네트워크에 노출하지 않는다.
 
 ## 운영 연결 구현 초안 (미배포)
 
-`checks.py`가 공통 진단 등록부다. `worker.ts`는 대시보드의 D1 대기열에서 요청을 선점하고 요청에 고정된 스냅샷과 회사 기준으로 진단한다. 수집은 하지 않는다. 대시보드 마이그레이션 0008과 인증 API가 선행되어야 한다. 현재 회사 구분은 서버 설정 `AEGI_COMPLIANCE_WORKSPACE`에 고정된 단일 작업 공간이며, 공용 팀 로그인은 여러 회사 간 인증이나 격리를 제공하지 않는다. 서로 다른 회사에 공유 배포하면 안 된다.
+`checks.py`가 공통 진단 등록부다. `worker.ts`는 대시보드의 D1 대기열에서 요청을 선점하고 요청에 고정된 스냅샷과 회사 기준으로 진단한다. 수집은 하지 않는다. 대시보드 마이그레이션 0009(`0009_compliance.sql`)와 인증 API가 선행되어야 한다. 현재 회사 구분은 서버 설정 `AEGI_COMPLIANCE_WORKSPACE`에 고정된 단일 작업 공간이며, 공용 팀 로그인은 여러 회사 간 인증이나 격리를 제공하지 않는다. 서로 다른 회사에 공유 배포하면 안 된다.
 
 서버와 엔진에 같은 `AEGI_COMPLIANCE_WORKSPACE`를 설정한다. 엔진 워커는 `npm run compliance:worker -- preview --watch`로 대기열을 감시한다. `--watch` 없이 실행하면 1건 처리 후 끝난다. 실제 배포 방식과 자격 증명, 프로세스 관리, 마이그레이션과 연결 검증은 별도 작업이며, 현재 로컬 시험만 마쳤다. 요청된 스냅샷이 실행 전 삭제되면 실패로 남으며 다른 스냅샷으로 대체하지 않는다. 실패한 요청은 새 검사 요청으로 재시도한다.
 
-상시 서버 설치 초안: `npm run compliance:bundle`로 Node 실행 파일을 만들고 `worker.mjs`, `checks.py`, `admin_auth_compliance.py`를 `/opt/aegi-compliance/`에 설치한다. 전용 `aegi-compliance` 사용자와 `/etc/aegi-compliance/worker.env`에는 해당 D1 권한만 있는 Cloudflare 토큰과 `AEGI_COMPLIANCE_WORKSPACE`를 제공하고 `deploy/aegi-compliance.service`를 설치한다. 기존 Splunk 서비스나 설정을 변경하지 않는다. 시스템 서비스 설치·권한·로그 확인은 해당 서버에 접근해 실제 검증한 뒤 완료로 기록한다.
+상시 서버 설치 초안: `npm run compliance:bundle`로 Node 실행 파일을 만들고 `worker.mjs`, `checks.py`, `admin_auth_compliance.py`, `admin_privilege_alert.py`를 `/opt/aegi-compliance/`에 설치한다. 전용 `aegi-compliance` 사용자와 `/etc/aegi-compliance/worker.env`에는 해당 D1 권한만 있는 Cloudflare 토큰과 `AEGI_COMPLIANCE_WORKSPACE`를 제공하고 `deploy/aegi-compliance.service`를 설치한다. 기존 Splunk 서비스나 설정을 변경하지 않는다. 시스템 서비스 설치·권한·로그 확인은 해당 서버에 접근해 실제 검증한 뒤 완료로 기록한다.
 
 2026-11-04 운영 현황: 서버의 `aegi-compliance.service`가 D1 요청을 처리한다. 운영 D1에서 실제 스냅샷으로 1회 시험했고 시험 이력은 삭제했다. 페이지 배포 여부는 대시보드 배포 상태에서 확인한다.
