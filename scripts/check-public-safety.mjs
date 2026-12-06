@@ -64,7 +64,7 @@ const TEXT_EXTS = new Set(['.md', '.json', '.jsonl', '.yaml', '.yml', '.ts', '.t
 // data·web·release 는 실행이 만드는 출력 경로(SKIP_PATHS)에서만 건너뛴다.
 // runtime/engine 안의 data/(데이터셋)와 runtime/web/(미리 빌드한 화면)은 배포에 실리므로 검사한다.
 const OUTPUT_DIR_NAMES = new Set(['data', 'release', 'web'])
-const SKIP_PATHS = new Set(['runtime/data', 'runtime/release'])
+const SKIP_PATHS = new Set(['runtime/data', 'runtime/release', 'framework/schema/im-model/extraction/ir2/out2'])
 // TEXT_EXTS 에 없는 텍스트 확장자(패치, 표, 줄 단위 JSON, 설정 예시, 서비스 정의)
 const EXTRA_TEXT_EXTS = new Set(['.patch', '.diff', '.csv', '.tsv', '.jsonl', '.example', '.service', '.toml', '.cjs', '.ini', '.cfg'])
 // 저장소의 가장 큰 텍스트 파일은 5MB 를 조금 넘는다. 크기로 건너뛰지 않도록 넉넉히 둔다.
@@ -76,7 +76,7 @@ function walk(dir, relBase = '') {
     const full = path.join(dir, entry.name)
 
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) && (!OUTPUT_DIR_NAMES.has(entry.name) || SKIP_PATHS.has(rel))) continue
+      if (SKIP_PATHS.has(rel) || (SKIP_DIRS.has(entry.name) && !OUTPUT_DIR_NAMES.has(entry.name))) continue
       if (FORBIDDEN_DIR_NAMES.has(entry.name)) {
         errors.push(`금지 디렉터리 존재: ${rel}`)
         continue

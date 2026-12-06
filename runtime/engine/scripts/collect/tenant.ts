@@ -14,7 +14,7 @@ import { normalizeOktaOrgUrl } from './lib/auth'
 import type { CollectorConfig, Credentials } from './config'
 
 export function oktaTenantMismatch(config: CollectorConfig, creds: Credentials): string | null {
-  const want = config.okta.orgHost?.trim().toLowerCase()
+  const want = config.okta?.orgHost?.trim().toLowerCase()
   const url = creds.get('OKTA_ORG_URL')
   if (!want || !url) return null
   let host: string
