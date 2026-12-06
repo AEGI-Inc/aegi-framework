@@ -24,7 +24,6 @@ export const DEFAULT_GWS_GRANTED_SCOPES = [
   'calendar.readonly',
   'chrome.management.appdetails.readonly',
   'chrome.management.profiles.readonly',
-  'chrome.management.reports.readonly',
   'chrome.management.telemetry.readonly',
   'cloud-identity.devices.readonly',
   'drive.labels.readonly',

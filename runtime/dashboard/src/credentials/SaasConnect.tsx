@@ -165,7 +165,7 @@ const OAUTH_SPECS: Record<'okta' | 'salesforce' | 'gws' | 'slack' | 'github' | '
     clientSecretOptional: true,
     refreshTokenEnv: 'SALESFORCE_COLLECTOR_REFRESH_TOKEN',
     scopes: [
-      { scope: 'api', label: 'REST / Tooling API SOQL 읽기 조회 (SF-01~10, SFS-01, SF-90)', defaultChecked: true },
+      { scope: 'api', label: 'REST / Tooling API SOQL 읽기 조회 (SF-01~12, SFS-01, SF-90)', defaultChecked: true },
       { scope: 'refresh_token', label: '오프라인 갱신 토큰 발급 (refresh_token)', defaultChecked: true },
     ],
   },
@@ -288,7 +288,7 @@ const OAUTH_SPECS: Record<'okta' | 'salesforce' | 'gws' | 'slack' | 'github' | '
     clientSecretOptional: false,
     refreshTokenEnv: 'GCP_COLLECTOR_REFRESH_TOKEN',
     scopes: [
-      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~06, 수집기는 GET만 전송)', defaultChecked: true },
+      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~07, 수집기는 읽기 호출만 전송)', defaultChecked: true },
     ],
   },
 }
@@ -754,7 +754,6 @@ const GWS_DWD_EXTRA_SCOPES: Array<{ scope: string; label: string }> = [
   { scope: 'https://www.googleapis.com/auth/apps.alerts', label: 'Alert Center 보안 알림 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.appdetails.readonly', label: 'Chrome 앱 상세 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.profiles.readonly', label: 'Chrome 프로필 조회' },
-  { scope: 'https://www.googleapis.com/auth/chrome.management.reports.readonly', label: 'Chrome 관리 리포트 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.telemetry.readonly', label: 'Chrome 텔레메트리 조회' },
   { scope: 'https://www.googleapis.com/auth/cloud-identity.devices.readonly', label: 'Cloud Identity 기기 조회' },
   { scope: 'https://www.googleapis.com/auth/drive.labels.readonly', label: 'Drive 라벨 조회' },
@@ -799,7 +798,6 @@ const GWS_DWD_SCOPES = [
   'https://www.googleapis.com/auth/apps.alerts',
   'https://www.googleapis.com/auth/chrome.management.appdetails.readonly',
   'https://www.googleapis.com/auth/chrome.management.profiles.readonly',
-  'https://www.googleapis.com/auth/chrome.management.reports.readonly',
   'https://www.googleapis.com/auth/chrome.management.telemetry.readonly',
   'https://www.googleapis.com/auth/cloud-identity.devices.readonly',
   'https://www.googleapis.com/auth/drive.labels.readonly',

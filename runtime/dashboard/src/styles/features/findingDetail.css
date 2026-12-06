@@ -985,3 +985,61 @@
 .fd-evidence-rawbtn:hover {
   border-color: var(--color-text-primary);
 }
+
+/* 추적성 상실 실행 가능 인원 표(2026-12-02). 차단 지점 표 자리에 두고 글씨, 선은 차단 지점 표와 같게 */
+.fd-trace-logo {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.fd-trace-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-trace-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.fd-trace-record b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.fd-trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.fd-trace-table th {
+  padding: 7px 10px;
+  font-weight: var(--font-weight-bold);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.fd-trace-table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.fd-trace-table td b {
+  font-weight: var(--font-weight-bold);
+}

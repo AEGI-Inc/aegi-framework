@@ -17,3 +17,23 @@ export function writeJson(file, v) {
   const fd = fs.openSync(file, 'w')
   try { for (const chunk of jsonChunks(v)) fs.writeSync(fd, chunk) } finally { fs.closeSync(fd) }
 }
+
+// 배열을 원소 하나씩 받아 writeJson(file, 배열)과 같은 바이트로 쓴다. 원소를 붙잡아 두지 않는다(사건 기록처럼 큰 배열)
+export function createJsonArrayWriter(file, size = 1 << 20) {
+  const fd = fs.openSync(file, 'w')
+  let buf = '', count = 0, closed = false
+  const flush = () => { if (buf) { fs.writeSync(fd, buf); buf = '' } }
+  return {
+    push(v) {
+      if (closed) throw new Error(`${file}: 닫은 뒤 push`)
+      const s = JSON.stringify(v, null, 1)
+      buf += (count++ ? ',\n ' : '[\n ') + (s === undefined ? 'null' : s.replaceAll('\n', '\n '))
+      if (buf.length >= size) flush()
+    },
+    close() {
+      if (closed) return
+      closed = true
+      try { buf += count ? '\n]\n' : '[]\n'; flush() } finally { fs.closeSync(fd) }
+    },
+  }
+}
