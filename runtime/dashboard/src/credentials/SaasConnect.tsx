@@ -272,7 +272,7 @@ const OAUTH_SPECS: Record<'okta' | 'salesforce' | 'gws' | 'slack' | 'github' | '
     clientSecretOptional: false,
     refreshTokenEnv: 'GCP_COLLECTOR_REFRESH_TOKEN',
     scopes: [
-      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~06, 수집기는 GET만 전송)', defaultChecked: true },
+      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~07, 수집기는 읽기 호출만 전송)', defaultChecked: true },
     ],
   },
 }

@@ -1,4 +1,4 @@
-# 10대 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
+# 9개 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
 
 수집 엔진과 카탈로그 수집기가 요구하는 **SaaS별 · 연결 우선순위별 권한 스코프** 전체 목록입니다.
 
@@ -89,11 +89,3 @@
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Application Permissions) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
 | **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 27종 + Office 365 Management API 권한 3종 (관리자 동의)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 27종과 Office 365 Management APIs 권한 3종 부여 후 Admin consent 승인 | `M365-01~34` |
-
----
-
-## 10. AWS
-
-| 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (IAM Policy) | 대응 수집 항목 |
-| :---: | :--- | :--- | :--- | :--- |
-| **1순위** | **수집 전용 IAM 사용자 액세스 키**<br>(`CRED-AWS-01`, `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY`) | **IAM 읽기 전용 권한** | 최소 읽기 17개 액션 또는 AWS 관리형 정책 `ReadOnlyAccess` | `AWS-01~06` (`AWS-01` 계정 확인, `AWS-02` IAM, `AWS-03` EC2·네트워크, `AWS-04` RDS, `AWS-05` S3, `AWS-06` Lambda · 총 18개 `List`·`Describe`·`Get` 읽기 전용 조회) |
