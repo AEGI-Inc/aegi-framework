@@ -149,7 +149,8 @@ export function gwsScopeFor(source: string, template: string): string | null {
     // Discovery 에 scope 가 없다. 실측(2026-11-02)으로 이 scope 만 토큰 scope 오류가 아닌 권한 판정까지 갔다
     if (/\/(chromeBrowsers|enrollmentTokens)\b/.test(template)) return 'admin.directory.device.chromebrowsers.readonly'
     if (template.includes('/connectorConfigs')) return 'chrome.management.connectors.readonly' // 2026-11-19 실측 403 insufficient_scope 가 요구
-    return 'chrome.management.reports.readonly'
+    // 위 규칙에 없는 자원은 실행하지 않고 후보로 남긴다. reports scope 는 도메인 전체 위임 목록에서 뺐다 (2026-12-06)
+    return null
   }
   if (source !== 'gws_directory') return null
   const t = template.replace('/admin/directory/v1', '')
