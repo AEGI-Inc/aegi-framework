@@ -133,7 +133,7 @@ g2 에서 이 규칙이 만드는 간선은 15개다. 이제 계산에 쓰는 �
 
 | 어디 | 기계가 읽는 칸 |
 | --- | --- |
-| 관계의 조건 갈래 18개 | `match` |
+| 관계의 조건 갈래 50개 | `match` |
 | 객체 참조 | `grantee.skip_if` |
 | 사전 표와 속성 규칙 6개 | `select`(걸 객체), `items`(돌 목록), `cases[].match`, `ends`(간선 끝 찾기), `uncertain_if` |
 | 간선 끝 찾기 | `resolvers`: `tenant_of`, `tenants_of`, `owner`, `scope` |
@@ -158,6 +158,8 @@ SaaS 를 넘는 연결은 옛 대시보드 코드 `normalize-v2/cross.ts`, `iden
 | `federated_subject` (M2) | Principal 사이 양방향 | IdP 가 대상 테넌트에 붙어 있으면 Link `resolved`, 아니면 `possibly_same` | stated | `saml_external_identity`, `okta_app_assignment_username`, `okta_app_assignment_salesforce` |
 | `natural_key` (M3) | Principal 사이 양방향 | Link `possibly_same`, `valid_from` 을 남긴다. Slack, Salesforce, Atlassian, GitHub | stated | `natural_key_email` (Slack 만) |
 | `log_correlation` (M4) | Principal 사이 양방향 | Link `possibly_same` (자동화) | observed | `worker_log_correlation` |
+
+표는 키 종류 13개 중 7개만 적었다. 나머지 6개(`request_host`, `request_resource`, `action_resource`, `vendor_app_pair`, `credential_endpoint`, `directory_principal`)는 `crosswalk.yaml` 의 `kinds` 에 있는 `meaning` 을 본다.
 
 관계와 Link 의 경계는 새로 정하지 않았다. 출발이 Principal 이면 Link, 교차 관계는 stated 만이다(S9 가 본다). 관계의 효과도 이미 있다(`runs_as` Automation>Credential, `registered_in` Integration>Tenant). 다리만 놓이면 기존 계산이 그대로 이어진다. 여기서 만든 관계 행에는 `cross_provider: true` 를 단다(`relation_marks`). GitHub 앱 설치에서 조직으로 가는 것 같은 SaaS 안 `registered_in` 과 가르기 위해서다.
 
@@ -196,7 +198,7 @@ g2 실측(2026-10-02 판)으로 다시 만들어 보면 대시보드가 이은 L
 
 **대시보드와 다르게 적은 것 하나: M2 를 `resolved` 로 올리는 근거.** 대시보드는 Okta 앱 이름(ghec, github)으로 대신 본다. 명세는 `tenant_pointer` 가 만든 `registered_in` 이 b 의 테넌트에 있어야 한다(Link_Schema_v3 M2 의 키 「앱 ↔ 대상 테넌트」). 그래서 g2 의 SAML 3건이 명세대로면 `possibly_same` 이다. 그 관계 한 줄을 넣어 보면 `resolved` 로 돌아온다. 팀 결정 `open.federated_proof` 로 남겼다.
 
-팀이 정할 것은 `open` 에 적었다. 실행 기록만 근거로 한 교차 관계(정답 위협 B), 상대가 없는 벤더 연결, `registered_in` 이름, M2 근거, 그룹 push 다. 정해진 것은 `decided` 로 옮긴다. 지금 9개다(Link 재료 보존, GWS 별칭 단계, Okta 클라이언트 = 앱, 앱 계정 거르기, 같은 이메일은 같은 사람, 같은 provider 계정 여럿, 사람 메일 주소를 쓰는 서비스 계정, Slack 프로필은 계정 아님, 감사 로그에만 나오는 시스템 행위자).
+팀이 정할 것은 `open` 에 적었다. 실행 기록만 근거로 한 교차 관계(정답 위협 B), 상대가 없는 벤더 연결, `registered_in` 이름, M2 근거, 그룹 push 다. 정해진 것은 `decided` 로 옮긴다. 지금 10개다(Link 재료 보존, GWS 별칭 단계, 확인된 별칭 도메인 주소 단계, Okta 클라이언트 = 앱, 앱 계정 거르기, 같은 이메일은 같은 사람, 같은 provider 계정 여럿, 사람 메일 주소를 쓰는 서비스 계정, Slack 프로필은 계정 아님, 감사 로그에만 나오는 시스템 행위자).
 
 ### GWS 별칭과 `level_cap` (2026-10-19)
 
@@ -442,7 +444,7 @@ member_of:
   outside_template: {cells: 78, with_edges: 78}
 ```
 
-template 이 받는 칸만 `edges` 에 적었고, 받지 않는 칸에서 간선이 나온 수는 `outside_template` 에 센다. 결과는 **간선을 만드는 것 10종, 거르기만 하는 것 1종(`excludes`), 안 읽는 것 6종**이다.
+template 이 받는 칸만 `edges` 에 적었고, 받지 않는 칸에서 간선이 나온 수는 `outside_template` 에 센다. 결과는 **간선을 만드는 것 11종, 거르기만 하는 것 1종(`excludes`), 안 읽는 것 5종**이다.
 
 ## 0단계 확인 (2026-10-03)
 
@@ -476,8 +478,8 @@ template 이 받는 칸만 `edges` 에 적었고, 받지 않는 칸에서 간선
 | --- | --- |
 | 계약 필드 `rotation`, `grant_target` 이 대시보드 계약값 표(`INTERFACE_CONTRACT_VALUES`)에 없다 | **의도로 정리했다(1단계).** 대시보드는 Profile 이 없어 행(judged)에서 판정할 필드를 고른다. 행 필드에 `direction`, `credential_kind` 를 더한 9개다. 허용값은 사전에서 오고, 고르는 목록은 대시보드 `scripts/ontology/generate.ts` 의 `JUDGED_FIELDS` 다. 두 필드를 넣으면 대시보드 정규화와 검증 결과가 바뀐다 |
 | 대시보드는 Link level 로 v1 값 `candidate`, `inferred` 도 받는다(약한 쪽으로 본다). 명세에는 없다 | 2단계 신원 등급 합치기 |
-| 엔진이 안 읽는 관계 6종: `permits`, `registered_by`, `authenticates_with`, `applies_to`, `evaluates`, `trusts` | 팀 결정 #4 (읽는다 / 정보 관계 / 보류) |
-| **엔진은 template 을 따지지 않는다.** template 밖 1,244칸 중 574칸에서 간선을 낸다(`has_role_on`, `member_of`, `registered_in`, `acts_as`, `runs_as`, `receives_into`, `shared_with` 는 거의 전부). 대시보드 데이터 검사(`validate:data`)도 관계 이름, 참조, 역할 자리만 본다. `check_power` 가 재는 template 의 거부력은 이 저장소의 Slack 수집기에서만 작동하고, 거기서도 위반을 출력만 한다 | template 검사를 어디에 걸지 정한다 |
+| 엔진이 안 읽는 관계 5종: `permits`, `registered_by`, `applies_to`, `evaluates`, `trusts` | 팀 결정 #4 (읽는다 / 정보 관계 / 보류) |
+| **엔진은 template 을 따지지 않는다.** template 밖 1,242칸 중 572칸에서 간선을 낸다(`has_role_on`, `member_of`, `registered_in`, `acts_as`, `runs_as`, `receives_into`, `shared_with` 는 거의 전부). 대시보드 데이터 검사(`validate:data`)도 관계 이름, 참조, 역할 자리만 본다. `check_power` 가 재는 template 의 거부력은 이 저장소의 Slack 수집기에서만 작동하고, 거기서도 위반을 출력만 한다 | template 검사를 어디에 걸지 정한다 |
 | **표현 등급과 엔진이 관계를 다르게 나눈다.** 아래 표 | 2단계 효과 종류 합치기 |
 | `engine_probe` 대조 도구 `check_dashboard.py`는 2026-10-21(`e6b9e3b`)에 지웠다. 지금 대조하는 도구가 없어 엔진이 바뀌어도 `engine_probe`는 따라 바뀌지 않는다 | 대시보드 CI 에 넣을지 정한다. 넣으면 엔진 동작을 바꿀 때마다 사전도 고쳐야 한다(1단계 PR 에서는 뺐다) |
 
@@ -487,7 +489,7 @@ template 이 받는 칸만 `edges` 에 적었고, 받지 않는 칸에서 간선
 | --- | --- |
 | 구조 (접힘) | `contained_in`: A, F, M, U, 조건에 따라 G(Slack 공개 채널), T(컨테이너 바인딩) |
 | 접근 (펼침) | `has_role_on` G, `member_of` M과 G, `owned_by` A와 G, `excludes` 거르기만, `permits`, `applies_to`, `evaluates` 안 읽음 |
-| 신뢰 (펼침, 강조) | `shared_with` G, `receives_into` G와 F, `runs_as` A와 F, `acts_as` A, `triggered_by` T, `registered_in` U, `authenticates_with`, `trusts`, `registered_by` 안 읽음 |
+| 신뢰 (펼침, 강조) | `shared_with` G, `receives_into` G와 F, `runs_as` A와 F, `acts_as` A, `triggered_by` T, `registered_in` U, `authenticates_with` 조건에 따라 A(조직·앱 소유 bearer 토큰), `trusts`, `registered_by` 안 읽음 |
 
 - 명세는 `contained_in` 을 **"접어도 정보 손실이 없다"**고 한다(`Relation_Schema_v3` 「`contained_in`은 기본으로 접는다」). 같은 값이 Object 쪽에 있다는 뜻으로는 맞다. 그런데 엔진은 이 관계에서 소속(M), 대행(A), 흐름(F) 간선을 만들고, Slack 공개 채널이면 테넌트 전원 읽기(G)까지 낸다. 화면에서 접으면 그 결론의 근거가 안 보인다
 - `shared_with`, `receives_into` 는 신뢰 등급("이 신원이 무엇으로 성립하나")인데 엔진은 권한(G)으로 쓴다. `check_twohop` 이 2홉 둘째에서 `shared_with` 를 뺀 것(사용자, 채널, 팀으로 이어지는 경로는 사용자의 권한이 아니다)은 방향이 달라 엔진과도 맞다. 어긋나는 것은 등급 이름이다
@@ -498,5 +500,5 @@ template 이 받는 칸만 `edges` 에 적었고, 받지 않는 칸에서 간선
 - **결론 경로 식(can, cause, know)**: 엔진에 표가 아니라 탐색 코드로 있다. 경로 식으로 적는 것은 정책을 술어로 다시 쓸 때(3단계)
 - **정본 참조 형식**(`provider:type:key=value`, 타입별 키): 팀 결정 #6 뒤
 - **벤더별 파일**(`providers/<벤더>.yaml`)과 항목별 출처 종류, **우리 실측 사실**(Okta 그룹에서 앱으로 끊기, Slack 기본 채널 기록뿐, IdP 그룹 채널 제한, Okta 에서 Slack 으로 교차 전달): 2단계
-- **효과 종류의 문, 차단, 기록뿐**, **「모름」 명세 15행 + 엔진 사유 19개를 한 목록으로**: 2단계
+- **효과 종류의 문, 차단, 기록뿐**, **「모름」 명세 15행 + 엔진 사유 30개를 한 목록으로**: 2단계
 - **명세 문서의 표를 사전 가리키기로 바꾸기**: 사전을 정본으로 두기로 정했다(결정 #1). 지금은 문서 표와 사전이 둘 다 있고 검사가 묶어 둔다. 문서 표를 사전 가리키기로 바꾸는 일이 남았다
