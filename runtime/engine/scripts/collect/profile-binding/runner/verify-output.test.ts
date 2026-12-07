@@ -74,6 +74,18 @@ test('JWK object with secret component d fails no_secret_values', () => {
   assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].d'))
 })
 
+test('JWK object with non-00 private key component d still fails no_secret_values', () => {
+  const chk = runVerify([
+    makeObj('okta:UserFactor:uf1', 'UserFactor', {
+      profile: {
+        keys: [{ kty: 'EC', crv: 'P-256', x: COORD, y: COORD, d: 'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg' }],
+      },
+    }),
+  ])
+  assert.equal(chk.ok, false)
+  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].d'))
+})
+
 test('Object without kty having x starting with 00 fails no_secret_values', () => {
   const chk = runVerify([
     makeObj('okta:UserFactor:uf1', 'UserFactor', {

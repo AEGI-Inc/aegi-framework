@@ -188,6 +188,7 @@ const TOKEN = [/^xox[abposr]-/, /hooks\.slack\.com\/services\//, /^gh[pousr]_[A-
 const SECRET_LEAF = new Set(['access_token', 'refresh_token', 'client_secret', 'signing_secret', 'verification_token', 'bot_access_token', 'app_token', 'api_token', 'sharedSecret', 'privateKeyData', 'password', 'passwordHash', 'passwordSalt'])
 const JWK_PUBLIC_FIELDS = new Set(['n', 'e', 'x', 'y'])
 const JWK_SECRET_FIELDS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'k']
+const JWK_SECRET_FIELD_SET = new Set(JWK_SECRET_FIELDS)
 const isJwkPublic = (parent, key) =>
   JWK_PUBLIC_FIELDS.has(key) &&
   parent && typeof parent === 'object' && !Array.isArray(parent) &&
@@ -203,7 +204,13 @@ const scan = (v, where, parent, key) => {
     if (!digest && !jwkPublic && TOKEN.some(r => r.test(v))) leaks.push(where)
   }
   else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${where}[${i}]`, v, i))
-  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (SECRET_LEAF.has(k) && x != null && x !== '') leaks.push(`${where}.${k}`); scan(x, `${where}.${k}`, v, k) }
+  else if (v && typeof v === 'object') {
+    const isJwkObj = typeof v.kty === 'string'
+    for (const [k, x] of Object.entries(v)) {
+      if ((SECRET_LEAF.has(k) || (isJwkObj && JWK_SECRET_FIELD_SET.has(k))) && x != null && x !== '') leaks.push(`${where}.${k}`)
+      scan(x, `${where}.${k}`, v, k)
+    }
+  }
 }
 for (const o of objects) scan(o.canonical.properties, o.fixture_key)
 scan(relations,'relations');scan(links,'links');scan(observations,'observations');scan(evidenceLinks,'evidence_links')
