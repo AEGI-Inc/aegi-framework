@@ -149,7 +149,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
   - `aegi.sqlite`: 그래프 스냅샷, 판정, 예외, 조치, 로그 캐시
   - `collected/`: 수집 원본
   - `datasets/`: 정규화 결과
-- 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다(비우면 PC 메모리의 60%, 2048~16384MB 자동 설정).
+- 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다. 비우면 Node.js가 확인한 메모리 한도의 60%(2048~16384MB)를 쓴다. 컨테이너 한도를 Node.js가 확인하지 못하면 `AEGI_MAX_HEAP_MB`를 직접 지정한다.
 
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.

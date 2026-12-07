@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildNormalizeChildArgv, formatHeapLimitLog, resolveMaxHeapMb } from '../src/heap.ts'
+import { buildNormalizeChildArgv, effectiveMaxHeapMb, formatHeapLimitLog, resolveMaxHeapMb } from '../src/heap.ts'
 
 const GB = 1024 * 1024 * 1024
 
@@ -19,6 +19,9 @@ test('규칙 1: NODE_OPTIONS 에 --max-old-space-size 가 있으면 null 반환 
   })
   assert.equal(built.heapLimitMb, null)
   assert.deepEqual(built.argv, ['--import', 'tsx', 'bin/aegi.ts', 'normalize-publish'])
+  const alias = { nodeOptions: '--max_old_space_size=3072', totalMemBytes: 16 * GB }
+  assert.equal(resolveMaxHeapMb(alias), null)
+  assert.equal(effectiveMaxHeapMb(alias), 3072)
 })
 
 test('규칙 2: AEGI_MAX_HEAP_MB 가 양의 정수면 그 값을 쓰고, 잘못된 값이면 규칙 3으로 폴백', () => {

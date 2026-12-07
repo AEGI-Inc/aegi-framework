@@ -131,11 +131,14 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
   if (scale.providers.length > 0) {
     console.log(`\n규모 예측 (지난 수집 기록)`)
     for (const p of scale.providers) {
-      console.log(`  ✓ ${p.provider}: ${p.recordCount.toLocaleString()}건, 소요 ${formatDurationCompact(p.durationMs)} (${p.runId})`)
+      console.log(`  ✓ ${p.provider}: ${p.recordCount.toLocaleString()}건, 호출 시간 합계 ${formatDurationCompact(p.durationMs)} (최근 실행 ${p.runId})`)
     }
     if (scale.okta) {
-      console.log(`  · Okta 상세: 사용자(OK-02) ${scale.okta.users.toLocaleString()}명, 그룹·멤버(OK-03) ${scale.okta.groupMembers.toLocaleString()}건, 앱·배정(OK-07) ${scale.okta.appAssignments.toLocaleString()}건`)
-      console.log(`  · 예상 분석 메모리: ${(scale.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
+      const countLabel = (count: number | null, unit: string) => count === null ? '미확인' : `${count.toLocaleString()}${unit}`
+      console.log(`  · Okta 상세: 사용자(OK-02) ${countLabel(scale.okta.users, '명')}, 그룹·멤버(OK-03) ${countLabel(scale.okta.groupMembers, '건')}, 앱·배정(OK-07) ${countLabel(scale.okta.appAssignments, '건')}`)
+      console.log(`  · 예상 분석 메모리(Okta 수집 기록 기준): 약 ${(scale.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
+    } else if (scale.providers.some(p => p.provider === 'okta')) {
+      console.log('  · Okta 설정 수집이 완료된 기록이 없어 사용자 수와 예상 메모리를 표시하지 않습니다.')
     }
     for (const w of formatEstimateWarnings({ estimatedMemoryMb: scale.estimatedMemoryMb, heapLimitMb })) console.log(w)
   }
@@ -152,13 +155,18 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
         const configFile = path.join(estimateDir, 'collector.config.json')
         fs.writeFileSync(configFile, JSON.stringify(collectorConfig(env), null, 2))
         await runCollector(['--config', configFile, '--env', ENV_FILE, '--out', estimateDir, '--only', 'okta', '--calls', 'OK-02'], line => console.log(`  · ${line}`))
-        const estRuns = readRuns(path.join(estimateDir, 'runs'))
-        const users = estRuns.flatMap(r => r.calls).filter(c => c.call_id === 'OK-02').reduce((s, c) => s + (c.record_count ?? 0), 0)
-        const est = estimateFromOktaUserCount(users)
-        console.log(`  ✓ Okta 사용자(OK-02): ${est.users.toLocaleString()}명`)
-        console.log(`  · 예상 Okta 설정 수집 시간: 약 ${est.collectMinHours.toFixed(1)}~${est.collectMaxHours.toFixed(1)}시간`)
-        console.log(`  · 예상 분석 메모리: ${(est.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
-        for (const w of formatEstimateWarnings({ ...est, heapLimitMb })) console.log(w)
+        const users = summarizeCollectedScale(readRuns(path.join(estimateDir, 'runs'))).okta?.users
+        if (users === undefined || users === null) {
+          console.log('  ✗ Okta 사용자 조회(OK-02)를 끝까지 받지 못해 규모를 예상할 수 없습니다.')
+        } else {
+          const est = estimateFromOktaUserCount(users)
+          console.log(`  ✓ Okta 사용자(OK-02): ${est.users.toLocaleString()}명`)
+          console.log(`  · 예상 Okta 설정 수집 시간: 약 ${est.collectMinHours.toFixed(1)}~${est.collectMaxHours.toFixed(1)}시간 (동시 호출 적용 전 실측 기준)`)
+          console.log(`  · 예상 분석 메모리(Okta만): 약 ${(est.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
+          for (const w of formatEstimateWarnings({ ...est, heapLimitMb })) console.log(w)
+        }
+      } catch (err) {
+        console.log(`  ✗ Okta 규모 확인 실패: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
         fs.rmSync(estimateDir, { recursive: true, force: true })
       }

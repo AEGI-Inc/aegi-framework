@@ -25,6 +25,11 @@ function readNodeOptions(opts?: HeapResolveOptions): string {
   return opts?.nodeOptions ?? opts?.env?.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? ''
 }
 
+function totalMemoryBytes(opts?: HeapResolveOptions): number {
+  const constrained = process.constrainedMemory()
+  return opts?.totalMemBytes ?? Math.min(os.totalmem(), constrained > 0 ? constrained : Infinity)
+}
+
 function autoHeapMb(totalMemBytes: number): number {
   const totalMb = totalMemBytes / BYTES_PER_MB
   return Math.min(MAX_CHILD_HEAP_MB, Math.max(MIN_CHILD_HEAP_MB, Math.round(totalMb * DEFAULT_HEAP_RATIO)))
@@ -38,7 +43,7 @@ function autoHeapMb(totalMemBytes: number): number {
  */
 export function resolveMaxHeapMb(opts?: HeapResolveOptions): number | null {
   const nodeOptions = readNodeOptions(opts)
-  if (/--max-old-space-size(?:=|\s|$)/.test(nodeOptions)) return null
+  if (/--max[-_]old[-_]space[-_]size(?:=|\s|$)/.test(nodeOptions)) return null
 
   const env = opts?.env ?? loadEnv()
   const raw = env.AEGI_MAX_HEAP_MB ?? process.env.AEGI_MAX_HEAP_MB
@@ -47,7 +52,7 @@ export function resolveMaxHeapMb(opts?: HeapResolveOptions): number | null {
     if (/^[1-9]\d*$/.test(trimmed)) return Number(trimmed)
   }
 
-  const totalMemBytes = opts?.totalMemBytes ?? os.totalmem()
+  const totalMemBytes = totalMemoryBytes(opts)
   return autoHeapMb(totalMemBytes)
 }
 
@@ -56,14 +61,14 @@ export function effectiveMaxHeapMb(opts?: HeapResolveOptions): number {
   const resolved = resolveMaxHeapMb(opts)
   if (resolved !== null) return resolved
   const nodeOptions = readNodeOptions(opts)
-  const m = /--max-old-space-size(?:=|\s+)(\d+)/.exec(nodeOptions)
+  const m = /--max[-_]old[-_]space[-_]size(?:=|\s+)(\d+)/.exec(nodeOptions)
   if (m && Number(m[1]) > 0) return Number(m[1])
-  return autoHeapMb(opts?.totalMemBytes ?? os.totalmem())
+  return autoHeapMb(totalMemoryBytes(opts))
 }
 
 /** 정규화·판정 자식 프로세스의 argv 앞에 필요 시 `--max-old-space-size=<MB>` 를 붙인다. */
 export function buildNormalizeChildArgv(baseArgv: string[], opts?: HeapResolveOptions): NormalizeChildArgv {
-  const totalMemBytes = opts?.totalMemBytes ?? os.totalmem()
+  const totalMemBytes = totalMemoryBytes(opts)
   const rawGb = totalMemBytes / BYTES_PER_GB
   const totalMemGb = Math.round(rawGb * 10) / 10
   const lowMemory = totalMemBytes < LOW_MEMORY_BYTES

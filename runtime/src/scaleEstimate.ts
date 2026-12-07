@@ -26,9 +26,9 @@ export interface ProviderScaleSummary {
 }
 
 export interface OktaBreakdown {
-  users: number
-  groupMembers: number
-  appAssignments: number
+  users: number | null
+  groupMembers: number | null
+  appAssignments: number | null
 }
 
 export interface CollectedScaleSummary {
@@ -54,49 +54,44 @@ function callDurationMs(startedAt?: string, finishedAt?: string): number {
 }
 
 /**
- * 완료된 수집 실행 기록(`readRuns()` 결과)에서 SaaS 별 가장 최근 실행의 건수·소요 시간과 Okta 예상 분석 메모리를 계산한다.
+ * 설정과 감사 로그는 별도 실행이다. 완료된 실행에서 호출별 최신 수집 기록을 골라 합친다.
  */
 export function summarizeCollectedScale(runs: RunRecord[]): CollectedScaleSummary {
-  const finished = runs.filter(r => Boolean(r.finished_at))
   const latestByProvider = new Map<string, ProviderScaleSummary>()
-  let okta: OktaBreakdown | null = null
+  const seenCalls = new Set<string>()
+  const oktaSettings = new Map<string, number>()
 
-  for (let i = finished.length - 1; i >= 0; i--) {
-    const run = finished[i]!
-    const byProv = new Map<string, { recordCount: number; durationMs: number; calls: RunRecord['calls'] }>()
-    for (const c of run.calls ?? []) {
-      const cur = byProv.get(c.provider) ?? { recordCount: 0, durationMs: 0, calls: [] }
-      cur.recordCount += c.record_count ?? 0
-      cur.durationMs += callDurationMs(c.started_at, c.finished_at)
-      cur.calls.push(c)
-      byProv.set(c.provider, cur)
-    }
-    for (const [provider, agg] of byProv) {
-      if (latestByProvider.has(provider)) continue
-      latestByProvider.set(provider, {
-        provider,
-        runId: run.run_id,
-        recordCount: agg.recordCount,
-        durationMs: agg.durationMs,
-      })
-      if (provider === 'okta') {
-        const countOf = (id: string) => agg.calls.filter(c => c.call_id === id).reduce((s, c) => s + (c.record_count ?? 0), 0)
-        okta = {
-          users: countOf('OK-02'),
-          groupMembers: countOf('OK-03'),
-          appAssignments: countOf('OK-07'),
-        }
+  for (const run of runs.slice().reverse()) {
+    if (!run.finished_at) continue
+    for (const c of run.calls) {
+      if (c.completeness !== 'full' && c.completeness !== 'partial') continue
+      const key = `${c.provider}:${c.call_id}`
+      if (seenCalls.has(key)) continue
+      seenCalls.add(key)
+      const summary = latestByProvider.get(c.provider) ?? {
+        provider: c.provider, runId: run.run_id, recordCount: 0, durationMs: 0,
+      }
+      summary.recordCount += c.record_count ?? 0
+      summary.durationMs += callDurationMs(c.started_at, c.finished_at)
+      latestByProvider.set(c.provider, summary)
+      if (c.provider === 'okta' && c.completeness === 'full' && ['OK-02', 'OK-03', 'OK-07'].includes(c.call_id)) {
+        oktaSettings.set(c.call_id, c.record_count)
       }
     }
   }
 
+  const okta: OktaBreakdown | null = oktaSettings.size ? {
+    users: oktaSettings.get('OK-02') ?? null,
+    groupMembers: oktaSettings.get('OK-03') ?? null,
+    appAssignments: oktaSettings.get('OK-07') ?? null,
+  } : null
   let estimatedMemoryMb = 0
   if (okta) {
-    const linkRecords = okta.groupMembers + okta.appAssignments
+    const linkRecords = (okta.groupMembers ?? 0) + (okta.appAssignments ?? 0)
     estimatedMemoryMb =
       linkRecords > 0
         ? (linkRecords * ANALYSIS_MEM_KB_PER_LINK_RECORD) / KB_PER_MB
-        : okta.users * ANALYSIS_MEM_MB_PER_USER
+        : (okta.users ?? 0) * ANALYSIS_MEM_MB_PER_USER
   }
 
   const providers = [...latestByProvider.values()].sort((a, b) => a.provider.localeCompare(b.provider))

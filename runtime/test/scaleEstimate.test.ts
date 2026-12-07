@@ -53,6 +53,9 @@ test('합성 실행 기록으로 SaaS별 건수·시간·Okta 메모리 예측�
       { provider: 'okta', call_id: 'OK-03', record_count: 350000, started_at: '2026-12-02T00:02:00Z', finished_at: '2026-12-02T02:02:00Z' },
       { provider: 'okta', call_id: 'OK-07', record_count: 110000, started_at: '2026-12-02T02:02:00Z', finished_at: '2026-12-02T03:00:00Z' },
     ]),
+    makeRun('run-latest-logs', '2026-12-02T03:00:00Z', '2026-12-02T03:01:00Z', [
+      { provider: 'okta', call_id: 'OK-12', record_count: 90_000, started_at: '2026-12-02T03:00:00Z', finished_at: '2026-12-02T03:01:00Z' },
+    ]),
     // 완료되지 않은 실행은 무시한다
     makeRun('run-incomplete', '2026-12-03T00:00:00Z', undefined, [
       { provider: 'okta', call_id: 'OK-02', record_count: 99999, started_at: '2026-12-03T00:00:00Z', finished_at: '2026-12-03T00:01:00Z' },
@@ -63,9 +66,9 @@ test('합성 실행 기록으로 SaaS별 건수·시간·Okta 메모리 예측�
   const okta = summary.providers.find(p => p.provider === 'okta')!
   const slack = summary.providers.find(p => p.provider === 'slack')!
 
-  assert.equal(okta.runId, 'run-latest')
-  assert.equal(okta.recordCount, 464700)
-  assert.equal(okta.durationMs, 3 * 3600 * 1000)
+  assert.equal(okta.runId, 'run-latest-logs')
+  assert.equal(okta.recordCount, 554700)
+  assert.equal(okta.durationMs, 181 * 60 * 1000)
   assert.deepEqual(summary.okta, {
     users: 4700,
     groupMembers: 350000,
@@ -77,6 +80,14 @@ test('합성 실행 기록으로 SaaS별 건수·시간·Okta 메모리 예측�
   assert.equal(slack.runId, 'run-old')
   assert.equal(slack.recordCount, 50)
   assert.equal(slack.durationMs, 30 * 1000)
+})
+
+test('끝까지 받지 못한 Okta 사용자 조회를 사용자 0명으로 표시하지 않는다', () => {
+  const partial = makeRun('run-partial', '2026-12-02T00:00:00Z', '2026-12-02T00:01:00Z', [
+    { provider: 'okta', call_id: 'OK-02', record_count: 120, started_at: '2026-12-02T00:00:00Z', finished_at: '2026-12-02T00:01:00Z' },
+  ])
+  partial.calls[0]!.completeness = 'partial'
+  assert.equal(summarizeCollectedScale([partial]).okta, null)
 })
 
 test('예상 분석 메모리가 힙 한도를 넘으면 경고 줄을 만든다', () => {
