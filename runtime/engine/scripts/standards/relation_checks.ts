@@ -11,6 +11,8 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import YAML from 'yaml'
 import { readDatasetFiles, type DatasetFiles } from '../loader/engine.ts'
+// @ts-expect-error json-stream.mjs has no .d.ts
+import { writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine, EVERYONE } from '../../src/detection/v2/engine/index.ts'
 import type { CoverageFile, Edge } from '../../src/detection/v2/engine/types.ts'
@@ -1970,7 +1972,7 @@ export function main(): void {
 
   for (const [provider, result] of Object.entries(results)) {
     const outFile = path.join(out, `aegi_relations_${provider}.json`)
-    fs.writeFileSync(outFile, JSON.stringify(result, null, 1), 'utf8')
+    writeJson(outFile, result)
     const statusCounts = result.items.reduce<Record<string, number>>((acc, it) => {
       acc[it.status] = (acc[it.status] ?? 0) + 1
       return acc
