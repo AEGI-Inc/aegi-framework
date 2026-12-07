@@ -590,19 +590,24 @@ function githubAppJwt(appId: string, privateKeyPem: string): string {
 
 export interface SlackTeamLookupResult {
   teamId?: string
-  source?: 'admin.teams.list' | 'auth.test'
+  source?: 'auth.teams.list' | 'auth.test'
   reason?: string
+  /** 앱이 추가된 워크스페이스가 여러 개라 고르지 못했을 때의 후보 */
+  candidates?: Array<{ id: string; name: string }>
 }
 
 /**
  * Slack 사용자/봇 토큰으로 워크스페이스 ID(T...)를 조회한다.
- * Enterprise Grid 는 admin.teams.list, 일반 워크스페이스는 auth.test 를 시도하며
- * E... 로 시작하는 Enterprise ID 는 워크스페이스 ID 로 채택하지 않는다.
+ * 조직 설치(Enterprise Grid)는 auth.teams.list 로 앱이 추가된 워크스페이스만 받는다
+ * (admin.teams.list 는 앱이 없는 곳까지 조직의 모든 워크스페이스를 주므로 고르는 데 쓰지 않는다).
+ * 이미 정한 값(preferred)이 그 목록에 있으면 그대로 두고, 여러 개면 고르지 않고 후보를 돌려준다.
+ * 일반 워크스페이스는 auth.test 의 team_id 를 쓴다. E... 로 시작하는 Enterprise ID 는 채택하지 않는다.
  */
 export async function lookupSlackWorkspaceTeamId(
   userToken: string,
   botToken: string,
   transport: Transport = fetchTransport,
+  preferred = '',
 ): Promise<SlackTeamLookupResult> {
   const failures: string[] = []
   const parseBody = (raw: unknown): Record<string, any> => {
@@ -613,21 +618,31 @@ export async function lookupSlackWorkspaceTeamId(
     return {}
   }
 
-  if (userToken) {
+  for (const [label, tok] of [['bot', botToken], ['user', userToken]] as const) {
+    if (!tok) continue
     try {
       const res = await transport({
         method: 'GET',
-        url: 'https://slack.com/api/admin.teams.list?limit=1',
-        headers: { Authorization: `Bearer ${userToken}`, Accept: 'application/json' },
+        url: 'https://slack.com/api/auth.teams.list?limit=1000',
+        headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
       })
       const json = parseBody(res.body)
-      const firstId = typeof json.teams?.[0]?.id === 'string' ? json.teams[0].id.trim() : ''
-      if (res.status === 200 && json.ok && firstId.startsWith('T')) {
-        return { teamId: firstId, source: 'admin.teams.list' }
+      const teams = (Array.isArray(json.teams) ? json.teams : [])
+        .map((t: any) => ({ id: String(t?.id ?? '').trim(), name: String(t?.name ?? '').trim() }))
+        .filter((t: { id: string }) => t.id.startsWith('T'))
+      if (res.status !== 200 || !json.ok || !teams.length) {
+        failures.push(`auth.teams.list(${label}) HTTP ${res.status}${json.error ? ` (${json.error})` : ' (empty teams)'}`)
+        continue
       }
-      failures.push(`admin.teams.list HTTP ${res.status}${json.error ? ` (${json.error})` : firstId ? ` (non-T id: ${firstId})` : ' (empty teams)'}`)
+      if (teams.some((t: { id: string }) => t.id === preferred)) return { teamId: preferred, source: 'auth.teams.list' }
+      if (teams.length === 1 && !json.response_metadata?.next_cursor) return { teamId: teams[0].id, source: 'auth.teams.list' }
+      const names = teams.slice(0, 20).map((t: { id: string; name: string }) => `${t.name || '이름 없음'}=${t.id}`).join(', ')
+      return {
+        candidates: teams,
+        reason: `앱이 추가된 워크스페이스가 여러 개입니다(${names}). 수집할 하나를 SLACK_TEAM_ID 에 지정해 주세요`,
+      }
     } catch (err: any) {
-      failures.push(`admin.teams.list 예외: ${err?.message || String(err)}`)
+      failures.push(`auth.teams.list(${label}) 예외: ${err?.message || String(err)}`)
     }
   }
 
@@ -965,13 +980,20 @@ export async function handleOAuthCallback(query: URLSearchParams, opts: HandleCa
     let teamId = rawTeamId.startsWith('T') ? rawTeamId : ''
     if (typeof enterpriseObj.id === 'string' && enterpriseObj.id) updates.SLACK_ENTERPRISE_ID = enterpriseObj.id
 
-    // Enterprise Grid 설치 시 body.team이 비어있을 수 있으므로, admin.teams.list / auth.test로 워크스페이스 ID(T...)를 자동 감지한다
+    // Enterprise Grid 설치 시 body.team이 비어있을 수 있으므로, auth.teams.list / auth.test로 워크스페이스 ID(T...)를 자동 감지한다.
+    // 이미 .env 에 정해 둔 값은 앱이 추가된 목록에 있거나 조회가 안 되면 그대로 둔다
     let teamLookupWarning = ''
+    const current = (opts.env.SLACK_TEAM_ID ?? '').trim()
     if (!teamId && (userToken || botToken)) {
-      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport)
+      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport, current)
       if (resolved.teamId) {
         teamId = resolved.teamId
-      } else if (resolved.reason) {
+      } else if (resolved.candidates) {
+        // 앱이 추가된 목록에 없는 예전 값은 비운다
+        if (current) updates.SLACK_TEAM_ID = ''
+        teamLookupWarning = resolved.reason ?? ''
+        console.warn(`[OAuth slack] ${teamLookupWarning}`)
+      } else if (resolved.reason && !current.startsWith('T')) {
         teamLookupWarning = resolved.reason
         console.warn(`[OAuth slack] 워크스페이스 ID(T...) 자동 감지 실패: ${resolved.reason}`)
       }

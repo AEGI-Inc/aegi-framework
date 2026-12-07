@@ -30,6 +30,8 @@ export interface SendOptions {
   headers?: Record<string, string>
   /** POST 를 허용하는 읽기 호출의 종류 */
   readOnlyPost?: ReadOnlyPostKind
+  /** 이 요청의 429 재시도 횟수. 없으면 HttpLayer 의 값 */
+  maxRetry429?: number
   /** 최종 응답을 받았을 때 호출되는 콜백 */
   onResponse?: (req: HttpRequest, res: HttpResponse) => void
 }
@@ -128,7 +130,7 @@ export class HttpLayer {
       }
       const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
       const is403RateLimit = res.status === 403 && (res.headers['x-ratelimit-remaining'] === '0' || res.headers['retry-after'] !== undefined)
-      if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
+      if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (options.maxRetry429 ?? this.opts.maxRetry429 ?? 8)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue

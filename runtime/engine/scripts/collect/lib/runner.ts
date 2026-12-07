@@ -50,6 +50,8 @@ export interface RuleOverrides {
 }
 
 export interface GetOptions {
+  /** 429 를 다시 보내는 횟수. 없으면 HttpLayer 기본값 */
+  maxRetry429?: number
   url: string
   auth: Auth | null
   /** 원본 봉투의 request_params (예: 어느 저장소의 목록인지) */
@@ -343,6 +345,7 @@ export class Runner {
         body: opts.body,
         headers: opts.headers,
         readOnlyPost: opts.method === 'POST' ? (opts.readOnlyPost ?? 'graphql') : undefined,
+        maxRetry429: opts.maxRetry429,
         onResponse: (req, res) =>
           collectApiWarnings(
             call.provider,

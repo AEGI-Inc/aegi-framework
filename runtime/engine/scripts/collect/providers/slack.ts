@@ -7,7 +7,7 @@
  * Slack 은 오류도 HTTP 200 + ok:false 로 준다. 그 error 코드로 401/403/partial 을 가른다.
  * 메시지 본문은 지문·길이·링크 참조만 남는다 (sanitize.ts 의 text 규칙).
  */
-import { buildUrl, type CallApi, type CallDef, type Classifier } from '../lib/runner'
+import { buildUrl, CallError, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { bearerAuth } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
@@ -23,6 +23,8 @@ const AUDIT = 'https://api.slack.com/audit/v1'
 export const SLACK_AUDIT_PAGE = 1000
 /** 감사 로그를 나눠 받는 창 길이 (하루) */
 export const SLACK_AUDIT_WINDOW_SECONDS = 86_400
+/** 감사 로그 한도(분당 약 50회)는 조직 전체가 같이 쓴다. 다른 도구가 쓰는 동안 더 오래 기다린다 */
+export const SLACK_AUDIT_MAX_RETRY_429 = 30
 
 const AUTH_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'])
 const FORBIDDEN_ERRORS = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission', 'feature_not_enabled', 'not_authorized', 'access_denied', 'team_access_not_granted', 'ekm_access_denied', 'restricted_action'])
@@ -72,6 +74,8 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
   }
 
   const state = {
+    /** SL-00 auth.test 가 알려 준 조직 id. 설정에 없을 때 SL-08 이 쓴다 */
+    enterpriseId: '',
     channels: new Map<string, { id: string; is_private?: boolean; is_member?: boolean; name?: string }>(),
     botIds: new Set<string>(),
     /** 봇 사용자, 봇 정보, 승인 앱 목록에서 찾은 앱 id. 매니페스트(SL-10)를 이 앱마다 받는다 */
@@ -113,7 +117,8 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
         if (!missing('BOT')()) await api.get({ url: method('team.info', { team: s.teamId }), auth: auth('BOT'), classify: slackClassifier, params: { method: 'team.info' }, verify: b => slackTeamInfoMismatch(b, s) })
         else api.partial('credential_missing:CRED-SL-02')
         if (!missing('ORG')()) {
-          await api.get({ url: method('auth.test'), auth: auth('ORG'), classify: slackClassifier, params: { method: 'auth.test' }, verify: b => slackAuthTestMismatch(b, s) })
+          const who: any = await api.get({ url: method('auth.test'), auth: auth('ORG'), classify: slackClassifier, params: { method: 'auth.test' }, verify: b => slackAuthTestMismatch(b, s) })
+          state.enterpriseId = who?.enterprise_id ?? ''
           await list(api, 'ORG', 'admin.teams.list', { limit: 100 }, b => b?.teams ?? [])
         } else api.partial('credential_missing:CRED-SL-01')
       },
@@ -174,10 +179,18 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
     }, () => (state.botIds.size ? null : 'depends_on:SL-02/SL-05 (봇 id 없음)')),
     call('SL-08', '앱 승인·제한 목록', ['ORG'], async api => {
       // 조직 설치 앱은 enterprise 단위, 워크스페이스 설치 앱은 team 단위로 승인 목록에 오른다
-      for (const scope of [{ team_id: s.teamId }, { enterprise_id: s.enterpriseId }]) {
-        const approved = await list(api, 'ORG', 'admin.apps.approved.list', { ...scope, limit: 100 }, b => b?.approved_apps ?? [], scope)
-        for (const a of approved) if (a?.app?.id) state.appIds.add(a.app.id)
-        await list(api, 'ORG', 'admin.apps.restricted.list', { ...scope, limit: 100 }, b => b?.restricted_apps ?? [], scope)
+      // 값이 없는 범위는 부르지 않는다(빈 enterprise_id 를 보내지 않는다). 한쪽이 거절돼도 다른 쪽은 받는다
+      const scopes: Array<Record<string, string>> = []
+      if (s.teamId) scopes.push({ team_id: s.teamId })
+      const enterpriseId = s.enterpriseId || state.enterpriseId
+      if (enterpriseId) scopes.push({ enterprise_id: enterpriseId })
+      for (const scope of scopes) {
+        const key = Object.keys(scope)[0]
+        await api.optional(`approved_apps:${key}`, async () => {
+          const approved = await list(api, 'ORG', 'admin.apps.approved.list', { ...scope, limit: 100 }, b => b?.approved_apps ?? [], scope)
+          for (const a of approved) if (a?.app?.id) state.appIds.add(a.app.id)
+        })
+        await api.optional(`restricted_apps:${key}`, () => list(api, 'ORG', 'admin.apps.restricted.list', { ...scope, limit: 100 }, b => b?.restricted_apps ?? [], scope))
       }
     }),
     // 연동 기록 (레거시 team.integrationLogs). Incoming Webhook 이 붙은 채널(channel)을 주는 유일한 Web API 다.
@@ -221,26 +234,38 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       // 창 단위로 끝내면 "이 시각까지는 다 받았다"가 성립해 창마다 커서를 남길 수 있다(끊겨도 잃는 것은 받던 하루치).
       // oldest·latest 는 양끝 포함이다 (https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/)
       let last: string | null = null
+      /** 끝까지 받은 하루 창까지의 마지막 사건 시각 */
+      let done: string | null = null
       for (let from = toEpochSeconds(start); from <= until; from += SLACK_AUDIT_WINDOW_SECONDS) {
         const to = Math.min(from + SLACK_AUDIT_WINDOW_SECONDS - 1, until)
-        await api.stream({
-          url: buildUrl(`${AUDIT}/logs`, { oldest: from, latest: to, limit: SLACK_AUDIT_PAGE }),
-          auth: auth('ORG'),
-          classify: slackClassifier,
-          paginate: { kind: 'slack' },
-          items: b => b?.entries ?? [],
-          params: { endpoint: 'logs', oldest: String(from), latest: String(to) },
-        }, (entries: any[]) => {
-          last = maxIso([last, ...entries.map((e: any) => e.date_create)])
-          for (const e of entries) {
-            if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
-            state.auditUsergroups.add(e.entity.usergroup.id)
-            if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
-          }
-        })
-        if (last) api.checkpoint(stream, { cursor: null, last_event_at: last })
+        try {
+          await api.stream({
+            maxRetry429: SLACK_AUDIT_MAX_RETRY_429,
+            url: buildUrl(`${AUDIT}/logs`, { oldest: from, latest: to, limit: SLACK_AUDIT_PAGE }),
+            auth: auth('ORG'),
+            classify: slackClassifier,
+            paginate: { kind: 'slack' },
+            items: b => b?.entries ?? [],
+            params: { endpoint: 'logs', oldest: String(from), latest: String(to) },
+          }, (entries: any[]) => {
+            last = maxIso([last, ...entries.map((e: any) => e.date_create)])
+            for (const e of entries) {
+              if (e?.entity?.type !== 'usergroup' || !e.entity.usergroup?.id) continue
+              state.auditUsergroups.add(e.entity.usergroup.id)
+              if (e.details?.idp_group_member_count !== undefined) state.idpUsergroups.add(e.entity.usergroup.id)
+            }
+          })
+        } catch (err) {
+          // 한도(429)가 끝까지 안 풀리면, 받은 것이 있을 때는 버리지 않고 partial 로 남긴다
+          if (!(err instanceof CallError && err.status === 429) || !last) throw err
+          api.partial(`audit_rate_limited:complete_before:${new Date(from * 1000).toISOString()}`)
+          api.note(err.message)
+          break
+        }
+        done = last
+        if (done) api.checkpoint(stream, { cursor: null, last_event_at: done })
       }
-      api.setCursor(stream, { cursor: null, last_event_at: last ?? api.cursor(stream)?.last_event_at ?? null })
+      api.setCursor(stream, { cursor: null, last_event_at: done ?? api.cursor(stream)?.last_event_at ?? null })
     }),
     call('SL-13', '조직 IdP 그룹 기본 채널 (선택)', ['ORG'], async api => {
       for (const id of [...state.idpUsergroups].sort()) {
