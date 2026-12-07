@@ -82,13 +82,18 @@ export const OKTA_RATE_KEEP = 0.5
  * (https://developer.okta.com/docs/reference/rl2-monitor/). 그래서 429 를 받고 물러나는 대신 응답의 x-rate-limit-* 를 보고 먼저 멈춘다.
  * 동시 요청 한도에 걸린 429 는 limit 이 0 으로 와서 여기서는 보지 않는다(HTTP 층이 기다렸다 다시 보낸다).
  */
+/** Okta 한도는 엔드포인트 묶음마다 따로 센다. id 자리를 지운 경로를 묶음 이름으로 쓴다 */
+export const oktaRateBucket = (urlOrPath: string): string =>
+  urlOrPath.replace(/^https?:\/\/[^/]+/, '').split('?')[0].replace(/\/(?=[^/]*\d)[0-9A-Za-z_-]{16,}(?=\/|$)/g, '/{id}')
+
 export class OktaPacer {
-  private until = 0
+  /** 묶음마다 이 시각(ms)까지 보내지 않는다 */
+  private until = new Map<string, number>()
   /** 기다린 시간 합(ms). 호출 기록에 남긴다 */
   waitedMs = 0
   constructor(private now: () => number = Date.now, private wait: (ms: number) => Promise<unknown> = sleep) {}
 
-  observe(res: HttpResponse): void {
+  observe(res: HttpResponse, bucket = ''): void {
     const limit = Number(res.headers['x-rate-limit-limit'])
     const remaining = Number(res.headers['x-rate-limit-remaining'])
     const reset = Number(res.headers['x-rate-limit-reset'])
@@ -96,12 +101,12 @@ export class OktaPacer {
     if (remaining >= limit * OKTA_RATE_KEEP) return
     // 한도 창은 1분이다. 시계가 어긋나도 그보다 오래 멈추지 않는다
     const t = Math.min(reset * 1000 + 1000, this.now() + 61_000)
-    if (t > this.until) this.until = t
+    if (t > (this.until.get(bucket) ?? 0)) this.until.set(bucket, t)
   }
 
-  async ready(): Promise<void> {
+  async ready(bucket = ''): Promise<void> {
     for (;;) {
-      const ms = this.until - this.now()
+      const ms = (this.until.get(bucket) ?? 0) - this.now()
       if (ms <= 0) return
       this.waitedMs += ms
       await this.wait(ms)
@@ -118,10 +123,11 @@ export function oktaCalls(ctx: ProviderContext, pacer: OktaPacer = new OktaPacer
     if (auth) return auth
     const base = oktaAuth(ctx)
     // 요청마다(다음 쪽 포함) 한도 여유를 확인한 뒤 보낸다
-    auth = { ...base, headers: async (...args) => { await pacer.ready(); return base.headers(...args) } }
+    auth = { ...base, headers: async (method, reqUrl, ...rest) => { await pacer.ready(oktaRateBucket(reqUrl)); return base.headers(method, reqUrl, ...rest) } }
     return auth
   }
-  const classify: Classifier = res => { pacer.observe(res); return oktaClassifier(res) }
+  const classifyFor = (path: string): Classifier => res => { pacer.observe(res, oktaRateBucket(path)); return oktaClassifier(res) }
+  const classify = classifyFor('/api/v1/logs')
   /** 항목마다 도는 조회를 OKTA_FANOUT_CONCURRENCY 개씩 보낸다. 한도 여유 때문에 기다렸으면 호출 기록에 남긴다 */
   const each = async <T,>(api: CallApi, items: readonly T[], fn: (item: T) => Promise<void>) => {
     const before = pacer.waitedMs
@@ -141,8 +147,8 @@ export function oktaCalls(ctx: ProviderContext, pacer: OktaPacer = new OktaPacer
 
   const url = (path: string, query?: Record<string, string | number | undefined>) => buildUrl(orgUrl() + path, query)
   const list = (api: CallApi, path: string, query: Record<string, string | number | undefined> = {}, params: Record<string, unknown> = {}, items: (b: any) => any[] = b => (Array.isArray(b) ? b : []), extra: object = {}) =>
-    api.list({ classify, ...extra, url: url(path, query), auth: okta(), paginate: { kind: 'link' }, items, params })
-  const get = (api: CallApi, path: string, params: Record<string, unknown> = {}, extra: object = {}) => api.get({ classify, ...extra, url: url(path), auth: okta(), params })
+    api.list({ classify: classifyFor(path), ...extra, url: url(path, query), auth: okta(), paginate: { kind: 'link' }, items, params })
+  const get = (api: CallApi, path: string, params: Record<string, unknown> = {}, extra: object = {}) => api.get({ classify: classifyFor(path), ...extra, url: url(path), auth: okta(), params })
 
   const call = (id: string, title: string, scopes: string[], run: (api: CallApi) => Promise<void>, depends?: () => string | null): CallDef => ({
     id,

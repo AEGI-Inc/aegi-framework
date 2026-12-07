@@ -12,7 +12,7 @@ import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, t
 import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner } from './lib/runner'
 import { slackCalls } from './providers/slack'
-import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY } from './providers/okta'
+import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
 import { mapLimit } from './lib/concurrency'
 import type { ProviderContext } from './providers/common'
 
@@ -424,4 +424,18 @@ test('mapLimit: 하나가 실패하면 새 항목을 꺼내지 않고, 보낸 �
   )
   assert.deepEqual(started, [0, 1, 2])
   assert.deepEqual(finished.sort(), [0, 2])
+})
+
+test('OktaPacer: 한 엔드포인트 묶음의 대기가 다른 묶음을 막지 않는다', async () => {
+  let nowMs = 1_000_000_000_000
+  const waits: number[] = []
+  const pacer = new OktaPacer(() => nowMs, async ms => { waits.push(ms); nowMs += ms })
+  const apps = oktaRateBucket('https://example.okta.com/api/v1/apps/0oa1b2c3d4e5f6g7h8i9/users?limit=200')
+  assert.equal(apps, '/api/v1/apps/{id}/users')
+  assert.equal(oktaRateBucket('/.well-known/app-authenticator-configuration'), '/.well-known/app-authenticator-configuration')
+  pacer.observe({ status: 200, headers: { 'x-rate-limit-limit': '10', 'x-rate-limit-remaining': '2', 'x-rate-limit-reset': String(Math.floor(nowMs / 1000) + 30) }, body: '' } as HttpResponse, apps)
+  await pacer.ready(oktaRateBucket('/api/v1/groups/00g1b2c3d4e5f6g7h8i9/roles'))
+  assert.deepEqual(waits, [])
+  await pacer.ready(apps)
+  assert.equal(waits.length, 1)
 })
