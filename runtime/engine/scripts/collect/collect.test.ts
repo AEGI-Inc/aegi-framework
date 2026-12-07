@@ -12,6 +12,8 @@ import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, t
 import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner } from './lib/runner'
 import { slackCalls } from './providers/slack'
+import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
+import { mapLimit } from './lib/concurrency'
 import type { ProviderContext } from './providers/common'
 
 const FAKE_BOT = ['xoxb', '1234567890', 'abcdefghijklmnop'].join('-')
@@ -336,4 +338,104 @@ test('8. parseEnvFile 과 atomicUpdateEnvFile 은 줄 앞 export KEY=값 을 허
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+/** 응답이 늦는 가짜 Okta. 그룹 n 개, 그룹마다 구성원 두 쪽. 동시에 떠 있는 요청 수의 최댓값을 잰다 */
+function slowOkta(n: number, delayMs: number, headers: (req: HttpRequest) => Record<string, string> = () => ({})) {
+  const groups = Array.from({ length: n }, (_, i) => ({ id: `g${i}` }))
+  let inFlight = 0
+  const seen = { max: 0, urls: [] as string[] }
+  const transport: Transport = async req => {
+    seen.urls.push(req.url)
+    inFlight++
+    seen.max = Math.max(seen.max, inFlight)
+    await new Promise(r => setTimeout(r, delayMs))
+    inFlight--
+    const u = new URL(req.url)
+    if (u.pathname === '/api/v1/groups') return json(200, groups, headers(req))
+    const m = /^\/api\/v1\/groups\/(g\d+)\/users$/.exec(u.pathname)
+    if (!m) return json(404, {})
+    if (u.searchParams.get('after')) return json(200, [{ id: `${m[1]}-u2` }], headers(req))
+    return json(200, [{ id: `${m[1]}-u1` }], { ...headers(req), link: `<${u.origin}${u.pathname}?limit=200&after=x>; rel="next"` })
+  }
+  const run = async (store: CollectStore, pacer?: OktaPacer) => {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials({ OKTA_ORG_URL: 'https://org.okta.test', OKTA_API_TOKEN: 'fake-token' }, '/'), transport }
+    const runner = new Runner({ store, http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    return runner.runAll(oktaCalls(ctx, pacer).filter(c => c.id === 'OK-03'), {})
+  }
+  return { seen, run }
+}
+
+test('OK-03: 그룹 구성원 조회를 OKTA_FANOUT_CONCURRENCY 개씩 보내고, 받는 요청과 쪽은 차례로 보낼 때와 같다', async () => {
+  const f = slowOkta(20, 5)
+  const store = new CollectStore(null, 'run-okta-fanout')
+  const run = await f.run(store)
+  const rec = run.calls[0]
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(f.seen.max, OKTA_FANOUT_CONCURRENCY)
+  // 그룹 목록 1 + 그룹 20개 × 구성원 2쪽
+  assert.equal(f.seen.urls.length, 41)
+  assert.equal(new Set(f.seen.urls).size, 41)
+  assert.equal(rec.pages, 41)
+  assert.equal(rec.record_count, 20 + 40)
+  const raw = rawFiles(store)
+  assert.equal(raw.length, 41)
+  // 쪽 순서는 섞여도 쪽마다 어느 그룹 것인지(request_params.group)는 남는다
+  const byGroup = new Map<string, string[]>()
+  for (const e of raw) if (e.request_params.group) byGroup.set(String(e.request_params.group), [...(byGroup.get(String(e.request_params.group)) ?? []), ...(e.payload as any[]).map(x => x.id)])
+  assert.equal(byGroup.size, 20)
+  for (const [g, ids] of byGroup) assert.deepEqual(ids.sort(), [`${g}-u1`, `${g}-u2`])
+})
+
+test('OK-03: 남은 한도가 절반 아래면 창이 풀릴 때까지 보내지 않고, 기다린 시간을 기록에 남긴다', async () => {
+  // 가짜 시계: 기다리면 그만큼 앞으로 간다. 한도 10, 창은 60초
+  let nowMs = 1_000_000_000_000
+  const waits: number[] = []
+  const pacer = new OktaPacer(() => nowMs, async ms => { waits.push(ms); nowMs += ms })
+  let windowStart = nowMs
+  let used = 0
+  const sentBelowHalf: number[] = []
+  const f = slowOkta(12, 0, () => {
+    if (nowMs >= windowStart + 60_000) { windowStart += 60_000 * Math.floor((nowMs - windowStart) / 60_000); used = 0 }
+    if (10 - used < 5) sentBelowHalf.push(used)
+    used++
+    return { 'x-rate-limit-limit': '10', 'x-rate-limit-remaining': String(10 - used), 'x-rate-limit-reset': String(Math.floor((windowStart + 60_000) / 1000)) }
+  })
+  const run = await f.run(new CollectStore(null, 'run-okta-pace'), pacer)
+  assert.equal(run.calls[0].completeness, 'full', run.calls[0].reasons.join('; '))
+  assert.equal(f.seen.urls.length, 25)
+  assert.ok(waits.length >= 2, '창을 여러 번 넘긴다')
+  // 절반 아래로 내려간 것을 본 뒤에는 이미 보낸 요청(최대 동시 실행 수)만 더 나간다
+  assert.ok(sentBelowHalf.every(u => u < 6 + OKTA_FANOUT_CONCURRENCY), `한 창에서 쓴 요청: ${sentBelowHalf.join(',')}`)
+  assert.ok(run.calls[0].notes.some(n => /^rate_headroom_wait:\d+s$/.test(n)), run.calls[0].notes.join('; '))
+})
+
+test('mapLimit: 하나가 실패하면 새 항목을 꺼내지 않고, 보낸 것이 끝난 뒤 첫 오류를 던진다', async () => {
+  const started: number[] = []
+  const finished: number[] = []
+  await assert.rejects(
+    mapLimit([0, 1, 2, 3, 4, 5, 6, 7], 3, async i => {
+      started.push(i)
+      await new Promise(r => setTimeout(r, i === 1 ? 1 : 10))
+      if (i === 1) throw new Error('boom')
+      finished.push(i)
+    }),
+    /boom/,
+  )
+  assert.deepEqual(started, [0, 1, 2])
+  assert.deepEqual(finished.sort(), [0, 2])
+})
+
+test('OktaPacer: 한 엔드포인트 묶음의 대기가 다른 묶음을 막지 않는다', async () => {
+  let nowMs = 1_000_000_000_000
+  const waits: number[] = []
+  const pacer = new OktaPacer(() => nowMs, async ms => { waits.push(ms); nowMs += ms })
+  const apps = oktaRateBucket('https://example.okta.com/api/v1/apps/0oa1b2c3d4e5f6g7h8i9/users?limit=200')
+  assert.equal(apps, '/api/v1/apps/{id}/users')
+  assert.equal(oktaRateBucket('/.well-known/app-authenticator-configuration'), '/.well-known/app-authenticator-configuration')
+  pacer.observe({ status: 200, headers: { 'x-rate-limit-limit': '10', 'x-rate-limit-remaining': '2', 'x-rate-limit-reset': String(Math.floor(nowMs / 1000) + 30) }, body: '' } as HttpResponse, apps)
+  await pacer.ready(oktaRateBucket('/api/v1/groups/00g1b2c3d4e5f6g7h8i9/roles'))
+  assert.deepEqual(waits, [])
+  await pacer.ready(apps)
+  assert.equal(waits.length, 1)
 })
