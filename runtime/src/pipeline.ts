@@ -826,7 +826,7 @@ export function mergeLatestRuns(
   const usable = (c: RunRecord['calls'][number]) => c.completeness === 'full' || c.completeness === 'partial'
   const callKey = (provider: string, callId: string) => `${provider}\0${callId}`
 
-  const interruptedSettings = new Set(run.calls.filter(c => c.completeness === 'partial' &&
+  const interruptedSettings = new Set(run.calls.filter(c => (c.completeness === 'partial' || c.completeness === 'skipped') &&
     !AUDIT_LOG_CALL_IDS.has(c.call_id) && c.reasons?.some(reason =>
       reason === 'stopped' || reason === 'network_interrupted' || reason.startsWith('time_limit:'),
     )).map(c => callKey(c.provider, c.call_id)))

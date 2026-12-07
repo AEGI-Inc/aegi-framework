@@ -317,9 +317,9 @@ export class Runner {
 
   private initReplay(calls: CallDef[]): void {
     const hours = this.opts.resumeHours ?? 72
-    if (this.opts.noResume || hours <= 0) return
+    if (hours <= 0) return
     this.replaySecret = this.opts.store.replayKey()
-    if (!this.replaySecret) return
+    if (this.opts.noResume || !this.replaySecret) return
     const nowMs = (this.opts.now?.() ?? new Date()).getTime()
     const oldestPage = nowMs - hours * 3600_000
     const byProvider = new Map<Provider, string[]>()

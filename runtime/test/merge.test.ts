@@ -59,7 +59,8 @@ test('중단된 설정 호출의 쪽과 기록을 이전의 완료된 설정으�
   const oldRun = run('preserve-full-1', '2026-12-01T10:00:00Z', [
     ['okta', 'OK-03', 'full'], ['okta', 'OK-04', 'full'],
   ])
-  const latest = run('preserve-full-2', '2026-12-01T11:00:00Z', [
+  run('preserve-full-2', '2026-12-01T10:30:00Z', [['okta', 'OK-04', 'partial']])
+  const latest = run('preserve-full-3', '2026-12-01T11:00:00Z', [
     ['okta', 'OK-03', 'partial'], ['okta', 'OK-04', 'skipped'],
   ])
   for (const c of latest.calls) c.reasons = ['stopped']
