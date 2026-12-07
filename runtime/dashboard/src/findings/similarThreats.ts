@@ -3,7 +3,7 @@ import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
 import { findingPathProviders } from './findingPath'
 import { findingGroupKey } from './scenarioTags'
-import { sortThreats } from './threatRows'
+import { sortThreats } from './threatOrder'
 
 const MAX_SIMILAR_THREATS = 10
 

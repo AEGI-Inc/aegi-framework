@@ -1,6 +1,6 @@
-// 위협 판정 V2 위협에서 조직 밖 목적지를 모은다. 예외 범위 「목적지 전체」가 쓴다
+// 위협 판정 V2 위협에서 조직 외부 목적지를 모은다. 예외 범위 「목적지 전체」가 쓴다
 //
-// 목적지는 위협 사람(threatSubjects) 가운데 조직 밖인 것이다.
+// 목적지는 위협 사람(threatSubjects) 가운데 조직 외부인 것이다.
 // - outside:주소 → 그 주소. 경로가 메일함에서 그 주소로 가는 데이터 흐름이면 「메일 자동 전달」
 // - @everyone → 누구나. 위협의 point 객체(누구나 부를 수 있는 웹앱, 링크 공유 등)마다 따로 센다
 // - outside 가 켜진 계정 → 그 계정
@@ -17,7 +17,7 @@ export interface OutsideDestination {
   key: string
   kind: DestinationKind
   name: string
-  /** 이름 아래 줄. 메일 자동 전달, point 객체, 조직 밖 계정 */
+  /** 이름 아래 줄. 메일 자동 전달, point 객체, 조직 외부 계정 */
   kindLabel: string
   /** 주소 목적지의 주소(소문자) */
   address?: string
@@ -41,9 +41,9 @@ function dataObjectKey(key: string): string | undefined {
   return key
 }
 
-/** 이 위협이 닿는 조직 밖 목적지의 키. 위협에 조직 밖 사람이 없으면 빈 배열 */
-// 목적지 예외는 조직 밖으로 나가는 읽기(데이터 반출)만 가린다. 조직 밖 사람이 얻는 비인가 접근, 권한 상승은 남는다
-// (엔진 docs/spec/AEGI_THREAT_JUDGMENT_V2.md 규칙 5, 사례 N20). 그래서 목적지는 데이터 반출을 얻는 조직 밖 사람만 센다
+/** 이 위협이 닿는 조직 외부 목적지의 키. 위협에 조직 외부 사람이 없으면 빈 배열 */
+// 목적지는 데이터 반출을 얻는 조직 외부 사람만 센다. 조직 외부 사람이 직접 얻은 접근은 비인가 접근과 데이터 반출이 같이 붙어 목적지에 오르지만
+// (엔진 docs/spec/AEGI_THREAT_JUDGMENT_V2.md 규칙 5, 2026-12-07 결정) 비인가 접근이 남아 목적지 예외로는 가리지 않는다(exfilOnlyDestinationKeys)
 type Subject = NonNullable<FindingV2['threatSubjects']>[number]
 const EXFIL = '데이터 반출'
 
@@ -86,7 +86,7 @@ export function summarizeData(targets: string[], graph: GraphStoreV2): string {
 const providerOf = (key: string | undefined, graph: GraphStoreV2): Provider | undefined =>
   key ? (graph.objectsByKey.get(key)?.canonical.provider as Provider | undefined) : undefined
 
-/** V2 위협에서 조직 밖 목적지를 모은다. 위협이 많이 닿는 목적지부터 */
+/** V2 위협에서 조직 외부 목적지를 모은다. 위협이 많이 닿는 목적지부터 */
 export function outsideDestinations(findings: FindingV2[], graph: GraphStoreV2): OutsideDestination[] {
   const byKey = new Map<string, OutsideDestination & { targetSet: Set<string>; providerSet: Set<Provider>; forward: boolean }>()
   for (const finding of findings) {
@@ -98,7 +98,7 @@ export function outsideDestinations(findings: FindingV2[], graph: GraphStoreV2):
       if (!dest) {
         if (key.startsWith('outside:')) {
           const address = key.slice('outside:'.length)
-          dest = { key, kind: 'address', name: address, kindLabel: '조직 밖 주소', address, providers: [], findingIds: [], targets: [], data: '', targetSet: new Set(), providerSet: new Set(), forward: false }
+          dest = { key, kind: 'address', name: address, kindLabel: '조직 외부 주소', address, providers: [], findingIds: [], targets: [], data: '', targetSet: new Set(), providerSet: new Set(), forward: false }
         } else if (key.startsWith(`${EVERYONE}|`)) {
           const point = key.slice(EVERYONE.length + 1)
           dest = {
@@ -108,14 +108,14 @@ export function outsideDestinations(findings: FindingV2[], graph: GraphStoreV2):
           }
         } else {
           const name = graph.objectsByKey.has(key) ? objectName(graph, key) : key
-          dest = { key, kind: 'account', name, kindLabel: '조직 밖 계정', objectKey: key, providers: [], findingIds: [], targets: [], data: '', targetSet: new Set(), providerSet: new Set(), forward: false }
+          dest = { key, kind: 'account', name, kindLabel: '조직 외부 계정', objectKey: key, providers: [], findingIds: [], targets: [], data: '', targetSet: new Set(), providerSet: new Set(), forward: false }
         }
         byKey.set(key, dest)
       }
       if (!dest.findingIds.includes(finding.id)) dest.findingIds.push(finding.id)
       if (dest.address && isMailForward(finding, dest.address)) dest.forward = true
       for (const t of targets) dest.targetSet.add(t)
-      // SaaS 는 point 객체, 없으면(조직 밖 주소가 point) 나가는 데이터 객체
+      // SaaS 는 point 객체, 없으면(조직 외부 주소가 point) 나가는 데이터 객체
       const provider = providerOf(path.point, graph) ?? providerOf(dataObjectKey(path.target), graph)
       if (dest.kind === 'account') {
         const own = providerOf(key, graph)
@@ -136,7 +136,7 @@ export function outsideDestinations(findings: FindingV2[], graph: GraphStoreV2):
 
 /**
  * 목적지 예외만으로 이 위협 전체를 가릴 수 있을 때 그 목적지 키. 아니면 null.
- * 위협의 모든 사람이 데이터 반출만 얻고 모두 조직 밖 목적지여야 한다. 하나라도 다른 유형이 섞이면 목적지 예외로는 가리지 않는다
+ * 위협의 모든 사람이 데이터 반출만 얻고 모두 조직 외부 목적지여야 한다. 하나라도 다른 유형이 섞이면 목적지 예외로는 가리지 않는다
  */
 export function exfilOnlyDestinationKeys(finding: FindingV2): string[] | null {
   const subjects = finding.threatSubjects ?? []

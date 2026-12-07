@@ -9,6 +9,7 @@ import { SUPPORTED_PROVIDERS } from '../findings/providers'
 import { ScenarioGraph } from '../scenario-builder/scenarioGraph'
 import { COLUMNS, TECHNIQUES, colName, techByKey, techKey, techLabel, type Technique } from './board'
 import { engineCheck } from './engineCheck'
+import { cutSentences } from './cutLines'
 /** 매트릭스 칸 밖 시나리오 표시(연동 지점 없는 팀 시나리오) */
 const OFF_BOARD = 'off-board'
 import { accountsOf } from '../data/accessTableStore'
@@ -32,7 +33,7 @@ import '../scenario-builder/scenarioBuilder.css'
 import './playground.css'
 
 /**
- * 시나리오 놀이터 (PoC). 기준: 시나리오 만들기는 기업 몫, 우리는 판.
+ * 시나리오 놀이터 (PoC). 멘토님(11/24) 기준: 시나리오 만들기는 기업 몫, 우리는 판.
  * 0. 흐름(12/1): 시나리오 = 문서(작성, 저장. 판정 없음) → 하나 또는 여러 개를 체크해 「검사 실행」 → 결과와 시각 기록, 다음 검사에서 달라진 점 표시
  *    검사 판정 = 엔진 위협 목록 기준(engineCheck). 작성 화면 원에는 숫자를 달지 않음
  * 1. 작성: Explorer 경로 따라가기를 종류로 추상화한 원 그래프(누가 → 무엇으로 → 거쳐서 → 무엇을 → 어떻게 → 어디로) + 조건 메모.
@@ -114,7 +115,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
     const sas = t.saasPath.filter(v => v !== 'external')
     const preset = slotsFromCell(techKey(x))
     /** 주체 = CSV actor 글의 첫머리로: 외부인, 외부 기여자, 외부 발신자 → 외부인(외부인의 토큰은 판 밖이라 직원으로 둠), 누구나 → 누구나, 그 밖은 직원 */
-    const outside = /^(외부인|외부 기여자|외부 발신자|조직 밖)/.test(t.actor) && preset.means !== 'token'
+    const outside = /^(외부인|외부 기여자|외부 발신자|조직 외부)/.test(t.actor) && preset.means !== 'token'
     const who: Slots['who'] = outside ? 'outsider' : /^누구나/.test(t.actor) ? 'everyone' : 'person'
     /** 행동 = 시나리오 이름의 끝 동사(만듦, 고침 → 변경 / 지움 → 삭제 / 빼냄, 보냄 → 반출). 못 읽으면 칸 기본값 */
     const verb = t.name.trim().split(/\s+/).pop() ?? ''
@@ -142,7 +143,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
       if (!x) {
         // 칸 밖: 주체와 SaaS 만 채움. 검사는 「칸 밖」 판단 불가로
         const sas = t.saasPath.filter(v => v !== 'external')
-        const slots: Slots = { ...EMPTY_SLOTS, who: /^(외부인|외부 기여자|외부 발신자|조직 밖)/.test(t.actor) ? 'outsider' : 'person', whoSaas: sas[0] ?? ANY, assetSaas: sas[sas.length - 1] ?? ANY, asset: 'any' }
+        const slots: Slots = { ...EMPTY_SLOTS, who: /^(외부인|외부 기여자|외부 발신자|조직 외부)/.test(t.actor) ? 'outsider' : 'person', whoSaas: sas[0] ?? ANY, assetSaas: sas[sas.length - 1] ?? ANY, asset: 'any' }
         return { ...slotsToDef(slots, base), cell: OFF_BOARD, cells: [] }
       }
       const cell = techKey(x)
@@ -237,7 +238,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
           comp: complianceOfObjects([...new Set(v.hits.flatMap(h => [h.point, ...h.targets]))].filter(real).map(k => ({ key: k, name: sg.name(k) }))),
           groups: v.hits.slice(0, 20).map(h => {
             // 막는 곳: 엔진 조치 지점 첫째, 없으면 권장 조치 첫째
-            const cut = h.finding.threatCuts?.[0]
+            const cut = cutSentences(h.finding, sg.graph)[0]
             const rem = h.finding.remediation?.[0]
             return {
               name: sg.name(h.point), type: sg.typeLabel(h.point), starts: h.people.length, targets: h.targets.length, sample: h.finding.title, id: h.finding.id, fp: h.finding.fingerprint,
@@ -299,7 +300,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
   const TECH_ICON: Record<string, LucideIcon> = {
     auto: Workflow, app: Plug, cred: KeyRound, link: Link2, share: Share2,
   }
-  /** 실제 사례 예시가 있는 기법(실제 사례 있는 것만 시나리오처럼). 사례 → 기법은 저장 시나리오와 같은 규칙 */
+  /** 실제 사례 예시가 있는 기법(멘토님: 실제 사례 있는 것만 시나리오처럼). 사례 → 기법은 저장 시나리오와 같은 규칙 */
   /** 화면에 보이는 근거 종류 이름. 저장 값 '실제 사례'는 화면에서 '공개 사례'(공격자가 쓴 사고가 아니라 공개된 확인 사례) */
   const basisLabel = (b?: ScenarioDef['basis']) => (b === '실제 사례' ? '공개 사례' : b ?? '출처')
   const caseByTech = new Map<string, ScenarioDef[]>()

@@ -2,14 +2,17 @@
 //
 // 화면의 위협은 엔진이 snap_findings 에 실은 새 위협 행(rule_id threat-v2)뿐이다. 없으면 위협은 0건이다.
 // 경로(path.hops)와 사람(subjects)은 탐지 경로 그림(threatPathModel buildThreatV2Path)이 쓰도록 그대로 싣는다.
-// 조치 지점(cuts)은 조치 목록과 탐지 경로 그래프 번호로, 판정 이유(reasons)는 판정 근거 확인 항목으로 옮긴다.
+// 조치 후보(cuts)는 화면에 보이지 않고 AI 조치 도구(assistant/remediationTools.ts)가 근거로 읽도록 엔진 값 그대로 싣는다(2026-12-05).
+// 판정 이유(reasons)는 판정 근거 확인 항목으로 옮긴다.
 import { objectLabel } from '../detection/v2/scope'
-import { kindNounFromKey } from '../utils/objectPhrase'
+import { collectorKindNoun, josa, kindNoun, kindNounFromKey, typeNoun } from '../utils/objectPhrase'
 import type { EvidenceStore } from '../model/evidence'
 import type { GraphStoreV2 } from '../model/graph'
-import type { AccessLevelV2, FindingV2, ThreatAccessGapV2, ThreatHeadcountV2, ThreatPathV2, ThreatSubjectV2, ThreatTypeNameV2 } from '../model/findingV2'
-import { everyoneKindAt, everyoneLabel, headcountText, subjectParticle, threatEveryoneLabel } from './headcount'
+import type { AccessLevelV2, FindingV2, ThreatAccessGapV2, ThreatCutV2, ThreatHeadcountV2, ThreatPathV2, ThreatSubjectV2, ThreatTypeNameV2 } from '../model/findingV2'
+import { headcountText, subjectParticle } from './headcount'
 import { providerName } from './providers'
+import { OUTSIDE_NAME, pointKindName, pathGroupKey, targetKindName, targetsMixed, withoutKindPrefix } from './threatPathGroup'
+import { everyoneKindAt, everyoneLabel, threatEveryoneLabel } from './everyone'
 import type { Provider } from '../model/object'
 
 export type ThreatTypeV2 = ThreatTypeNameV2
@@ -33,10 +36,7 @@ export interface ThreatV2 {
   subjects: ThreatSubjectV2[]
   /** 화면 인원(엔진 contract.ts, 2026-11-20). 누구나를 뺀 사람 수와 누구나 여부. 옛 게시 행과 추적성 상실에는 없다 */
   headcount?: ThreatHeadcountV2
-  /**
-   * 조치 지점(엔진 cuts.ts). 지운 그래프를 다시 판정해 닫힌 사람 수가 closes, 모두 닫히면 verified.
-   * with 는 함께 끊어야 닫히는 간선, remainVia 는 다 안 닫힐 때 남은 사람이 닿는 다른 연동 지점
-   */
+  /** 조치 후보(엔진 cuts.ts). 형식은 model/findingV2.ts ThreatCutV2 */
   cuts?: ThreatCutV2[]
   /** Access Gap 벤(엔진 threatGap.ts). 비인가 접근, 권한 상승, 데이터 반출 위협에만 */
   accessGap?: ThreatAccessGapV2
@@ -52,42 +52,15 @@ export interface ThreatV2 {
   }
 }
 
-type Hop = { kind: string; from: string; to: string }
-export interface ThreatCutV2 {
-  at: Hop
-  action: string
-  with?: { at: Hop; action: string }[]
-  closes?: number
-  of?: number
-  /** 닫힌 사람을 headcount 와 같은 셈으로(엔진 contract.ts, 2026-11-20) */
-  closed?: ThreatHeadcountV2
-  verified: boolean
-  remainVia?: string[]
-  alsoCloses?: number
-}
-
 export function isThreatV2(x: unknown): x is ThreatV2 {
   return !!x && typeof x === 'object' && typeof (x as ThreatV2).primaryType === 'string' && Array.isArray((x as ThreatV2).subjects)
 }
 
 /** 가상 노드(mail:계정, outside:주소)를 화면 객체로. 메일 내용은 계정으로 보여 준다 */
-function objectKeyOf(key: string): string | undefined {
+export function objectKeyOf(key: string): string | undefined {
   if (key.startsWith('mail:')) return key.slice('mail:'.length)
   if (key.startsWith('outside') || key.startsWith('attr:')) return undefined
   return key
-}
-
-/** 조치 지점을 조치 문장으로. 조치 종류는 엔진이 간선 종류와 양 끝 노드 종류로 정한다(cuts.ts remedyOf, 2026-12-02 결정). 다시 판정으로 해결을 확인한 조치가 앞 */
-const CUT_TITLE: Record<string, (at: { from: string; to: string }, name: (k: string) => string) => string> = {
-  'remove-member': (at, n) => `${n(at.to)} 구성원에서 ${n(at.from)} 제외`,
-  'reduce-grant': (at, n) => `${n(at.from)}의 ${n(at.to)} 권한 축소`,
-  'caller-identity': (at, n) => `${n(at.from)}의 실행 신원 ${n(at.to)} 교체`,
-  'fixed-identity': (at, n) => `${n(at.from)} 작성자 실행 전환`,
-  'change-destination': (at, n) => `${n(at.from)}의 목적지 ${n(at.to)} 변경`,
-  'remove-credential': (at, n) => `${n(at.to)} 내 ${n(at.from)} 폐기, 재발급`,
-  'make-private': (at, n) => `${n(at.to)} 비공개 전환`,
-  'disable-account': (at, n) => `${n(at.from)} 계정 비활성화`,
-  'limit-condition': (at, n) => `${n(at.to)} 규칙 조건에서 본인이 고칠 수 있는 값 제외`,
 }
 
 /**
@@ -110,7 +83,7 @@ const REASON: Record<string, Pick<Check, 'label' | 'state' | 'group'>> = {
   '데이터 흐름': { label: '데이터 흐름으로 사본을 봄', state: 'confirmed', group: 'route' },
   효과: { label: '자동 반영으로 대상을 바꿈', state: 'confirmed', group: 'route' },
   조건: { label: '규칙 조건으로 그룹을 얻음', state: 'confirmed', group: 'route' },
-  '직접 공유': { label: '조직 밖 계정에 직접 공유', state: 'confirmed', group: 'route' },
+  '직접 공유': { label: '조직 외부 계정에 직접 공유', state: 'confirmed', group: 'route' },
   '쓰기 이상': { label: '실행 신원에 수정 권한 있음', state: 'confirmed', group: 'level' },
   '게시 전용': { label: '게시만 할 수 있는 권한으로 얻음', state: 'confirmed', group: 'level' },
   관리: { label: '관리 권한을 새로 얻음', state: 'confirmed', group: 'level' },
@@ -142,69 +115,8 @@ function reasonChecks(t: ThreatV2): Check[] {
   ]
 }
 
-/** 엔진 순서 그대로: 모두 막는 조합, 많이 막는 것 순. 권장 조치와 그래프 번호가 같은 순서를 쓴다 */
+/** 엔진 순서 그대로, 모두 막는 조합이 앞. AI 조치 도구가 이 순서로 조치 후보 번호를 붙인다 */
 const sortedCuts = (t: ThreatV2) => [...(t.cuts ?? [])].sort((a, b) => Number(b.verified) - Number(a.verified))
-/** 조치 지점 조치 이름. 목록에서 누구에게 하는 조치인지와 따로 보인다 */
-const CUT_ACTION: Record<string, string> = {
-  'remove-member': '구성원 제외',
-  'reduce-grant': '권한 축소',
-  'caller-identity': '실행 신원 교체',
-  'fixed-identity': '작성자 실행 전환',
-  'change-destination': '목적지 변경',
-  'remove-credential': '자격증명 재발급',
-  'make-private': '비공개 전환',
-  'disable-account': '계정 비활성화',
-  'limit-condition': '규칙 조건 수정',
-  'limit-callers': '호출 제한',
-}
-
-/** 조치 대상이 간선의 끝(to)인 조치. 호출 제한은 부르는 쪽 묶음이 아니라 불리는 자동화를, 비공개 전환은 테넌트가 아니라 채널을 고친다 */
-const ACT_ON_TO: ReadonlySet<string> = new Set(['limit-callers', 'make-private'])
-
-/** 실행 신원으로 쓰는 자격증명은 「X의 Y 폐기, 재발급」, 자원에 든 자격증명(범위 간선, from 자격증명, to 담은 자원)은 「자원 내 자격증명 폐기, 재발급」 */
-const hopTitle = (at: Hop, action: string, name: (k: string) => string) =>
-  action === 'limit-callers' ? `${name(at.to)} 호출 제한`
-    : action === 'remove-credential' && at.kind === '실행 신원' ? `${name(at.from)}의 ${name(at.to)} 폐기, 재발급`
-      : (CUT_TITLE[action] ?? CUT_TITLE['reduce-grant'])(at, name)
-
-/** 차단 인원 문장. 「차단 8/14명」, 「차단 5명/8명과 누구나」. 우회 경로는 cutVia 로 따로. 인원을 세지 않은 옛 게시 행은 적지 않는다 */
-export function cutOutcome(c: { closes?: number; of: number; closedText?: string; ofText?: string }): string {
-  if (c.closes === undefined) return ''
-  const closed = c.closedText ?? `${c.closes}명`, of = c.ofText ?? `${c.of}명`
-  return /^\d+명$/.test(closed) && /^\d+명$/.test(of) ? `차단 ${closed.slice(0, -1)}/${of}` : `차단 ${closed}/${of}`
-}
-
-/** 남은 사람이 같은 대상에 닿는 다른 연동 지점 */
-export function cutVia(c: { remainVia?: string[] }): string {
-  return c.remainVia?.length ? `우회 경로: ${c.remainVia.join(', ')}` : ''
-}
-
-function cutViews(t: ThreatV2, name: (k: string) => string, everyone?: string): NonNullable<FindingV2['threatCuts']> {
-  const of = t.subjects.length
-  return sortedCuts(t).map(c => ({
-    at: { kind: c.at.kind, from: c.at.from, to: c.at.to },
-    ...(c.with?.length ? { with: c.with.map(w => ({ kind: w.at.kind, from: w.at.from, to: w.at.to })), withTitles: c.with.map(w => hopTitle(w.at, w.action, name)) } : {}),
-    verified: c.verified,
-    ...(c.closes !== undefined ? { closes: c.closes } : c.verified ? { closes: of } : {}),
-    of: c.of ?? of,
-    ...(c.closed && t.headcount ? { closedText: headcountText(c.closed, everyone), ofText: headcountText(t.headcount, everyone) } : {}),
-    title: hopTitle(c.at, c.action, name),
-    action: CUT_ACTION[c.action] ?? CUT_ACTION['reduce-grant'],
-    // 호출 제한은 불리는 자동화(to), 비공개 전환은 채널(to)을 고친다. 나머지는 간선의 시작(from)이 조치 대상, 끝(to)이 범위
-    target: name(ACT_ON_TO.has(c.action) ? c.at.to : c.at.from),
-    scope: name(ACT_ON_TO.has(c.action) ? c.at.from : c.at.to),
-    ...(c.remainVia?.length ? { remainVia: c.remainVia.map(name) } : {}),
-    ...(c.alsoCloses ? { alsoCloses: c.alsoCloses } : {}),
-  }))
-}
-
-function cutItems(views: NonNullable<FindingV2['threatCuts']>): FindingV2['remediation'] {
-  return views.map((c, i) => ({
-    id: `cut-${i}`,
-    title: [c.title, ...(c.withTitles ?? [])].join(', '),
-    description: [cutOutcome(c), cutVia(c)].filter(Boolean).join(', '),
-  }))
-}
 
 /**
  * 위협 증적. 엔진이 경로 단계(path.hops)의 근거(refs)로 적은 관측과 증적 연결만 붙인다.
@@ -231,7 +143,155 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
   const people = t.subjects.map(s => s.person).filter(k => graph.objectsByKey.has(k))
   const providers = [...new Set(keys.map(k => graph.objectsByKey.get(k)!.canonical.provider))] as Provider[]
   const everyone = threatEveryoneLabel(t.subjects, t.point, t.target, graph)
-  const name = (k: string) => {
+  const name = threatKeyName(graph, t.targets, everyone)
+  const trace = t.primaryType === '추적성 상실'
+  const { point, target, targetKind } = threatPhrases(t, graph, name)
+  // 화면 인원은 엔진 headcount. 그 칸이 없는 옛 게시 행은 사람(subjects) 수를 적는다
+  const count = t.headcount ? headcountText(t.headcount, everyone) : `${t.subjects.length}명`
+  // 조직 외부 주소로 나가는 데이터 반출은 데이터가 나가는 쪽부터 쓴다(2026-12-06)
+  const outbound = !!target && t.point.startsWith('outside')
+  const title = trace
+    ? `${traceHead(t.point, graph, name)}의 호출자가 로그에서 누락`
+    : outbound ? `${target}에서 ${josa(point, '으로/로')} ${t.primaryType}`
+    : target ? `${josa(point, '을/를')} 통해 ${target} ${t.primaryType}` : `${point} ${t.primaryType}`
+  return {
+    // 화면 주소와 AI 계획이 받는 위협 번호 모양(FND-영문3-16진수8)에 맞춘다
+    id: `FND-THR-${t.id.replace(/^threat:/, '').slice(0, 8).toUpperCase()}`,
+    ruleId: 'threat-v2',
+    primaryType: t.primaryType,
+    types: t.types,
+    occurrence: t.occurrence,
+    threatCertainty: t.certainty,
+    threatPath: { point: t.point, target: t.target, hops: t.path?.hops ?? [] },
+    threatPointLabel: name(t.point),
+    threatPointKind: pointKindName(t.point, graph) ?? name(t.point),
+    ...(!trace && targetKind ? { threatTargetKind: targetKind } : {}),
+    ...(!trace && target ? { threatTargetLabel: target } : {}),
+    pathGroupKey: pathGroupKey(t, graph),
+    threatTargets: t.targets,
+    threatSubjects: t.subjects,
+    ...(t.headcount ? { threatHeadcount: t.headcount } : {}),
+    ...(everyone ? { threatEveryone: everyone } : {}),
+    title,
+    status: 'open',
+    summary: t.primaryType === '추적성 상실'
+      ? '여러 사람이 같은 고정 신원으로 실행해 대상 기록에 실제 요청자가 남지 않을 수 있음'
+      // 미확정 유형은 판정 근거에 따로 보이고 요약에는 확정 유형만 쓴다
+      // 대상이 연동 지점 자신이면(공유 링크로 여는 파일) 경유 없이 「n명이 X에」(2026-12-07)
+      : `${count}${subjectParticle(count)} ${target ? `${josa(point, '을/를')} 통해 ${target}` : point}에 ${t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)).join(', ')}`,
+    impact: '',
+    involvedObjectKeys: keys,
+    involvedRelationKeys: [],
+    involvedLinkIds: [],
+    ...threatEvidence(t, evidenceStore),
+    affectedIdentityKeys: people,
+    providerSet: providers,
+    // 정해진 조치는 보이지 않는다. 조치는 위협 상세의 AI 조치가 추천한다(2026-12-05 결정)
+    remediation: [],
+    ...(trace ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point, target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
+    // 추적성 상실은 조치 후보가 없다(2026-12-02 결정). 재게시 전 행에 남은 것도 버린다
+    threatCuts: t.primaryType === '추적성 상실' ? [] : sortedCuts(t),
+    ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),
+    ...(t.trace ? { threatTrace: traceView(t.trace, graph, name) } : {}),
+    fingerprint: t.fingerprint,
+    checks: reasonChecks(t),
+    controls: [],
+  }
+}
+
+/** 그래프 밖 특수 키(누구나, 메일함, 조직 외부 주소, 사용자 속성). 이름에 이미 무엇인지 들어 있어 종류를 붙이지 않는다 */
+const isSpecialKey = (k: string) => k === '@everyone' || k.startsWith('mail:') || k.startsWith('outside') || k.startsWith('attr:')
+
+/** 사람 계정 이름이 메일 주소면 @ 앞만 쓴다(admin@example.com 은 admin) */
+function shortName(k: string, graph: GraphStoreV2, name: (k: string) => string): string {
+  const label = name(k)
+  const o = graph.objectsByKey.get(objectKeyOf(k) ?? k)
+  return o?.canonical.interfaces?.includes('Principal') && /^[^@\s]+@\S+$/.test(label) ? label.split('@')[0] : label
+}
+
+/** 「Slack 채널 #helpdesk」. 이름에 종류 끝 낱말이 이미 있으면(공유 드라이브 SYNTHDRI…) 이름만 */
+function withKind(kind: string | undefined, label: string): string {
+  if (!kind) return label
+  return label.includes(kind.slice(kind.lastIndexOf(' ') + 1)) ? label : `${kind} ${label}`
+}
+
+/** 제목에서 빼는 이름 끝 괄호. 수집기 설명 「(목록에 없는 스크립트)」(2026-12-07 결정). 「(사본)」은 이름이 같은 자동화를 가르므로 남긴다 */
+const TITLE_NOISE = /\s*\(목록에 없는 스크립트\)$/
+
+/**
+ * 제목에 넣는 고유 이름. 큰따옴표로 감싼다(2026-12-07 결정). 수집 못 한 객체는 「미수집 "id"」.
+ * 그래프에 없는 키는 「자동화 1234…」처럼 종류와 짧은 id 라 감싸지 않는다
+ */
+function quotedName(k: string, label: string, graph: GraphStoreV2): string {
+  // 메시지는 이름 대신 「#채널 날짜 메시지」로 부르는 설명이라 감싸지 않는다
+  if (!graph.objectsByKey.has(objectKeyOf(k) ?? k) || nounOf(k, graph) === '메시지') return label
+  const clean = label.replace(TITLE_NOISE, '')
+  const missing = /^미수집 (.+)$/.exec(clean)
+  return missing ? `미수집 "${missing[1]}"` : `"${clean}"`
+}
+
+/** 웹훅 이름은 받는 주소(hook trial-….okta.com)라 제목에 쓰지 않고 종류만 쓴다(2026-12-07 결정) */
+const isWebhook = (k: string, graph: GraphStoreV2) => !isSpecialKey(k) && nounOf(k, graph) === '웹훅'
+
+/**
+ * 추적성 상실 제목 앞부분. 「"SEC 이슈 알림" 자동화」. 이름에 종류 낱말이 이미 있으면 이름만.
+ * Apps Script 는 이름의 「스크립트」도 종류 낱말로 본다
+ */
+function traceHead(k: string, graph: GraphStoreV2, name: (k: string) => string): string {
+  if (isSpecialKey(k)) return name(k)
+  if (isWebhook(k, graph)) return pointKindName(k, graph) ?? '웹훅'
+  const label = quotedName(k, shortName(k, graph, name), graph)
+  const noun = nounOf(k, graph)
+  if (!noun) return label
+  const words = [noun, ...(noun.startsWith('Apps Script') ? ['스크립트'] : [])]
+  return words.some(w => label.includes(w)) ? label : `${label} ${noun}`
+}
+
+/** 키의 한글 종류 낱말(자동화, 슬래시 명령, 스크립트, 앱). 모르면 빈 문자열 */
+function nounOf(k: string, graph: GraphStoreV2): string {
+  if (isSpecialKey(k)) return ''
+  const key = objectKeyOf(k) ?? k
+  const o = graph.objectsByKey.get(key)
+  if (o) return typeNoun(o) || collectorKindNoun(String(o.canonical.provider), String(o.canonical.object_type)) || kindNoun(o)
+  return kindNounFromKey(key)?.kind ?? ''
+}
+
+/**
+ * 위협 제목 조각(2026-12-06 결정). 연동 지점은 「종류 이름」(Salesforce 계정 aegiadmin), 대상은 「종류 이름」이나 「종류 n개」.
+ * 대상이 여럿이고 종류가 섞이면 대상을 담은 객체 하나로 「Salesforce 조직 "AEGI Inc."」(2026-12-07 결정). 대상이 연동 지점 자신이면 대상은 빈 글이다
+ */
+export function threatPhrases(t: Pick<ThreatV2, 'point' | 'target' | 'targets'>, graph: GraphStoreV2, name: (k: string) => string): { point: string; target: string; targetKind?: string } {
+  const phrase = (k: string) => {
+    // 메일함은 「Google Workspace 메일함 계정」
+    if (k.startsWith('mail:') && graph.objectsByKey.has(k.slice('mail:'.length))) {
+      const account = k.slice('mail:'.length)
+      return `${pointKindName(k, graph)} ${quotedName(account, shortName(account, graph, name), graph)}`
+    }
+    if (isSpecialKey(k)) return name(k)
+    const key = objectKeyOf(k) ?? k
+    // 이름 없는 드라이브 루트 폴더는 「사용자 내 드라이브」처럼 이미 무엇인지 보이는 이름이다
+    if (driveRootLabel(key, t.targets, graph)) return name(k)
+    const kind = pointKindName(k, graph)
+    if (kind && isWebhook(k, graph)) return kind
+    return withKind(kind, quotedName(k, withoutKindPrefix(key, shortName(k, graph, name), graph), graph))
+  }
+  const point = phrase(t.point)
+  if (!t.target || t.target === t.point) return { point, target: '' }
+  const targetKind = targetKindName(t, graph)
+  const n = t.targets.length
+  const target = n > 1
+    ? targetsMixed(t, graph) ? phrase(t.target)
+      : targetKind ? `${targetKind} ${n}개` : `${isSpecialKey(t.target) ? name(t.target) : quotedName(t.target, name(t.target), graph)} 안 ${n}개`
+    : phrase(t.target)
+  return { point, target, ...(targetKind ? { targetKind } : {}) }
+}
+
+/**
+ * 엔진 키를 화면 이름으로. 누구나는 이 위협의 누구나 이름, 메일함은 「계정 메일함」, 조직 외부 주소는 「조직 외부 주소」,
+ * 사용자 속성(attr:계정:속성)은 그 계정의 속성 이름. 위협 제목과 AI 조치 도구가 같은 이름을 쓴다
+ */
+export function threatKeyName(graph: GraphStoreV2, targets: readonly string[], everyone?: string): (k: string) => string {
+  return (k: string) => {
     if (k === '@everyone') return everyone ?? '누구나'
     // 사용자 속성(attr:계정:속성)은 그 계정의 속성 이름으로
     if (k.startsWith('attr:')) {
@@ -243,59 +303,15 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     const key = objectKeyOf(k)
     if (key && graph.objectsByKey.has(key)) {
       if (k.startsWith('mail:')) return `${objectLabel(key, graph)} 메일함`
-      return driveRootLabel(key, t.targets, graph) ?? objectLabel(key, graph)
+      return driveRootLabel(key, targets, graph) ?? objectLabel(key, graph)
     }
-    if (k.startsWith('outside')) return '조직 밖 주소'
+    if (k.startsWith('outside')) return OUTSIDE_NAME
     const parsed = kindNounFromKey(key ?? k)
     if (parsed) {
       const shortId = parsed.id.length > 8 ? `${parsed.id.slice(0, 8)}…` : parsed.id
       return parsed.kind ? `${parsed.kind} ${shortId}` : shortId
     }
     return k.length > 8 && !k.includes(' ') ? `${k.slice(0, 8)}…` : k
-  }
-  const target = t.targets.length > 1 ? `${name(t.target)} 아래 ${t.targets.length}개` : name(t.target)
-  // 화면 인원은 엔진 headcount. 그 칸이 없는 옛 게시 행은 사람(subjects) 수를 적는다
-  const count = t.headcount ? headcountText(t.headcount, everyone) : `${t.subjects.length}명`
-  const title = t.primaryType === '추적성 상실'
-    ? `${name(t.point)} 실행 기록에 호출자 없음`
-    : `${name(t.point)} 경유 ${target} ${t.primaryType}`
-  // 추적성 상실은 조치 지점을 보이지 않는다(2026-12-02 결정). 재게시 전 행에 남은 조치 지점도 버린다
-  const cuts = t.primaryType === '추적성 상실' ? [] : cutViews(t, name, everyone)
-  return {
-    // 화면 주소와 AI 계획이 받는 위협 번호 모양(FND-영문3-16진수8)에 맞춘다
-    id: `FND-THR-${t.id.replace(/^threat:/, '').slice(0, 8).toUpperCase()}`,
-    ruleId: 'threat-v2',
-    primaryType: t.primaryType,
-    types: t.types,
-    occurrence: t.occurrence,
-    threatCertainty: t.certainty,
-    threatPath: { point: t.point, target: t.target, hops: t.path?.hops ?? [] },
-    threatPointLabel: name(t.point),
-    threatTargets: t.targets,
-    threatSubjects: t.subjects,
-    ...(t.headcount ? { threatHeadcount: t.headcount } : {}),
-    ...(everyone ? { threatEveryone: everyone } : {}),
-    title,
-    status: 'open',
-    summary: t.primaryType === '추적성 상실'
-      ? '여러 사람이 같은 고정 신원으로 실행해 대상 기록에 실제 요청자가 남지 않을 수 있음'
-      // 미확정 유형은 판정 근거에 따로 보이고 요약에는 확정 유형만 쓴다
-      : `${count}${subjectParticle(count)} ${name(t.point)}을 거쳐 ${target}에 ${t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)).join(', ')}`,
-    impact: '',
-    involvedObjectKeys: keys,
-    involvedRelationKeys: [],
-    involvedLinkIds: [],
-    ...threatEvidence(t, evidenceStore),
-    affectedIdentityKeys: people,
-    providerSet: providers,
-    remediation: cutItems(cuts),
-    ...(t.primaryType === '추적성 상실' ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point: name(t.point), target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
-    threatCuts: cuts,
-    ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),
-    ...(t.trace ? { threatTrace: traceView(t.trace, graph, name) } : {}),
-    fingerprint: t.fingerprint,
-    checks: reasonChecks(t),
-    controls: [],
   }
 }
 
@@ -328,6 +344,8 @@ function traceView(tr: NonNullable<ThreatV2['trace']>, graph: GraphStoreV2, name
       provider: c.person === '@everyone' ? 'external' : providerOf(c.person),
       via: viaText(c),
       automation: name(c.automation),
+      automationKey: c.automation,
+      ...(c.via ? { viaKey: c.via.from } : {}),
     })),
     count: headcountText(tr.headcount, everyoneLabel(kinds)),
   }
@@ -335,7 +353,22 @@ function traceView(tr: NonNullable<ThreatV2['trace']>, graph: GraphStoreV2, name
 
 /** 서버 번들 위협 목록. 새 위협 행만 쓰고, 없으면 0건이다 */
 export function pickFindings(details: unknown[], graph: GraphStoreV2, evidenceStore?: EvidenceStore): FindingV2[] {
-  return details.filter(isThreatV2).map(t => threatV2ToFinding(t, graph, evidenceStore))
+  const threats = details.filter(isThreatV2)
+  return groupByPoint(threats, threats.map(t => threatV2ToFinding(t, graph, evidenceStore)), graph)
+}
+
+/**
+ * 같은 연동 지점 객체(같은 자동화)에서 위협이 2건 이상 나오면 Threat 목록에서 그 객체로 묶는다(2026-12-07 결정).
+ * 나머지는 경로 모양 묶음(pathGroupKey) 그대로다. 수집한 객체가 아닌 연동 지점(조직 외부 주소, 메일함 등)은 묶지 않는다
+ */
+export function groupByPoint(threats: readonly ThreatV2[], findings: FindingV2[], graph: GraphStoreV2): FindingV2[] {
+  const count = new Map<string, number>()
+  for (const t of threats) if (graph.objectsByKey.has(t.point)) count.set(t.point, (count.get(t.point) ?? 0) + 1)
+  return findings.map((f, i) => {
+    const t = threats[i]
+    if ((count.get(t.point) ?? 0) < 2) return f
+    return { ...f, pathGroupKey: `point#${t.point}`, pathGroupName: threatPhrases(t, graph, threatKeyName(graph, t.targets)).point }
+  })
 }
 
 /* 드라이브 루트 폴더(id 가 0A 로 시작해 Uk9PVA 로 끝남)는 파일 목록의 parents 로만 들어와 이름이 없다.

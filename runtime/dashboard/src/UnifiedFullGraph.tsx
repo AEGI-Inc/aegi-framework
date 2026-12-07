@@ -45,7 +45,7 @@ import { CLUSTER_HEADER } from './semantic-graph/layoutAnchors'
 import { BASE_PROVIDERS, providerLogoId, providerName, sortProviders } from './findings/providers'
 import { ecosystemEdgeGeometry, ecosystemEdgeKind } from './semantic-graph/EcosystemParts'
 import GraphSummaryCard, { GraphProviderHub } from './semantic-graph/GraphSummaryCard'
-import { circleRadius, HUB_RADIUS, isCircleLevel, layoutCircleLevel, providerLinks, type CircleLayout } from './semantic-graph/circleLevels'
+import { circleRadius, HUB_RADIUS, isCircleLevel, LABEL_FLOOR, layoutCircleLevel, providerLinks, type CircleLayout } from './semantic-graph/circleLevels'
 import HoverTooltip from './semantic-graph/HoverTooltip'
 import { NodeHoverTooltip, EaHoverTooltip } from './semantic-graph/HoverDescriptions'
 import { accessCurve } from './semantic-graph/hoverDetails'
@@ -1059,7 +1059,11 @@ export default function UnifiedFullGraph({
       bottom: Math.max(FIT_INSET_BOTTOM, inspectorBottomInset),
       left: FIT_INSET_EDGE,
     }
-    const fit = computeFitToView(projected.nodes, viewportSize, insets, { frames: [...clusterFrames, ...circleFrames], nodeBox: !circleFrames.length })
+    // 조직 단계는 이름표 바닥 배율 아래로 내리지 않는다. 더 내리면 이름표가 기준 크기보다 작아진다. 칸보다 크면 왼쪽 위를 맞춰 끌어서 본다
+    const fit = computeFitToView(projected.nodes, viewportSize, insets, {
+      frames: [...clusterFrames, ...circleFrames], nodeBox: !circleFrames.length,
+      ...(semanticLevel === 'tenant' ? { minZoom: LABEL_FLOOR.tenant } : {}),
+    })
     if (!fit) return fit
     // 계산한 배율을 단계 값으로 내리고, 보이는 영역 가운데가 같은 곳을 가리키게 이동을 다시 맞춘다
     const zoom = snapZoomDown(fit.zoom)
@@ -1067,7 +1071,7 @@ export default function UnifiedFullGraph({
     const cy = insets.top + (viewportSize.height - insets.top - insets.bottom) / 2
     const wx = (cx - fit.pan.x) / fit.zoom, wy = (cy - fit.pan.y) / fit.zoom
     return { zoom, pan: { x: cx - wx * zoom, y: cy - wy * zoom } }
-  }, [viewportSize, projected.nodes, inspectorRightInset, inspectorBottomInset, clusterFrames, circleFrames, evidenceMode, toolbarBottom, showEffectiveAccess])
+  }, [viewportSize, projected.nodes, inspectorRightInset, inspectorBottomInset, clusterFrames, circleFrames, evidenceMode, toolbarBottom, showEffectiveAccess, semanticLevel])
 
   const fitToView = useCallback((animated = true) => {
     revealNodeRef.current = null

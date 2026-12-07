@@ -8,7 +8,6 @@ export type EntitySelector = { text: string; provider?: AssistantProvider; refer
 export type AssistantPlan =
   | { intent: 'object_lookup' | 'identity_lookup'; entity: EntitySelector }
   | { intent: 'finding_explain'; findingId?: string }
-  | { intent: 'remediation_suggest'; findingId?: string }
   | { intent: 'access_analyze'; entity: EntitySelector; target?: EntitySelector; minimum?: 'read' | 'write' | 'admin'; mode?: 'direct' | 'derived' | 'all' }
   | { intent: 'path_lookup'; entity: EntitySelector; target: EntitySelector; maxHops?: number; directed?: boolean; relationTypes?: string[]; identity?: 'all' | 'person' | 'none' }
   | { intent: 'credential_risk'; entity?: EntitySelector; provider?: AssistantProvider }
@@ -43,7 +42,7 @@ export function parseAssistantPlan(value: unknown): AssistantPlan | null {
   if (value.intent === 'credential_risk' && only(value, ['intent', 'entity', 'provider']) &&
     (value.entity === undefined || selector(value.entity)) && oneOf(value.provider, PROVIDERS)) return value as AssistantPlan
   if (value.intent === 'unsupported' && only(value, ['intent'])) return { intent: 'unsupported' }
-  if ((value.intent === 'finding_explain' || value.intent === 'remediation_suggest') && only(value, ['intent', 'findingId']) &&
+  if (value.intent === 'finding_explain' && only(value, ['intent', 'findingId']) &&
     (value.findingId === undefined || (typeof value.findingId === 'string' && /^FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})$/.test(value.findingId)))) return value as AssistantPlan
   if ((value.intent === 'object_lookup' || value.intent === 'identity_lookup') && only(value, ['intent', 'entity']) && selector(value.entity)) return value as AssistantPlan
   if (value.intent === 'access_analyze' && only(value, ['intent', 'entity', 'target', 'minimum', 'mode']) && selector(value.entity) &&
@@ -80,7 +79,6 @@ export function localFixturePlan(question: string, context = emptyConversation()
       ...(/github/i.test(question) ? { provider: 'github' as const } : /okta/i.test(question) ? { provider: 'okta' as const } : /slack/i.test(question) ? { provider: 'slack' as const } : /google|gws/i.test(question) ? { provider: 'gws' as const } : {}) }
   }
   const findingId = question.match(/FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})/i)?.[0]?.toUpperCase()
-  if (/조치|추천|해결|막아/.test(question)) return findingId || context.focus.finding ? { intent: 'remediation_suggest', ...(findingId ? { findingId } : {}) } : { intent: 'unsupported' }
   if ((findingId || context.focus.finding) && /왜|이유|설명|탐지/.test(question)) return { intent: 'finding_explain', ...(findingId ? { findingId } : {}) }
   if (/탐지|Finding|왜|이유/i.test(question)) return { intent: 'unsupported' }
   const select = (text: string): EntitySelector => {

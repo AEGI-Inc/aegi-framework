@@ -12,7 +12,7 @@ import { saasName, type Slots } from './slots'
  * 시나리오의 기법 칸(위협 유형 × 연동 지점 종류)에 놓이는 엔진 위협을 시나리오의 세 묶음 순서로 거른다(funnel):
  *   칸 → 1 누가(주체 종류, 주체 SaaS) → 2 무엇을 통해(연동 지점 SaaS) → 3 어디에(대상 종류, 대상 SaaS). 끝까지 남으면 「가능」
  *   추적성 상실: 엔진이 대상자를 내지 않으므로 「누가」 단계는 건너뜀
- *   데이터 반출: 대상이 메일함, 조직 밖 주소라 「어디에」 단계는 건너뜀
+ *   데이터 반출: 대상이 메일함, 조직 외부 주소라 「어디에」 단계는 건너뜀
  * 엔진이 판정하지 않는 것은 「확인 불가」: 수집 안 된 SaaS, 게스트, 봇과 그룹 주체, 판 밖 시나리오
  */
 export interface EngineHit { finding: FindingV2; point: string; people: string[]; targets: string[] }

@@ -2,8 +2,9 @@ import type { FindingV2 } from '../model/findingV2'
 import type { Provider } from '../model/object'
 import type { Item, StandardResults } from '../config-findings/standardResultsStore'
 import { fingerprintOf } from '../exceptions/applyExceptions'
-import { classificationSearchTerms, findingGroupKey, findingTagKey, scenarioTag, type ThreatGroupKey } from './scenarioTags'
+import { classificationSearchTerms, findingGroupKey, findingTagKey, groupRank, scenarioTag, type ThreatGroupKey } from './scenarioTags'
 import { providerName } from './providers'
+import { pathGroupKeyOf, pathGroupLabel } from './threatPathGroup'
 
 /**
  * 통합 위협 목록의 한 줄(#222). 엔진이 찾은 위협(접근 격차)과 Config Findings 기준별 판정의 위반(설정)을
@@ -89,16 +90,24 @@ export function findConfigFinding(results: StandardResults | undefined, ref: { p
   return finding?.items.some(i => i.status === 'fail') ? finding : undefined
 }
 
-/** 새로 접근하는 사람이 많은 것부터, 같으면 key 순으로 고정한다 */
-export function sortRows(rows: ThreatRow[]): ThreatRow[] {
+/**
+ * 줄 순서. rankOf 가 있으면 그 순위(위험도, 작을수록 위)가 먼저다.
+ * 그다음 새로 접근하는 사람이 많은 것부터, 같으면 key 순으로 고정한다
+ */
+export function sortRows(rows: ThreatRow[], rankOf?: (row: ThreatRow) => number): ThreatRow[] {
   const people = (r: ThreatRow) => r.engine?.threatHeadline?.people ?? 0
-  return [...rows].sort((a, b) => people(b) - people(a) || a.key.localeCompare(b.key))
+  const rank = rankOf ?? (() => 0)
+  return [...rows].sort((a, b) => rank(a) - rank(b) || people(b) - people(a) || a.key.localeCompare(b.key))
 }
 
-/** 연동 지점 묶음 하나. types 는 유형(분류 키)별 위협 수, 많은 것부터 */
-export interface PointGroup {
-  /** 연동 지점 키(threatPath.point). 경로가 없는 옛 위협은 위협 key */
+/**
+ * 탐지 경로 모양 묶음 하나(src/findings/threatPathGroup.ts). types 는 유형(분류 키)별 위협 수, 많은 것부터.
+ * 머리 글은 「연동 지점 대표 이름 + 유형」이다. 키가 없는 위협은 제목이 머리 글이다
+ */
+export interface ThreatPathGroup {
+  /** 묶음 키(pathGroupKey). 키가 없는 위협은 위협 key */
   key: string
+  /** 머리 글이자 순서를 정하는 이름(pathGroupLabel). 위협 상세 이전, 다음과 같은 순서가 된다 */
   label: string
   rows: ThreatRow[]
   providers: Provider[]
@@ -106,47 +115,30 @@ export interface PointGroup {
 }
 
 /**
- * 같은 연동 지점을 지나는 위협을 한 묶음으로. 원인 하나(연동 지점)가 여러 건으로 흩어져 보이지 않게 한다.
- * 묶음은 위협이 많은 것부터, 같으면 이름 순. 묶음 안 줄 순서는 받은 순서(sortRows) 그대로다
+ * 탐지 경로 모양이 같은 위협을 한 묶음으로(2026-12-05 결정, threatPathGroup.ts).
+ * 묶음은 분류 순(groupRank, 유형이 섞인 묶음은 가장 앞 분류), 같은 분류 안은 위협이 많은 것부터, 같으면 이름 순, 그다음 키 순.
+ * 묶음 안 줄은 분류 순, 같은 분류는 받은 순서(sortRows) 그대로다
  */
-export function groupRowsByPoint(rows: ThreatRow[]): PointGroup[] {
-  const byKey = new Map<string, PointGroup>()
+export function groupRowsByPath(rows: ThreatRow[]): ThreatPathGroup[] {
+  const byKey = new Map<string, ThreatPathGroup>()
   for (const row of rows) {
-    const key = row.engine?.threatPath?.point ?? row.key
+    const f = row.engine
+    const key = f ? pathGroupKeyOf(f) : row.key
     let group = byKey.get(key)
     if (!group) {
-      group = { key, label: row.engine?.threatPointLabel ?? row.title, rows: [], providers: [], types: [] }
+      group = { key, label: f ? pathGroupLabel(f) : row.title, rows: [], providers: [], types: [] }
       byKey.set(key, group)
     }
     group.rows.push(row)
     for (const p of row.providers) if (!group.providers.includes(p)) group.providers.push(p)
   }
   const groups = [...byKey.values()]
+  const best = (g: ThreatPathGroup) => Math.min(...g.rows.map(r => groupRank(r.group)))
   for (const g of groups) {
+    g.rows = g.rows.map((r, i) => [r, i] as const).sort((a, b) => groupRank(a[0].group) - groupRank(b[0].group) || a[1] - b[1]).map(([r]) => r)
     const counts = new Map<ThreatGroupKey | 'other', number>()
     for (const r of g.rows) counts.set(r.group, (counts.get(r.group) ?? 0) + 1)
     g.types = [...counts.entries()].sort((a, b) => b[1] - a[1])
   }
-  return groups.sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label, 'ko'))
-}
-
-type Orderable = Pick<FindingV2, 'id' | 'threatPath' | 'threatPointLabel' | 'title' | 'threatHeadline'>
-
-/**
- * 위협을 보는 순서. Threat 목록(threatRows.groupRowsByPoint)과 같다.
- * 같은 연동 지점을 지나는 위협끼리 모으고 위협이 많은 연동 지점부터, 같으면 연동 지점 이름 순.
- * 연동 지점 안에서는 새로 접근하는 사람이 많은 것부터, 그다음 id 순으로 고정한다
- */
-export function sortThreats<T extends Orderable>(findings: T[]): T[] {
-  const pointOf = (f: T) => f.threatPath?.point ?? f.id
-  const size = new Map<string, number>()
-  for (const f of findings) size.set(pointOf(f), (size.get(pointOf(f)) ?? 0) + 1)
-  const label = (f: T) => f.threatPointLabel ?? f.title
-  const people = (f: T) => f.threatHeadline?.people ?? 0
-  return [...findings].sort((a, b) =>
-    (size.get(pointOf(b)) ?? 0) - (size.get(pointOf(a)) ?? 0)
-    || label(a).localeCompare(label(b), 'ko')
-    || pointOf(a).localeCompare(pointOf(b))
-    || people(b) - people(a)
-    || a.id.localeCompare(b.id))
+  return groups.sort((a, b) => best(a) - best(b) || b.rows.length - a.rows.length || a.label.localeCompare(b.label, 'ko') || a.key.localeCompare(b.key))
 }

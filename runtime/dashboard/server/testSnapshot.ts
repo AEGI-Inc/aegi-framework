@@ -27,7 +27,7 @@ CREATE TABLE snap_relations (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord IN
 CREATE TABLE snap_links (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, from_key TEXT, to_key TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_observations (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, kind TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_evidence_links (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, from_key TEXT, to_key TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
-CREATE TABLE snap_findings (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, rule_id TEXT NOT NULL, category TEXT NOT NULL, severity TEXT NOT NULL,
+CREATE TABLE snap_findings (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, rule_id TEXT NOT NULL, category TEXT NOT NULL,
   status TEXT NOT NULL, target_keys TEXT NOT NULL, path_json TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_effective_access (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, subject_key TEXT NOT NULL, target_key TEXT NOT NULL, level TEXT,
   paths_json TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));

@@ -102,6 +102,8 @@
   min-width: 0;
   display: grid;
   gap: 4px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* 목록에서 가장 먼저 읽어야 하는 글이다. 주변 보조 글씨(11px)와
@@ -535,8 +537,8 @@
 
 
 
-/* 연동 지점 묶음 머리 줄. 같은 연동 지점을 지나는 위협을 한 줄로 접는다.
-   이름을 먼저 읽게 크게 두고, 오른쪽에 유형 비율 막대와 유형별 수를 작게 둔다 */
+/* 탐지 경로 묶음 머리 줄. 탐지 경로 모양이 같은 위협을 한 줄로 접는다(src/findings/threatPathGroup.ts).
+   이름 오른쪽에 유형 비율 막대와 유형별 수를 작게 두고, 처리 상태와 증적 칸에 묶음 안 위협의 합을 둔다 */
 .ti-group-row {
   gap: 16px;
   align-items: center;
@@ -551,9 +553,9 @@
 .ti-group-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .ti-group-chevron { flex-shrink: 0; transition: transform 0.12s; }
 .ti-group-row.is-open .ti-group-chevron { transform: rotate(90deg); }
-.ti-point-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-lg); font-weight: var(--font-weight-bold, 700); }
+.ti-group-title { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; font-size: var(--font-size-md); font-weight: var(--font-weight-bold, 700); }
 .ti-group-mix { margin-left: auto; flex-shrink: 0; display: grid; gap: 4px; justify-items: end; }
-.ti-group-bar { display: flex; width: 220px; height: 6px; }
+.ti-group-bar { display: flex; width: 100px; height: 6px; }
 .ti-group-seg { --tag-color: var(--scenario-tag-other); min-width: 12px; background: var(--tag-color); border-right: 1px solid var(--color-surface); }
 .ti-group-seg:last-child { border-right: 0; }
 .ti-group-legend { display: flex; gap: 10px; font-size: var(--font-size-xs, 11px); color: var(--color-text-primary); white-space: nowrap; }
@@ -563,10 +565,23 @@
 .ti-group-seg.sc-unauthorized_access, .ti-group-legend i.sc-unauthorized_access { --tag-color: var(--scenario-tag-4); }
 .ti-group-seg.sc-data_exfiltration, .ti-group-legend i.sc-data_exfiltration { --tag-color: var(--scenario-tag-2); }
 .ti-group-seg.sc-accountability_loss, .ti-group-legend i.sc-accountability_loss { --tag-color: var(--scenario-tag-3); }
-/* 묶음 안 위협 줄은 머리 줄 화살표만큼 들여 쓴다 */
-.ti-row.in-group { padding-left: 48px; }
+/* 묶음 안 위협 줄은 머리 줄 화살표만큼 들여 쓰고, 접힌 묶음 줄과 갈리게 연회색 바탕(2026-12-07) */
+.ti-row.in-group { padding-left: 48px; background: var(--color-card-head-bg); }
+.ti-row.in-group:hover { background: var(--color-border-subtle); }
+.ti-group-handling { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.ti-group-handling > span { display: inline-flex; align-items: center; gap: 4px; }
+.ti-group-handling > span > b:last-child { font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
+/* 펼친 묶음 머리 줄은 네이비 바탕으로 둬 지금 보는 묶음이 드러나게 한다(메뉴 선택과 같은 색) */
+.ti-group-row.is-open,
+.ti-group-row.is-open:hover { background: var(--color-chrome-bg); border-bottom-color: var(--color-chrome-bg); color: var(--color-chrome-text); }
+.ti-group-row.is-open .ti-group-legend,
+.ti-group-row.is-open .ti-cell-evidence b { color: var(--color-chrome-text); }
+.ti-group-row.is-open .ti-group-seg { border-right-color: var(--color-chrome-bg); }
+.ti-group-row.is-open .hd-badge.new { border-color: var(--color-chrome-text); }
+.ti-group-row.is-open .ti-saas-logos i { box-sizing: content-box; padding: 2px; background: var(--color-surface); }
 @media (max-width: 760px) {
   .ti-group-row { grid-template-columns: minmax(0, 1fr) auto; }
   .ti-group-mix { display: none; }
+  .ti-group-row .ti-cell-handling, .ti-group-row .ti-cell-evidence { display: none; }
   .ti-row.in-group { padding-left: 32px; }
 }

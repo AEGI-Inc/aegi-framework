@@ -9,7 +9,12 @@ export async function handleAssistantPlan(request: Request, env: AssistantEnv, j
   for (const [key, value] of limits) if (!value.inFlight && now - value.starts >= 60_000) limits.delete(key)
   let rate = limits.get(client)
   if (!rate) {
-    if (limits.size >= 1000) return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' })
+    // 가득 차면 쉬는 가장 오래된 주소를 비운다. 모두 진행 중일 때만 거절한다(전에는 주소 1000개가 차면 60초 동안 모두 거절됐다)
+    if (limits.size >= 1000) {
+      const idle = [...limits].find(([, value]) => !value.inFlight)?.[0]
+      if (idle === undefined) return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' })
+      limits.delete(idle)
+    }
     rate = { starts: now, count: 0, inFlight: 0 }; limits.set(client, rate)
   }
   if (rate.count >= 10 || rate.inFlight >= 2) return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' })

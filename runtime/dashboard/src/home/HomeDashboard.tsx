@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import ProviderLogo from '../ProviderLogo'
 import { scenarioTag, findingTagKey, findingGroupKey, tagClass, tagOptions, type ThreatGroupKey } from '../findings/scenarioTags'
-import { sortThreats } from '../findings/threatRows'
+import { sortThreats } from '../findings/threatOrder'
 import { includeUnconfirmedInList, openThreatListWith } from '../findings/ThreatIndex'
 import type { FindingV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'

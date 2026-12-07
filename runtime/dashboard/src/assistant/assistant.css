@@ -164,10 +164,11 @@ button:is(:hover, :focus-visible, :active) .assistant-ai-eye,
 .assistant-markdown th, .assistant-markdown td { padding: 7px 10px; border: 1px solid var(--color-card-line); text-align: left; vertical-align: top; min-width: 72px; line-height: 1.5; }
 /* 표 머리는 메뉴 바, 내 질문 말풍선과 같은 짙은 인디고에 흰 글씨(대비 16:1) */
 .assistant-markdown th { font-weight: var(--font-weight-bold); background: var(--color-chrome-bg); color: var(--color-chrome-text); border-color: var(--color-chrome-bg); }
-/* 인용은 본문을 가리지 않게 위첨자 번호로 둔다. 번호는 「답변에 인용한 근거」 목록 번호와 같다. 이어진 번호는 쉼표로 가른다 */
-.aegi-assistant .assistant-citation { display: inline; margin: 0 0 0 2px; padding: 0 1px; border: 0; background: none; color: var(--color-chrome-bg); font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); line-height: 1; vertical-align: super; text-decoration: underline; text-underline-offset: 2px; }
-.aegi-assistant .assistant-citation-sep { color: var(--color-chrome-bg); font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); line-height: 1; }
-.aegi-assistant .assistant-citation:hover:not(:disabled) { background: var(--color-card-head-bg); }
+/* 인용은 본문을 가리지 않게 위첨자 번호로 둔다. 번호는 「답변에 인용한 근거」 목록 번호와 같다. 이어진 번호는 쉼표로 가른다.
+   위협 상세 AI 조치 칸(.fd-ai-fix)도 같은 답 본문이라 같은 모양이다 */
+.aegi-assistant .assistant-citation, .fd-ai-fix .assistant-citation { display: inline; margin: 0 0 0 2px; padding: 0 1px; border: 0; background: none; color: var(--color-chrome-bg); font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); line-height: 1; vertical-align: super; text-decoration: underline; text-underline-offset: 2px; }
+.aegi-assistant .assistant-citation-sep, .fd-ai-fix .assistant-citation-sep { color: var(--color-chrome-bg); font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); line-height: 1; }
+.aegi-assistant .assistant-citation:hover:not(:disabled), .fd-ai-fix .assistant-citation:hover:not(:disabled) { background: var(--color-card-head-bg); }
 .assistant-state { display: inline-block; padding: 2px 5px; margin-left: 6px; border: 1px solid var(--color-card-line); font-size: var(--font-size-xs); color: var(--color-text-primary); background: var(--color-surface); }
 .assistant-candidates { list-style: none; padding: 0; display: grid; gap: 6px; }
 .assistant-candidates button { display: grid; grid-template-columns: 1fr auto; gap: 4px; width: 100%; text-align: left; }
@@ -357,11 +358,9 @@ body.assistant-resizing .app-content { pointer-events: none; }
 .assistant-history-list b { overflow: hidden; font-weight: var(--font-weight-medium); text-overflow: ellipsis; white-space: nowrap; }
 .assistant-history-list span { font-size: var(--font-size-xs); }
 
-/* 답변 본문 틀. 굵은 결론 한 줄을 본문보다 크게, 확인하지 못한 것은 맨 끝 한 줄로 선 아래에 둔다 */
+/* 답변 본문 틀. 굵은 결론 한 줄을 본문보다 크게 */
 .assistant-lead p { margin: 0; font-size: var(--font-size-lg); line-height: 1.5; }
 .assistant-markdown ol > li::marker { color: var(--color-chrome-bg); font-weight: var(--font-weight-bold); }
-.assistant-markdown p.assistant-limit { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--color-card-line); }
-.assistant-limit > strong:first-child { color: var(--color-chrome-bg); }
 /* SaaS 이름 앞 로고. 글자 크기에 맞춘다 */
 .assistant-saas { white-space: nowrap; }
 .assistant-saas > svg, .assistant-saas > .provider-letter { width: 1em; height: 1em; margin-right: 3px; vertical-align: -2px; }

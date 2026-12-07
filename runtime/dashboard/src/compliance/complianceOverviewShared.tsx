@@ -1,5 +1,6 @@
 import type { Finding, Item, StandardResults } from '../config-findings/standardResultsStore'
 import { relatedRequirements } from '../config-findings/IsmsReferences'
+import { providerName } from '../findings/providers'
 
 import type { UnifiedStatus } from './typeScope'
 
@@ -7,7 +8,10 @@ export type Match = { key: string; f: Finding; item: Item; limit: string }
 export type Kind = 'fail' | 'pass' | 'unknown' | 'person'
 export const KINDS: { key: Kind; label: string }[] = [{ key: 'fail', label: '위반' }, { key: 'pass', label: '충족' }, { key: 'unknown', label: '판정 불가' }, { key: 'person', label: '직접 확인 필요' }]
 export const LABEL: Record<Item['status'], string> = { pass: '충족', fail: '위반', unknown: '판정 불가', not_collected: '미수집', org_policy: '조직 정책 필요', manual: '사람 검토' }
-export const SAAS: Record<string, string> = { gws: 'Google Workspace', okta: 'Okta', github: 'GitHub', slack: 'Slack', salesforce: 'Salesforce', atlassian: 'Atlassian' }
+// 컴플라이언스 점검을 내는 SaaS 이름. 표기는 findings/providers.ts 한 곳을 따른다(gcp 는 Gemini Enterprise)
+export const SAAS: Record<string, string> = Object.fromEntries(
+  ['gws', 'okta', 'github', 'slack', 'salesforce', 'atlassian', 'microsoft', 'snowflake', 'gcp', 'onepassword'].map(p => [p, providerName(p)]),
+)
 const kindOf = (s: Item['status']): Kind => (s === 'org_policy' || s === 'manual' ? 'person' : s === 'not_collected' ? 'unknown' : s)
 
 /** finding 의 수집된 판정(not_collected 제외)만 Match 로 바꾼다 */

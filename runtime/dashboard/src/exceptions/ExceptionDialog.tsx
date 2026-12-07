@@ -104,7 +104,7 @@ export interface ExceptionDialogProps {
   now: Date
   onCancel: () => void
   onSubmit: (draft: ExceptionDraft) => void
-  /** 이 위협이 닿는 조직 밖 목적지. 있으면 범위 「목적지 전체」를 둔다 */
+  /** 이 위협이 닿는 조직 외부 목적지. 있으면 범위 「목적지 전체」를 둔다 */
   destinations?: OutsideDestination[]
   /** 이 예외를 더하면 새로 가려지는 위협 수. 목적지 전체는 다른 위협까지 가리므로 전체 위협으로 센다 */
   countHidden?: (drafts: ThreatException[]) => number
@@ -247,7 +247,7 @@ export default function ExceptionDialog({ view, dataset, now, onCancel, onSubmit
 
           {scope === 'destination' && (
             <fieldset className="ex-field">
-              <legend>조직 밖 목적지</legend>
+              <legend>조직 외부 목적지</legend>
               <ul className="ex-subject-list">
                 {destinations.map(dest => (
                   <li key={dest.key}>

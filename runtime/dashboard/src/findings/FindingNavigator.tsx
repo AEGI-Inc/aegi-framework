@@ -3,7 +3,7 @@ import { useState, useMemo } from 'react'
 import type { FindingV2 } from '../model/findingV2'
 import { ArrowRight, ChevronRight, TriangleAlert, Search, X } from 'lucide-react'
 import { scenarioTag, findingTagKey, findingGroupKey, tagClass, classificationSearchTerms, tagOptions, type ThreatGroupKey } from './scenarioTags'
-import { sortThreats } from './threatRows'
+import { sortThreats } from './threatOrder'
 import { BASE_PROVIDERS, providerLogoId, providerName, sortProviders } from './providers'
 import ProviderLogo from '../ProviderLogo'
 import { ChipGroup } from '../ui/ListScreen'
@@ -49,7 +49,7 @@ export default function FindingNavigator({
   const toggleIn = <K,>(list: K[], key: K) => (list.includes(key) ? list.filter(k => k !== key) : [...list, key])
 
   // 어느 화면에서 보든 위협 목록과 같은 순서다. 정렬 규칙은 threatOrder.ts 한 곳에 있고,
-  // 연동 지점 안에서는 id 순으로 고정해 목록을 다시 그려도 줄 순서가 흔들리지 않는다.
+  // 묶음 안에서는 id 순으로 고정해 목록을 다시 그려도 줄 순서가 흔들리지 않는다.
   const filteredFindings = useMemo(() => {
     return sortThreats(findings).filter(f => {
       if (groupFilter.length && !groupFilter.some(key => key === findingGroupKey(f))) return false

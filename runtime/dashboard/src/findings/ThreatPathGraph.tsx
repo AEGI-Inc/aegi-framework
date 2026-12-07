@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
-import { Mail, UserRound, Users } from 'lucide-react'
+import { Globe, Mail, UserRound, Users } from 'lucide-react'
 import ProviderLogo from '../ProviderLogo'
 import { objectGlyph } from '../semantic-graph/nodeGlyphs'
 import { EDGE_COLORS } from '../semantic-graph/edgeColors'
@@ -25,13 +25,11 @@ export interface ThreatPathGraphProps {
   layout: ThreatPathLayout
   selectedId: string | null
   onSelect: (id: string) => void
+  /** 노드를 눌렀을 때. 없으면 onSelect 로 넘긴다(위협 상세는 객체 카드를 띄운다, 2026-12-07) */
+  onSelectNode?: (refId: string) => void
   onClearSelection: () => void
-  /** 선 id 마다 조치 지점 번호(위협 판정 V2). 선 이름표 앞에 「조치 N」 배지를 단다 */
-  cutMarks?: Map<string, number[]>
-  /** 노드 id 마다 조치 지점 번호. 간선이 자기 자신인 조치(작성자 실행 전환)는 노드 이름 앞에 단다 */
-  nodeCutMarks?: Map<string, number[]>
-  /** 조치 지점 목록에서 고른 번호. 그 조치 지점의 선과 양 끝 노드만 빨갛게 두고 나머지는 흐리게 한다 */
-  hotCut?: number | null
+  /** 선 id 마다 그 선을 끊는 AI 조치 번호(findings/remediationAnswer.ts) */
+  marks?: ReadonlyMap<string, number[]>
 }
 
 /**
@@ -40,20 +38,12 @@ export interface ThreatPathGraphProps {
  * 판은 SaaS 상자 × 단계 칸이다(threatPathModel). 노드와 이름은 HTML, 선은 SVG 로 그린다.
  * 노드 모양과 선 색은 Cross-SaaS Graph 와 같다: SaaS 색 테두리의 원 안에 종류 그림, 관계는
  * 회청색 선, 탐지 경로는 빨간 선. 관측된 선은 실선과 차례 번호, 가능한 선은 점선이다.
+ * 위협 판정 V2 경로는 위협 인원을 빨간 고리로 나타낸다. 위협 대상에 원래 직접 권한이 있는 사람은 그리지 않는다(2026-12-07 결정).
  *
  * 끌어서 화면을 옮기고, Ctrl(Mac 은 Cmd)을 누른 채 휠을 굴리거나 + − 단추로 확대, 축소한다.
  * 노드도 끌어 옮길 수 있고 Fit 을 누르면 처음 배치로 돌아간다.
  */
-export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearSelection, cutMarks, nodeCutMarks, hotCut }: ThreatPathGraphProps) {
-  const [hotEdges, hotNodes] = useMemo(() => {
-    const edges = new Set<string>()
-    const nodes = new Set<string>()
-    if (!hotCut) return [edges, nodes]
-    for (const [id, nos] of cutMarks ?? []) if (nos.includes(hotCut)) edges.add(id)
-    for (const [id, nos] of nodeCutMarks ?? []) if (nos.includes(hotCut)) nodes.add(id)
-    for (const e of layout.edges) if (edges.has(e.id)) { nodes.add(e.from); nodes.add(e.to) }
-    return [edges, nodes]
-  }, [hotCut, cutMarks, nodeCutMarks, layout])
+export default function ThreatPathGraph({ layout, selectedId, onSelect, onSelectNode, onClearSelection, marks }: ThreatPathGraphProps) {
   const initial = useMemo(() => new Map(layout.nodes.map(node => [node.id, { x: node.x, y: node.y }])), [layout])
   const [positions, setPositions] = useState(initial)
   const [zoom, setZoom] = useState(1)
@@ -62,6 +52,8 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
   const pointerMode = useRef<PointerMode>(null)
   const moved = useRef(false)
   const [canvasWidth, setCanvasWidth] = useState(0)
+  // 누른 선. 선 refId 가 끝 노드의 객체 키일 때도(관계를 못 찾은 선) 그 노드 하나만이 아니라 선과 양 끝 노드를 함께 고른다(2026-12-07)
+  const [picked, setPicked] = useState<{ edgeId: string; refId: string } | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -160,32 +152,39 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
 
   const nodeById = useMemo(() => new Map(layout.nodes.map(node => [node.id, node])), [layout])
   const at = (node: ThreatPathNode) => positions.get(node.id) ?? { x: node.x, y: node.y }
-  const edgeSelected = (edge: ThreatPathEdge) => Boolean(selectedId && edge.refIds.includes(selectedId))
+  const pickedEdge = picked && picked.refId === selectedId ? layout.edges.find(edge => edge.id === picked.edgeId) : undefined
+  const edgeSelected = (edge: ThreatPathEdge) => pickedEdge ? edge.id === pickedEdge.id : Boolean(selectedId && edge.refIds.includes(selectedId))
+  const nodeSelected = (node: ThreatPathNode) => pickedEdge ? node.id === pickedEdge.from || node.id === pickedEdge.to : node.refId === selectedId
+  const pickEdge = (edge: ThreatPathEdge) => {
+    setPicked({ edgeId: edge.id, refId: edge.refIds[0] })
+    onSelect(edge.refIds[0])
+  }
 
-  const geometry = layout.edges
-    .map(edge => {
-      const from = nodeById.get(edge.from)
-      const to = nodeById.get(edge.to)
-      if (!from || !to) return null
-      // 같은 칸의 위아래를 잇는 선이 사이의 다른 노드를 지나가면 옆으로 돌아간다
-      const a = at(from)
-      const b = at(to)
-      const blocked = Math.abs(a.x - b.x) < 8 && layout.nodes.some(node => {
-        if (node.id === from.id || node.id === to.id) return false
-        const p = at(node)
-        return Math.abs(p.x - a.x) < 30 && p.y > Math.min(a.y, b.y) && p.y < Math.max(a.y, b.y)
-      })
-      return { edge, ...edgePath(from, a, to, b, blocked) }
-    })
-    .filter((g): g is NonNullable<typeof g> => Boolean(g))
+  // 같은 칸의 위아래를 잇는 선이 사이의 다른 노드를 지나가면 옆으로 돌아간다
+  const isBlocked = (from: ThreatPathNode, a: Point, to: ThreatPathNode, b: Point) => Math.abs(a.x - b.x) < 8 && layout.nodes.some(node => {
+    if (node.id === from.id || node.id === to.id) return false
+    const p = at(node)
+    return Math.abs(p.x - a.x) < 30 && p.y > Math.min(a.y, b.y) && p.y < Math.max(a.y, b.y)
+  })
+  const placed = layout.edges.flatMap(edge => {
+    const from = nodeById.get(edge.from)
+    const to = nodeById.get(edge.to)
+    if (!from || !to) return []
+    const a = at(from)
+    const b = at(to)
+    return [{ edge, from, a, to, b, blocked: isBlocked(from, a, to, b) }]
+  })
+  const ports = portOffsets(placed)
+  const geometry = placed.map(({ edge, from, a, to, b, blocked }) =>
+    ({ edge, ...edgePath(from, a, to, b, blocked, ports.get(edge.id)) }))
 
-  const labels = spreadLabels(geometry, cutMarks)
+  const labels = spreadLabels(geometry)
   const height = Math.max(200, layout.height * fit + CONTROLS_SPACE)
 
   return (
     <div
       ref={canvasRef}
-      className={`tpg-canvas ${layout.variant === 'v2' ? 'is-v2' : ''} ${hotCut ? 'has-hot' : ''}`}
+      className={`tpg-canvas ${layout.variant === 'v2' ? 'is-v2' : ''}`}
       style={{ height }}
       onPointerDown={onCanvasPointerDown}
       onPointerMove={onPointerMove}
@@ -211,7 +210,7 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
               {lane.provider ? (
                 <i aria-hidden="true"><ProviderLogo provider={providerLogoId(lane.provider)} /></i>
               ) : (
-                <i aria-hidden="true"><Mail size={16} strokeWidth={2} /></i>
+                <i aria-hidden="true"><Globe size={16} strokeWidth={2} /></i>
               )}
               {lane.provider ? providerName(lane.provider) : lane.label}
             </span>
@@ -231,14 +230,14 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
           </defs>
           {/* 관계 선을 먼저, 탐지 경로를 위에 그린다 */}
           {[...geometry].sort((a, b) => order(a.edge) - order(b.edge)).map(({ edge, d }) => (
-            <g key={edge.id} className={`tpg-edge tpg-${edge.kind} ${edgeSelected(edge) ? 'is-selected' : ''} ${cutMarks?.has(edge.id) ? 'is-cut' : ''} ${hotEdges.has(edge.id) ? 'is-hot' : ''}`}>
+            <g key={edge.id} className={`tpg-edge tpg-${edge.kind} ${edgeSelected(edge) ? 'is-selected' : ''}`}>
               <path d={d} markerEnd={edge.kind === 'identity' ? undefined : `url(#tpg-arrow-${edge.kind})`} />
               <path
                 className="tpg-edge-hit"
                 d={d}
                 onClick={event => {
                   event.stopPropagation()
-                  onSelect(edge.refIds[0])
+                  pickEdge(edge)
                 }}
               />
             </g>
@@ -251,21 +250,31 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
             <button
               type="button"
               key={`label-${edge.id}`}
-              className={`tpg-edge-label tpg-${edge.kind} ${label.side ? 'is-side' : ''} ${edgeSelected(edge) ? 'is-selected' : ''} ${cutMarks?.has(edge.id) ? 'has-cut' : ''} ${hotEdges.has(edge.id) ? 'is-hot' : ''}`}
+              className={`tpg-edge-label tpg-${edge.kind} ${label.side ? 'is-side' : ''} ${edgeSelected(edge) ? 'is-selected' : ''}`}
               style={{ left: label.x, top: label.y }}
               title={edge.title ?? edge.label}
               onClick={event => {
                 event.stopPropagation()
-                onSelect(edge.refIds[0])
+                pickEdge(edge)
               }}
             >
               {edge.step && <em aria-label={`${edge.step}번째`}>{edge.step}</em>}
-              {(cutMarks?.get(edge.id) ?? []).map(no => <i key={no} className="tpg-cut-no">조치 {no}</i>)}
               <span>
                 {edge.label && <b>{edge.label}</b>}
                 {edge.time && <small>{edge.time}</small>}
               </span>
             </button>
+          ) : null
+        })}
+
+        {/* AI 조치가 끊는 선. 선 앞쪽 2할 자리에 조치 번호를 단다 */}
+        {marks && geometry.map(({ edge, cut }) => {
+          const numbers = marks.get(edge.id)
+          return numbers?.length ? (
+            <span key={`cut-${edge.id}`} className="tpg-cut" style={{ left: cut.x, top: cut.y }} aria-label={`AI 조치 ${numbers.join(', ')} 끊는 지점`}>
+              <i aria-hidden="true" />
+              <b>조치 {numbers.join(', ')}</b>
+            </span>
           ) : null
         })}
 
@@ -284,14 +293,19 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
             <button
               type="button"
               key={node.id}
-              className={`tpg-node is-${side} ${node.observed ? 'is-observed' : ''} ${node.isTarget ? 'is-target' : ''} ${node.refId === selectedId ? 'is-selected' : ''} ${hotNodes.has(node.id) ? 'is-hot' : ''}`}
+              className={`tpg-node is-${side} ${node.tone ? `is-tone-${node.tone}` : ''} ${node.observed ? 'is-observed' : ''} ${node.isTarget ? 'is-target' : ''} ${nodeSelected(node) ? 'is-selected' : ''}`}
               data-provider={provider}
               style={{ left: pos.x, top: pos.y }}
-              title={node.title ?? (node.id.startsWith('people-rest') ? node.sub : undefined)}
+              // 커서를 올리면 전체 이름과 종류. 「외 N명」은 명단
+              title={node.title ?? (node.id.startsWith('people-rest') ? node.sub : [node.label, node.sub].filter(Boolean).join(', '))}
               onPointerDown={event => onNodePointerDown(event, node.id)}
               onClick={event => {
                 event.stopPropagation()
-                if (!moved.current) onSelect(node.refId)
+                if (!moved.current) {
+                  const pick = onSelectNode ?? onSelect
+                  setPicked(null)
+                  pick(node.refId)
+                }
                 moved.current = false
               }}
             >
@@ -299,15 +313,13 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
               <span className="tpg-dot">
                 <Glyph size={20} strokeWidth={2.2} aria-hidden="true" />
               </span>
-              {nodeCutMarks?.has(node.id) && (
-                <span className="tpg-node-cut">{nodeCutMarks.get(node.id)!.map(no => <i key={no} className="tpg-cut-no">조치 {no}</i>)}</span>
-              )}
               <span className="tpg-name">
-                <b title={node.label}>{node.label}</b>
+                <b>{node.label}</b>
                 <small>
                   {node.id.startsWith('people-rest') ? '위반 대상' : node.sub}
                   {node.contents && `, ${node.contents}`}
                 </small>
+                {node.chip && <em className={`tpg-chip ${node.tone ? `is-${node.tone}` : ''}`}>{node.chip}</em>}
               </span>
             </button>
           )
@@ -323,12 +335,12 @@ export default function ThreatPathGraph({ layout, selectedId, onSelect, onClearS
  * 한 연동으로 모이는 선은 이름 자리가 가까워, 사람 둘의 관측 선 이름이 포개졌다. 이름 상자 크기를
  * 글자 수로 어림해(굵은 11px, 번호 칸) 앞 상자와 겹치는 만큼 내린다.
  */
-function spreadLabels(geometry: Array<{ edge: ThreatPathEdge; label: { x: number; y: number; side: boolean } }>, cutMarks?: Map<string, number[]>) {
+function spreadLabels(geometry: Array<{ edge: ThreatPathEdge; label: { x: number; y: number; side: boolean } }>) {
   const boxes = geometry
-    .filter(({ edge }) => edge.label || edge.step || cutMarks?.has(edge.id))
+    .filter(({ edge }) => edge.label || edge.step)
     .map(({ edge, label }) => {
       const text = Math.max(measureLabel(edge.label ?? '', 11), edge.time ? measureLabel(edge.time, 11) : 0)
-      const width = Math.min(260, text + 18 + (edge.step ? 26 : 0) + (cutMarks?.get(edge.id)?.length ?? 0) * 50)
+      const width = Math.min(260, text + 18 + (edge.step ? 26 : 0))
       const height = edge.time ? 42 : 24
       const left = label.side ? label.x : label.x - width / 2
       return { id: edge.id, x: label.x, y: label.y, side: label.side, left, width, height }
@@ -354,25 +366,69 @@ const order = (edge: ThreatPathEdge) => ({ relation: 0, identity: 1, possible: 2
  * 칸이 다르면 양 끝을 가로로 눕힌 곡선(줄을 건너도 노드에서 수평으로 나가고 들어온다),
  * 같은 칸이면 위 노드의 이름 아래에서 아래 노드 위까지 곧은 세로 선이다.
  */
-function edgePath(from: ThreatPathNode, a: Point, to: ThreatPathNode, b: Point, blocked: boolean) {
+interface Port { a: number; b: number }
+
+/**
+ * 노드 한쪽(왼쪽, 오른쪽)에 드나드는 가로 곡선이 여럿이면 끝점을 상대 노드 높이 순으로 8px씩 벌린다(2026-12-07).
+ * 한 점에 모이면 화살촉이 겹치고 가파른 곡선이 다른 선에 붙어 하나로 보였다. 같은 칸 세로 선과 돌아가는 선은 그대로
+ */
+function portOffsets(placed: Array<{ edge: ThreatPathEdge; from: ThreatPathNode; a: Point; to: ThreatPathNode; b: Point; blocked: boolean }>) {
+  const sides = new Map<string, Array<{ id: string; end: 'a' | 'b'; other: number }>>()
+  const add = (key: string, entry: { id: string; end: 'a' | 'b'; other: number }) => sides.set(key, [...(sides.get(key) ?? []), entry])
+  for (const { edge, from, a, to, b, blocked } of placed) {
+    if (blocked || Math.abs(a.x - b.x) < 8) continue
+    const right = b.x > a.x
+    add(`${from.id}|${right ? 'R' : 'L'}`, { id: edge.id, end: 'a', other: b.y })
+    add(`${to.id}|${right ? 'L' : 'R'}`, { id: edge.id, end: 'b', other: a.y })
+  }
+  const ports = new Map<string, Port>()
+  for (const list of sides.values()) {
+    if (list.length < 2) continue
+    const gap = Math.min(8, 24 / (list.length - 1))
+    list.sort((p, q) => p.other - q.other).forEach((entry, index) => {
+      const port = ports.get(entry.id) ?? { a: 0, b: 0 }
+      port[entry.end] = (index - (list.length - 1) / 2) * gap
+      ports.set(entry.id, port)
+    })
+  }
+  return ports
+}
+
+function edgePath(from: ThreatPathNode, a: Point, to: ThreatPathNode, b: Point, blocked: boolean, port?: Port) {
   const r = NODE_RADIUS
   if (blocked) {
     // 오른쪽으로 크게 돌아 사이의 노드와 이름을 피한다
     const out = 130
-    const d = `M ${a.x + r + 4} ${a.y} C ${a.x + out} ${a.y}, ${b.x + out} ${b.y}, ${b.x + r + 8} ${b.y}`
-    return { d, label: { x: a.x + out * 0.75 + 4, y: (a.y + b.y) / 2, side: true } }
+    const p0 = { x: a.x + r + 4, y: a.y }, p1 = { x: a.x + out, y: a.y }, p2 = { x: b.x + out, y: b.y }, p3 = { x: b.x + r + 8, y: b.y }
+    const d = `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`
+    return { d, label: { x: a.x + out * 0.75 + 4, y: (a.y + b.y) / 2, side: true }, cut: bezierAt(p0, p1, p2, p3, CUT_AT) }
   }
   if (Math.abs(a.x - b.x) < 8) {
     const down = b.y > a.y
     const fromBelow = from.role !== 'actor' && from.role !== 'source' && from.role !== 'reader' && from.role !== 'external'
     const y1 = down ? a.y + r + (fromBelow ? LABEL_BELOW : 4) : a.y - r - 22
     const y2 = down ? b.y - r - (to.isTarget ? 26 : 6) : b.y + r + LABEL_BELOW
-    return { d: `M ${a.x} ${y1} L ${b.x} ${y2}`, label: { x: a.x + 12, y: (y1 + y2) / 2, side: true } }
+    return { d: `M ${a.x} ${y1} L ${b.x} ${y2}`, label: { x: a.x + 12, y: (y1 + y2) / 2, side: true }, cut: { x: a.x, y: y1 + (y2 - y1) * CUT_AT } }
   }
   const dir = b.x > a.x ? 1 : -1
-  const x1 = a.x + dir * (r + 4)
-  const x2 = b.x - dir * (r + 8)
+  // 한 노드 같은 쪽에 선이 여럿이면 끝점을 위아래로 벌려 화살촉과 선이 겹치지 않게 한다(portOffsets)
+  const ay = a.y + (port?.a ?? 0)
+  const by = b.y + (port?.b ?? 0)
+  const x1 = a.x + dir * (Math.sqrt(r * r - (ay - a.y) ** 2) + 4)
+  const x2 = b.x - dir * (Math.sqrt(r * r - (by - b.y) ** 2) + 8)
   const bend = Math.max(40, Math.abs(x2 - x1) / 2)
-  const d = `M ${x1} ${a.y} C ${x1 + dir * bend} ${a.y}, ${x2 - dir * bend} ${b.y}, ${x2} ${b.y}`
-  return { d, label: { x: (x1 + x2) / 2, y: (a.y + b.y) / 2, side: false } }
+  const d = `M ${x1} ${ay} C ${x1 + dir * bend} ${ay}, ${x2 - dir * bend} ${by}, ${x2} ${by}`
+  const cut = bezierAt({ x: x1, y: ay }, { x: x1 + dir * bend, y: ay }, { x: x2 - dir * bend, y: by }, { x: x2, y: by }, CUT_AT)
+  return { d, label: { x: (x1 + x2) / 2, y: (ay + by) / 2, side: false }, cut }
+}
+
+/** 조치 번호를 다는 자리. 선 이름(가운데)과 겹치지 않게 선 앞쪽이다 */
+const CUT_AT = 0.2
+
+function bezierAt(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
+  const u = 1 - t
+  return {
+    x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+    y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+  }
 }

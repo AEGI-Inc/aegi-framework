@@ -17,7 +17,7 @@ export type ExceptionDataset = 'synthetic' | 'measured' | 'measured-v2' | 'measu
  * - occurrence: 이번 발생. 대상의 증적이 새로 생기면 다시 뜬다
  * - subject: 선택한 위반 대상. 같은 구성에서 이 사람은 더 뜨지 않는다
  * - finding: 위협 전체. 앞으로 생기는 대상까지 가린다 (만료 필수)
- * - destination: 목적지 전체. 이 조직 밖 목적지로 가는 데이터 반출 위협을 모두 가린다 (만료 필수).
+ * - destination: 목적지 전체. 이 조직 외부 목적지로 가는 데이터 반출 위협을 모두 가린다 (만료 필수).
  *   subjectKey 는 목적지 키(findings/outsideDestinations.ts destinationKeysOf), subjectLabel 은 목적지 이름이다
  */
 export type ExceptionScope = 'occurrence' | 'subject' | 'finding' | 'destination'
@@ -49,7 +49,7 @@ export interface ThreatException {
    */
   scenarioKey: TagKey
   fingerprint: string
-  /** scope 가 subject, occurrence 이면 사람, destination 이면 조직 밖 목적지 키 */
+  /** scope 가 subject, occurrence 이면 사람, destination 이면 조직 외부 목적지 키 */
   subjectKey?: string
   subjectAccountKeys?: string[]
   subjectLabel?: string
@@ -116,7 +116,7 @@ export const SCOPE_HINTS: Record<ExceptionScope, string> = {
   occurrence: '이 대상에게 새 증적이 생기면 다시 탐지',
   subject: '같은 구성에서 이 대상만 위협 표시 제외, 다른 대상은 계속 탐지',
   finding: '앞으로 이 구성에 새로 들어오는 대상까지 제외, 만료일 필수',
-  destination: '이 조직 밖 목적지로 가는 데이터 반출 위협 모두 제외, 만료일 필수',
+  destination: '이 조직 외부 목적지로 가는 데이터 반출 위협 모두 제외, 만료일 필수',
 }
 
 export const REASON_LABELS: Record<ExceptionReasonCategory, string> = {

@@ -18,7 +18,7 @@ type Step = 'run_as' | 'edit' | 'borrow' | 'cred' | 'flow' | 'effect'
 export const TACTICS: Array<{ id: TacticId; name: string; plain: string; meaning: string }> = [
   { id: 'unauthorized_access', name: '비인가 접근', plain: '권한 없는 대상 접근', meaning: '접근이 없던 대상에 접근 획득' },
   { id: 'privilege_escalation', name: '권한 상승', plain: '보유 권한 초과 작업', meaning: '이미 있던 접근보다 높은 수준 획득' },
-  { id: 'data_exfiltration', name: '데이터 반출', plain: '조직 밖 데이터 전달', meaning: '조직 안 데이터가 조직 밖 목적지로 흐름' },
+  { id: 'data_exfiltration', name: '데이터 반출', plain: '조직 외부 데이터 전달', meaning: '조직 안 데이터가 조직 외부 목적지로 흐름' },
   { id: 'accountability_loss', name: '추적성 상실', plain: '실제 실행자 기록 누락', meaning: '고정 실행 신원이 대신 동작해 대상 기록에 실제 호출자 없음' },
 ]
 

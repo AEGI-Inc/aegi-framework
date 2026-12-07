@@ -133,14 +133,14 @@ function factsFor(context: KgContext, result: AssistantResult): Omit<KgFact, 'id
 const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 /** access_gaps 사람 목록 상한. 위협 하나만 볼 때(gapId)는 더 많이 */
 const GAP_PEOPLE_LIST = 15, GAP_PEOPLE_ONE = 60
-/** 새로 생긴 권한이 있고 수에서 빼지 않은 사람. 권한 없는 접근자와 권한 초과 접근자다(Access Gaps 화면 isGapPerson 과 같다) */
+/** 신규 권한이 있고 수에서 빼지 않은 사람. 권한 없는 접근자와 권한 초과 접근자다(Access Gaps 화면 isGapPerson 과 같다) */
 const isGapPerson = (p: ThreatGapPersonV2) => p.gained.length > 0 && !p.excluded
-/** 직접 권한 값. Access Gaps 사람 표 directText 와 같은 글(조직 밖 직접 공유, 승인 범위 안). 누구나 공유는 directVia 로 따로 단다 */
-const gapDirect = (p: ThreatGapPersonV2) => p.share && !p.excluded ? `직접 공유 ${p.share}, 조직 밖` : !p.direct ? '없음' : p.share && p.excluded === '승인됨' ? `직접 공유 ${p.direct}, 승인 범위 안` : p.direct
+/** 직접 권한 값. Access Gaps 사람 표 directText 와 같은 글(조직 외부 직접 공유, 승인 범위 안). 누구나 공유는 directVia 로 따로 단다 */
+const gapDirect = (p: ThreatGapPersonV2) => p.share && !p.excluded ? `직접 공유 ${p.share}, 조직 외부` : !p.direct ? '없음' : p.share && p.excluded === '승인됨' ? `직접 공유 ${p.direct}, 승인 범위 안` : p.direct
 /** 사람 칸 이름. Access Gaps 화면의 두 수와 벤 칸과 같은 말 */
 const gapColumn = (p: ThreatGapPersonV2) => p.excluded ? `제외(${p.excluded})` : isGapPerson(p) ? (p.direct ? '권한 초과 접근자' : '권한 없는 접근자') : p.derived ? '직접 권한과 파생 접근' : '직접 권한만'
 /** 화면 머리와 같은 수: 직접 권한, 파생 접근, 권한 없는 접근자, 권한 초과 접근자 */
-/** 위협 판정 키 이름. 그래프 객체는 다른 도구와 같은 이름, 가상 키(메일함, 조직 밖 주소, 사용자 속성, 누구나)는 화면과 같은 이름 */
+/** 위협 판정 키 이름. 그래프 객체는 다른 도구와 같은 이름, 가상 키(메일함, 조직 외부 주소, 사용자 속성, 누구나)는 화면과 같은 이름 */
 const gapKeyLabel = (graph: GraphStoreV2, key: string) => graph.objectsByKey.has(key) ? objectLabel(graph, key) : keyName(key, graph)
 const gapCountText = (g: ThreatAccessGapV2) => `직접 권한 ${g.directCount}명, 파생 접근 ${g.derivedCount}명, 권한 없는 접근자 ${g.unauthorized}명, 권한 초과 접근자 ${g.excess}명`
 /** 위협 하나의 Access Gap 벤. 칸 이름은 Access Gaps 상세와 같고 인원은 엔진이 센 값이다 */
@@ -613,7 +613,6 @@ export function finishKgExecution(context: KgContext, name: string, args: ToolAr
   let result = resultIn
   const facts = [...(factsIn ?? factsFor(context, result))]
   if (!facts.length && args && (name === 'search_objects' || name === 'identity_links' || name === 'accounts' || name === 'relations' || name === 'access_gaps' || name === 'credential_blast' || name === 'findings' && !args.findingId)) facts.push({ kind: 'reference', ref: `lookup:${name}`, label: '조회 범위와 결과', detail: clip(result.answer, 2000) })
-  if (name === 'remediation') facts.sort((a, b) => Number(b.kind === 'remediation') - Number(a.kind === 'remediation'))
   // 상한을 넘으면 근거를 버리기 전에 조회 중심이 아닌 객체의 규칙 속성부터 뒤에서 줄인다. 관계와 연결 근거가 속성에 밀려 빠지지 않게
   let trimmed = 0
   const size = () => modelToolJson({ summary: clip(result.answer + trimNote(trimmed), 8000), facts: facts.slice(0, 60).map((f, i) => ({ ...f, id: `T${index}-E${i + 1}` })), truncated: true }).length
@@ -666,7 +665,6 @@ export function mergeKgResults(results: AssistantResult[]): AssistantResult {
     base.graph.identityEdges.push(...r.graph.identityEdges)
     base.focus = { ...base.focus, ...r.focus }
     if (r.paths) { base.paths = r.paths; base.pathsTruncated = r.pathsTruncated }
-    if (r.actions) base.actions = [...(base.actions ?? []), ...r.actions]
     if (r.credentials) base.credentials = r.credentials
     if (r.navigation) base.navigation = [...(base.navigation ?? []), ...r.navigation]
   }

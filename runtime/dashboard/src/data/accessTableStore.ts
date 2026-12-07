@@ -13,7 +13,7 @@ export interface AccessGain {
   certainty: '확정' | '미확정'
   /** 미확정 이유(경로 모름 사유, 직접 수준 모름, 같은 사람 연결 약함과 없음, 조직 경계 모름) */
   reasons?: string[]
-  /** 조직 밖 직접 공유로 선 수준(엔진 share) */
+  /** 조직 외부 직접 공유로 선 수준(엔진 share) */
   share?: true
 }
 

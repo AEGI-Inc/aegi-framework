@@ -10,6 +10,8 @@
   --color-provider-gws: #0f9d58;
   --color-provider-atlassian: #0052cc;
   --color-provider-salesforce: #00a1e0;
+  /* Microsoft 365 파랑(Microsoft Fluent 테마 주색). 흰 글씨 대비 4.5 라 고른 바탕도 같은 색 */
+  --color-provider-microsoft: #0078d4;
 
   --color-provider-slack-bg: #fdf2f8;
   --color-provider-github-bg: #f8fafc;
@@ -17,6 +19,7 @@
   --color-provider-gws-bg: #f0fdf4;
   --color-provider-atlassian-bg: #f0f5ff;
   --color-provider-salesforce-bg: #eef8fd;
+  --color-provider-microsoft-bg: #eff6fc;
 
   /* 그래프에서 고른 항목의 바탕(흰 글씨). 흰 글씨 대비가 4.5:1 에 못 미치는 Okta(4.47), Google(3.5)은
      플랫폼에서 쓰는 더 짙은 같은 계열 색을 쓴다(Okta 5.5, Google 4.6). */
@@ -27,6 +30,7 @@
   --color-provider-atlassian-fill: var(--color-provider-atlassian);
   /* Salesforce 파랑(#00a1e0)은 흰 글씨 대비 2.9 라 Salesforce 의 짙은 파랑(4.6)을 쓴다 */
   --color-provider-salesforce-fill: #0176d3;
+  --color-provider-microsoft-fill: var(--color-provider-microsoft);
 
   /* Severity Colors */
   --color-danger: #dc2626;

@@ -175,6 +175,8 @@
 
 /* 개별 객체: SaaS, 종류, 인터페이스 한 줄 */
 .szi-panel .szi-identity-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 12px 14px; border-bottom: 1px solid var(--color-card-line); }
+/* 그 SaaS 화면을 여는 단추는 줄 오른쪽 끝 */
+.szi-panel .szi-identity-line .open-in-saas { margin-left: auto; }
 .szi-panel .szi-identity-saas { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--font-weight-bold); }
 .szi-panel .szi-identity-saas svg, .szi-panel .szi-identity-saas img { width: 16px; height: 16px; }
 .szi-panel .szi-identity-line .szi-interface-chip {

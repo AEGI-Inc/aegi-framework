@@ -3,8 +3,10 @@ import type { AssistantFocus, AssistantPlan, AssistantTurn } from './plan'
 import type { AssistantResult } from './types'
 import type { AssistantImage } from './images'
 import type { WorkspaceContext } from './workspace'
+import type { KgTask } from './chatProtocol'
 
-export interface ConversationTurn extends AssistantTurn { id: number; answer?: string; focus?: AssistantFocus; contextFocus: AssistantFocus; credentialKey?: string; result?: AssistantResult; pathPlan?: AssistantPlan; error?: string; fixture?: boolean; images?: AssistantImage[]; workspace?: WorkspaceContext }
+/** task remediation: 위협 상세 AI 조치 칸에서 보낸 질문. 위협을 다시 열면 그 위협의 마지막 AI 조치 답을 보인다 */
+export interface ConversationTurn extends AssistantTurn { task?: KgTask; id: number; answer?: string; focus?: AssistantFocus; contextFocus: AssistantFocus; credentialKey?: string; result?: AssistantResult; pathPlan?: AssistantPlan; error?: string; fixture?: boolean; images?: AssistantImage[]; workspace?: WorkspaceContext }
 
 export interface Conversation { id: string; startedAt: number; updatedAt: number; turns: ConversationTurn[]; activeTurn: number }
 interface ConversationState { current: Conversation; archived: Conversation[] }

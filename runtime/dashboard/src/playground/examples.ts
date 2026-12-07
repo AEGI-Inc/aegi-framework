@@ -2,7 +2,7 @@ import { ANY, newScenario, type ScenarioDef } from './scenarioDef'
 import { slotsToDef, type Slots } from './slots'
 
 /**
- * 참고 예시. 기준: 시나리오는 실제 사례 있는 것만, 시나리오 만들기는 기업 몫.
+ * 참고 예시. 멘토님(11/24): 우리가 내놓는 시나리오는 실제 사례 있는 것만, 시나리오 만들기는 기업 몫.
  * 작성 화면 옆에 접어 두고, 고르면 사본으로 채워진다. 근거 종류를 같이 적는다.
  */
 const ex = (id: string, basis: ScenarioDef['basis'], title: string, source: string, slots: Slots): ScenarioDef =>
@@ -45,6 +45,12 @@ const RAW: ScenarioDef[] = [
   ex('case-drift', '실제 사례', '연동 앱 토큰 유출 시 Salesforce 고객 데이터 반출',
     'Salesloft Drift 연동 토큰 탈취, 2025. 8. 탈취한 연동 토큰으로 여러 기업 Salesforce의 고객 연락처, 영업 계정, 지원 문의 내용 유출',
     { who: 'outsider', whoSaas: ANY, means: 'token', asset: 'record', assetSaas: 'salesforce', action: 'exfil', condition: '외부 연동 앱이 보관하던 토큰' }),
+  ex('ex-bot-token', '현업 제안', '봇 토큰 유출 시 메시지 열람',
+    '토스 CISO 미팅(11/20) 제안: 봇 토큰 유출 후 회사 IP 밖 호출',
+    { who: 'outsider', whoSaas: 'slack', means: 'token', asset: 'message', action: 'read', condition: '회사 IP 밖에서 호출' }),
+  ex('ex-vault', '발표 시나리오', 'CI 자동화 경유 비밀값 반출',
+    '2차 발표 9~10쪽 금고 반출 시나리오 (GitHub Actions + 1Password)',
+    { who: 'person', whoSaas: 'github', means: 'automation', viaSaas: 'github', asset: 'secret', action: 'exfil', dest: 'outside', condition: '' }),
 ]
 
 /**
@@ -78,7 +84,7 @@ export const CASE_META: Record<string, CaseMeta> = {
   'case-copilot-studio': { by: 'Zenity, Black Hat USA 2024', url: 'https://i.blackhat.com/BH-US-24/Presentations/US24-MichaelBargury-15WaystoBreakYourCopilot.pdf',
     names: ['봇 대화 사용자', 'Copilot Studio 봇', '제작자 권한 자료'], steps: ['봇과 대화할 수 있는 사람. 로그인 없이 공개된 봇은 누구나', '제작자 신원으로 인증하도록 설정된 봇에 질문', '제작자 권한으로 조회된 자료 열람. Microsoft 기본값 수정'] },
   'case-github-mcp': { by: 'Invariant Labs, 2025. 5.', url: 'https://invariantlabs.ai/blog/mcp-github-vulnerability',
-    names: ['공개 이슈 작성자', 'GitHub MCP 에이전트', '비공개 저장소'], steps: ['공개 저장소에 이슈만 올릴 수 있는 조직 밖 사람', '이슈에 지시문 작성. 저장소 주인의 에이전트가 이슈 열람', '주인의 비공개 저장소 내용이 공개 PR로 게시'] },
+    names: ['공개 이슈 작성자', 'GitHub MCP 에이전트', '비공개 저장소'], steps: ['공개 저장소에 이슈만 올릴 수 있는 조직 외부 사람', '이슈에 지시문 작성. 저장소 주인의 에이전트가 이슈 열람', '주인의 비공개 저장소 내용이 공개 PR로 게시'] },
   'case-powerapps-guest': { by: 'Zenity, Black Hat USA 2023', url: 'https://www.darkreading.com/black-hat/azure-ad-guests-steal-data-microsoft-power-apps',
     names: ['게스트 계정', 'Power Apps 공유 연결', '연결 주인 권한 자료'], steps: ['테넌트에 초대된 게스트 계정', '전체 공유로 설정된 앱의 연결 사용', '연결 주인 권한의 사내 자료 열람. Microsoft 일부 수정'] },
   'case-supabase-mcp': { by: 'General Analysis, 2025. 7.', url: 'https://generalanalysis.com/blog/supabase-mcp-blog',
@@ -86,7 +92,7 @@ export const CASE_META: Record<string, CaseMeta> = {
   'case-oidc': { by: 'Palo Alto Networks Unit 42, DEF CON 32, 2024. 8.', url: 'https://unit42.paloaltonetworks.com/oidc-misconfigurations-in-ci-cd/',
     names: ['브랜치, 포크 생성 가능자', 'OIDC 연합 설정', '클라우드 역할'], steps: ['저장소에 브랜치나 포크를 만들 수 있는 사람', '조건이 느슨한 OIDC 연합 설정을 통과하는 워크플로 실행', '클라우드 역할 자격 획득'] },
   'case-noauth': { by: 'Descope, 2023. 6.', url: 'https://descope.com/blog/post/noauth',
-    names: ['다른 테넌트 사용자', 'Microsoft 로그인 연결', '타인 SaaS 계정'], steps: ['자기 Entra 테넌트를 가진 조직 밖 사람', '계정의 메일 주소 속성을 대상자 주소로 바꾼 뒤 Microsoft 로그인 사용', '메일 주소로 사용자를 식별하는 SaaS에 대상자 계정으로 로그인'] },
+    names: ['다른 테넌트 사용자', 'Microsoft 로그인 연결', '타인 SaaS 계정'], steps: ['자기 Entra 테넌트를 가진 조직 외부 사람', '계정의 메일 주소 속성을 대상자 주소로 바꾼 뒤 Microsoft 로그인 사용', '메일 주소로 사용자를 식별하는 SaaS에 대상자 계정으로 로그인'] },
   'case-servicenow': { by: 'AppOmni, 2025. 11.', url: 'https://appomni.com/ao-labs/ai-agent-to-agent-discovery-prompt-injection/',
     names: ['권한 낮은 사용자', 'Now Assist 에이전트', '상위 권한 작업'], steps: ['레코드에 글을 쓸 수 있는 권한 낮은 사용자', '레코드에 지시문 작성. 이를 읽은 에이전트가 같은 팀의 상위 권한 에이전트에 작업 요청', '레코드 복사, 수정 같은 상위 권한 작업 실행. ServiceNow는 의도된 동작으로 답변'] },
   'case-delefriend': { by: 'Hunters, 2023. 11.', url: 'https://hunters.security/en/blog/delefriend-a-newly-discovered-design-flaw-in-domain-wide-delegation-could-leave-google-workspace-vulnerable-for-takeover',

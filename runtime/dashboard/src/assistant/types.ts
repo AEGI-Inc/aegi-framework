@@ -32,14 +32,12 @@ export interface AssistantEventScope {
 }
 export interface AssistantEventGraph { nodes: AssistantEventNode[]; edges: AssistantEventEdge[]; scopes: AssistantEventScope[] }
 export interface AssistantQueryOptions { focus?: AssistantFocus; targetKey?: string; pathIndex?: number; credentialKey?: string }
-export interface AssistantAction { id: string; findingId: string; title: string; description: string; hasDetail: boolean }
 export interface AssistantResult {
   answer: string; evidence: AssistantEvidence[]; graph: EvidenceGraphSelection
   eventGraph?: AssistantEventGraph
   focus?: AssistantFocus
   paths?: InvestigationPath[]
   pathsTruncated?: boolean
-  actions?: AssistantAction[]
   credentials?: Array<{ key: string; label: string; summary: string }>
   credentialKey?: string
   navigation?: AssistantNavigation[]
