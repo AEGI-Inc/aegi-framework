@@ -14,6 +14,8 @@ import { CallError, Runner } from './lib/runner'
 import { slackCalls } from './providers/slack'
 import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
 import { mapLimit } from './lib/concurrency'
+import { gwsCalls } from './providers/gws'
+import * as crypto from 'node:crypto'
 import type { ProviderContext } from './providers/common'
 
 const FAKE_BOT = ['xoxb', '1234567890', 'abcdefghijklmnop'].join('-')
@@ -438,4 +440,33 @@ test('OktaPacer: 한 엔드포인트 묶음의 대기가 다른 묶음을 막지
   assert.deepEqual(waits, [])
   await pacer.ready(apps)
   assert.equal(waits.length, 1)
+})
+
+test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 버리지 않고 다시 보내 받는다. 끝내 안 풀리면 rate_limited 로 남긴다', async () => {
+  const limited = (reason: string) => json(403, { error: { code: 403, message: 'User Rate Limit Exceeded', errors: [{ domain: 'usageLimits', reason, message: 'User Rate Limit Exceeded' }] } })
+  const hits = new Map<string, number>()
+  let tokenPosts = 0
+  const { ctx, runner } = harness(
+    [
+      route('POST', '/token', () => { tokenPosts++; return json(200, { access_token: 'tok', expires_in: 3600 }) }),
+      route('GET', '/admin/directory/v1/users/', req => {
+        const id = new URL(req.url).pathname.split('/')[5]
+        const n = (hits.get(id) ?? 0) + 1
+        hits.set(id, n)
+        // 2번 사용자는 두 번 막혔다가 풀리고, 3번 사용자는 끝까지 막힌다
+        if (id === '2' && n <= 2) return limited('userRateLimitExceeded')
+        if (id === '3') return limited('rateLimitExceeded')
+        return json(200, { items: [{ clientId: 'c1', displayText: 'App', scopes: [] }] })
+      }),
+      route('GET', '/admin/directory/v1/users', () => json(200, { users: [{ id: '1', primaryEmail: 'root@test', isAdmin: true }, { id: '2', primaryEmail: 'u2@test' }, { id: '3', primaryEmail: 'u3@test' }] })),
+    ],
+    { GWS_COLLECTOR_SA_KEY: JSON.stringify({ client_email: 'sa@test.iam', private_key: crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }) },
+  )
+  const result = await runner().runAll(gwsCalls(ctx).filter(c => c.id === 'GW-03' || c.id === 'GW-05'), {})
+  const gw05 = result.calls.find(c => c.call_id === 'GW-05')!
+  assert.equal(hits.get('2'), 3)
+  assert.equal(gw05.record_count, 2)
+  assert.deepEqual(gw05.reasons, ['tokens:u3@test:rate_limited'])
+  // 토큰 교환은 범위마다 한 번(GW-03, GW-05). 동시에 도는 사용자 3명이 같은 관리자 토큰을 겹쳐 받지 않는다
+  assert.equal(tokenPosts, 2)
 })
