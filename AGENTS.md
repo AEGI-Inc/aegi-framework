@@ -73,13 +73,14 @@ runtime/dashboard/src/                화면 소스(빌드 결과는 runtime/web
 
 - 기계가 읽는 API 명세를 가장 먼저 찾는다: OpenAPI(YAML/JSON), GraphQL SDL, Google Discovery, AWS Smithy·botocore, OData CSDL 등.
 - 권한 문서(OAuth scope, RBAC 역할과 API 별 필요 권한), 감사 로그 이벤트 목록과 스키마를 함께 받는다.
-- 받은 원문은 `framework/schema/<p>_api_list/snapshot_<YYYY-MM-DD>/` 에 두고, 같은 폴더의 `manifest.jsonl` 에 파일마다 한 줄씩 출처를 적는다.
+- 받은 원문은 `framework/schema/<p>_api_list/snapshot_<YYYY-MM-DD>/` 에 두고, 같은 폴더의 `manifest.jsonl` 에 파일마다 한 줄씩 출처를 적는다. 이 저장소에는 아직 `<p>_api_list/` 견본 폴더가 없으니 아래 예시 형식을 따른다.
+- 원문은 `curl` 등으로 바이트 그대로 받는다. 웹 요약 도구(WebFetch 등)는 본문을 줄이거나 잘라 SHA-256 을 맞출 수 없다.
 
   ```json
   {"file":"openapi.json","url":"https://<벤더 문서 주소>/openapi.json","retrieved_at":"2026-12-06T00:00:00Z","status":200}
   ```
 
-- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막거나, 벤더 공식 OpenAPI·문서 원문 안에 예시 개인 메일 주소 등이 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl`(출처 주소와 SHA-256 해시)과 `SCOPE.md` 만 남긴다. 45 MB 이상 큰 명세는 포함 범위의 경로·타입만 발췌해 쓰고 `manifest.jsonl` 에는 원문 주소와 원문 SHA-256 해시를 남긴다.
+- 포함·제외 범위와 이유는 같은 폴더의 `SCOPE.md` 에 적는다. 명세 라이선스가 재배포를 막거나, 벤더 공식 OpenAPI·문서 원문 안에 예시 개인 메일 주소 등이 들어 있어 `npm run check:safety` 에 걸리면 원문은 저장소 밖 임시 폴더에 두고 저장소에는 `manifest.jsonl`(출처 주소와 SHA-256 해시)과 `SCOPE.md` 만 남긴다. 45 MB 이상 큰 명세는 포함 범위의 경로·타입만 발췌해 쓰고 `manifest.jsonl` 에는 원문 주소와 원문 SHA-256 해시를 남긴다. 2단계 도구는 `framework/schema/` 아래 경로의 원문만 읽으므로, 원문을 저장소 밖에 두기로 했으면 2단계를 돌리는 동안만 스냅샷 폴더에 복사하고 커밋 전에 지운다.
 - 명세가 없으면(HTML 문서뿐) 그 사실과 대신 쓸 자료를 보고서에 적고 담당자와 범위를 다시 정한다.
 
 완료: 명세 파일(또는 발췌본·`manifest.jsonl` 해시)과 권한 표가 스냅샷 폴더에 있고, 감사 로그가 범위에 포함되면 감사 로그 목록도 확보했다(제외 시 `SCOPE.md` 에 제외 사유 기록). `SCOPE.md` 가 담당자 확인을 받았다.
@@ -109,7 +110,7 @@ AWS 사례: botocore 서비스 모델 17개와 Service Authorization Reference 1
 rules:
 ```
 
-`lexicons/acme.yaml` 예(`ir2` 공용 도구는 `sources` 를 읽는다. `param_suffixes`, `param_space` 같은 이전 스키마 키는 `ir2` 가 읽지 않으니 넣지 않는다):
+`lexicons/acme.yaml` 예(`ir2` 공용 도구는 `sources` 를 읽는다. 견본 `okta.yaml` 에 있는 `param_suffixes`, `param_space` 는 옛 도구(`extract.py`, `info_map.py`)용이라 `ir2` 가 읽지 않으니 넣지 않는다):
 
 ```yaml
 sources:
@@ -145,11 +146,13 @@ if __name__ == "__main__":
 ```bash
 cd framework/schema/im-model/extraction/ir2
 python collect/build_registry.py   # catalog.yaml -> registry.json(파일 해시)
-python norm_<p>.py                 # IR 을 만든다(두 번 돌려 결과가 바이트 동일한지 본다)
+python norm_<p>.py                 # IR 을 만든다(두 번 돌려 out2/<p>/ 아래 파일의 SHA-256 이 같은지 본다)
 python validate.py <p>             # IR 규격 검사
 python map3.py <p>                 # 정보 지도와 ID 공간
 python dup_audit.py <p>            # 같은 실체 후보(--send 없이: 규칙과 사람 결정만)
 ```
+
+`python -I` 로 돌리면 `map3.py` 등이 같은 폴더 모듈(`core`)을 못 찾는다. 그냥 `python` 으로 ir2 폴더에서 돌린다.
 
 `build_registry.py` 는 `registry.json` 을 **모든 SaaS 에 대해** 다시 쓰며, 이 저장소에 원문이 없는 다른 SaaS 를 `missing` 으로 바꿀 뿐 아니라 스냅샷 참조 항목(85개)도 지운다. `<p>` 항목만 꺼내 둔 뒤 아래처럼 원래 `registry.json` 을 되돌리고 `<p>` 항목만 합쳐 커밋한다(`git diff` 로 확인).
 
@@ -165,7 +168,7 @@ rm collect/_tmp_p.json   # 중간 파일은 커밋하지 않는다
 - `validate.py <p>`: `pass=True` 가 기준이다. `키없음` 은 응답 스키마에 명시 ID 칸이 없는 동작 수(상태 조회·빈 응답 등)이므로 핵심 객체 조회 동작에 빠진 키가 없는지만 확인한다.
 - `dup_audit.py <p>`: `--send` 없이 돌리면 규칙으로 확정하지 못한 후보 쌍이 `pending` 으로 남는 것이 정상이다. 핵심 객체끼리 중복 후보가 있는지 보고 `lexicons/<p>.yaml` 이나 3단계 표에 판단 이유를 적는다.
 
-완료: `validate.py <p>` 통과, 두 번 돌린 IR 이 바이트 동일, 정보 지도에서 사람·그룹·앱·자격증명·자원의 ID 공간이 보인다. 구조만으로 모호한 판단은 `lexicons/<p>.yaml` 에 이유와 함께 남겼다.
+완료: `validate.py <p>` 통과, 두 번 돌린 IR 이 바이트 동일, 정보 지도에서 사람·그룹·앱·자격증명·자원의 ID 공간이 보인다. ID 가 경로 파라미터로만 나와(예: `/users/{accountId}`) 공간으로 안 잡힌 것과 구조만으로 모호한 판단은 `lexicons/<p>.yaml` 에 이유와 함께 남겼다.
 
 ### 3단계. 객체 타입, Interface, Relation 정하기
 
@@ -254,16 +257,17 @@ export function acmeCalls(ctx: ProviderContext): CallDef[] {
 - `CallApi`: `get`(한 번), `list`(페이지 넘김, `paginate.kind` 는 `none`, `link` 등 `runner.ts` 참고), `stream`(감사 로그처럼 큰 것), `optional`(없어도 되는 부가 조회), `partial(사유)`(일부 실패), `record`(CLI·SDK 결과), `note`, `cursor`, `collected(provider, callId)`.
 - `api.collected('<p>', 부모 호출 ID)` 를 쓰려면 자식 `CallDef` 에 `fanoutFrom: '<부모 호출 ID>'` 를 꼭 적는다. `Runner.runAll` 은 메모리 절약을 위해 `fanoutFrom` 으로 지정된 부모 호출의 페이지만 메모리에 남긴다. 여러 부모 호출의 ID 가 필요하면 `<p>Calls` 안의 클로저 배열로 넘겨도 된다.
 - `get`/`list` 의 `params` 는 **요청에 붙지 않는다.** 원본 봉투의 `request_params` 에만 적히는 꼬리표다. 실제 질의 문자열은 `url` 에 직접 넣는다. 한 호출 ID 가 여러 종류의 응답을 남길 때(위 `ACME-03` 의 그룹 목록과 그룹별 구성원) `params` 로 갈라 두면 5단계 overlay 가 `request:` 로 골라 읽는다. 부모 ID(`group_id`)도 여기에 적어야 overlay 가 `$req.group_id` 로 쓴다.
-- 원본은 `<out>/raw/<run id>/<p>/<호출 ID>-0001.json`, 호출별 결과는 `<out>/runs/<run id>.json` 에 남는다.
+- 원본은 `<out>/raw/<run id>/<p>/<호출 ID>-0001.json`, 호출별 결과는 `<out>/runs/<run id>.json` 에 남는다. 5단계의 `--run` 에 줄 run id 는 이 파일 이름이다.
+- `paginate.kind: 'offset'` 은 응답 본문이 배열이면(`isLast`·`total` 이 없으면) 「받은 수가 `pageSize` 이상이면 다음 쪽」으로 넘긴다. 서버가 요청보다 작은 쪽 크기를 돌려주면 조용히 멈춘다. 쪽 크기는 명세의 기본값이나 최댓값 이하로 둔다.
 
 지켜야 할 것:
 
-- 첫 호출(`<P>-01`)은 테넌트 정보 조회로 하고 `verify` 로 설정한 테넌트와 응답이 같은지 확인한다. 다른 테넌트 자격증명으로 수집하는 사고를 막는다.
+- 첫 호출(`<P>-01`)은 테넌트 정보 조회로 하고 `verify` 로 설정한 테넌트와 응답이 같은지 확인한다. 다른 테넌트 자격증명으로 수집하는 사고를 막는다. 명세의 응답에 테넌트 ID 칸이 없으면 무엇으로 대조했는지(예: 응답의 주소 호스트)를 보고서에 적는다.
 - 응답에 비밀값 칸이 올 수 있으면 저장 전에 버린다(`onepassword.ts` 의 `ONEPASSWORD_DROP_KEYS` 방식).
 - 403·권한 부족은 실패로 숨기지 말고 `partial` 사유로 남긴다. coverage 에 「미확인」으로 나가야 「권한 없음」이나 「통과」로 잘못 판정되지 않는다.
 - 호출마다 필요한 최소 권한(scope, 역할, action)을 표로 만든다. 문서 갱신은 7단계에서 한다.
 
-시험 테넌트가 없을 때의 절차 시험: 명세대로 합성 응답을 돌려주는 가짜 서버를 저장소 밖(또는 `.gitignore` 된 곳)에 띄우고 수집기만 돌린다. 런타임 서버 없이 수집기만 돌리는 명령(엔진 폴더 기준 경로):
+시험 테넌트가 없을 때의 절차 시험: 명세대로 합성 응답을 돌려주는 가짜 서버(`node:http` 로 경로마다 명세 예시 모양의 JSON 을 돌려주는 정도면 된다)를 저장소 밖(또는 `.gitignore` 된 곳)에 띄우고 수집기만 돌린다. 런타임 서버 없이 수집기만 돌리는 명령(엔진 폴더 기준 경로):
 
 ```bash
 cd runtime/engine
@@ -296,7 +300,7 @@ const runner = new Runner({
   period: { since: config.since, until: '2026-12-06T00:00:00Z' },
 })
 const run = await runner.runAll(acmeCalls({ config, creds, transport }), {})
-// run.calls[i].completeness 가 'full' 인지, record_count 가 합성 응답 수와 같은지 본다
+// run.calls[i] 의 호출 ID 는 call_id 칸이다. completeness 가 'full' 인지, record_count 가 합성 응답 수와 같은지 본다
 ```
 
 `creds` 의 키 이름은 `config.ts` 의 `CREDENTIAL_KEYS['CRED-<P>-01']` 에 더한 이름이어야 한다. 없으면 `missingCredential` 이 예외를 던진다.
@@ -325,6 +329,7 @@ const run = await runner.runAll(acmeCalls({ config, creds, transport }), {})
 - `root.type` 객체가 그 SaaS 의 테넌트가 된다. overlay 에서 `$tenant` 로 가리킨다.
 - `order` 는 객체를 만드는 규칙이 그 객체를 가리키거나 꾸미는 규칙보다 앞에 오게 적는다.
 - **이 파일은 손으로 고친다.** JSON 을 읽어 다시 쓰는 스크립트를 쓰면 다른 SaaS 줄의 줄바꿈과 배열 모양까지 바뀐다.
+- 같은 파일의 `aliases`, `profile_files` 는 기존 SaaS 용이라 새 SaaS 는 고치지 않는다.
 - `new-*.yaml` 은 실행기가 폴더를 훑어 자동으로 읽는다. 같은 SaaS 안의 관계만 여기서 만든다. 다른 SaaS 로 가는 관계는 6단계에서 만든다.
 
 정규화만 따로 돌리기(SaaS API 를 부르지 않는다, `runtime/` 기준):
@@ -342,7 +347,7 @@ node engine/scripts/collect/profile-binding/runner/normalize.mjs \
 node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <정규화 출력 폴더>
 ```
 
-`--model` 을 빼면 기본값이 이 저장소에 없는 경로라 실패한다. `--check` 직후에는 출력 파일(`manifest.json`)이 없으므로 `verify-output.mjs` 는 `--check` 없이 한 번 돌린 뒤 실행한다. 출력 폴더는 저장소 밖이나 `.gitignore` 된 곳에 둔다. acme 는 객체 4개(조직 1, 사용자 2, 그룹 1), 관계 4개(`has_role_on` 2, `member_of` 2)가 나오고 `verify-output` 21/21 이 통과했다.
+`--model` 을 빼면 기본값이 이 저장소에 없는 경로라 실패한다. `--out` 은 아직 없는 폴더 이름을 준다(빈 폴더가 아니면 거부된다. Google Drive 같은 동기화 폴더는 `desktop.ini` 가 생겨 비어 있지 않게 된다). `--check` 직후에는 출력 파일(`manifest.json`)이 없으므로 `verify-output.mjs` 는 `--check` 없이 한 번 돌린 뒤 실행한다. 출력 폴더는 저장소 밖이나 `.gitignore` 된 곳에 둔다. acme 는 객체 4개(조직 1, 사용자 2, 그룹 1), 관계 4개(`has_role_on` 2, `member_of` 2)가 나오고 `verify-output` 21/21 이 통과했다.
 
 완료: `--check` 와 `verify-output` 이 통과하고, 3단계 표의 타입이 모두 객체로 나오며, 식별자 실패가 0건이다. 객체 수와 관계 수를 보고서에 적는다.
 
@@ -362,13 +367,15 @@ node engine/scripts/collect/profile-binding/runner/verify-output.mjs --dataset <
 - {kind: natural_key, side: b, provider: acme, object_type: User, path: properties.email, transform: [email_address]}
 ```
 
-- `path` 는 정규화 결과 객체 기준이다(5단계 overlay 의 `properties` 칸은 `properties.<이름>`).
+- `path` 는 정규화 결과 객체 기준이다. overlay 의 `properties` 칸은 `properties.<이름>`, `mutable_ids` 로 선언한 칸은 `identifiers.<이름>` 이다. 기존 줄은 둘 다 쓴다(slack 은 `properties.email`, atlassian·salesforce 는 `identifiers.email`). 감사 로그의 행위자 이메일과도 이어지게 하려면 `mutable_ids` 로 선언하고 `identifiers` 를 쓴다(9단계).
+- 줄은 `fields:` 목록 안, `open:` 줄 바로 앞에 넣는다. 파일 끝에 붙이면 `decided:` 아래로 들어간다.
 - `transform: [email_address]` 를 거친 칸끼리 같으면 `email_match` 에 따라 같은 사람으로 묶인다. 공용 주소(admin@, support@ 등)는 묶되 표시만 남는다.
 - `hubs` 는 직접 고치지 않는다. 이 SaaS 가 IdP 나 메일 디렉터리처럼 계정을 내주는 허브 역할이라면 보고서에 적어 AEGI 와 함께 정한다.
 - SAML entityID, OAuth client id, 웹훅 호스트, 외래 키 같은 다른 연결은 `kinds` 의 이름과 `meaning` 을 읽고 고른다. 견본은 같은 키 종류를 쓰는 기존 줄이다(예: `grep -n "kind: workload_federation" crosswalk.yaml`).
 - **`kinds`, `hubs`, `email_match` 는 고치지 않는다.** 맞는 키 종류가 없으면 멈추고 담당자에게 보고한다(어휘 확장은 AEGI 와 함께 정한다).
 - 같은 줄을 정본 `framework/schema/ontology/crosswalk.yaml` 에도 더한다.
-- `framework/connection-rules/rules/<p>-*.yaml` 을 더하면 쌍 수와 규칙 수가 바뀌어 `npm run check:docs` 가 8개 문서(`README.md`, `docs/01-overview/architecture.md`, `docs/01-overview/pipeline.md`, `docs/02-methodology/03-im-object-modeling.md`, `docs/02-methodology/05-threat-and-compliance.md`, `docs/03-enterprise-adoption/adoption-guide.md`, `framework/connection-rules/docs/how-to-read.md`, `framework/schema/README.md`)의 수치 불일치를 보고한다. `check:docs` 출력에 뜬 문서의 수치를 직접 고치거나 `node scripts/check-docs-sync.mjs --fix` 로 맞춰도 된다(정해진 수치 표기만 로컬에서 바꾼다). `--ai` 는 쓰지 않는다(문서 내용을 외부 LLM 으로 보낸다).
+- `framework/connection-rules/rules/<p>-*.yaml` 을 더하면 쌍 수와 규칙 수가 바뀌어 `npm run check:docs` 가 여러 문서의 수치 불일치를 보고한다. 출력에 뜬 문서의 수치를 직접 고치거나 `node scripts/check-docs-sync.mjs --fix` 로 맞춘다(정해진 수치 표기만 로컬에서 바꾼다). `--fix` 뒤에도 남는 줄은 손으로 고친다. `framework/connection-rules/docs/methods.md` 의 방법 표와 `connection-map.html` 은 검사도 갱신도 안 되므로 새 규칙을 따로 반영한다. `--ai` 는 쓰지 않는다(문서 내용을 외부 LLM 으로 보낸다).
+- 연동을 확인할 근거가 이 SaaS 명세에 없으면(예: SAML·SCIM 이 조직 관리 콘솔 설정이라 플랫폼 API 명세에 없음) 확인 방법을 지어 쓰지 않고 멈춰 담당자에게 보고한다(원칙 3).
 
 줄이 읽히는지 확인(`runtime/` 기준):
 
@@ -397,7 +404,7 @@ node --import tsx -e "import('./engine/scripts/collect/shared/crosswalk.ts').the
 | `model/object.ts` | `Provider` 타입에 `'<p>'` |
 | `model/collectionCredential.ts` | `CredentialProvider` 타입과 `PROVIDER_LABELS` |
 | `findings/providers.ts` | `NAMES` 에 표시 이름, `SUPPORTED_PROVIDERS` 에 `'<p>'`(Adapters 카드 목록) |
-| `providerOverviewData.ts` | `ProviderId` 와 개요 카드 |
+| `providerOverviewData.ts` | `ProviderId` 타입 |
 | `ProviderLogo.tsx` | 로고가 없으면 `labels` 에 글자 약칭 |
 | `credentials/SaasConnect.tsx` | `GROUPS` 에 자격증명 입력 칸. 아래 예 |
 | `credentials/credentialGuides.ts` | (선택) 발급 안내 |
@@ -426,7 +433,7 @@ node --import tsx -e "import('./engine/scripts/collect/shared/crosswalk.ts').the
 | `runtime/docs/saas-collection-guide.md`, `saas-adapter-scopes.md`, `saas-adapter-guide.html` | 발급 절차, 호출별 API 와 최소 권한 표, 한계 |
 | `README.md`, `runtime/README.md` | 지원 SaaS 목록과 개수 |
 
-화면 소스를 고쳤으면 빌드 결과를 다시 만들고 같은 변경에 넣는다.
+화면 소스를 고쳤으면 빌드 결과를 다시 만들고 같은 변경에 넣는다. 빌드는 해시 이름 파일을 모두 새로 만들어 `runtime/web/` 에서 파일 수십 개가 지워지고 새로 생긴 것으로 보이는데, 정상이다.
 
 ```bash
 cd runtime
@@ -450,7 +457,7 @@ Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다. 
 
 읽을 것: [05. 위협 판정, 연결 규칙, 컴플라이언스](docs/02-methodology/05-threat-and-compliance.md), [위협 매핑 작성 규격](framework/threat-mapping/README.md)
 
-1. `framework/threat-mapping/<p>/` 에 `README.md`, `threats.csv`, `objects.csv` 를 규격의 열대로 만든다. `aegi_object` 칸은 5단계 overlay 의 `object_type`, `collection_path` 는 4단계 호출 ID 다. 위협 0건인 객체도 `objects.csv` 에 남긴다. 약어는 `threat-mapping/README.md` 표에 더한다.
+1. `framework/threat-mapping/<p>/` 에 `README.md`, `threats.csv`, `objects.csv` 를 규격의 열대로 만든다. 위협마다 `source` 에 확인한 출처를 적는다. 출처가 없는 위협은 지어 넣지 않고 후보로 보고서에 남겨 담당자 판단을 받는다(원칙 3). `aegi_object` 칸은 5단계 overlay 의 `object_type`, `collection_path` 는 4단계 호출 ID 다. 위협 0건인 객체도 `objects.csv` 에 남긴다. 약어는 `threat-mapping/README.md` 표에 더한다.
 2. 다른 SaaS 를 거쳐 이 SaaS 에서 끝나는 경로는 `scenarios.csv` 에 적는다.
 3. SaaS 설정 점검을 컴플라이언스에 붙이려면 `runtime/engine/scripts/standards/aegi_<p>.py` 를 `aegi_okta.py` 처럼 만들고(공용 함수는 `aegi_common.py`), `run_all.py` 의 `PROVIDERS` 에 `"aegi_<p>": "<p>"` 를 더한다. 수집 원본이 없는 SaaS 는 실패가 아니라 「해당 없음」으로 남는다. 점검 기준 항목은 `framework/compliance/scope/` 를 따른다.
    - `aegi_common.Standard` 를 쓰려면 점검 ID 를 `runtime/engine/scripts/standards/defs/` 의 `standards_items_all.json`(기준 항목)과 `findings_unique_all.json`(항목과 점검 결과 ID 연결)에 등록해야 한다(`standards_items_all.json` 에 `source == std` 항목이 없으면 즉시 `SystemExit` 로 종료된다). 조치 추천까지 붙이려면 `remediations_all.json` 에도 더하고, 개수를 고정한 `remediations_test.py` 의 기대값을 함께 고친다. 공식 기준 정의를 `defs/` 에 넣기 전이라면 `Standard.finish()` 와 같은 JSON 모양을 직접 출력하게 작성한다.
@@ -497,7 +504,7 @@ node --import tsx bin/aegi.ts collect --only <p>
 6. **`params` 는 요청에 안 붙는다.** 질의 문자열은 URL 에 넣고, `params` 는 overlay 가 응답을 가르는 꼬리표로 쓴다.
 7. **`runtime-config.json` 은 손으로.** 스크립트로 다시 쓰면 다른 SaaS 줄 모양까지 바뀐다.
 8. **상태 화면의 제외 조건.** `runtime/src/status.ts` 에 시험 전용 자격증명을 화면에서 빼는 조건이 있다. 새 SaaS 가 거기 걸리지 않는지 본다(AWS 가 한동안 여기 걸려 상태 화면에 안 보였다).
-9. **`.env.example` 누락.** `env.ts` 허용 목록에만 넣고 `.env.example` 을 빼먹기 쉽다. `env.ts` 에 넣은 이름은 모두 `.env.example` 에도 있어야 한다.
+9. **`.env.example` 누락.** `env.ts` 허용 목록에만 넣고 `.env.example` 을 빼먹기 쉽다. 새로 넣은 이름은 `.env.example` 에도 넣는다(강제하는 시험은 없고, 기존 이름 중에도 빠진 것이 있다).
 10. **화면 빌드.** `runtime/dashboard/src` 만 고치고 `npm run web:build` 를 안 하면 설치판 화면은 바뀌지 않는다. `npm ci --omit=dev` 로 설치한 곳에서는 빌드가 안 된다.
 11. **타입 검사의 기존 오류.** `runtime/dashboard` 에서 `tsc` 를 돌리면 이 작업과 무관한 기존 오류가 나온다. 새 SaaS 이름이 든 오류만 본다.
 12. **SaaS 하나만 게시하지 않는다.** `--only <p>` 수집은 다른 SaaS 의 최근 원본을 붙여 게시한다. 다른 SaaS 원본이 없는 PC 에서 처음 시험하면 그래프에 이 SaaS 만 보이는 것이 정상이다.

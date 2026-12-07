@@ -78,14 +78,15 @@ methods:
 
 - id: identity_provider
   type: identity
-  what: "밖의 IdP 로 Okta 에 로그인"
+  what: "밖의 IdP 로 Okta 에 로그인. IdP 의 계정 연결 정책(policy.accountLink.action)이 AUTO 면 IdP 가 넘긴 사용자 이름(기본 idpuser.email)이 Okta 사용자의 Match against 값(기본 Okta Username)과 같을 때 그 기존 Okta 사용자에 연결된다. 기본값은 Disabled 이고, 연결 필터(포함 그룹, 제외 사용자, 관리자 제외)를 두면 대상이 줄어든다"
   identify: {api: "okta GET /api/v1/idps", when: "IdP 가 있음"}
   points_to:
   - {tier: config_id, a: "okta IdP protocol.credentials.client.client_id, issuer 는 OIDC 면 protocol.issuer.url, SAML 이면 protocol.credentials.trust.issuer (https://raw.githubusercontent.com/okta/okta-management-openapi-spec/master/dist/current/management-minimal.yaml (IdentityProvider.protocol: ProtocolOAuth·ProtocolOidc·ProtocolSaml), 2026-10-05 명세 확인)", b: "IdP 쪽 앱", check: "a 와 b 가 같다", if_unreadable: "Okta 관리 콘솔 보안 > Identity Providers"}
+  - {tier: config_name, a: "okta GET /api/v1/idps 의 policy.accountLink.action 이 AUTO 이고 policy.subject.userNameTemplate.template·matchType·matchAttribute", b: "okta 사용자의 그 속성 값", check: "IdP 가 넘긴 값과 같은 Okta 사용자가 연결 대상이다"}
   - {tier: log_id, a: "okta user.authentication.auth_via_IDP 의 target (IdP 가 어느 target type 으로 오는지는 문서에 없어 로그인해 보고 읽는다)", b: "okta GET /api/v1/idps 의 id", check: "a 와 b 가 같다"}
   - {tier: log_time, a: "IdP 쪽 로그인 기록 시각과 사용자", b: "okta user.authentication.auth_via_IDP 시각과 actor", check: "시각이 가깝고 사람이 같다"}
   activity: ["okta system.idp.lifecycle.create, .update, .activate, .deactivate, .delete, user.authentication.auth_via_IDP"]
-  sources: ["https://developer.okta.com/docs/api/openapi/okta-management/management/tag/IdentityProvider/ (화면만)", "https://raw.githubusercontent.com/okta/okta-management-openapi-spec/master/dist/current/management-minimal.yaml (GET /api/v1/idps, okta.idps.read)", "https://developer.okta.com/docs/reference/api/event-types/ (system.idp.lifecycle.*, user.authentication.auth_via_IDP)"]
+  sources: ["https://developer.okta.com/docs/api/openapi/okta-management/management/tag/IdentityProvider/ (화면만)", "https://raw.githubusercontent.com/okta/okta-management-openapi-spec/master/dist/current/management-minimal.yaml (GET /api/v1/idps, okta.idps.read)", "https://developer.okta.com/docs/reference/api/event-types/ (system.idp.lifecycle.*, user.authentication.auth_via_IDP)", "https://developer.okta.com/docs/concepts/identity-providers/ (Account Link Policy 기본 Disabled, Automatic 이면 IdP 사용자 이름이 Match against 값과 같은 프로필에 연결)", "https://help.okta.com/en-us/content/topics/security/idp-add-saml.htm [Exa] (Enable automatic linking, Auto-link filters)"]
 
 - id: bookmark_app
   type: content_ref

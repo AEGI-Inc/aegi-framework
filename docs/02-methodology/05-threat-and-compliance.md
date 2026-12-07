@@ -1,6 +1,6 @@
 # 05. 위협 판정, 연결 규칙, 컴플라이언스
 
-AEGI는 정규화된 Cross-SaaS 그래프 위에서 위협 유형 4종 판정, Cross-SaaS 연결 확인 규칙 260개, SaaS 객체별 위협 매핑, 국내외 컴플라이언스 판정을 수행한다. 컴플라이언스 기준은 ISMS-P, PIPA, ISO 27001이다.
+AEGI는 정규화된 Cross-SaaS 그래프 위에서 위협 유형 4종 판정, Cross-SaaS 연결 확인 규칙 265개, SaaS 객체별 위협 매핑, 국내외 컴플라이언스 판정을 수행한다. 컴플라이언스 기준은 ISMS-P, PIPA, ISO 27001이다.
 
 ## 1. 위협 판정 V2: 위협 유형 4종
 
@@ -19,14 +19,14 @@ AEGI는 정규화된 Cross-SaaS 그래프 위에서 위협 유형 4종 판정, C
 - 범용 접근 엔진 명세: [AEGI_GENERIC_ACCESS_ENGINE_V1.md](../../specs/AEGI_GENERIC_ACCESS_ENGINE_V1.md)
 - 피해 범위 계산 명세: [AEGI_BLAST_RADIUS_V1.md](../../specs/AEGI_BLAST_RADIUS_V1.md)
 
-## 2. Cross-SaaS 연결 확인 규칙: 21개 쌍, 260개 방법
+## 2. Cross-SaaS 연결 확인 규칙: 21개 쌍, 265개 방법
 
-두 SaaS의 실제 연동을 확인하려면 어느 API를 보고 어떤 값이 같으면 연결로 판정할지 정해져 있어야 한다. `framework/connection-rules/`에 특정 기업 데이터가 없는 **범용 연결 검증 규칙 260개**가 YAML로 정리되어 있다.
+두 SaaS의 실제 연동을 확인하려면 어느 API를 보고 어떤 값이 같으면 연결로 판정할지 정해져 있어야 한다. `framework/connection-rules/`에 특정 기업 데이터가 없는 **범용 연결 검증 규칙 265개**가 YAML로 정리되어 있다.
 
 - 대상: Okta, GitHub, Google Workspace, Slack, Atlassian(Jira, Confluence, Bitbucket), Salesforce, 외부 서버(`*-external`)
 - 근거 강도(`tier`) 순서: `config_id`, `config_name`, `fingerprint`, `via_person`, `log_id`, `log_time`
 - 문서와 시각화:
-  - 전체 260개 요약표: [methods.md](../../framework/connection-rules/docs/methods.md)
+  - 전체 265개 요약표: [methods.md](../../framework/connection-rules/docs/methods.md)
   - 브라우저로 여는 인터랙티브 연결 지도: [connection-map.html](../../framework/connection-rules/docs/connection-map.html)
   - 규칙 읽는 법: [how-to-read.md](../../framework/connection-rules/docs/how-to-read.md), [process.md](../../framework/connection-rules/docs/process.md)
   - YAML 규칙 파일(21개 쌍): [framework/connection-rules/rules/](../../framework/connection-rules/rules/)

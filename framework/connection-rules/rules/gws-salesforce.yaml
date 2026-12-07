@@ -358,3 +358,32 @@ methods:
   - https://help.salesforce.com/s/articleView?id=ai.agent_mcp_connect_register.htm&language=en_US (Agentforce Registry > New, 인증 No Authentication·OAuth 2.0·Use External Credential, 사용자별 인증은 Employee 에이전트만, 자동 생성 Named Credential·External Credential·「{서버이름} Permission Set」, 도구 이름 「Tool Name ServerName」, 에디션 Enterprise·Performance·Unlimited·Developer, 권한 Manage AI Agents) [Exa]
   - https://developers.google.com/workspace/guides/configure-mcp-servers (서버 주소, Developer Preview, OAuth 클라이언트 설정, redirect URI 예시는 Antigravity·Claude 뿐)
   note: Google 문서는 Agentforce 를 클라이언트로 들지 않는다. 2024-09-17 Salesforce 보도자료의 「Agentforce Agent Actions for Google Workspace」(AppExchange)는 현재 목록을 찾지 못해 넣지 않았다. 실측 없음
+- id: apps_script_to_salesforce_api
+  type: stored_credential
+  what: Apps Script 가 Script Properties 에 둔 Salesforce 자격(통합 사용자의 사용자명·비밀번호·보안 토큰, 또는 연결 앱의 Consumer Key·Secret)으로 Salesforce REST·SOAP 를 부름. 스크립트를 쓰는 사람은 자격 값을 보지 않고 그 통합 사용자 권한으로 조회한다
+  identify:
+    api: gws Apps Script projects.getContent (files[].source), tokens.list scopes 에 script.external_request; salesforce SOQL LoginHistory (UserId, LoginType, LoginSubType, ApiType, Application)
+    when: 코드의 호출 주소가 login.salesforce.com, test.salesforce.com, <도메인>.my.salesforce.com 이고 /services/oauth2/token 이나 SOAP login 을 부름
+  points_to:
+  - tier: config_name
+    a: gws Apps Script 코드(files[].source)의 호출 주소
+    b: salesforce My Domain 주소
+    check: a 와 b 가 같다 (login.salesforce.com 처럼 공통 주소면 조직을 가리지 못한다)
+    if_unreadable: '스크립트 속성은 API 로 못 읽음. 소유자가 편집기 > 프로젝트 설정 > 스크립트 속성'
+  - tier: via_person
+    a: gws 스크립트 소유자
+    b: salesforce LoginHistory.UserId 의 통합 사용자 (LoginSubType 이 OauthUsernamePassword, OauthClientCredentials, SoapApiLogin 중 하나)
+    check: 그 통합 사용자의 자격을 스크립트 소유자가 넣었다 (값 대조는 못 한다. 스크립트 속성을 사람이 본다)
+  activity:
+  - gws Apps Script 실행 기록, token 감사 activity
+  - salesforce LoginHistory
+  sources:
+  - https://developers.google.com/apps-script/reference/url-fetch/url-fetch-app (UrlFetchApp.fetch, headers, script.external_request)
+  - https://developers.google.com/apps-script/reference/properties/properties-service (Script Properties 는 스크립트 단위 키-값 저장소)
+  - https://developers.google.com/apps-script/api/reference/rest/v1/projects/getContent (GET /v1/projects/{scriptId}/content, script.projects.readonly)
+  - https://developers.google.com/apps-script/api/reference/rest/v1/File [Exa] (files[].source)
+  - https://help.salesforce.com/s/articleView?id=sf.remoteaccess_oauth_username_password_flow.htm&language=en_US [Exa] (grant_type=password, Consumer Key·Secret 과 사용자명·비밀번호+보안 토큰)
+  - https://help.salesforce.com/s/articleView?id=sf.remoteaccess_oauth_client_credentials_flow.htm&language=en_US [Exa] (grant_type=client_credentials, 지정한 통합 사용자로 실행)
+  - https://developer.salesforce.com/docs/atlas.en-us.api.meta/api/sforce_api_calls_login.htm [Exa] (SOAP login)
+  - https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_loginhistory.htm [Exa] (UserId, LoginTime, LoginType, LoginSubType, ApiType, Application)
+  note: 같은 꼴은 gws-atlassian 의 apps_script_to_atlassian_api, gws-slack 의 apps_script_slack_api. 로그 등급은 두지 않았다(Apps Script 실행과 Salesforce 로그인을 잇는 같은 값이 문서에 없음)

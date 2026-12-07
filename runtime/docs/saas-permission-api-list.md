@@ -9,6 +9,8 @@
 
 ## GitHub
 
+조직 감사 로그(`GH-17`, `/orgs/{org}/audit-log`)는 GitHub Enterprise Cloud 조직에서만 된다.
+
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
 | `Enterprise Custom enterprise roles: read` | 카탈로그 | `/enterprises/{enterprise}/enterprise-roles` | enterprise-role |
@@ -285,6 +287,8 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 ## Atlassian
 
+조직 감사 기록(`AT-90`)은 Atlassian Guard(Standard·Premium) 구독이나 Enterprise 플랜이 있는 조직에서만 쌓인다. 없으면 오류 없이 0건이다.
+
 사이트 API 토큰은 scope 가 없고 발급 계정 권한을 그대로 쓴다. 아래 권한 열은 Atlassian 명세가 그 주소에 요구하는 계정 권한 또는 조직 API 키 범위다. OAuth(3LO) scope 는 `saas-adapter-scopes.md` 에 있다.
 
 | 권한 | 호출 | API | 설명 |
@@ -320,6 +324,12 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 인증 방법은 두 가지다. 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)를 쓰는 것이고, 키 생성이 조직 정책(`iam.disableServiceAccountKeyCreation` 등)으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope, `GCP_COLLECTOR_REFRESH_TOKEN`)을 쓴다. 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할이 정한다.
 
+**수집 전에 할 일**
+
+- 서비스 계정을 만든 프로젝트에서 API 를 켠다: `cloudresourcemanager.googleapis.com`, `cloudasset.googleapis.com`, `iam.googleapis.com`, `discoveryengine.googleapis.com`, `aiplatform.googleapis.com`, `logging.googleapis.com`. 꺼져 있으면 해당 호출이 403 `SERVICE_DISABLED` 로 실패한다.
+- `GCP-07` 은 Discovery Engine API 의 데이터 접근 감사 로그(`DATA_READ`·`DATA_WRITE`)를 읽는다. 이 로그는 기본값이 꺼짐이라 IAM 및 관리자 → 감사 로그에서 켜야 하고, 켜지 않으면 오류 없이 0건으로 끝난다. 켠 뒤의 기록만 쌓인다. 사용자 활동 로그(`gemini_enterprise_user_activity`)는 Gemini Enterprise 앱의 관측 가능성(Observability) 설정에서 로그 기록을 켜야 쌓인다.
+- `GCP_PROJECTS` 를 비우면 `GCP-01` 이 `projects:search` 로 프로젝트를 찾는다. 서비스 계정(또는 동의 계정)이 볼 수 있는 프로젝트만 나오므로, 조직 전체를 보려면 조직에 `roles/browser` 를 주거나 `GCP_PROJECTS` 에 프로젝트 ID 를 적는다.
+
 **역할 표 (모두 읽기 전용)**
 
 | 호출 | 역할 | 주는 곳 |
@@ -347,7 +357,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 ## 1Password
 
-`OP-01`, `OP-02` 는 서비스 계정 토큰(금고마다 `Read Items`), `OP-03` 은 Events Reporting 토큰으로 부른다.
+`OP-01`, `OP-02` 는 서비스 계정 토큰(금고마다 `Read Items`), `OP-03` 은 Events Reporting 토큰으로 부른다. Events API 는 1Password Business 이상에서만 되고, 토큰은 Owner 또는 Administrator 가 발급한다.
 
 **호출과 API**
 
@@ -358,6 +368,8 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 | `OP-03` | `https://events.1password.com/api/v3/auditevents` | 감사 이벤트 |
 
 ## Microsoft 365
+
+`M365-16`(로그인 기록)은 Microsoft Entra ID P1 또는 P2 라이선스가 있는 테넌트에서만 된다. Entra ID Free 테넌트는 권한이 있어도 403 으로 거절된다.
 
 Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`ActivityFeed.Read`, `ActivityFeed.ReadDlp`, `ServiceHealth.Read`). 한 API 를 여러 권한으로 읽을 수 있으면 그 권한들에 모두 나온다. `ActivityFeed.ReadDlp`, `ServiceHealth.Read` 는 수집 코드가 쓰는 곳을 찾지 못했다.
 
@@ -373,7 +385,7 @@ Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`Activi
 | `Directory.Read.All` | `M365-01`, `M365-02`, `M365-03`, `M365-04`, `M365-05`, `M365-06`, `M365-07`, `M365-08`, `M365-09`, `M365-10`, `M365-12`, `M365-14`, `M365-17`, `M365-23`, `M365-24`, `M365-26`, `M365-30` | `/organization`<br>`/users`<br>`/users/{uid}/licenseDetails`<br>`/users/{uid}/manager`<br>`/groups`<br>`/groups/{gid}/members`<br>`/groups/{gid}/owners`<br>`/applications`<br>`/applications/{aid}/owners`<br>`/servicePrincipals`<br>`/servicePrincipals/{spid}/appRoleAssignedTo`<br>`/servicePrincipals/{spid}/appRoleAssignments`<br>`/oauth2PermissionGrants`<br>`/directoryRoles`<br>`/roleManagement/directory/roleAssignments`<br>`/roleManagement/directory/roleDefinitions`<br>`/directory/administrativeUnits`<br>`/directory/administrativeUnits/{au_id}/members`<br>`/domains`<br>`/subscribedSkus`<br>`/devices`<br>`/groups (Team 인 그룹만 걸러 팀 목록으로 씀)`<br>`/teams/{tid}`<br>`/teams/{tid}/channels`<br>`/auditLogs/directoryAudits`<br>`/policies/adminConsentRequestPolicy`<br>`/policies/permissionGrantPolicies/{pid}/excludes`<br>`/policies/permissionGrantPolicies/{pid}/includes`<br>`/policies/tokenLifetimePolicies/{id}/appliesTo`<br>`/policies/tokenIssuancePolicies/{id}/appliesTo`<br>`/policies/claimsMappingPolicies/{id}/appliesTo`<br>`/policies/homeRealmDiscoveryPolicies/{id}/appliesTo`<br>`/teams/{tid}/installedApps`<br>`/groupSettings` | Organization, Users, User details, Groups, Applications, ServicePrincipals, OAuth2PermissionGrants, Directory Roles and Assignments, AdministrativeUnits, Licenses and Domains, Devices, Teams, Directory audit logs, Tenant authorization and authentication policies, Application token and sign-in policies, Teams apps and resource-specific consent, Directory group settings |
 | `Domain.Read.All` | `M365-10` | `/domains` | Licenses and Domains |
 | `ExternalConnection.Read.All` | `M365-27` | `/external/connections` | Graph connectors |
-| `Files.Read.All` | `M365-13`, `M365-15` | `/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
+| `Files.Read.All` | `M365-13`, `M365-15` | `/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/root/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
 | `Group.Read.All` | `M365-04`, `M365-14`, `M365-26`, `M365-30` | `/groups`<br>`/groups/{gid}/members`<br>`/groups/{gid}/owners`<br>`/groups (Team 인 그룹만 걸러 팀 목록으로 씀)`<br>`/teams/{tid}`<br>`/teams/{tid}/channels`<br>`/teams/{tid}/installedApps`<br>`/groupSettings` | Groups, Teams, Teams apps and resource-specific consent, Directory group settings |
 | `MailboxSettings.Read` | `M365-29` | `/users/{uid}/mailFolders/inbox/messageRules`<br>`/users/{uid}/mailboxSettings` | Mailbox rules and settings |
 | `OnPremDirectorySynchronization.Read.All` | `M365-21` | `/directory/onPremisesSynchronization` | Directory synchronization |
@@ -384,7 +396,7 @@ Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`Activi
 | `SecurityAlert.Read.All` | `M365-18` | `/security/alerts_v2` | Security alerts and incidents |
 | `SecurityIncident.Read.All` | `M365-18` | `/security/incidents` | Security alerts and incidents |
 | `SharePointTenantSettings.Read.All` | `M365-28` | `/admin/sharepoint/settings` | SharePoint tenant settings |
-| `Sites.Read.All` | `M365-13`, `M365-15` | `/sites/getAllSites`<br>`/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
+| `Sites.Read.All` | `M365-13`, `M365-15` | `/sites/getAllSites`<br>`/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/root/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
 | `Team.ReadBasic.All` | `M365-14` | `/teams/{tid}` | Teams |
 | `TeamMember.Read.All` | `M365-14` | `/teams/{tid}/members` | Teams |
 | `User.Read.All` | `M365-01`, `M365-02`, `M365-03` | `/organization`<br>`/users`<br>`/users/{uid}/licenseDetails`<br>`/users/{uid}/manager` | Organization, Users, User details |

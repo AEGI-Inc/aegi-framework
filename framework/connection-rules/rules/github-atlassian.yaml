@@ -38,10 +38,17 @@ methods:
     a: github 감사 integration_installation.repositories_added 의 repositories_added_names 필드 (문서는 필드 이름만 적음. 값 형식은 없음)
     b: atlassian Jira 「GitHub for Atlassian」 설정 화면 또는 개발 패널의 연결 저장소 이름 (Jira 쪽 조회 API 문서 확인 못 함, 화면)
     check: 이름 목록이 같다 (문서의 필드 이름은 repositories_added 와 repositories_added_names 다. 'repositories' 라는 필드는 없다. repositories_removed 와 repositories_removed_names 도 같은 구조다.)
+  - tier: via_person
+    a: github GET /repos/{owner}/{repo}/commits 의 commit.author.email
+    b: atlassian Jira 사용자 이메일 (GET /rest/api/3/user/search. 개인정보 설정에 따라 숨겨질 수 있음)
+    check: a 가 Jira 사용자 한 명과 정확히 같다 (스마트 커밋은 이 사용자 권한으로 댓글·전환을 한다)
+    if_unreadable: 'Jira 쪽 이메일이 숨겨지면 조직 사용자 목록. 스마트 커밋을 켰는지는 API 로 못 읽음'
   activity:
   - github integration_installation.create, .repositories_added, .destroy
   - atlassian Jira 이슈의 개발 패널 (브랜치·커밋·PR). Jira 감사 로그에는 앱 설치·GitHub 연결 항목이 없다
   sources:
+  - https://support.atlassian.com/jira-software-cloud/docs/process-issues-with-smart-commits/ (스마트 커밋, 커밋 작성자 이메일이 Jira 사용자 한 명과 같아야 함, 그 사용자 권한)
+  - https://docs.github.com/en/rest/commits/commits (commit.author.email)
   - https://support.atlassian.com/jira-cloud-administration/docs/integrate-with-github-cloud/ (권한, 연결 절차, Manage your apps 확인)
   - https://marketplace.atlassian.com/apps/1219592 (GitHub for Atlassian, GitHub Cloud·Enterprise Cloud·Enterprise Server)
   - https://github.com/marketplace/jira-software-github (GitHub for Atlassian, By atlassian, PR·배포·브랜치 동기화)

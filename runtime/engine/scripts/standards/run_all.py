@@ -4,13 +4,14 @@
 import argparse, glob, json, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP = {"run_all", "run_all_test", "std_paths", "gws_common", "build_standard_results", "build_standard_results_test", "aegi_common", "aegi_checks_test", "build_compliance_verdicts", "build_compliance_verdicts_test", "remediations_test", "relink_findings", "relink_findings_test"}
+SKIP = {"run_all", "run_all_test", "std_paths", "gws_common", "build_standard_results", "build_standard_results_test", "aegi_common", "aegi_checks_test", "build_compliance_verdicts", "build_compliance_verdicts_test", "remediations_test", "relink_findings", "relink_findings_test", "standards_quality_test", "cis_aws_test"}
 PROVIDERS = {
     "aegi_gws": "gws",
     "aegi_okta": "okta",
     "aegi_salesforce": "salesforce",
     "aegi_slack": "slack",
     "atlassian_support": "atlassian",
+    "cis_aws": "aws",
     "cis_github": "github",
     "cis_gws": "gws",
     "github_docs_data_leaks": "github",

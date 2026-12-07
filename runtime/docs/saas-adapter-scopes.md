@@ -49,7 +49,7 @@
 |  |  | GET `/orgs/{org}/installations` | Organization `Administration`: read |
 | `GH-15` | 웹훅 (주소는 host·지문만) | GET `/orgs/{org}/hooks` | Organization `Webhooks`: read |
 |  |  | GET `/repos/{org}/{repo}/hooks` | Repository `Webhooks`: read |
-| `GH-17` | 조직 감사 로그 | GET `/orgs/{org}/audit-log` | Organization `Administration`: read |
+| `GH-17` | 조직 감사 로그 (GitHub Enterprise Cloud 조직만) | GET `/orgs/{org}/audit-log` | Organization `Administration`: read |
 | `GH-19` | 엔터프라이즈 감사 로그 (조직 필터) | GET `/enterprises/{enterprise}/audit-log` | App 호출 가능 목록에 없음 |
 | `GH-20` | 엔터프라이즈 SAML 외부 신원 (GraphQL) | POST `/graphql` | GraphQL (권한 표 대상 아님) |
 | `GH-21` | 검증 도메인 이메일 (GraphQL) | POST `/graphql` | GraphQL (권한 표 대상 아님) |
@@ -409,7 +409,7 @@
 | `AT-02` | 조직 디렉터리와 조직 사용자 | GET `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories`<br>GET `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users` | 조직 API 키 · `read:directories:admin` | 해당 없음 |
 | `AT-03` | 조직 사용자 역할 배정 | GET `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/users/{accountId}/role-assignments` | 조직 API 키 · `read:directories:admin` | 해당 없음 |
 | `AT-04` | 조직 그룹 | GET `https://api.atlassian.com/admin/v2/orgs/{orgId}/directories/{directory}/groups` | 조직 API 키 · `read:groups:admin` | 해당 없음 |
-| `AT-90` | Atlassian 조직 감사 기록(Guard) | GET `https://api.atlassian.com/admin/v1/orgs/{orgId}/events` | 조직 API 키 · `read:events:admin` | 해당 없음 |
+| `AT-90` | Atlassian 조직 감사 기록(Guard · Atlassian Guard Standard·Premium 구독 또는 Enterprise 플랜 조직만, 없으면 0건) | GET `https://api.atlassian.com/admin/v1/orgs/{orgId}/events` | 조직 API 키 · `read:events:admin` | 해당 없음 |
 | `CF-01` | Confluence 스페이스 | GET `/wiki/api/v2/spaces` | Confluence 사이트 접근 (Can use), 볼 수 있는 스페이스만 반환 | `read:space:confluence` |
 | `CF-02` | Confluence 스페이스 권한 | GET `/wiki/api/v2/spaces/{s_id}/permissions` | 스페이스 보기 권한 | `read:space:confluence` |
 | `CF-03` | Confluence 사용자별 소속 그룹 | GET `/wiki/rest/api/user/memberof` | Confluence 사이트 접근 (Can use) | `read:confluence-user` |
@@ -491,6 +491,9 @@
 호출 7개(`GCP-`)가 부르는 주소다.
 
 - 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)이며, 키 생성이 조직 정책으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope)을 쓴다. 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할(위 표)이 정한다.
+- 서비스 계정을 만든 프로젝트에서 API 를 켠다: `cloudresourcemanager.googleapis.com`, `cloudasset.googleapis.com`, `iam.googleapis.com`, `discoveryengine.googleapis.com`, `aiplatform.googleapis.com`, `logging.googleapis.com`. 꺼져 있으면 해당 호출이 403 `SERVICE_DISABLED` 로 실패한다.
+- `GCP-07` 은 Discovery Engine API 의 데이터 접근 감사 로그(`DATA_READ`·`DATA_WRITE`)를 읽는다. 이 로그는 기본값이 꺼짐이라 IAM 및 관리자 → 감사 로그에서 켜야 하고, 켜지 않으면 오류 없이 0건으로 끝난다. 켠 뒤의 기록만 쌓인다. 사용자 활동 로그(`gemini_enterprise_user_activity`)는 Gemini Enterprise 앱의 관측 가능성(Observability) 설정에서 로그 기록을 켜야 쌓인다.
+- `GCP_PROJECTS` 를 비우면 `GCP-01` 이 `projects:search` 로 프로젝트를 찾는다. 서비스 계정(또는 동의 계정)이 볼 수 있는 프로젝트만 나오므로, 조직 전체를 보려면 조직에 `roles/browser` 를 주거나 `GCP_PROJECTS` 에 프로젝트 ID 를 적는다.
 - 호출별 IAM 권한은 코드에 기록이 없다.
 - `GCP-07` 만 POST 이고, 로그를 조회하는 읽기 호출이다. 나머지는 GET 이다.
 
@@ -518,6 +521,7 @@
 호출 3개(`OP-`)가 실행하는 명령과 주소다.
 
 - `OP-01`, `OP-02` 는 서비스 계정 토큰으로 1Password CLI·SDK 의 읽기 명령을 실행한다. `OP-03` 은 Events Reporting 토큰으로 Events API 를 부른다.
+- Events API 는 1Password Business 이상에서만 된다. 토큰은 Owner 또는 Administrator 가 발급한다.
 - 명령별 권한은 코드에 기록이 없다.
 
 | 호출 | 읽는 것 | 호출하는 API |
@@ -538,8 +542,10 @@
 
 호출 34개(`M365-`)가 부르는 주소와 필요한 권한이다. 경로만 적은 주소 앞에는 `https://graph.microsoft.com/v1.0` 이 붙는다.
 
+- `M365-16`(로그인 기록)은 Microsoft Entra ID P1 또는 P2 라이선스가 있는 테넌트에서만 된다. Entra ID Free 테넌트는 권한이 있어도 403 으로 거절된다.
+
 - 권한 열의 출처는 Microsoft Graph 권한 데이터다([permissions.json](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)). 그 주소를 GET 으로 읽을 수 있다고 적힌 애플리케이션 권한 중 읽기 전용만 전부 적었다. 권한마다 돌려주는 범위가 같은지는 확인하지 않았다. 코드에는 호출별 권한이 없다.
-- 「권한 데이터에 이 주소 없음」은 그 데이터에 해당 주소가 없어 확인하지 못한 것이다.
+- 권한 데이터에 주소가 없는 4개는 Microsoft 문서의 권한 표로 적고 「(문서)」로 표시했다.
 
 | 호출 | 읽는 것 | 호출하는 API | 읽을 수 있는 애플리케이션 권한 (문서) |
 | :--- | :--- | :--- | :--- |
@@ -570,14 +576,14 @@
 |  |  | GET `/teams/{tid}/channels` | `Channel.ReadBasic.All`, `ChannelSettings.Read.All`, `Directory.Read.All`, `Group.Read.All` |
 |  |  | GET `/teams/{tid}/members` | `TeamMember.Read.All` |
 | `M365-15` | Drive items and sharing permissions | GET `/drives/{driveId}/items/{item_id}/children`<br>GET `/drives/{driveId}/items/{item_id}/permissions`<br>GET `/users/{u_id}/drive` | `Files.Read.All`, `Sites.Read.All` |
-|  |  | GET `/drives/{driveId}/root/children` | 권한 데이터에 이 주소 없음 |
+|  |  | GET `/drives/{driveId}/root/children` | `Files.Read.All`, `Sites.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/driveitem-list-children)) |
 | `M365-16` | SignIn logs | GET `/auditLogs/signIns` | `AuditLog.Read.All` |
 | `M365-17` | Directory audit logs | GET `/auditLogs/directoryAudits` | `AuditLog.Read.All`, `Directory.Read.All` |
 | `M365-18` | Security alerts and incidents | GET `/security/alerts_v2` | `SecurityAlert.Read.All` |
 |  |  | GET `/security/incidents` | `SecurityIncident.Read.All` |
 | `M365-19` | Cross-tenant access policy | GET `/policies/crossTenantAccessPolicy`<br>GET `/policies/crossTenantAccessPolicy/default`<br>GET `/policies/crossTenantAccessPolicy/partners`<br>GET `/policies/crossTenantAccessPolicy/partners/{tenantId}/identitySynchronization` | `Policy.Read.All` |
 | `M365-20` | Delegated admin relationships | GET `/tenantRelationships/delegatedAdminRelationships` | `DelegatedAdminRelationship.Read.All` |
-| `M365-21` | Directory synchronization | GET `/directory/onPremisesSynchronization` | 권한 데이터에 이 주소 없음 |
+| `M365-21` | Directory synchronization | GET `/directory/onPremisesSynchronization` | `OnPremDirectorySynchronization.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 위임 권한만 적음. 아래 참고) |
 | `M365-22` | Role management policies | GET `/policies/roleManagementPolicies`<br>GET `/policies/roleManagementPolicyAssignments` | `RoleManagement.Read.All`, `RoleManagement.Read.Directory` |
 | `M365-23` | Tenant authorization and authentication policies | GET `/policies/adminConsentRequestPolicy` | `Directory.Read.All`, `Policy.Read.All` |
 |  |  | GET `/policies/authenticationMethodsPolicy` | `Policy.Read.All`, `Policy.Read.AuthenticationMethod` |
@@ -586,7 +592,7 @@
 |  |  | GET `/policies/permissionGrantPolicies/{pid}/excludes`<br>GET `/policies/permissionGrantPolicies/{pid}/includes` | `Directory.Read.All`, `Policy.Read.PermissionGrant` |
 | `M365-24` | Application token and sign-in policies | GET `/policies/tokenLifetimePolicies`<br>GET `/policies/tokenIssuancePolicies`<br>GET `/policies/claimsMappingPolicies`<br>GET `/policies/homeRealmDiscoveryPolicies`<br>GET `/policies/activityBasedTimeoutPolicies` | `Policy.Read.All` |
 |  |  | GET `/policies/tokenLifetimePolicies/{id}/appliesTo`<br>GET `/policies/tokenIssuancePolicies/{id}/appliesTo`<br>GET `/policies/claimsMappingPolicies/{id}/appliesTo`<br>GET `/policies/homeRealmDiscoveryPolicies/{id}/appliesTo` | `Application.Read.All`, `Directory.Read.All`, `Policy.Read.All` |
-|  |  | GET `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` | 권한 데이터에 이 주소 없음 |
+|  |  | GET `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` | v1.0 문서에 이 호출 없음. 정책 조회는 `Policy.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/activitybasedtimeoutpolicy-get)) |
 | `M365-25` | Domain federation and certificate-based auth | GET `/domains/{d_id}/federationConfiguration` | `Domain-InternalFederation.Read.All` |
 |  |  | GET `/organization/{tenantId}/certificateBasedAuthConfiguration` | `Organization.Read.All` |
 | `M365-26` | Teams apps and resource-specific consent | GET `/teams/{tid}/installedApps` | `Directory.Read.All`, `Group.Read.All`, `TeamsAppInstallation.Read.All` |
@@ -595,7 +601,7 @@
 | `M365-28` | SharePoint tenant settings | GET `/admin/sharepoint/settings` | `SharePointTenantSettings.Read.All` |
 | `M365-29` | Mailbox rules and settings | GET `/users/{uid}/mailFolders/inbox/messageRules`<br>GET `/users/{uid}/mailboxSettings` | `MailboxSettings.Read` |
 | `M365-30` | Directory group settings | GET `/groupSettings` | `Directory.Read.All`, `Group.Read.All`, `GroupSettings.Read.All` |
-| `M365-31` | BitLocker and LAPS metadata | GET `/directory/deviceLocalCredentials` | 권한 데이터에 이 주소 없음 |
+| `M365-31` | BitLocker and LAPS metadata | GET `/directory/deviceLocalCredentials` | `DeviceLocalCredential.ReadBasic.All`, `DeviceLocalCredential.Read.All` ([문서](https://learn.microsoft.com/en-us/graph/api/directory-list-devicelocalcredentials)) |
 |  |  | GET `/informationProtection/bitlocker/recoveryKeys` | `BitlockerKey.Read.All`, `BitlockerKey.ReadBasic.All` |
 | `M365-32` | Authentication method registration details | GET `/reports/authenticationMethods/userRegistrationDetails` | `AuditLog.Read.All` |
 | `M365-33` | Unified audit log (Management Activity API) | GET `https://manage.office.com/api/v1.0/{tenantId}/activity/feed/subscriptions/content`<br>GET 응답의 `contentUri` (`https://manage.office.com/...`) | Office 365 Management APIs 권한 (Graph 권한 데이터 대상 아님) |
@@ -641,7 +647,7 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 
 - `DeviceLocalCredential.ReadBasic.All` 은 Microsoft 문서의 [deviceLocalCredentials 목록](https://learn.microsoft.com/en-us/graph/api/directory-list-devicelocalcredentials) 권한 표 기준이다.
 - `OnPremDirectorySynchronization.Read.All`: Microsoft 문서의 [onPremisesDirectorySynchronization 조회](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 애플리케이션 권한을 지원하지 않는다고 적는다. 2026-11-29 수집에서는 이 권한이 있는 앱으로 `M365-21` 이 200 으로 받아졌다.
-- `M365-15` 의 `/drives/{id}/root/children`, `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 Graph 권한 데이터에 주소가 없어 대조하지 못했다.
+- `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 v1.0 문서의 activityBasedTimeoutPolicy 메서드 목록에 없고 관계도 「None」이다. 그래서 이 호출에 필요한 권한은 문서로 정할 수 없다.
 - Graph 권한 데이터는 `M365-20` 에 `DelegatedAdminRelationship.Read.All`, `M365-25` 의 `federationConfiguration` 에 `Domain-InternalFederation.Read.All`, `M365-26` 의 `permissionGrants` 에 `TeamsAppInstallation.Read.All` 을 적는데, 이 셋은 목록에 없다. 2026-11-29 수집에서 `M365-20` 과 `M365-26` 의 `permissionGrants` 는 200(0건), `federationConfiguration` 은 404 였다.
 
 **Office 365 Management APIs (3종)**

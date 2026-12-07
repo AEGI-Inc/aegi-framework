@@ -179,3 +179,23 @@ methods:
   - 'https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/ (event-actions: 조직이 낼 수 있는 action 값 목록. 값 자체는 조직에서 GET /v1/orgs/{orgId}/event-actions 로 읽는다) [Exa]'
   - https://www.atlassian.com/blog/development/enterprise-managed-authorization-rovo-mcp-xaa-id-jag (private beta)
   note: Atlassian 쪽 EMA 설정 변경을 남기는 이벤트는 문서에 없다. 문서에 있는 IdP 는 Okta 뿐이다(다른 IdP 지원 여부는 Atlassian 이 문서화하지 않음, ECO-1717 원문 미열람). Atlassian 문서 예시의 MCP 주소(/v1/mcp/authv2)와 v2 서버 주소(/v2/mcp)가 서로 달라 실환경 주소를 확인해야 한다
+- id: jira_automation_to_okta_workflows
+  type: event_delivery
+  what: Jira Automation 「Send web request」 액션이 Okta Workflows 흐름의 API Endpoint 주소를 부름 (클라이언트 토큰은 룰의 숨김 값 헤더 x-api-client-token 또는 주소의 clientToken 쿼리)
+  identify:
+    api: atlassian GET https://api.atlassian.com/automation/public/{product}/{cloudid}/rest/v1/rule/summary, 룰 상세 GET .../rest/v1/rule/{ruleUuid}
+    when: 룰 상세 components 에 Send web request 가 있고 URL 호스트가 <okta 조직>.workflows.okta.com (URL 이 어느 필드에 담기는지는 문서에 없음. github-atlassian 의 jira_automation_to_github 가 시험 응답에서 본 rule.components[type=jira.issue.outgoing.webhook].value.url 과 같은 자리로 보이나 이 연동으로는 확인하지 않았다)
+  points_to:
+  - tier: config_name
+    a: atlassian 룰 상세의 Send web request URL 호스트
+    b: okta:org (subdomain).workflows.okta.com
+    check: a 와 b 가 같다
+    if_unreadable: 'Jira Automation 룰 화면 (글로벌 관리자). Okta 쪽 흐름 주소를 주는 공개 API 는 문서에 없음'
+  activity:
+  - atlassian Automation 화면 Audit log 탭 (실행 시각, 상태)
+  sources:
+  - https://support.atlassian.com/cloud-automation/docs/jira-automation-actions/ (Send web request, 허용 포트, 도메인 제한, 숨김 값)
+  - https://developer.atlassian.com/cloud/automation/rest/api-group-rule-management/ (rule/summary, rule/{ruleUuid}, 응답 components. type 이름 목록은 없음)
+  - https://help.okta.com/wf/en-us/content/topics/workflows/function-reference/http/http_accept.htm (API Endpoint 카드, GET·POST)
+  - https://help.okta.com/wf/en-us/content/topics/workflows/execute/flow-api-endpoint-token.htm (x-api-client-token 헤더, clientToken 쿼리)
+  note: 같은 꼴은 okta-github 의 actions_to_workflows. 로그 등급은 두지 않았다(Okta Workflows 실행 기록을 주는 공개 API 가 문서에 없음)
