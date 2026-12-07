@@ -1,4 +1,4 @@
-import type { FindingV2, ThreatSubjectV2 } from '../model/findingV2'
+import type { FindingV2, ThreatHopV2, ThreatSubjectV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceObservation, FindingEvidenceLink } from '../model/evidence'
 import type { FixtureObject, Provider } from '../model/object'
@@ -577,6 +577,34 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   }
   const nodeOf = (key: string) => actorNode.get(key) ?? key
 
+  // 접속자 권한 차용(엔진 hop.mode caller): 자동화가 연 사람의 권한으로 대상에 닿는다. 권한을 빌려 주는 계정(lenders)을 앞 칸 「실행 계정」에 두고
+  // 실행 순서(여는 계정, 자동화, 대상)를 가로로 그린다. 위협 인원은 경유 칸 자동화 아래에서 자동화로 들어간다(2026-12-07 결정)
+  const callerHops = path.hops.filter(hop => hop.mode === 'caller')
+  const lenderKeys = [...new Set(callerHops.flatMap(hop => hop.lenders ?? []))].sort()
+  const lenderId = lenderKeys.length ? `lenders:${callerHops[0].from}` : undefined
+  if (lenderId) {
+    const first = virtual(lenderKeys[0])
+    // 여러 계정을 한 줄에 적어 메일 주소는 @ 앞만(위협 제목의 계정 이름과 같다)
+    const names = lenderKeys.map(key => virtual(key).label.replace(/^([^@\s]+)@\S+$/, '$1'))
+    const admin = callerHops.every(hop => !hop.lenders?.length || hop.lendersAdmin)
+    const more = names.length - 3
+    drafts.set(lenderId, {
+      id: lenderId, refId: lenderKeys[0], role: 'via', provider: first.provider,
+      label: names.length === 1 ? first.label : admin ? `관리자 ${names.length}명` : `계정 ${names.length}개`,
+      sub: names.length === 1 ? (admin ? '관리자' : first.sub) : `${names.slice(0, 3).join(', ')}${more > 0 ? ` 외 ${more}${admin ? '명' : '개'}` : ''}`,
+      title: names.join(', '), objectType: first.obj?.canonical.object_type, interfaces: first.obj?.canonical.interfaces,
+      observed: false, isTarget: false, contents: new Map(),
+    })
+    column.set(lenderId, 0)
+    rank.set(lenderId, 0)
+    shown.forEach((subject, index) => {
+      const id = `person:${subject.person}`
+      drafts.get(id)!.role = 'via'
+      column.set(id, 1)
+      rank.set(id, 3 + index)
+    })
+  }
+
   // point 는 경유, 위협 대상은 대상 칸, 그 사이 객체(실행 신원 등)는 경유 칸의 point 아래. point 가 곧 target 이면 대상 칸 하나.
   // 위협 대상은 경로 선이 실제로 닿는 곳이다. 엔진이 묶은 대상의 대표(공통 범위)는 선이 거기 닿을 때만 그리고,
   // 아니면 선이 닿는 묶인 대상을 하나씩 그린다(사이트 아래 스페이스 셋, 2026-12-07)
@@ -595,7 +623,10 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   const relationBetween = (a: string, b: string) =>
     (graph.outgoingRelationsByObject.get(a) ?? []).find(rel => rel.targetKey === b)?.relationKey
     ?? (graph.outgoingRelationsByObject.get(b) ?? []).find(rel => rel.targetKey === a)?.relationKey
-  const hopLabel = (hop: { kind: string; refs?: { type: string; id: string }[] }) => {
+  const hopLabel = (hop: Pick<ThreatHopV2, 'kind' | 'refs' | 'mode' | 'author'>) => {
+    if (hop.mode === 'caller') return '접속자 권한 실행'
+    // 자동화를 만든 계정에서 자동화로 가는 권한(엔진 author, 벤더 표의 작성자 칸)
+    if (hop.author) return '생성'
     if (hop.kind !== '권한') return hop.kind
     const levels = (hop.refs ?? []).flatMap(ref => {
       const rel = ref.type === 'relation' ? graph.relationsByKey.get(ref.id) : undefined
@@ -636,9 +667,10 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   if (rest.length) {
     const id = 'people-rest:actor'
     const lane = drafts.get(`person:${shown[shown.length - 1].person}`)!.provider
-    drafts.set(id, { id, refId: virtual(rest[0].person).ref, role: 'actor', provider: lane, label: `외 ${rest.length}명`, sub: rest.map(s => virtual(actorKeyOf(s)).label).join(', '), observed: false, isTarget: false, contents: new Map(), tone: 'threat', chip: gainChip(rest) })
-    column.set(id, 0)
-    rank.set(id, 9)
+    drafts.set(id, { id, refId: virtual(rest[0].person).ref, role: lenderId ? 'via' : 'actor', provider: lane, label: `외 ${rest.length}명`, sub: rest.map(s => virtual(actorKeyOf(s)).label).join(', '), observed: false, isTarget: false, contents: new Map(), tone: 'threat', chip: gainChip(rest) })
+    // 접속자 권한 차용 그림은 위협 인원이 경유 칸 자동화 아래에 있다
+    column.set(id, lenderId ? 1 : 0)
+    rank.set(id, lenderId ? 3 + shown.length : 9)
     // 나머지 사람이 모두 같은 객체로 들어오면 그 객체로, 아니면 point 로 잇는다
     const firsts = [...new Set(rest.map(s => leadOf(s)[0]?.to ?? path.point))]
     const into = firsts.length === 1 && drafts.has(nodeOf(firsts[0])) ? nodeOf(firsts[0]) : nodeOf(path.point)
@@ -648,10 +680,17 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   // point 다음 단계 번호는 가장 긴 사람 쪽 길 다음부터. 같은 곳에서 묶인 대상마다 갈라지는(또는 모이는) 같은 종류 선은 한 단계다
   const leadSteps = Math.max(1, ...shown.map(s => leadOf(s).length))
   let step = leadSteps
+  let lenderLinked = false
   path.hops.forEach((hop, index) => {
     const prev = path.hops[index - 1]
     const fanned = !!prev && prev.kind === hop.kind && (prev.from === hop.from || prev.to === hop.to)
     if (!fanned) step += 1
+    // 실행 계정이 자동화를 여는 단계. 자동화가 그 계정 권한으로 대상에 닿는 단계 앞에 한 번
+    if (lenderId && hop.mode === 'caller' && !lenderLinked) {
+      lenderLinked = true
+      link(lenderId, nodeOf(hop.from), 'possible', '실행', refOf(hop), step)
+      step += 1
+    }
     link(nodeOf(hop.from), nodeOf(hop.to), 'possible', hopLabel(hop), refOf(hop), step)
   })
 
@@ -661,7 +700,8 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   const used = [...new Set([...edges.values()].flatMap(edge => edge.step === undefined ? [] : [edge.step]))].sort((a, b) => a - b)
   for (const edge of edges.values()) if (edge.step !== undefined) edge.step = used.indexOf(edge.step) + 1
 
-  const COLUMN_LABEL: Record<number, string> = { 0: '위협 인원', 1: '경유', 2: '위협 대상' }
+  // 접속자 권한 차용 그림의 앞 칸은 자동화를 여는 계정이다
+  const COLUMN_LABEL: Record<number, string> = { 0: lenderId ? '실행 계정' : '위협 인원', 1: '경유', 2: '위협 대상' }
   const layout = place([...drafts.values()], [...edges.values()], draft => column.get(draft.id) ?? 1, draft => rank.get(draft.id) ?? 0, at => COLUMN_LABEL[at], { 2: V2_TARGET_COLUMN_WIDTH })
   return { ...layout, variant: 'v2' }
 }
@@ -764,6 +804,11 @@ function roleLevel(graph: GraphStoreV2, rel: ResolvedRelation): (typeof LEVEL_OR
   return rank >= RANK.admin ? '관리' : rank >= RANK.write ? '쓰기' : '읽기'
 }
 
+/**
+ * 맨 앞 칸에서 순서가 같은 노드(위협 인원)는 선으로 이어진 노드의 높이 평균 순으로 세운다. 한 번 놓고, 그 높이로 다시 놓는다.
+ * 이름순으로만 세우면 위 사람의 선이 아래 노드로, 아래 사람의 선이 위 노드로 가서 엇갈렸다.
+ * 경유, 대상 칸까지 같이 바꾸면 두 칸이 서로의 옛 높이를 보고 함께 뒤집혀 더 엇갈려서 맨 앞 칸만 바꾼다(2026-12-07)
+ */
 function place(
   drafts: Draft[],
   edges: ThreatPathEdge[],
@@ -772,6 +817,34 @@ function place(
   columnLabel: (column: number, last: boolean) => string,
   /** 칸마다 따로 정한 폭. 없으면 시작 칸 FIRST_COLUMN_WIDTH, 나머지 COLUMN_WIDTH */
   widths: Record<number, number> = {}
+): ThreatPathLayout {
+  const first = placeOnce(drafts, edges, columnOf, rankOf, columnLabel, widths)
+  const byId = new Map(first.nodes.map(node => [node.id, node]))
+  const near = new Map<string, number[]>()
+  for (const edge of edges) {
+    const a = byId.get(edge.from)
+    const b = byId.get(edge.to)
+    if (!a || !b || a.column === b.column) continue
+    if (a.column === 0) near.set(a.id, [...(near.get(a.id) ?? []), b.y])
+    if (b.column === 0) near.set(b.id, [...(near.get(b.id) ?? []), a.y])
+  }
+  // 다른 칸 노드와 이어지지 않은 맨 앞 칸 노드, 그리고 다른 칸 노드는 처음 놓인 높이를 그대로 써서 순서가 그대로다
+  const height = new Map(first.nodes.map(node => {
+    const ys = near.get(node.id)
+    return [node.id, ys ? ys.reduce((sum, y) => sum + y, 0) / ys.length : node.y]
+  }))
+  return placeOnce(drafts, edges, columnOf, rankOf, columnLabel, widths, height)
+}
+
+function placeOnce(
+  drafts: Draft[],
+  edges: ThreatPathEdge[],
+  columnOf: (draft: Draft) => number,
+  rankOf: (draft: Draft) => number,
+  columnLabel: (column: number, last: boolean) => string,
+  widths: Record<number, number>,
+  /** 이어진 노드의 높이 평균. 없으면 이름순 */
+  height?: Map<string, number>
 ): ThreatPathLayout {
   if (!drafts.length) return { nodes: [], edges: [], lanes: [], columns: [], width: 0, height: 0 }
 
@@ -809,7 +882,7 @@ function place(
     cells.get(key)!.push(draft)
   }
   for (const list of cells.values()) {
-    list.sort((a, b) => Number(b.observed) - Number(a.observed) || rankOf(a) - rankOf(b) || Number(a.id.startsWith('people-rest')) - Number(b.id.startsWith('people-rest')) || a.label.localeCompare(b.label))
+    list.sort((a, b) => Number(b.observed) - Number(a.observed) || rankOf(a) - rankOf(b) || Number(a.id.startsWith('people-rest')) - Number(b.id.startsWith('people-rest')) || (height ? height.get(a.id)! - height.get(b.id)! : 0) || a.label.localeCompare(b.label))
   }
 
   const cellHeight = (list: Draft[]) => list.reduce((sum, d) => sum + rowOf(d), 0)

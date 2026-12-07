@@ -419,7 +419,10 @@ export default function FindingDetail({
             <p className="fd-summary fd-headline">
               {/* 대상이 연동 지점 자신이면 대상이 빈 글이라 「n명이 X에」. 유형 앞 띄어쓰기는 복사한 글에도 남도록 글자로 넣는다 */}
               <b>{finding.threatHeadline.count}</b>{subjectParticle(finding.threatHeadline.count)} <b>{finding.threatHeadline.point}</b>
-              {finding.threatHeadline.target
+              {/* 접속자 권한 차용은 「X를 연 관리자 2명의 권한을 빌려 Y에」 */}
+              {finding.threatHeadline.target && finding.threatHeadline.lentFrom
+                ? <>{josa(finding.threatHeadline.point, '을/를').slice(finding.threatHeadline.point.length)} 연 <b>{finding.threatHeadline.lentFrom}</b>의 권한을 빌려 <b>{finding.threatHeadline.target}</b>에</>
+                : finding.threatHeadline.target
                 ? <>{josa(finding.threatHeadline.point, '을/를').slice(finding.threatHeadline.point.length)} 통해 <b>{finding.threatHeadline.target}</b>에</>
                 : '에'}
               {finding.threatHeadline.types.map(type => <Fragment key={type}>{' '}<em>{type}</em></Fragment>)}

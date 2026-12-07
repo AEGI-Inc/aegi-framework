@@ -150,10 +150,19 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
   const count = t.headcount ? headcountText(t.headcount, everyone) : `${t.subjects.length}명`
   // 조직 외부 주소로 나가는 데이터 반출은 데이터가 나가는 쪽부터 쓴다(2026-12-06)
   const outbound = !!target && t.point.startsWith('outside')
+  // 접속자 권한 차용(엔진 hop.mode caller): 연동 지점이 연 사람의 권한으로 돈다. 제목은 「접속자 권한으로 도는 X를 통해」,
+  // 한 줄 설명은 권한을 빌려 주는 계정까지 적는다(2026-12-07 결정). 빌려 주는 계정을 모르면 「연 사람」
+  const callerHops = (t.path?.hops ?? []).filter(h => h.mode === 'caller')
+  const lenders = [...new Set(callerHops.flatMap(h => h.lenders ?? []))]
+  const lentFrom = !callerHops.length ? undefined
+    : !lenders.length ? '사람'
+    : callerHops.every(h => !h.lenders?.length || h.lendersAdmin) ? `관리자 ${lenders.length}명` : `계정 ${lenders.length}개`
+  const via = lentFrom ? `접속자 권한으로 도는 ${point}` : point
   const title = trace
     ? `${traceHead(t.point, graph, name)}의 호출자가 로그에서 누락`
     : outbound ? `${target}에서 ${josa(point, '으로/로')} ${t.primaryType}`
-    : target ? `${josa(point, '을/를')} 통해 ${target} ${t.primaryType}` : `${point} ${t.primaryType}`
+    : target ? `${josa(via, '을/를')} 통해 ${target} ${t.primaryType}` : `${via} ${t.primaryType}`
+  const shownTypes = t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)).join(', ')
   return {
     // 화면 주소와 AI 계획이 받는 위협 번호 모양(FND-영문3-16진수8)에 맞춘다
     id: `FND-THR-${t.id.replace(/^threat:/, '').slice(0, 8).toUpperCase()}`,
@@ -178,7 +187,8 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
       ? '여러 사람이 같은 고정 신원으로 실행해 대상 기록에 실제 요청자가 남지 않을 수 있음'
       // 미확정 유형은 판정 근거에 따로 보이고 요약에는 확정 유형만 쓴다
       // 대상이 연동 지점 자신이면(공유 링크로 여는 파일) 경유 없이 「n명이 X에」(2026-12-07)
-      : `${count}${subjectParticle(count)} ${target ? `${josa(point, '을/를')} 통해 ${target}` : point}에 ${t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)).join(', ')}`,
+      : lentFrom && target ? `${count}${subjectParticle(count)} ${josa(point, '을/를')} 연 ${lentFrom}의 권한을 빌려 ${target}에 ${shownTypes}`
+      : `${count}${subjectParticle(count)} ${target ? `${josa(point, '을/를')} 통해 ${target}` : point}에 ${shownTypes}`,
     impact: '',
     involvedObjectKeys: keys,
     involvedRelationKeys: [],
@@ -188,7 +198,7 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     providerSet: providers,
     // 정해진 조치는 보이지 않는다. 조치는 위협 상세의 AI 조치가 추천한다(2026-12-05 결정)
     remediation: [],
-    ...(trace ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point, target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)) } }),
+    ...(trace ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point, target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)), ...(lentFrom && target ? { lentFrom } : {}) } }),
     // 추적성 상실은 조치 후보가 없다(2026-12-02 결정). 재게시 전 행에 남은 것도 버린다
     threatCuts: t.primaryType === '추적성 상실' ? [] : sortedCuts(t),
     ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),

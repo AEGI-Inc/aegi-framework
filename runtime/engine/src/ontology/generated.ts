@@ -1,11 +1,11 @@
 /**
  * 자동 생성 파일이다. 손으로 고치지 않는다.
- * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ efed5cd (사본은 이 저장소 ontology/)
+ * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ 75a1123 (사본은 이 저장소 ontology/)
  * 다시 만들기: npm run ontology:gen    사전 새로 가져오기: npm run ontology:sync -- <aegi-knowledge 경로>
  */
 import type { CoverageFamily } from '../detection/v2/engine/accessModel'
 
-export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: 'efed5cdca7a08761646ba2ee15e00375988ca59e', path: 'schema/ontology/' } as const
+export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: '75a11239ad1cb6d9384d4acc82e6106b0016c6c6', path: 'schema/ontology/' } as const
 
 // ---- 개념 타입, 관계 타입 (interfaces.yaml, relation_types.yaml)
 
@@ -1244,6 +1244,8 @@ export const CROSSWALK_FIELDS: ReadonlyArray<{ kind: string; side: string; provi
   { kind: 'vendor_foreign_key', side: 'a', provider: 'okta', objectType: 'AppUser', path: 'properties.externalId' },
   { kind: 'vendor_foreign_key', side: 'b', provider: 'gws', objectType: 'User', path: 'identifiers.id' },
   { kind: 'vendor_foreign_key', side: 'b', provider: 'slack', objectType: 'user', path: 'identifiers.id' },
+  { kind: 'vendor_foreign_key', side: 'a', provider: 'okta', objectType: 'Group', path: 'properties.profile.googleExternalId' },
+  { kind: 'vendor_foreign_key', side: 'b', provider: 'gws', objectType: 'Group', path: 'identifiers.id' },
   { kind: 'federated_subject', side: 'a', provider: 'okta', objectType: 'User', path: 'properties.login' },
   { kind: 'federated_subject', side: 'b', provider: 'github', objectType: 'ExternalIdentity', path: 'properties.name_id' },
   { kind: 'federated_subject', side: 'a', provider: 'okta', objectType: 'AppUser', path: 'properties.userName' },

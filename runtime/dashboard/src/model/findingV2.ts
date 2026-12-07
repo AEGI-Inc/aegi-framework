@@ -71,11 +71,26 @@ export type ThreatHopKindV2 = '소속' | '범위' | '권한' | '호출' | '실�
 /** 위협 유형 이름(aegi-knowledge threat_types.yaml, 생성 코드 THREAT_TYPES) */
 export type ThreatTypeNameV2 = ThreatTypeName
 
+/**
+ * 경로 간선 하나(엔진 contract.ts ThreatHop). refs: 엔진이 그 단계의 근거로 적은 기록(HopRef). relation, observation, evidence(증적 연결) 등.
+ * mode caller: 접속자 권한 차용(자동화가 연 사람의 권한으로 대상에 닿음). lenders: 그 자동화를 열어 권한을 빌려 주는 계정, lendersAdmin: 모두 그 SaaS 관리자.
+ * author: lead 의 권한 간선이 자동화를 만든 계정에서 나옴(벤더 표의 작성자 칸)
+ */
+export interface ThreatHopV2 {
+  kind: ThreatHopKindV2
+  from: string
+  to: string
+  refs?: { type: string; id: string }[]
+  mode?: 'caller'
+  lenders?: string[]
+  lendersAdmin?: true
+  author?: true
+}
+
 export interface ThreatPathV2 {
   point: string
   target: string
-  /** refs: 엔진이 그 단계의 근거로 적은 기록(엔진 contract.ts HopRef). relation, observation, evidence(증적 연결) 등 */
-  hops: { kind: ThreatHopKindV2; from: string; to: string; refs?: { type: string; id: string }[] }[]
+  hops: ThreatHopV2[]
 }
 
 /** 위협 판정 V2 화면 인원(엔진 계약 headcount, 2026-11-20 결정). 누구나를 뺀 서로 다른 사람 수와 누구나 여부 */
@@ -100,7 +115,7 @@ export interface ThreatSubjectV2 {
   /** 이 사람이 point 에 닿는 간선 종류. 없으면 직접 공유 */
   entry?: ThreatHopKindV2
   /** 이 사람이 point 에 닿기까지의 간선(엔진 contract.ts lead). 탐지 경로 그림이 사람 쪽 길로 그리고, 누구나가 들어온 길을 이름으로 부를 때 첫 간선을 본다. refs 는 그 간선의 근거(권한 관계 등) */
-  lead?: { kind: ThreatHopKindV2; from: string; to: string; refs?: { type: string; id: string }[] }[]
+  lead?: ThreatHopV2[]
 }
 
 export type AccessLevelV2 = '읽기' | '쓰기' | '관리'
@@ -178,7 +193,7 @@ export interface FindingV2 {
   /** 위협 판정 V2 조치 후보(엔진 계약 cuts). 화면에 보이지 않고 AI 조치 도구(threat_remediation)만 읽는다. 다시 판정으로 해결을 확인한 것이 앞 */
   threatCuts?: ThreatCutV2[]
   /** 위협 판정 V2 요약 문장의 조각. 위협 상세 제목 아래 문장에서 이름을 굵게, 유형을 배지로 보인다. 대상이 연동 지점 자신이면 target 은 빈 글. 추적성 상실은 없다 */
-  threatHeadline?: { people: number; count: string; point: string; target: string; types: string[] }
+  threatHeadline?: { people: number; count: string; point: string; target: string; types: string[]; /** 접속자 권한 차용이면 권한을 빌려 주는 쪽(「관리자 2명」, 모르면 「사람」) */ lentFrom?: string }
   /** 위협 판정 V2 Access Gap 벤(엔진 계약 accessGap). Access Gaps 화면이 쓴다 */
   threatAccessGap?: ThreatAccessGapV2
   /** 추적성 상실의 감사 기록에 남는 이름과 그 이름으로 실행할 수 있는 사람(엔진 계약 trace, 2026-12-02) */

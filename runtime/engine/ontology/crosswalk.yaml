@@ -881,6 +881,9 @@ fields:
 - {kind: vendor_foreign_key, side: a, provider: okta, object_type: AppUser, path: properties.externalId, end: references.grantee, where: {parent: {property: {name: slack}}}, to: {provider: slack, object_type: user}, pointer: true}
 - {kind: vendor_foreign_key, side: b, provider: gws, object_type: User, path: identifiers.id}
 - {kind: vendor_foreign_key, side: b, provider: slack, object_type: user, path: identifiers.id}
+# Okta 가 Google Workspace 앱에서 가져온 앱 그룹(APP_GROUP)의 profile.googleExternalId 는 그 GWS 그룹 id 다(Group Push · 그룹 가져오기, 2026-12-03 4회차 수집본 실측)
+- {kind: vendor_foreign_key, side: a, provider: okta, object_type: Group, path: properties.profile.googleExternalId, where: {self: {property: {type: APP_GROUP}}}, to: {provider: gws, object_type: Group}, pointer: true, unique_match: true}
+- {kind: vendor_foreign_key, side: b, provider: gws, object_type: Group, path: identifiers.id}
 # M2 — GitHub SAML 외부 신원의 nameId, Okta Google 앱 배정의 username
 - {kind: federated_subject, side: a, provider: okta, object_type: User, path: properties.login, to: {provider: github, object_type: User Account}}
 - {kind: federated_subject, side: b, provider: github, object_type: ExternalIdentity, path: properties.name_id, end: references.user, pointer: true, link_material: true}

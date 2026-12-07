@@ -83,6 +83,7 @@ salesforce,Identity / Access,UserProvisioningConfig,UserProvisioningConfig,수�
 salesforce,Identity / Access,UserTeamMember,UserTeamMember,수집 중,RG-SF-UserTeamMember [11-15 출력 0건],1
 salesforce,Integration / Automation,ExternalClientApplication,ExternalClientApplication,수집 중,RG-SF-ExternalClientApplication,16
 salesforce,Integration / Automation,ApexClass,ApexClass,수집 중,RG-SF-ApexClass,5
+salesforce,Integration / Automation,Apex 본문의 Atlassian 호출 대상 (Jira 프로젝트 · Confluence 스페이스),ApexCalloutEndpoint,수집 중,SF-09(flow_apex_definition atlassian_refs),0
 salesforce,Integration / Automation,BotDefinition,BotDefinition,수집 중,RG-SF-BotDefinition,4
 salesforce,Integration / Automation,NamedCredential,NamedCredential,수집 중,SF-10,4
 salesforce,Integration / Automation,ApexTrigger,ApexTrigger,수집 중,RG-SF-ApexTrigger [11-15 출력 0건],3
@@ -91,6 +92,7 @@ salesforce,Integration / Automation,CronTrigger,CronTrigger,수집 중,RG-SF-Cro
 salesforce,Integration / Automation,EmailServicesAddress,EmailServicesAddress,수집 중,RG-SF-EmailServicesAddress [11-15 출력 0건],2
 salesforce,Integration / Automation,EventRelayConfig,EventRelayConfig,수집 중,RG-SF-EventRelayConfig [11-15 출력 0건],2
 salesforce,Integration / Automation,FlowDefinitionView,FlowDefinitionView,수집 중,SF-09,2
+salesforce,Integration / Automation,Flow 의 Slack 동작 (slackPostMessage),FlowSlackActionEndpoint,수집 중,SF-09(flow_metadata actionCalls),0
 salesforce,Integration / Automation,GenAiPlannerDefinition,GenAiPlannerDefinition,수집 중,RG-SF-GenAiPlannerDefinition,2
 salesforce,Integration / Automation,GenAiPluginDefinition,GenAiPluginDefinition,수집 중,RG-SF-GenAiPluginDefinition,2
 salesforce,Integration / Automation,PackageLicense,PackageLicense,수집 중,RG-SF-PackageLicense,2
