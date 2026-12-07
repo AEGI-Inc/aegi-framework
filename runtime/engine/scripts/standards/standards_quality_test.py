@@ -184,6 +184,8 @@ class StandardsQualityTest(unittest.TestCase):
             self.assertEqual(by_id["OKTA-APP-000020"], "pass", "idle=10분은 15분보다 엄격하므로 pass")
             self.assertEqual(by_id["OKTA-APP-001665"], "pass", "lifetime=720분은 1080분보다 엄격하므로 pass")
             self.assertNotEqual(by_id["OKTA-APP-003244"], "fail", "INACTIVE/BOOKMARK 앱만 있으면 fail이 아니어야 한다")
+            self.assertNotIn("OKTA-APP-001670", by_id, "미 국방부(DoD) 전용 Smart Card 항목은 제외되어야 한다")
+            self.assertNotIn("OKTA-APP-001920", by_id, "미 국방부(DoD) 전용 Smart Card IdP 항목은 제외되어야 한다")
 
     def test_cis_gws_missing_session_duration_and_higher_alert_severity(self):
         with tempfile.TemporaryDirectory() as work:
@@ -208,6 +210,24 @@ class StandardsQualityTest(unittest.TestCase):
             by_id = {i["item_id"]: i["status"] for i in data["items"]}
             self.assertNotEqual(by_id["4.2.4.1"], "pass", "webSessionDuration 미설정이 0s로 pass되면 안 된다")
             self.assertEqual(by_id["6.6"], "pass", "LOW 요구 항목에 HIGH 설정은 더 엄격하므로 pass")
+
+    def test_scuba_gws_excludes_us_federal_region_items(self):
+        with tempfile.TemporaryDirectory() as work:
+            raw, ds, out = os.path.join(work, "raw"), os.path.join(work, "ds"), os.path.join(work, "out")
+            os.makedirs(out)
+            write_json(os.path.join(raw, "gws", "GW-20-0001.json"), {"payload": {"organizationUnits": [{"parentOrgUnitPath": "/", "parentOrgUnitId": "id:root1"}]}})
+            write_json(
+                os.path.join(raw, "gws", "GW-24-0001.json"),
+                {"payload": {"policies": [{"name": "p1", "policyQuery": {"orgUnit": "orgUnits/root1", "sortOrder": 1}, "setting": {"type": "settings/data_regions.data_at_rest_region", "value": {"region": "KR"}}}]}},
+            )
+            write_json(os.path.join(ds, "objects.json"), [])
+            res = run_detector("scuba_gws.py", raw, ds, out)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(os.path.join(out, "scuba_gws.json"), encoding="utf-8") as fp:
+                data = json.load(fp)
+            by_id = {i["item_id"]: i["status"] for i in data["items"]}
+            self.assertNotIn("GWS.COMMONCONTROLS.15.1", by_id, "미국 연방 US 리전 전용 항목은 제외되어야 한다")
+            self.assertNotIn("GWS.COMMONCONTROLS.15.2", by_id, "미국 연방 보조 데이터 저장소 항목은 제외되어야 한다")
 
     def test_build_standard_results_call_id_matches_rg_gw(self):
         import build_standard_results as B

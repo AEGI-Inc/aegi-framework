@@ -103,12 +103,7 @@ for iid, pname, kind in [("OKTA-APP-000560", "Okta Admin Console", "mfa"), ("OKT
         st = "unknown" if not rs else ("pass" if v and all(x == "REQUIRED" for x in v) else "fail")
     emit(iid, st, rule, rule["condition"], [{**key("PolicyRule", rs[0]["id"]), "name": rs[0].get("name"), "value": v, "status": st}] if rs else [])
 
-# 4) 인증자: Smart Card 인증자가 있고 활성, Okta Verify 의 FIPS 준수가 켜짐
-sc = [a for a in authenticators if a.get("type") == "smart_card_idp" or "smart" in (a.get("name") or "").lower()]
-emit("OKTA-APP-001670", "pass" if any(a.get("status") == "ACTIVE" for a in sc) else "fail",
-     {"source": "OK-22 /api/v1/authenticators", "field": "type·name 이 Smart Card 인 인증자의 status", "condition": "있고 ACTIVE", "combine": "하나라도 활성이면 통과"},
-     "Smart Card 인증자 ACTIVE", [{**key("AuthenticatorBase", a["id"]), "name": a["name"], "value": a.get("status"), "status": "pass" if a.get("status") == "ACTIVE" else "fail"} for a in sc],
-     note="" if sc else f"인증자 목록에 Smart Card 없음 ({', '.join(a['name'] for a in authenticators)})")
+# 4) 인증자: Okta Verify 의 FIPS 준수가 켜짐 (OKTA-APP-001670 DoD Smart Card 인증자 전용 항목은 제외)
 ov = next((a for a in authenticators if a.get("key") == "okta_verify"), None)
 fv = get(ov, "settings.compliance.fips") if ov else None
 st = "unknown" if fv is None else ("pass" if fv == "REQUIRED" else "fail")
@@ -116,12 +111,7 @@ emit("OKTA-APP-001700", st, {"source": "OK-22 /api/v1/authenticators", "field": 
      "FIPS 준수 켜짐(REQUIRED)", [{**key("AuthenticatorBase", ov["id"]), "name": ov["name"], "value": fv, "status": st}] if ov else [],
      note="API 값 REQUIRED 를 콘솔의 'FIPS Compliance 켜짐'으로 본 것은 필드 이름에 따른 해석이다(출처 미확인)")
 
-# 5) Smart Card IdP: 활성인지는 판정, 인증서가 DOD 승인 CA 인지는 조직이 정한 CA 목록이 필요
-sci = [i for i in idps if i.get("type") in ("X509", "SMART_CARD")]
-emit("OKTA-APP-001920", "fail" if not any(i.get("status") == "ACTIVE" for i in sci) else "org_policy",
-     {"source": "OK-18 /api/v1/idps", "field": "type 이 Smart Card(X509) 인 IdP 의 status, 인증서 체인", "condition": "ACTIVE 이고 인증서가 승인 CA", "combine": "IdP 가 없거나 비활성이면 위반, 있으면 CA 목록 필요"},
-     "", [{**key("IdentityProvider", i["id"]), "name": i.get("name"), "value": i.get("status"), "status": "pass" if i.get("status") == "ACTIVE" else "fail"} for i in sci],
-     note="" if sci else "IdP 목록이 비어 있음")
+# 5) OKTA-APP-001920 (미 국방부 DoD Smart Card X.509 IdP 전용 항목)는 일반/국내 기업 비해당 항목으로 제외한다.
 
 # 6) 네트워크
 dz = next((z for z in zones if z.get("type") == "DYNAMIC_V2"), None)

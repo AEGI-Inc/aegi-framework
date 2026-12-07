@@ -69,9 +69,7 @@ R.emit("GWS.COMMONCONTROLS.13.1", "fail" if any(t["status"] == "fail" for t in t
      {"source": "GW-24 rule.system_defined_alerts", "field": "state, action.alertCenterAction.recipients", "condition": "모두 ACTIVE 이고 받는 사람이 있음", "combine": "시스템 정의 규칙 하나라도 어기면 위반"}, "전부 ACTIVE + 받는 사람", ts)
 R.emit("GWS.COMMONCONTROLS.14.1", "manual", {"source": "없음", "field": "SIEM 으로 로그 전송", "condition": "", "combine": ""}, note="BigQuery 내보내기 등 전송 설정은 수집에 없고 SIEM 쪽 확인이 필요하다")
 R.emit("GWS.COMMONCONTROLS.14.2", "manual", {"source": "없음", "field": "로그 6개월 이상 보관", "condition": "", "combine": ""})
-R.setting("GWS.COMMONCONTROLS.15.1", "data_regions.data_at_rest_region", "region", lambda v: v.get("region") == "US", "== US")
-R.setting("GWS.COMMONCONTROLS.15.2", "data_regions.data_processing_region", "limitToStorageRegion", lambda v: None, "보조 데이터 저장소 미국",
-        note="0.6 문장은 '보조 데이터 저장소', GW-24 값은 '처리 지역을 저장 지역으로 제한'이라 같은 설정인지 확인하지 못했다")
+# GWS.COMMONCONTROLS.15.1, 15.2 (미국 연방 US 데이터 저장 리전 전용)는 일반/국내 기업 비해당 항목으로 제외한다.
 R.emit("GWS.COMMONCONTROLS.16.1", "org_policy", {"source": "GW-24 *.service_status", "field": "serviceState", "condition": "필수가 아닌 추가 서비스는 DISABLED", "combine": ""},
      targets=[{**R.pkey(max(v, key=lambda t: t["sort"])["name"]), "name": k, "value": max(v, key=lambda t: t["sort"])["value"].get("serviceState"), "status": "unknown"} for k, v in sorted(pol.items()) if k.endswith(".service_status")],
      note="어느 서비스가 필수인지는 조직이 정한다")
