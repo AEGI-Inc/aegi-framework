@@ -131,9 +131,9 @@ const shareGraph = (level: 'read' | 'write' | 'admin', approved = false): JudgeG
   edges: [{ kind: '권한', from: 'own', to: 'doc', level: 'admin' }, { kind: '권한', from: 'ext', to: 'doc', level }],
 })
 
-test('조직 밖 사람의 기준선은 없음: 직접 공유 읽기와 쓰기는 비인가 접근, 사람마다 조직 밖 표시', () => {
-  assert.ok(kinds(shareGraph('read')).includes('ext|doc|비인가 접근'))
-  assert.ok(kinds(shareGraph('write')).includes('ext|doc|비인가 접근'))
+test('조직 밖 사람의 기준선은 없음: 직접 공유 읽기와 쓰기는 비인가 접근과 데이터 반출, 사람마다 조직 밖 표시', () => {
+  assert.ok(kinds(shareGraph('read')).includes('ext|doc|데이터 반출+비인가 접근'))
+  assert.ok(kinds(shareGraph('write')).includes('ext|doc|데이터 반출+비인가 접근'))
   const admin = judge(shareGraph('admin')).threats.find(t => t.person === 'ext' && t.target === 'doc')!
   assert.equal(admin.level, 'admin')
   assert.ok(admin.external)
@@ -169,7 +169,7 @@ test('조직 밖 사람의 직접 공유는 Access Gap 벤에 직접 공유로 �
   assert.equal(accessTable(ra.access()).targets.doc.find(x => x.person === 'ext')!.gained, undefined)
 })
 
-test('조직 밖 사람의 읽기와 쓰기가 다른 경로에서 오면 연동 지점마다 비인가 접근. 조직 안 대상으로 가는 흐름은 데이터 반출이 아님', () => {
+test('조직 밖 사람의 읽기와 쓰기가 다른 경로에서 오면 연동 지점마다 비인가 접근과 데이터 반출. 조직 안 대상으로 가는 흐름은 반출 흐름이 아님', () => {
   const g: JudgeGraph = {
     nodes: { ext: { kind: 'person', org: 'out' }, src: { kind: 'res', cls: 'content' }, flow: { kind: 'auto' }, fid: { kind: 'identity' }, doc: { kind: 'res', cls: 'content' },
       bot: { kind: 'auto' }, id: { kind: 'identity' } },
@@ -180,7 +180,7 @@ test('조직 밖 사람의 읽기와 쓰기가 다른 경로에서 오면 연동
     ],
   }
   const rows = judge(g).threats.filter(t => t.person === 'ext' && t.target === 'doc').map(t => `${t.point}|${t.types.join('+')}|${t.certainty}`).sort()
-  assert.deepEqual(rows, ['bot|비인가 접근|확정', 'flow|비인가 접근|확정'])
+  assert.deepEqual(rows, ['bot|데이터 반출+비인가 접근|확정', 'flow|데이터 반출+비인가 접근|확정'])
 })
 
 test('조직 밖 계정은 직원 계정과 약하게 이어져도, 직접 수준을 몰라도 판정이 그대로 확정', () => {
@@ -215,7 +215,7 @@ test('조직 경계 모름은 유형 전체를 미확정으로 두고 사유를 
   assert.deepEqual([t.types, t.certainty, t.flags.includes('조직 경계 모름'), t.external], [['비인가 접근'], '미확정', true, true])
 })
 
-test('조직 밖 사람의 게시 전용 직접 공유는 비인가 접근(게시 전용). 누구나 게시(공개 폼 응답)는 위협 아님', () => {
+test('조직 밖 사람의 게시 전용 직접 공유는 비인가 접근과 데이터 반출(게시 전용). 누구나 게시(공개 폼 응답)는 위협 아님', () => {
   const g: JudgeGraph = {
     nodes: { ext: { kind: 'person', org: 'out' }, '@everyone': { kind: 'person', org: 'out', multi: 2 }, own: { kind: 'person' }, ch: { kind: 'res', cls: 'content' }, form: { kind: 'res', cls: 'content' } },
     edges: [{ kind: '권한', from: 'own', to: 'ch', level: 'admin' }, { kind: '권한', from: 'own', to: 'form', level: 'admin' },
@@ -223,17 +223,17 @@ test('조직 밖 사람의 게시 전용 직접 공유는 비인가 접근(게�
   }
   const r = judge(g)
   const t = r.threats.filter(x => x.person === 'ext' && x.target === 'ch')
-  assert.deepEqual(t.map(x => [x.types, x.level, x.external, x.certainty]), [[['비인가 접근'], 'post', true, '확정']])
+  assert.deepEqual(t.map(x => [x.types, x.level, x.external, x.certainty]), [[['데이터 반출', '비인가 접근'], 'post', true, '확정']])
   assert.ok(!r.threats.some(x => x.person === '@everyone'))
 })
 
-test('사내 계정 프로필을 새로 읽으면 조직 밖 사람도 안 사람도 비인가 접근, 조직 밖 사람만 조직 밖 표시', () => {
+test('사내 계정 프로필을 새로 읽으면 조직 밖 사람도 안 사람도 비인가 접근, 조직 밖 사람만 데이터 반출과 조직 밖 표시', () => {
   const g: JudgeGraph = {
     nodes: { ext: { kind: 'person', org: 'out' }, emp: { kind: 'person' }, bot: { kind: 'auto' }, id: { kind: 'identity' } },
     edges: [{ kind: '호출', from: 'ext', to: 'bot' }, { kind: '실행 신원', from: 'bot', to: 'id', cap: { emp: 'read' } }, { kind: '권한', from: 'id', to: 'emp', level: 'read' },
       { kind: '데이터 흐름', via: 'bot', from: 'emp', to: 'bot' }],
   }
-  assert.deepEqual(judge(g).threats.filter(t => t.person === 'ext' && t.target === 'emp').map(t => `${t.types.join('+')}|${t.certainty}|${!!t.external}`), ['비인가 접근|확정|true'])
+  assert.deepEqual(judge(g).threats.filter(t => t.person === 'ext' && t.target === 'emp').map(t => `${t.types.join('+')}|${t.certainty}|${!!t.external}`), ['데이터 반출+비인가 접근|확정|true'])
   // 같은 경로를 조직 안 사람이 얻어도 비인가 접근. 조직 밖 표시는 없다
   g.nodes.ext = { kind: 'person' }
   assert.deepEqual(judge(g).threats.filter(t => t.person === 'ext' && t.target === 'emp').map(t => `${t.types.join('+')}|${!!t.external}`), ['비인가 접근|false'])

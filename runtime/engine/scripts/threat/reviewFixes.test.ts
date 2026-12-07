@@ -149,7 +149,7 @@ test('주소로 등록한 공개 의도는 그 주소 계정의 메일함에 붙
 })
 
 test('같은 연동 지점에서 확정 읽기와 미확정 쓰기의 유형이 다르면 쓰기 유형은 미확정으로 따로 남음', () => {
-  // r 은 조직 밖 받는 사람. bot 이 doc 을 조직 밖 box 로 옮기고(확정 데이터 반출), r 은 호출자를 확인 못 한 호출로 bot 을 불러 doc 을 고친다(미확정 비인가 접근)
+  // r 은 조직 밖 받는 사람. bot 이 doc 을 조직 밖 box 로 옮기고(확정 데이터 반출), r 은 호출자를 확인 못 한 호출로 bot 을 불러 doc 을 고친다(미확정 비인가 접근과 데이터 반출)
   const g: JudgeGraph = {
     nodes: { r: { kind: 'person', org: 'out' }, own: { kind: 'person' }, bot: { kind: 'auto' }, id: { kind: 'identity' }, doc: { kind: 'res', cls: 'content' },
       box: { kind: 'res', cls: 'content', org: 'out' } },
@@ -158,7 +158,7 @@ test('같은 연동 지점에서 확정 읽기와 미확정 쓰기의 유형이 
       { kind: '호출', from: 'r', to: 'bot', uncertain: ['호출자 모름'] }],
   }
   const j = judge(g)
-  assert.deepEqual(j.threats.filter(x => x.target === 'doc').map(x => `${x.point}|${x.types.join('+')}|${x.certainty}`).sort(), ['bot|데이터 반출|확정', 'bot|비인가 접근|미확정'])
+  assert.deepEqual(j.threats.filter(x => x.target === 'doc').map(x => `${x.point}|${x.types.join('+')}|${x.certainty}`).sort(), ['bot|데이터 반출+비인가 접근|미확정', 'bot|데이터 반출|확정'])
   const [t] = assemble(g, j.threats, j.trace).filter(x => x.target === 'doc')
   assert.equal(t.certainty, '확정')
   assert.equal(t.primaryType, '데이터 반출')
@@ -489,7 +489,7 @@ test('승인 목록의 조직 밖 사람이 제어 객체 관리를 얻으면 �
   })
   const of = (gr: JudgeGraph) => judge(gr).threats.filter(t => t.person === 'q').map(t => `${t.types.join('+')}|${t.flags.includes(HIDDEN)}`)
   assert.deepEqual(of(g(true)), ['권한 상승|false'])
-  assert.deepEqual(of(g(false)), ['비인가 접근|true'])
+  assert.deepEqual(of(g(false)), ['데이터 반출+비인가 접근|true'])
 })
 
 test('데이터 반출은 판정 단계부터 이어지는 데이터 흐름만 본다(자격증명을 거친 앞 흐름은 그 데이터의 흐름이 아님)', () => {
@@ -500,7 +500,7 @@ test('데이터 반출은 판정 단계부터 이어지는 데이터 흐름만 �
       { kind: '권한', from: 'q', to: 'X', level: 'read' }, { kind: '데이터 흐름', from: 'Y', to: 'X' }, { kind: '범위', from: 'K', to: 'Y' },
       { kind: '권한', from: 'K', to: 'S', level: 'read' }, { kind: '데이터 흐름', from: 'O', to: 'S' }],
   }
-  assert.deepEqual(judge(g).threats.filter(t => t.person === 'q').map(t => `${t.target}|${t.types.join('+')}`).sort(), ['O|비인가 접근', 'S|비인가 접근', 'Y|데이터 반출'])
+  assert.deepEqual(judge(g).threats.filter(t => t.person === 'q').map(t => `${t.target}|${t.types.join('+')}`).sort(), ['O|데이터 반출+비인가 접근', 'S|데이터 반출+비인가 접근', 'Y|데이터 반출'])
 })
 
 test('미확정 경로에서만 서는 「아래 내용 읽기」는 확정 쓰기 판정과 이름이 같아도 미확정 판정으로 따로 낸다', () => {
@@ -583,7 +583,7 @@ test('흐름 자체가 추정인 데이터 흐름 간선의 사건 기록은 데
   assert.equal(occ(g(true)), '발생 가능')
 })
 
-// 2026-12-02 결정: 업무로 설계된 호출은 위협에서 뺀다(judge.ts 공개 접수, 정해진 동작)
+// 2026-12-02 결정: 공개 접수 창구로 부르는 것은 위협에서 뺀다(judge.ts 공개 접수)
 test('공개 접수 창구: 누구나 게시만 하는 폼으로 자동화를 부르는 것은 위협이 아니다. 게시 전용이 아닌 공개는 그대로', () => {
   const g = (level: 'post' | 'write'): JudgeGraph => ({
     nodes: { '@everyone': { kind: 'person', org: 'out', multi: 2 }, owner: { kind: 'person' }, form: { kind: 'res', cls: 'content' }, script: { kind: 'auto' }, sheet: { kind: 'res', cls: 'content' } },
@@ -595,26 +595,33 @@ test('공개 접수 창구: 누구나 게시만 하는 폼으로 자동화를 �
   assert.ok(of(g('write')) > 0)
 })
 
-test('정해진 동작: 자원 이벤트로만 도는 자동화의 정해진 내용 쓰기는 위협이 아니다. 관리 수준, 조직 밖 사람, 직접 부름, 처리 코드 모름, 동작 범위 모름은 그대로', () => {
-  const g = (o: { cap?: Record<string, 'write' | 'admin'>; out?: boolean; direct?: boolean; outsideLogic?: boolean; ownerRun?: boolean } = {}): JudgeGraph => ({
-    nodes: { p: { kind: 'person', ...(o.out ? { org: 'out' as const } : {}) }, owner: { kind: 'person' }, sheet: { kind: 'res', cls: 'content' },
-      script: { kind: 'auto', ...(o.outsideLogic ? { outsideLogic: true as const } : {}) }, doc: { kind: 'res', cls: 'content' } },
-    edges: [{ kind: '권한', from: 'p', to: 'sheet', level: 'write' }, { kind: '권한', from: 'owner', to: 'sheet', level: 'admin' }, { kind: '호출', from: 'sheet', to: 'script' },
-      { kind: '실행 신원', from: 'script', to: 'owner', ...('cap' in o ? (o.cap ? { cap: o.cap } : {}) : { cap: { doc: 'write' } }) }, { kind: '권한', from: 'owner', to: 'doc', level: 'admin' },
-      ...(o.direct ? [{ kind: '호출' as const, from: 'p', to: 'script' }] : []), ...(o.ownerRun ? [{ kind: '호출' as const, from: 'owner', to: 'script' }] : [])],
+// 2026-12-07 결정: 자원 이벤트로만 도는 자동화의 정해진 동작도 그 자동화를 부를 수 있는 사람이 대상 권한이 없으면 위협이다
+test('자원 이벤트로만 도는 자동화의 정해진 내용 쓰기도 부를 수 있는 사람의 위협이다. 조치는 호출 제한만, 트리거 자원 권한은 줄이지 않는다', () => {
+  const g = (o: { ownerRun?: boolean; bound?: boolean } = {}): JudgeGraph => ({
+    nodes: { p: { kind: 'person' }, owner: { kind: 'person' }, sheet: { kind: 'res', cls: 'content' }, script: { kind: 'auto' }, doc: { kind: 'res', cls: 'content' } },
+    edges: [{ kind: '권한', from: 'p', to: 'sheet', level: 'write' }, { kind: '권한', from: 'owner', to: 'sheet', level: 'admin' },
+      { kind: '호출', from: 'sheet', to: 'script', ...(o.bound ? { refs: [{ type: 'model', id: 'container_bound' }] } : {}) },
+      { kind: '실행 신원', from: 'script', to: 'owner', cap: { doc: 'write' } }, { kind: '권한', from: 'owner', to: 'doc', level: 'admin' },
+      ...(o.ownerRun ? [{ kind: '호출' as const, from: 'owner', to: 'script' }] : [])],
   })
-  const rows = (gr: JudgeGraph) => judge(gr).threats.filter(t => t.person === 'p' && t.target === 'doc').map(t => `${t.types.join('+')}|${t.certainty}`)
-  assert.deepEqual(rows(g()), [])
-  // 주인이 자기 자동화를 직접 돌린 기록은 다른 사람이 부르는 길이 아니다
-  assert.deepEqual(rows(g({ ownerRun: true })), [])
-  assert.deepEqual(rows(g({ cap: { doc: 'admin' } })), ['비인가 접근|확정'])
-  assert.deepEqual(rows(g({ out: true })), ['비인가 접근|확정'])
-  assert.deepEqual(rows(g({ direct: true })), ['비인가 접근|확정'])
-  assert.deepEqual(rows(g({ outsideLogic: true })), ['비인가 접근|확정'])
-  assert.equal(rows(g({ cap: undefined })).length, 1)
+  const rows = (gr: JudgeGraph) => {
+    const j = judge(gr)
+    assert.equal(j.excluded.filter(t => t.person === 'p' && t.target === 'doc').length, 0)
+    return j.threats.filter(t => t.person === 'p' && t.target === 'doc').map(t => `${t.types.join('+')}|${t.certainty}`)
+  }
+  assert.deepEqual(rows(g()), ['비인가 접근|확정'])
+  assert.deepEqual(rows(g({ ownerRun: true })), ['비인가 접근|확정'])
+  assert.deepEqual(rows(g({ bound: true })), ['비인가 접근|확정'])
+  const gr = g()
+  const j = judge(gr)
+  const threats = assemble(gr, j.threats, j.trace)
+  addCuts(gr, threats, { verify: true, callers: j.callers, trusted: j.trusted })
+  const t = threats.find(x => x.target === 'doc' && x.subjects.some(s => s.person === 'p'))!
+  // 트리거 자원의 호출이 호출 제한이고 실행 신원 교체는 내지 않는다(2026-12-07 결정). 트리거 자원(sheet)에 대한 직원 권한은 줄이지 않는다(2026-12-03 결정)
+  assert.deepEqual((t.cuts ?? []).map(c => `${c.action}:${c.at.kind}|${c.at.from}|${c.at.to}`), ['limit-callers:호출|sheet|script'])
 })
 
-test('공개 접수와 정해진 동작은 내용 쓰기만 뺀다. 관리 수준, 제어 객체 쓰기, 쓰기도 공개한 폼, 담긴 자동화는 그대로(적대적 검증)', () => {
+test('공개 접수는 내용 쓰기만 뺀다. 관리 수준, 제어 객체 쓰기, 쓰기도 공개한 폼은 그대로(적대적 검증)', () => {
   const intake = (o: { cap?: Record<string, 'write' | 'admin'>; alsoWrite?: boolean; target?: 'content' | 'group'; ownerLevel?: 'write' | 'admin' }): JudgeGraph => ({
     nodes: { '@everyone': { kind: 'person', org: 'out', multi: 2 }, owner: { kind: 'person' }, form: { kind: 'res', cls: 'content' }, script: { kind: 'auto' },
       sheet: o.target === 'group' ? { kind: 'group' } : { kind: 'res', cls: 'content' } },
@@ -630,18 +637,6 @@ test('공개 접수와 정해진 동작은 내용 쓰기만 뺀다. 관리 수�
   assert.ok(ofIntake(intake({})) > 0, '범위 모름, 주인 관리 수준')
   assert.ok(ofIntake(intake({ cap: { sheet: 'write' }, alsoWrite: true })) > 0, '쓰기도 공개한 폼')
   assert.ok(ofIntake(intake({ cap: { sheet: 'write' }, target: 'group' })) > 0, '제어 객체 쓰기')
-
-  const fixed = (o: { group?: boolean; bound?: boolean }): JudgeGraph => ({
-    nodes: { p: { kind: 'person' }, owner: { kind: 'person' }, sheet: { kind: 'res', cls: 'content' }, script: { kind: 'auto' },
-      doc: o.group ? { kind: 'group' } : { kind: 'res', cls: 'content' } },
-    edges: [{ kind: '권한', from: 'p', to: 'sheet', level: 'write' }, { kind: '권한', from: 'owner', to: 'sheet', level: 'admin' },
-      { kind: '호출', from: 'sheet', to: 'script', ...(o.bound ? { refs: [{ type: 'model', id: 'container_bound' }] } : {}) },
-      { kind: '실행 신원', from: 'script', to: 'owner', cap: { doc: 'write' } }, { kind: '권한', from: 'owner', to: 'doc', level: 'admin' }],
-  })
-  const ofFixed = (gr: JudgeGraph) => judge(gr).threats.filter(t => t.person === 'p' && t.target === 'doc').length
-  assert.equal(ofFixed(fixed({})), 0)
-  assert.ok(ofFixed(fixed({ group: true })) > 0, '제어 객체 쓰기')
-  assert.ok(ofFixed(fixed({ bound: true })) > 0, '담긴 자동화')
 })
 
 // 2026-12-04 결정: 자동화 주인과 같은 팀인 편집자는 담당(같은 GWS 조직 단위, 둘 다 믿을 수 있게 들어간 GWS 그룹)
@@ -723,4 +718,14 @@ test('자격증명(웹훅)을 쥔 사람은 그 자격증명으로 지나가는 
       { kind: '데이터 흐름', from: 'src', to: 'bot' }, { kind: '데이터 흐름', from: 'bot', to: 'hook' }, { kind: '데이터 흐름', from: 'hook', to: 'ch' }],
   }
   assert.deepEqual(judge(g).threats.filter(t => t.target === 'src').map(t => t.person).sort(), ['reader'])
+})
+
+test('승인 목록의 조직 밖 사람의 승인 제외 줄에는 데이터 반출을 붙이지 않는다. 승인 범위 안 읽기라 옛 유형 그대로(적대적 검증, 2026-12-07)', () => {
+  const g: JudgeGraph = {
+    nodes: { q: { kind: 'person', org: 'out', approved: 'vendor' }, own: { kind: 'person' }, doc: { kind: 'res', cls: 'content' }, doc2: { kind: 'res', cls: 'content' } },
+    edges: [{ kind: '권한', from: 'own', to: 'doc', level: 'admin' }, { kind: '권한', from: 'q', to: 'doc', level: 'read' }, { kind: '권한', from: 'q', to: 'doc2', level: 'write' }],
+  }
+  const j = judge(g)
+  assert.deepEqual(j.threats.filter(t => t.person === 'q').map(t => `${t.target}|${t.types.join('+')}`), ['doc2|권한 상승'])
+  assert.deepEqual(j.excluded.filter(t => t.person === 'q').map(t => `${t.target}|${t.types.join('+')}|${t.excluded}`), ['doc2|비인가 접근|승인됨'])
 })

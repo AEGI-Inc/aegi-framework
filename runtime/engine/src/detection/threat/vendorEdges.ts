@@ -544,7 +544,7 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
       if (!creator) continue
       const author = users.find(u => String(at(props(u), c.author.userEmail) ?? '').toLowerCase() === creator)
       if (!author) continue
-      if (g.nodes[o.fixture_key]) g.nodes[o.fixture_key] = { ...g.nodes[o.fixture_key], kind: 'auto', cls: undefined }
+      if (g.nodes[o.fixture_key]) g.nodes[o.fixture_key] = { ...g.nodes[o.fixture_key], kind: 'auto', cls: undefined, author: author.fixture_key }
       // 작성자 관리 권한은 정규화가 owned_by 관계로 낸다(2026-11-15). 그 관계가 없는 옛 데이터셋(measured_v2, model_v1)에만 표가 덧붙인다
       const ownerEdge = g.edges.some(e => e.kind === '권한' && e.from === author.fixture_key && e.to === o.fixture_key && e.level === 'admin')
       if (!ownerEdge) g.edges.push({ kind: '권한', from: author.fixture_key, to: o.fixture_key, level: 'admin', refs: model(c.provider, c.objectType, c.author.path) })

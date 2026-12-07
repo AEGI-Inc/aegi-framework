@@ -1,13 +1,13 @@
 // 위협 판정 V2 핵심 (docs/spec/AEGI_THREAT_JUDGMENT_V2.md 4~6절)
 //
-// 판정 그래프 위에서 사람마다 직접 접근과 파생 접근을 구하고 5절 규칙 표로 유형을 붙인다. 추적성 상실은 고정 실행 신원마다 따로 훑는다.
+// 판정 그래프 위에서 사람마다 직접 접근과 파생 접근을 구하고 5절 규칙 표로 유형을 붙인다. 추적성 상실은 고정 실행 신원으로 도는 자동화마다 따로 훑는다.
 // SaaS 이름, 정책 id 를 쓰지 않는다. 판정 그래프는 사례 시험(cases.ts)과 실데이터 어댑터가 같이 만든다.
 import type { EdgeName } from './vocabulary'
 import type { AccessGain, AccessLevel, ExcludedReason, HopRef } from './contract'
 import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, grantUnsure, reachedGrants, spreadOf, type DirectLevel, type DirectSource, type GrantView, type ObjectClass } from '../v2/engine/directAccess'
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { L, Z, eq, get, mx, type Acc, type AccMap } from './access'
-import { CAP_UNKNOWN, POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
+import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER, type ThreatTypeId, type ThreatTypeName } from '../../ontology/generated'
 
@@ -59,10 +59,12 @@ export interface JudgeNode {
   owners?: string[]
   /** auto 만. caller_recorded 면 대상 감사 로그에 호출자가 남아 추적성 상실이 아니다. 값이 없으면 호출자가 안 남는 것으로 본다(2026-11-30 결정) */
   audit?: string
-  /** auto 만. 처리 코드가 수집 밖 서버에 있는 연동 지점(요청을 받는 주소만 있는 Endpoint). 동작 범위를 모른다 */
+  /** auto 만. 처리 코드가 수집 밖 서버에 있는 연동 지점(요청을 받는 주소만 있는 Endpoint, 봇 명령). 조치 규칙이 이벤트 자동화와 구분한다(cuts.ts) */
   outsideLogic?: true
   /** auto 만. 접속자 권한 차용이 실행 기록으로 확인됨 */
   obs_borrow?: unknown
+  /** auto 만. 자동화를 만든 계정(벤더 표의 작성자 칸, vendorEdges callerRunAs author). 경로의 그 계정 권한 간선에 작성자 표시를 단다 */
+  author?: string
   /** 직접 권한 규칙의 객체 종류(내용, 설정, 계정). none 은 종류 없음. 없으면 노드 종류로 정한다(사례 시험) */
   dclass?: ObjectClass | 'none'
 }
@@ -205,6 +207,8 @@ export interface JudgedThreat {
   excluded?: ExcludedReason
   /** 데이터 반출 판정이고 조직 밖 목적지로 가는 데이터 흐름의 전송 기록이 있다(명세 5절 규칙 12 「발생」, threat_types.yaml data_exfiltration) */
   sent?: true
+  /** 데이터 반출이 조직 밖 목적지로 가는 데이터 흐름에서 왔다(outFlow). 조직 밖 사람의 비인가 접근에 같이 붙은 데이터 반출만 있으면 없음. 조치 확인(cuts.ts opensOf)이 이 값으로 반출 접근을 연다 */
+  flowOut?: true
 }
 
 /** 판정 수준. 게시 전용은 읽기 없이 게시만 */
@@ -242,6 +246,17 @@ export interface Hop {
   to: string
   /** lead 의 권한 간선만. 그 자리에 필요한 수준(읽기 r, 쓰기 w, 관리 a). 게시가 근거 간선을 고를 때 쓴다 */
   need?: 'r' | 'w' | 'a'
+  /** 실행 신원 간선만. caller 면 접속자 권한 차용(연 사람의 권한으로 실행) */
+  mode?: 'caller'
+  /** 접속자 권한 차용만. 그 자동화를 열어 받는 사람이 얻는 수준을 빌려 주는 사람(받는 사람 뺌), 계정 키 차례. 게시는 lenders, lendersAdmin 으로 옮긴다 */
+  lent?: Lent[]
+}
+
+/** 접속자 권한을 빌려 주는 사람. account 는 자동화와 같은 SaaS 계정 키, admin 은 대상에 관리자 신뢰가 서는 사람(관리자 신뢰와 같은 판정) */
+export interface Lent {
+  person: string
+  account: string
+  admin?: true
 }
 
 /** 위협 대상에 파생 접근이 닿지만 직접 권한보다 높아지지 않은 사람(위협 행이 없다). Access Gap 파생 접근 원 */
@@ -651,6 +666,9 @@ export interface JudgeOptions {
   directFrom?: Index
 }
 
+/** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가 */
+export type TrustCheck = (account: string, at: string) => boolean
+
 export interface JudgeResult {
   threats: JudgedThreat[]
   trace: JudgedTrace[]
@@ -677,8 +695,8 @@ export interface JudgeResult {
   access(): JudgedAccess[]
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
-  /** 관리자 신뢰를 받는 조직 안 관리자의 계정 전부. 조치 지점은 이 계정의 권한을 줄이라고 하지 않는다(cuts.ts) */
-  trusted: ReadonlySet<string>
+  /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
+  trusted: TrustCheck
 }
 
 /** JudgeResult.derivedAt 의 답 */
@@ -786,7 +804,7 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
       return out
     },
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
-    trusted: new Set(comps.flatMap(r => [...r.trusted])),
+    trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
   }
 }
 
@@ -844,8 +862,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     return m
   })
   /**
-   * 관리자 신뢰(2026-11-16 결정, 2026-12-02 SaaS 경계 없앰): 어느 SaaS 든 테넌트에서 설정 관리까지 받은 조직 안 관리자가 얻는 파생 접근은 위협이 아니다.
-   * 관리자는 원래 못 보는 데이터를 보거나 못 가는 길을 쓰는 나쁜 짓을 하지 않는다고 본다. 다른 SaaS 대상도 같다. 추적성 상실은 그대로.
+   * 관리자 신뢰(2026-11-16 결정, 2026-12-07 같은 SaaS 로 되돌림): 테넌트에서 설정 관리까지 받은 조직 안 관리자가 그 SaaS 안에서 얻는 파생 접근은 위협이 아니다.
+   * 관리자는 원래 못 보는 데이터를 보거나 못 가는 길을 쓰는 나쁜 짓을 하지 않는다고 본다. 다른 SaaS 대상은 그대로 본다(GCP 관리자가 GitHub 저장소에 닿는 길). 추적성 상실은 그대로.
    * 관리자: 테넌트 권한 간선이 설정 객체까지 관리로 내려가고(테넌트 범위 문턱) 그 권한이 확정. 채널, 저장소 같은 그릇 관리자는 일반 사용자
    */
   const trustMemo = new Map<string, string[]>()
@@ -861,8 +879,25 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     trustMemo.set(p, (ts = [...new Set(ts)]))
     return ts
   }
-  /** 조직 안 관리자만. 조직 밖 사람(퇴사 뒤 남은 계정 포함)의 판정은 관리자여도 그대로 */
-  const trusted = (p: string): boolean => p !== EVERYONE && boundary(p) === 'in' && adminTenants(p).length > 0
+  const tenantMembers = new Map<string, Set<string>>()
+  const membersOf = (a: string) => tenantMembers.get(a) ?? tenantMembers.set(a, new Set(ix.inOf('소속', a).map(e => e.from))).get(a)!
+  /** 테넌트 아래 같은 SaaS 객체. 하위 테넌트로는 내려가지 않는다(직접 권한과 같은 경계) */
+  const ownDesc = new Map<string, Set<string>>()
+  const tenantDesc = (a: string): Set<string> => {
+    let d = ownDesc.get(a)
+    if (d) return d
+    d = new Set([a])
+    const st = [a]
+    while (st.length) for (const c of ix.scopeChildren.get(st.pop()!) ?? []) {
+      if (d.has(c) || node(c)?.kind === 'tenant' || node(c)?.provider !== node(a)?.provider) continue
+      d.add(c); st.push(c)
+    }
+    ownDesc.set(a, d)
+    return d
+  }
+  /** 조직 안 관리자가 자기가 관리하는 테넌트 안 대상(같은 SaaS)에서만. 조직 밖 사람(퇴사 뒤 남은 계정 포함)의 판정은 관리자여도 그대로 */
+  const trusted = (p: string, t: string): boolean => p !== EVERYONE && boundary(p) === 'in' &&
+    adminTenants(p).some(a => node(a)?.provider === node(t)?.provider && (tenantDesc(a).has(t) || membersOf(a).has(t)))
 
   /** 직접 수준을 모르는 대상인가 */
   const unknownD = (p: string, t: string) => !!DP.get(p)?.unknownAt(t) || !!everyone?.unknownAt(t)
@@ -956,16 +991,21 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
    * 기준선에 읽기, 쓰기, 관리가 모두 없으면 비인가 접근, 있으면 권한 상승(게시 전용만 있던 사람이 읽기를 얻어도, 승인 목록의 조직 밖 사람이 승인 범위를 넘어도). 조직 안과 밖이 같다.
    * 내용 객체와 다른 사람 프로필은 새 읽기부터 센다(조직 밖 사람이 공개 의도 등록을 읽는 것은 뺌). 새 쓰기, 새 관리는 대상과 상관없이 센다.
    * hid 면 쓰기 이상 경로에 비인가 접근도 붙인다. 조직 밖 목적지에 닿는 데이터 흐름으로 얻은 읽기의 데이터 반출은 classify 가 가른다(outFlow)
+   * 조직 밖으로 확인된 사람(org 'out', 퇴사 계정과 누구나 포함)의 비인가 접근에는 읽기, 쓰기, 관리 모두 데이터 반출을 같이 붙인다. 조직 안 객체를 조직 밖 사람이 다루게 되어 데이터가 경계를 넘는다.
+   * 조직 경계 모름, 권한 상승에는 붙이지 않는다(2026-12-07 결정, aegi-knowledge threat_types.yaml data_exfiltration).
+   * withExfil: 승인 제외 줄은 승인 범위 안의 읽기라 false(옛 유형 그대로)
    */
-  const typesOf = (inside: boolean, g: Gap, v: Acc): { r: string[]; w: string[]; hid: boolean } => {
+  const typesOf = (org: Boundary, g: Gap, v: Acc, withExfil = true): { r: string[]; w: string[]; hid: boolean } => {
+    const inside = org === 'in'
     const d = g.base
     const newR = d[0] < 1 && v[0] >= 1
     const newW = d[1] < 2 && v[1] >= 2
     const newA = d[1] < 3 && v[1] >= 3
     const kind = d[0] < 1 && d[1] < 2 ? UNAUTH : ESCALATE
+    const ty = withExfil && org === 'out' && kind === UNAUTH ? [kind, EXFIL] : [kind]
     const hid = g.cls === 'control' && newA && g.hides()
-    const r = (g.cls === 'content' || g.profile) && (inside || !g.open) && newR ? [kind] : []
-    const w = newW || newA ? [...new Set([kind, ...(hid ? [UNAUTH] : [])])] : []
+    const r = (g.cls === 'content' || g.profile) && (inside || !g.open) && newR ? ty : []
+    const w = newW || newA ? [...new Set([...ty, ...(hid ? [UNAUTH] : [])])] : []
     return { r, w, hid }
   }
   /**
@@ -985,6 +1025,9 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
   /** 사본 쪽이 조직 밖인 데이터 흐름 단계 */
   const outStep = (s: Step) => s.kind === '데이터 흐름' && node(s.at)?.org === 'out'
+  /** 데이터 반출 판정 줄의 그 반출이 조직 밖 목적지로 가는 데이터 흐름에서 왔는가(읽기와 쓰기가 다른 단계에서 와 합친 줄은 두 단계를 다 본다) */
+  const flowOutOf = (th: ThreatRow): Pick<JudgedThreat, 'flowOut'> =>
+    baseTypes([th.label]).includes(EXFIL) && (th.orig ?? [th.st, th.so]).some(st => st?.kind === '데이터 흐름' && flowRun(chainOf(th.p, st, th.sure).steps).some(outStep)) ? { flowOut: true } : {}
   /**
    * 데이터 반출 판정 줄의 조직 밖으로 가는 흐름에 전송 기록이 있는가. 같은 두 끝의 데이터 흐름 간선 가운데 하나라도 기록이 있으면.
    * 흐름 자체가 추정인 간선(불확실, 입력 추정 등)은 사건 기록이 있어도 전송 기록으로 세지 않는다(2026-11-19 결정)
@@ -992,7 +1035,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const sentOf = (th: ThreatRow): Pick<JudgedThreat, 'sent'> => {
     if (!baseTypes([th.label]).includes(EXFIL)) return {}
     // 읽기와 쓰기가 다른 단계에서 와 합친 줄은 두 단계를 다 본다
-    const hit = [th.st, th.so].some(st => !!st && flowRun(chainOf(th.p, st, th.sure).steps).some(s => outStep(s) && !!s.edge && ix.outOf('데이터 흐름', s.edge.from).some(e => e.to === s.edge!.to && e.observed && !e.uncertain?.length)))
+    const hit = (th.orig ?? [th.st, th.so]).some(st => !!st && flowRun(chainOf(th.p, st, th.sure).steps).some(s => outStep(s) && !!s.edge && ix.outOf('데이터 흐름', s.edge.from).some(e => e.to === s.edge!.to && e.observed && !e.uncertain?.length)))
     return hit ? { sent: true } : {}
   }
 
@@ -1047,8 +1090,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       const v = get(dv, g.t)
       const vs = get(dvs, g.t)
       // 확정 표로 서는 유형은 확정 경로의 이유로 내고, 전체 표에서만 서는 유형은 모름 경로의 이유로 낸다(미확정)
-      const s = typesOf(inside, g, g.haveSure)
-      const a = eq(g.haveSure, g.have) ? s : typesOf(inside, g, g.have)
+      const s = typesOf(org, g, g.haveSure)
+      const a = eq(g.haveSure, g.have) ? s : typesOf(org, g, g.have)
       // 조직 밖 목적지에 닿는 데이터 흐름으로 얻은 읽기는 데이터 반출. 받는 사람에게 그 읽기의 비인가 접근, 권한 상승을 붙이지 않는다.
       // 공개 의도로 등록한 내용은 밖으로 흘러도 누가 읽든 데이터 반출이 아니다(2026-11-19 결정)
       const sR = s.r.length && !g.open && outFlow(p, srcOf(g, fls, vs).fR, true) ? [EXFIL] : s.r
@@ -1069,9 +1112,9 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       // 조직 밖 목적지에 닿는 데이터 흐름으로 얻은 읽기는 위협 판정과 같이 데이터 반출로 남긴다
       if (approved) {
         const g0 = { ...g, base: Z }
-        const eS0 = typesOf(false, g0, g.haveSure).r
+        const eS0 = typesOf(org, g0, g.haveSure, false).r
         const eS = eS0.length && !g.open && outFlow(p, srcOf(g0, fls, vs).fR, true) ? [EXFIL] : eS0
-        const eA0 = typesOf(false, g0, g.have).r
+        const eA0 = typesOf(org, g0, g.have, false).r
         const eA = eA0.length && !g.open && outFlow(p, srcOf(g0, fl, v).fR, false) ? [EXFIL] : eA0
         const ex = eS.length ? rowsOf(g0, eS, [], fls, vs, true) : rowsOf(g0, eA, [], fl, v, false)
         for (const r of ex) res.push({ ...r, ex: '승인됨' })
@@ -1129,7 +1172,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
    * lv: 판정 수준. got, base, dl, sh: 그 판정을 낸 Access Gap 값(Row 와 같음, 벤이 쓴다).
    * dim: 읽기(r), 쓰기 이상(w), 둘 다(rw). 유형 이름이 차원을 담지 않아(읽기와 쓰기가 같은 비인가 접근) 판정 한 건을 가를 때 이름과 같이 본다
    */
-  type ThreatRow = { p: string; t: string; label: string; dim: Row['dim']; f: string[]; lv: ThreatLevel; got: Acc; base: Acc; dl: Acc; sh: Acc; st?: Step; so?: Step; sure: boolean }
+  /** orig: 고리 정리(rooted)로 단계를 옮긴 행의 원래 단계(st, so) */
+  type ThreatRow = { p: string; t: string; label: string; dim: Row['dim']; f: string[]; lv: ThreatLevel; got: Acc; base: Acc; dl: Acc; sh: Acc; st?: Step; so?: Step; sure: boolean; orig?: [Step | undefined, Step | undefined] }
   let threats: ThreatRow[] = []
   /** 관리자 신뢰, 승인, 업무로 설계된 호출, 담당으로 뺀 행 */
   const exRows: (ThreatRow & { ex: ExcludedReason })[] = []
@@ -1147,36 +1191,12 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     const grants = g.edges.filter(e => e.kind === '권한' && e.from === EVERYONE && e.to === first.to)
     return grants.length > 0 && grants.every(e => e.level === 'post')
   }
-  /**
-   * 정해진 동작(2026-12-02 결정): 내부 트리거(시트 수정, 이슈 생성 같은 자원 이벤트)로만 도는 자동화를 일으켜 얻은 쓰기는 자동화가 정해 둔 동작이라 업무다.
-   * 동작 범위를 알 때만 뺀다. 동작 범위를 모르거나(능력 범위 모름) 처리 코드가 수집 밖 서버에 있는 연동 지점(outsideLogic)이면 무엇을 바꿀지 몰라 위협으로 둔다.
-   * 사람, 그룹, 테넌트가 직접 부르는 자동화(봇 명령, 웹 앱)는 부르는 사람이 대상과 값을 고를 수 있어 그대로 본다.
-   * 관리 수준(권한 체계, 공유 설정, 사용자 초기화처럼 누가 무엇을 하는지 바꾸는 동작)은 정해진 동작이어도 권한을 넘겨주는 길이라 그대로 본다.
-   * 조직 밖 사람(승인된 외부 협업자 포함)이 일으키는 동작은 내부 업무가 아니라 그대로 본다.
-   * 부른 결과로 보게 되는 읽기, 자동화를 고쳐 얻는 접근도 그대로 본다
-   */
-  const eventOnly = new Map<string, boolean>()
-  const triggeredOnly = (a: string): boolean => {
-    let v = eventOnly.get(a)
-    if (v === undefined) {
-      // 자동화가 그 계정으로 도는 주인이 직접 돌린 기록은 다른 사람이 부르는 길이 아니라 보지 않는다
-      const own = new Set(g.edges.filter(e => e.kind === '실행 신원' && e.from === a).map(e => e.to))
-      const callers = g.edges.filter(e => e.kind === '호출' && e.to === a && !own.has(e.from))
-      // 담긴 자동화(container_bound)는 그 자원 편집자가 코드를 고칠 수 있어 정해진 동작이 아니다
-      v = callers.length > 0 && callers.every(e => node(e.from)?.kind === 'res' && !e.refs?.some(r => r.type === 'model' && r.id === 'container_bound'))
-      eventOnly.set(a, v)
-    }
-    return v
-  }
-  const fixedAction = (st: Step | undefined): boolean =>
-    !!st && st.need === 'call' && (st.kind === '효과' || st.kind === '실행 신원') &&
-    node(st.point)?.kind === 'auto' && !node(st.point)?.outsideLogic && triggeredOnly(st.point)
   /** 대상이 내용 객체(자격증명 아닌 res)인 행. 제어 객체(그룹, 계정, 설정)와 자격증명은 업무로 보지 않는다 */
   const contentTarget = (r: Row): boolean => {
     const tn = node(r.t)
     return tn?.kind === 'res' && tn.cls === 'content' && !tn.credential
   }
-  /** 내용 객체이고 관리 수준이 아닌 행. 공개 접수와 정해진 동작은 관리 수준을 업무로 보지 않는다 */
+  /** 내용 객체이고 관리 수준이 아닌 행. 공개 접수는 관리 수준을 업무로 보지 않는다 */
   const contentRow = (r: Row): boolean => !r.f.has(ADMIN) && contentTarget(r)
   /**
    * 담당(2026-12-04 결정): 자동화를 고쳐 그 실행 신원 권한을 얻는 조직 안 사람이 자동화 주인과 같은 팀이면 주인 업무를 맡는 사람이다.
@@ -1220,7 +1240,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   /**
    * 업무로 설계된 호출이면 그 사유. 읽기와 쓰기가 합쳐진 행은 차원마다 본다(designedRows).
    * 공개 접수는 확정된 읽기(부른 결과를 돌려받음)만 그대로 보고 동작 범위 모름은 뺀다(2026-12-02 결정, 설문지 접수).
-   * 정해진 동작은 동작 범위를 아는 쓰기만 뺀다. 담당은 자동화 편집으로 얻은 내용 객체 접근을 관리 수준까지 뺀다
+   * 자원 이벤트로 도는 자동화의 정해진 쓰기도 그 자동화를 부를 수 있는 사람이 대상 권한이 없으면 위협이다(2026-12-07 결정). 담당은 자동화 편집으로 얻은 내용 객체 접근을 관리 수준까지 뺀다
    */
   const designedOf = (p: string, r: Row): ExcludedReason | undefined => {
     const steps = [r.st, r.so].filter((s): s is Step => !!s)
@@ -1228,7 +1248,6 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     if (contentTarget(r) && boundary(p) === 'in' && steps.every(s => s.kind === '자동화 편집' && stewardOf(p, s))) return '담당'
     if (!contentRow(r)) return undefined
     if ((r.dim === 'w' || !r.sure) && steps.every(s => publicIntake(p, s, r.sure))) return '공개 접수'
-    if (boundary(p) === 'in' && r.dim === 'w' && !r.f.has(CAP_UNKNOWN) && steps.every(s => fixedAction(s))) return '정해진 동작'
     return undefined
   }
   const designedRows = (p: string, r: Row): { keep: Row[]; ex: [Row, ExcludedReason][] } => {
@@ -1244,9 +1263,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
   for (const p of PJ) {
     const all = classify(p, D.get(p)!)
-    const admin = trusted(p)
-    for (const r of all) if (r.ex || admin) exRows.push({ ...rowOf(p, r), ex: r.ex ?? '관리자' })
-    let res = all.filter(r => !r.ex && !admin).flatMap(r => {
+    for (const r of all) if (r.ex || trusted(p, r.t)) exRows.push({ ...rowOf(p, r), ex: r.ex ?? '관리자' })
+    let res = all.filter(r => !r.ex && !trusted(p, r.t)).flatMap(r => {
       const d = designedRows(p, r)
       for (const [x, why] of d.ex) exRows.push({ ...rowOf(p, x), ex: why })
       return d.keep
@@ -1263,6 +1281,70 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     for (const r of res) threats.push(rowOf(p, r))
   }
+
+  /**
+   * 고리 정리(2026-12-07 결정). 판정 행의 lead 가 파생 단계로 그 대상에 이미 섰으면(대상에 닿은 뒤 다른 연동 지점을 거쳐 대상으로 돌아옴)
+   * 그 행의 단계는 처음 대상에 선 단계다. 그 단계의 연동 지점을 끊으면 뒤 길도 끊긴다.
+   * 수준, 유형, 확실성, 이유는 원래 행 그대로 둔다. 직접 권한이나 소속으로 선 자리, 서로 거치지 않는 다른 연동 지점의 길, 조직 밖으로 가는 데이터 흐름으로 얻은 행은 옮기지 않는다.
+   * 범위 묶기(한 경로에 한 건)보다 먼저 한다. 묶기가 옮기기 전 연동 지점으로 묶으면 옮기지 않을 행이 옮길 행에 가려진다
+   */
+  /** 대상 위 범위 사슬(대상 빼고 가까운 차례). 대상마다 한 번 */
+  const scopeMemo = new Map<string, string[]>()
+  const scopeChain = (t: string): string[] => {
+    let out = scopeMemo.get(t)
+    if (!out) {
+      out = []
+      const seen = new Set([t])
+      for (let i = -1; i < out.length; i++) for (const q of ix.scopeParents.get(i < 0 ? t : out[i]) ?? []) if (!seen.has(q)) { seen.add(q); out.push(q) }
+      scopeMemo.set(t, out)
+    }
+    return out
+  }
+  const rootOf = (p: string, t: string, st: Step | undefined, sure: boolean): { st?: Step; sure: boolean } => {
+    // 조직 밖 목적지로 가는 데이터 흐름으로 얻은 행은 받는 곳 위협에 남긴다. 데이터 반출의 대상은 받는 곳이다(2026-12-07 결정)
+    if (st?.kind === '데이터 흐름' && flowRun(chainOf(p, st, sure).steps).some(outStep)) return { st, sure }
+    const seen = new Set<Step>()
+    while (st && !seen.has(st)) {
+      seen.add(st)
+      // 대상이나 그 위 범위(범위 사슬)에 선 자리. 위 범위에 섰으면 그 수준이 대상까지 내려와 그 차원의 판정 행 단계가 있을 때만 옮긴다
+      const reached = chainOf(p, st, sure).reached
+      let a = reached.get(t)
+      let above = false
+      if (!a) for (const k of scopeChain(t)) { a = reached.get(k); if (a) { above = true; break } }
+      if (!a || seen.has(a.step)) break
+      // 그 자리에 선 차원(lead 가 필요로 한 차원)의 판정 행 단계로 옮겨 그 행의 위협에 합친다. 같은 수준을 주는 단계가 여럿이면
+      // 자취(처음 세운 단계)와 판정 행(이유 묶음 순서)이 다른 단계를 골라, 자취 단계로 옮기면 그 사람 행이 없는 위협이 새로 생긴다.
+      // 판정 행 단계는 lead 위에 없을 수 있다. 그 단계가 이미 본 단계면 자취의 단계
+      const c = cellOf(p, t)
+      const fl = c && (a.sure ? c.fls : c.fl)
+      const own = stepOf((a.d === 0 ? fl?.r : fl?.w)?.get(t))
+      if (above && (!own || seen.has(own))) break
+      st = own && !seen.has(own) ? own : a.step
+      sure = a.sure
+    }
+    return { st, sure }
+  }
+  /** 고리 정리를 한 연동 지점. 이유 묶음의 연동 지점(@)이 고리면 처음 대상에 선 단계의 연동 지점 */
+  const pointAt = (p: string, t: string, f: Set<string> | undefined, sure: boolean): string | undefined => {
+    const st = stepOf(f)
+    const r = st && rootOf(p, t, st, sure).st
+    return r && r !== st ? r.point : pointOf(f)?.slice(1)
+  }
+  /**
+   * 고리 정리를 한 판정 행. 단계와 연동 지점 이유(@)를 처음 대상에 선 단계로 바꾼다. 확정 표 여부(sure)는 행 그대로(전체 자취는 모든 단계를 따라간다).
+   * 원래 단계는 orig 에 남긴다. 데이터 반출의 조직 밖 흐름과 전송 기록은 실제로 지난 길(원래 단계)로 본다
+   */
+  const rooted = <T extends ThreatRow>(th: T): T => {
+    const r = rootOf(th.p, th.t, th.st, th.sure)
+    if (!r.st || r.st === th.st) return th
+    const so = th.so && rootOf(th.p, th.t, th.so, th.sure).st
+    const out: T = { ...th, st: r.st, f: [...th.f.filter(f => !f.startsWith('@')), `@${r.st.point}`].sort(), orig: [th.st, th.so] }
+    if (so && so !== r.st) out.so = so
+    else delete out.so
+    return out
+  }
+
+  threats = threats.map(rooted)
 
   // 한 경로에 한 건: 같은 연동 지점에서 범위 위 객체가 같은 판정을 가지면 아래 객체는 뺀다. 다른 연동 지점의 경로는 가리지 않는다
   if (!opts.keepAll) {
@@ -1405,7 +1487,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     return hit ? { logged: true } : {}
   }
 
-  // 추적성 상실: 고정 실행 신원마다
+  // 추적성 상실: 고정 실행 신원으로 도는 자동화마다(자원 안 자격증명은 그 신원마다)
   /** 사람 p 가 자동화 a 를 부르게 된 자리. 모르면 칸 없음 */
   const viaOf = (p: string, a: string): Pick<TraceCaller, 'via'> => { const v = callVia(p, a); return v ? { via: v } : {} }
   const traces = new Map<string, JudgedTrace>()
@@ -1424,7 +1506,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     if (cur && !cur.unsure) { cur.ways.push(way); Object.assign(cur, merged(cur)); return }
     traces.set(k, cur ? { ...t, ways: [...cur.ways, way], ...merged(cur) } : t)
   }
-  // 같은 고정 실행 신원으로 도는 자동화들의 호출자를 합쳐 센다(6절 조건 2).
+  // 자동화마다 그 자동화를 부르는 사람으로 센다(6절 조건 2, 2026-12-07 결정. 전에는 같은 고정 실행 신원으로 도는 자동화들의 호출자를 합침).
   // 신원 주인이 아닌 호출자가 한 명이라도 있으면 그 사람이 한 일이 주인 이름으로 남는다(2026-11-17 결정).
   // 여러 사람을 대표하는 노드(공유 계정)는 주인이어도 다른 사람이 섞여 주인이 아닌 호출자로 본다.
   // weak: 약하게 이어진 사람도 주인으로 본다(합쳐서 사라지는지 보려고)
@@ -1484,57 +1566,34 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
   // 조치 지점 확인(threatsOnly)은 위협 행만 쓴다. 자원 안 자격증명 판정이 모든 사람의 직접 권한을 물어 건너뛴다
   if (!opts.threatsOnly) {
-    const idCallers = new Map<string, Set<string>>()
-    /** 고정 실행 신원마다 그 신원으로 도는 자동화(부르는 자리, 규모) */
-    const idAutos = new Map<string, string[]>()
-    for (const a of autos) for (const r of ix.outOf('실행 신원', a).filter(isFixed)) {
-      if (!idCallers.has(r.to)) idCallers.set(r.to, new Set())
-      for (const p of inv.get(a)!) idCallers.get(r.to)!.add(p)
-      push(idAutos, r.to, a)
-    }
-    /** 신원으로 도는 자동화를 부르는 자리 가운데 가장 넓은 것. 신원마다 한 번 센다(같은 신원으로 도는 자동화가 많다) */
-    const idSpot = new Map<string, Spot>()
-    const spotOfId = (id: string): Spot => {
-      let s = idSpot.get(id)
-      if (!s) {
-        for (const b of idAutos.get(id)!) s = wider(s, callSpot(b))
-        idSpot.set(id, (s ??= 'member'))
-      }
-      return s
-    }
-    // 신원마다 조건 2를 보고, 조건을 채운 신원의 권한만 수준에 넣는다(주인만 부르는 신원의 권한은 주인 이름으로 남아 상실이 아니다)
+    // 자동화마다 따로 본다(2026-12-07 결정). 같은 고정 실행 신원으로 도는 다른 자동화와 그 호출자는 그 자동화의 위협에 있다.
+    // 조건 2(신원 주인이 아닌 호출자), 수준, 부르는 자리는 이 자동화를 부르는 사람만으로 센다
     for (const a of autos) {
       const fx = ix.outOf('실행 신원', a).filter(isFixed)
       if (!fx.length) continue
+      const callers = [...inv.get(a)!].sort()
       let lv: Acc = Z
       let lvW: Acc = Z
       let span = NO_SPAN
-      let spot: Spot | undefined
       let outside = false
+      // 신원마다 조건 2를 보고, 조건을 채운 신원의 권한만 수준에 넣는다(주인만 부르는 신원의 권한은 주인 이름으로 남아 상실이 아니다)
+      const ids: string[] = []
       for (const r of fx) {
-        const callers = [...idCallers.get(r.to)!].sort()
         if (!callers.some(p => notOwner(p, r.to))) continue
+        ids.push(r.to)
         const o = traceOver(idgrant(r, true)[0], callers)
         lv = mx(lv, o.lv)
         span = joinSpan(span, o.span)
-        // 같은 신원으로 도는 자동화를 부르는 사람이 모두 그 이름 뒤에 숨는다(규모는 그 자리 가운데 가장 넓은 것). 누구나 노드가 부르면 누구나
-        spot = wider(spot, spotOfId(r.to))
-        if (callers.includes(EVERYONE)) spot = 'anyone'
         if (callers.some(p => boundary(p) !== 'in')) outside = true
         // 사슬이 약하면 그 신원으로 도는지 모른다. 확정 수준에 넣지 않아 미확정
         if (!r.chainUnsure?.length && callers.some(p => notOwner(p, r.to, true))) lvW = mx(lvW, o.lv)
       }
       if (!eq(lv, Z) && node(a)?.audit !== 'caller_recorded') {
-        const ids = fx.map(r => r.to)
-        // 같은 신원으로 도는 다른 자동화를 부르는 사람도 그 이름 뒤에 숨는다. 사람마다 실제로 부르는 자동화(이 자동화 먼저)와 그 자리를 적는다
-        const callers: TraceCaller[] = []
-        for (const r of fx) for (const p of [...idCallers.get(r.to)!].sort()) {
-          if (!notOwner(p, r.to) || callers.some(c => c.person === p)) continue
-          const b = inv.get(a)!.has(p) ? a : idAutos.get(r.to)!.find(x => inv.get(x)!.has(p)) ?? a
-          callers.push({ person: p, automation: b, ...viaOf(p, b) })
-        }
-        addTrace(a, lv, lvW, { entry: { spot: spot ?? 'member', need: 'read', effort: 'usual', recorded: false, outside, ...logOn([a], span.pv) }, level: lv, extent: extentOf(span) },
-          { runAs: [...new Set(ids)], automations: [...new Set([a, ...callers.map(c => c.automation)])], callers })
+        // 누구나 노드가 부르면 누구나
+        const spot: Spot = callers.includes(EVERYONE) ? 'anyone' : callSpot(a)
+        const people: TraceCaller[] = callers.filter(p => fx.some(r => notOwner(p, r.to))).map(p => ({ person: p, automation: a, ...viaOf(p, a) }))
+        addTrace(a, lv, lvW, { entry: { spot, need: 'read', effort: 'usual', recorded: false, outside, ...logOn([a], span.pv) }, level: lv, extent: extentOf(span) },
+          { runAs: fx.map(r => r.to).filter((k, i, all) => all.indexOf(k) === i), automations: [a], callers: people })
       }
     }
     // 자원 안에 든 자격증명: 자원을 읽는 사람 가운데 신원 주인이 아닌 사람이 있으면 그 신원 이름만 남는다
@@ -1576,8 +1635,21 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       return { hops: [{ kind: '권한', from, to: th.t }] }
     }
     if (!th.st) return { hops: [{ kind: '권한', from: point, to: th.t }] }
-    const lead = leadOf(th.p, th.st, th.sure)
-    return { lead, entry: lead[lead.length - 1], hops: stepHops(th.st, th.t) }
+    const lead = withLenderRoles(leadOf(th.p, th.st, th.sure))
+    // 판정 줄이 새로 얻은 가장 높은 차원(쓰기가 새로 오르면 쓰기, 아니면 읽기)의 수준을 빌려 주는 사람
+    const d: 0 | 1 = th.got[1] > th.base[1] ? 1 : 0
+    return { lead, entry: lead[lead.length - 1], hops: stepHops(th.st, th.t, { p: th.p, d, lim: Math.max(1, th.got[d]), sure: th.sure }).map(withLenderRole) }
+  }
+  /** 접속자 권한을 빌려 주는 사람마다 그 간선의 대상에 관리자 신뢰가 서는지 단다(관리자 신뢰 규칙 trusted 그대로) */
+  const withLenderRole = (h: Hop): Hop =>
+    h.lent?.length ? { ...h, lent: h.lent.map(l => (trusted(l.person, h.to) ? { ...l, admin: true as const } : l)) } : h
+  /** 판정 lead 는 같은 사람, 같은 단계면 한 배열이다(게시가 배열마다 근거를 한 번 찾는다). 바뀐 간선이 없으면 그 배열 그대로 */
+  const leadRoles = new WeakMap<readonly Hop[], Hop[]>()
+  const withLenderRoles = (lead: Hop[]): Hop[] => {
+    if (!lead.some(h => h.lent?.length)) return lead
+    let out = leadRoles.get(lead)
+    if (!out) leadRoles.set(lead, (out = lead.map(withLenderRole)))
+    return out
   }
 
   /**
@@ -1645,7 +1717,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     if (!o) byPoint.set(point, (o = { ts: new Set(), all: false }))
     o.ts.add(th.t)
     if (tenantWideAt(th.st, th.t) || tenantWideAt(th.so, th.t)) o.all = true
-    out.push({ person: th.p, target: th.t, ...parsed, ...outsideOf(th.p), flags, point, ...path, level: topLevel.get(key)!, dim: th.dim, entries, access: accessOf(th), ...sentOf(th) })
+    out.push({ person: th.p, target: th.t, ...parsed, ...outsideOf(th.p), flags, point, ...path, level: topLevel.get(key)!, dim: th.dim, entries, access: accessOf(th), ...sentOf(th), ...flowOutOf(th) })
   }
   for (const t of out) {
     const o = opened.get(t.person)!.get(t.point)!
@@ -1653,7 +1725,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
   // 제외 행은 위협이 있는 대상만 남긴다(Access Gap 은 위협을 따른다)
   const targets = new Set(out.map(t => t.target))
-  const excluded: JudgedThreat[] = exRows.filter(th => targets.has(th.t)).map(th => {
+  const excluded: JudgedThreat[] = exRows.filter(th => targets.has(th.t)).map(rooted).map(th => {
     const parsed = parseLabel(th.label)
     if (unsure(th.f)) parsed.certainty = '미확정'
     const point = th.f.find(f => f.startsWith('@'))?.slice(1) ?? th.t
@@ -1694,8 +1766,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       if (!c) continue
       const fr = c.r
       const fw = c.w
-      const r = pointOf(fr)?.slice(1) === point && fr
-      const w = pointOf(fw)?.slice(1) === point && fw
+      const r = pointAt(p, t, fr, false) === point && fr
+      const w = pointAt(p, t, fw, false) === point && fw
       if (!r && !w) continue
       const derived: Acc = [r ? c.v0 : 0, w ? c.v1 : 0]
       const b = baseAt(p, t)
@@ -1725,8 +1797,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     const f = (d === 0 ? fl.r : fl.w).get(t)
     const st = stepOf(f)
     const need = d === 0 ? 'r' as const : lim >= 3 ? 'a' as const : 'w' as const
-    // 연동 지점은 판정 행과 같은 규칙(이유의 「@」 값, 없으면 대상)
-    return { sure, point: pointOf(f)?.slice(1) ?? t, person: p, hops: st ? [...leadOf(p, st, sure), ...stepHops(st, t).map(h => (h.kind === '권한' && h.to === t ? { ...h, need } : h))] : [] }
+    // 연동 지점은 판정 행과 같은 규칙(이유의 「@」 값, 고리면 처음 대상에 선 단계의 연동 지점, 없으면 대상). 간선은 실제로 지난 길 전부
+    return { sure, point: pointAt(p, t, f, sure) ?? t, person: p, hops: st ? [...withLenderRoles(leadOf(p, st, sure)), ...stepHops(st, t, { p, d, lim, sure }).map(withLenderRole).map(h => (h.kind === '권한' && h.to === t ? { ...h, need } : h))] : [] }
   }
   /**
    * 신규 권한(기준선보다 높아진 수준, gainedOf)을 위협 판정과 같은 Access Gap 으로 가른다(baseAt, gapsOf).
@@ -1790,18 +1862,24 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         const x = get(dv, t), xs = get(dvs, t)
         if (!d[0] && !d[1] && !x[0] && !x[1]) continue
         const points: JudgedAccess['points'] = {}
-        if (x[0]) points.r = pointOf(fl?.r.get(t))?.slice(1)
-        if (x[1]) points.w = pointOf(fl?.w.get(t))?.slice(1)
-        if (xs[0]) points.rs = pointOf(fls?.r.get(t))?.slice(1)
-        if (xs[1]) points.ws = pointOf(fls?.w.get(t))?.slice(1)
+        // 판정 행과 같은 고리 정리
+        if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
+        if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
+        if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
+        if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
         for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
         out.push({ person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) })
       }
     }
     return out
   }
-  const trustedAccounts = new Set(PJ.filter(trusted).flatMap(p => accountsOf(p)))
-  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accountsOf, trusted: trustedAccounts }
+  // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
+  const judged = new Set(PJ)
+  const trustedAt: TrustCheck = (a, at) => {
+    const p = rep.get(a)
+    return !!p && judged.has(p) && trusted(p, at)
+  }
+  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accountsOf, trusted: trustedAt }
 }
 
 /**

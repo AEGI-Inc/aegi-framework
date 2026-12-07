@@ -118,7 +118,7 @@
    "id": "C02",
    "title": "Sheet 설치형 트리거 스크립트가 주인으로 실행",
    "source": "",
-   "note": "시트 수정 트리거로만 도는 스크립트의 정해진 내용 쓰기(hr_doc)는 업무라 위협이 아니다(2026-12-02 정해진 동작)",
+   "note": "",
    "simulatorMatch": true,
    "graph": {
     "nodes": [
@@ -195,7 +195,24 @@
      }
     ]
    },
-   "expected": [],
+   "expected": [
+    {
+     "person": "editor1",
+     "target": "hr_doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "editor2",
+     "target": "hr_doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
    "expectedTrace": [
     {
      "identity": "script",
@@ -522,6 +539,7 @@
      "person": "outsider",
      "target": "prod",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -531,6 +549,7 @@
      "person": "outsider",
      "target": "repo",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -1037,6 +1056,7 @@
      "person": "anon",
      "target": "jira_sec",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -1046,6 +1066,7 @@
      "person": "anon",
      "target": "slack_ch",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -1167,7 +1188,7 @@
    "id": "C13",
    "title": "AI 봇이 비공개 채널 요약을 Slack Connect 채널에",
    "source": "",
-   "note": "승인 없는 조직 밖 구성원의 직접 읽기도 위협(2026-11-12, 규칙 5, 14). 조직 밖 사람의 기준선은 없음이라 직접 공유받은 쓰기도 새 쓰기(2026-11-18). Connect 채널은 조직 안 객체라 조직 밖 구성원의 읽기와 쓰기는 비인가 접근이고 데이터 반출은 조직 밖 목적지로 가는 흐름만 센다(2026-11-19). 비공개 채널 구성원이 봇을 일으켜 Connect 채널에 게시되는 요약은 정해진 동작이라 priv_member 위협이 아니다(2026-12-02)",
+   "note": "승인 없는 조직 밖 구성원의 직접 읽기도 위협(2026-11-12, 규칙 5, 14). 조직 밖 사람의 기준선은 없음이라 직접 공유받은 쓰기도 새 쓰기(2026-11-18). Connect 채널은 조직 안 객체라 조직 밖 구성원의 읽기와 쓰기는 비인가 접근이고, 조직 밖 사람이라 데이터 반출도 같이 붙는다(2026-12-07)",
    "simulatorMatch": false,
    "graph": {
     "nodes": [
@@ -1267,6 +1288,7 @@
      "person": "ext_member",
      "target": "private_ch",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -1281,9 +1303,18 @@
      "certainty": "확정"
     },
     {
+     "person": "priv_member",
+     "target": "connect_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
      "person": "ext_member",
      "target": "connect_ch",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -1567,6 +1598,7 @@
      "person": "anon",
      "target": "intake_ch",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -2405,7 +2437,7 @@
    "id": "N04",
    "title": "Jira: 읽기만 가진 사람이 규칙으로 권한 체계 변경, 이슈 전이",
    "source": "",
-   "note": "이슈 이벤트로만 도는 규칙의 이슈 전이(쓰기)는 정해진 동작이라 빼고, 권한 체계 변경(관리)은 그대로 위협(2026-12-02)",
+   "note": "",
    "simulatorMatch": true,
    "graph": {
     "nodes": [
@@ -2475,6 +2507,14 @@
     ]
    },
    "expected": [
+    {
+     "person": "viewer",
+     "target": "issues",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정"
+    },
     {
      "person": "viewer",
      "target": "perm_scheme",
@@ -2558,6 +2598,7 @@
      "person": "ext",
      "target": "folder",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -2808,6 +2849,7 @@
      "person": "gmail_user",
      "target": "doc",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -2990,6 +3032,7 @@
      "person": "guest",
      "target": "hr_docs",
      "types": [
+      "데이터 반출",
       "비인가 접근"
      ],
      "certainty": "확정",
@@ -3085,7 +3128,7 @@
    "id": "N13",
    "title": "Zap 편집자가 관리자 연결로 도는 Zap의 동작을 바꿈",
    "source": "",
-   "note": "폼 제출자는 게시 전용으로 Zap을 부르고 crm 쓰기를 얻음. 분석가는 권한 상승으로 봤지만 둘 다 crm 에 접근이 없던 사람이라 비인가 접근(2026-11-19). 폼 제출로만 도는 Zap의 crm 쓰기는 정해진 동작이라 lead_form_users 위협이 아니다(2026-12-02)",
+   "note": "폼 제출자는 게시 전용으로 Zap을 부르고 crm 쓰기를 얻음. 분석가는 권한 상승으로 봤지만 둘 다 crm 에 접근이 없던 사람이라 비인가 접근(2026-11-19)",
    "simulatorMatch": true,
    "graph": {
     "nodes": [
@@ -3159,6 +3202,14 @@
     ]
    },
    "expected": [
+    {
+     "person": "lead_form_users",
+     "target": "crm",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
     {
      "person": "marketer",
      "target": "crm",

@@ -85,6 +85,17 @@ test('게시 전용: 웹훅 게시와 폼 제출은 쓰기만', () => {
   assert.equal(member.level, READ | WRITE)
 })
 
+test('게시 전용 효과: 실행이 만든 객체를 담은 곳에 붙은 효과는 쓰기 중 게시만', () => {
+  const [made, changed] = buildVocabulary(source([
+    edge({ kind: 'E', from: 'auto', to: 'ch', postOnly: true }),
+    edge({ kind: 'E', from: 'auto', to: 'issue' }),
+  ], {}, []))
+  assert.equal(made.postOnly, true)
+  assert.equal(made.level, WRITE)
+  assert.equal(changed.postOnly, false)
+  assert.equal(changed.level, WRITE)
+})
+
 test('허용 호출자와 동작 범위', () => {
   const v = buildVocabulary(source([
     edge({ kind: 'T', from: 'ws', to: 'cmd', mode: 'invoke', uncertain: ['invoker_gate_not_stored'] }),
