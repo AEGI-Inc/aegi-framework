@@ -11,6 +11,7 @@ import type { IdentityLink } from '../src/model/link'
 import type { BlastNode, BlastRadius } from '../src/detection/v2/blastRadius'
 
 export const DATASET_V2_MAX_ROWS = 50_000
+const DATASET_V2_MAX_DOCUMENT_CHARS = 32 * 1024 * 1024
 const WARN_RESPONSE_CHARS = 50 * 1024 * 1024
 const ACCESS_TABLE_PAGE_BUDGET_CHARS = 16 * 1024 * 1024
 const MAX_OBJECT_KEYS = 50
@@ -235,12 +236,14 @@ export function checkResponseSize(label: string, text: string): string {
   return text
 }
 
-/** dataset-v2 크기 초과 여부: snap_objects + snap_relations + snap_blast_radius 행 수가 기준을 넘으면 true */
+/** 감사 로그가 많은 스냅샷과 큰 문서도 번들 직렬화 전에 제외한다. */
 export async function isSnapshotTooLargeForBundle(db: D1Like, snapshotId: string): Promise<boolean> {
+  const counts = Object.values(TABLE_FOR_PART).map(table => `(SELECT COUNT(*) FROM ${table} WHERE snapshot_id = ?)`)
   const row = await db.prepare(
-    'SELECT (SELECT COUNT(*) FROM snap_objects WHERE snapshot_id = ?) + (SELECT COUNT(*) FROM snap_relations WHERE snapshot_id = ?) + (SELECT COUNT(*) FROM snap_blast_radius WHERE snapshot_id = ?) AS total',
-  ).bind(snapshotId, snapshotId, snapshotId).first<{ total: number }>()
-  return (row?.total ?? 0) > DATASET_V2_MAX_ROWS
+    `SELECT ${counts.join(' + ')} AS total,
+      (SELECT SUM(LENGTH(detail)) FROM snap_documents WHERE snapshot_id = ?) AS document_chars`,
+  ).bind(...counts.map(() => snapshotId), snapshotId).first<{ total: number; document_chars: number | null }>()
+  return (row?.total ?? 0) > DATASET_V2_MAX_ROWS || (row?.document_chars ?? 0) > DATASET_V2_MAX_DOCUMENT_CHARS
 }
 
 export async function viewManifest(db: D1Like): Promise<{ status: number; body: string }> {
@@ -267,15 +270,19 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
   ])
 
   const docs = new Map(docsRows.results.map(r => [r.id, r.detail]))
+  const [manifest, coverage, displayText, effectiveAccess] = await Promise.all([
+    resolveDoc(docs, 'manifest'), resolveDoc(docs, 'coverage'),
+    resolveDoc(docs, 'display_text'), resolveDoc(docs, 'effective_access'),
+  ])
   const small: Record<string, unknown> = {
-    manifest: docs.has('manifest') ? JSON.parse(docs.get('manifest')!) : {},
+    manifest: manifest ? JSON.parse(manifest) : {},
     aggregates: Object.fromEntries(aggRows.results.map(a => [a.id, JSON.parse(a.detail)])),
     latest_collected_by_provider: latestByProvider,
   }
-  if (docs.has('coverage')) small.coverage = JSON.parse(docs.get('coverage')!)
-  if (docs.has('display_text')) small.display_text = JSON.parse(docs.get('display_text')!)
-  if (docs.has('effective_access')) {
-    const eaDoc = JSON.parse(docs.get('effective_access')!) as Record<string, unknown>
+  if (coverage) small.coverage = JSON.parse(coverage)
+  if (displayText) small.display_text = JSON.parse(displayText)
+  if (effectiveAccess) {
+    const eaDoc = JSON.parse(effectiveAccess) as Record<string, unknown>
     const { rows: _drop, ...eaMeta } = eaDoc
     small.effective_access_meta = eaMeta
   }
@@ -321,7 +328,7 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   }
 
   const name = url.searchParams.get('name') as ViewPartName | null
-  if (!name || !(name in PART_SPEC)) {
+  if (!name || !Object.hasOwn(PART_SPEC, name)) {
     return { status: 400, body: JSON.stringify({ error: 'invalid_part' }) }
   }
 
@@ -383,6 +390,8 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
 export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: number; body: string }> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
+  const expected = url.searchParams.get('snapshot')
+  if (expected && expected !== snapshotId) return { status: 409, body: JSON.stringify({ error: 'snapshot_changed' }) }
 
   const keys = [...new Set(url.searchParams.getAll('key').filter(Boolean))].slice(0, MAX_OBJECT_KEYS)
   if (keys.length === 0) {
@@ -425,6 +434,8 @@ export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: 
 export async function viewBlastDetail(db: D1Like, url: URL): Promise<{ status: number; body: string }> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
+  const expected = url.searchParams.get('snapshot')
+  if (expected && expected !== snapshotId) return { status: 409, body: JSON.stringify({ error: 'snapshot_changed' }) }
 
   const key = url.searchParams.get('key')?.trim()
   if (!key) return { status: 400, body: JSON.stringify({ error: 'missing_key' }) }

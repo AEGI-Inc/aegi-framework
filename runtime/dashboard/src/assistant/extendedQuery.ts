@@ -1,5 +1,5 @@
 import { listCredentials, credentialOwner, computeBlastRadius, blastLevelRank, blastPathTo } from '../detection/v2/blastRadius'
-import { reachedNodes } from '../blast-radius/blastLabels'
+import { reachedCountOf } from '../blast-radius/blastLabels'
 import { publishedBlastFor } from '../blast-radius/useBlastRadii'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
@@ -36,7 +36,7 @@ export class EvidenceBuilder {
     const o = this.source.objectsByKey.get(key)
     if (!o) return
     if (!this.graph.objectKeys.includes(key)) this.graph.objectKeys.push(key)
-    this.add('object', key, objectLabel(this.source, key), `${providerLabel(o.canonical.provider)}, ${o.canonical.object_type}\n${(o.canonical.source?.observations ?? []).map(x => `${x.api}, ${x.collected_at}`).join('\n') || '수집 출처가 저장되지 않았습니다.'}`)
+    this.add('object', key, objectLabel(this.source, key), `${providerLabel(o.canonical.provider)}, ${o.canonical.object_type}\n${(o.canonical.source?.observations ?? []).map(x => `${x.api}, ${x.collected_at}`).join('\n') || '현재 조회 결과에서 수집 출처를 확인할 수 없습니다.'}`)
   }
   relation(key: string) {
     const r = this.source.relationsByKey.get(key)
@@ -44,7 +44,7 @@ export class EvidenceBuilder {
     if (!this.graph.relationKeys.includes(key)) this.graph.relationKeys.push(key)
     this.object(r.sourceKey); this.object(r.targetKey)
     if (r.roleKey) this.object(r.roleKey)
-    this.add('relation', key, `${objectLabel(this.source, r.sourceKey)} → ${relationLabel(r.relationType)} → ${objectLabel(this.source, r.targetKey)}`, `역할: ${r.roleName || r.roleKey || '해당 없음'}\n${JSON.stringify(r.source)}`)
+    this.add('relation', key, `${objectLabel(this.source, r.sourceKey)} → ${relationLabel(r.relationType)} → ${objectLabel(this.source, r.targetKey)}`, `역할: ${r.roleName || r.roleKey || '해당 없음'}\n${r.source ? JSON.stringify(r.source) : '현재 조회 결과에서 관계 출처를 확인할 수 없습니다.'}`)
   }
   identity(edge: IdentityEvidenceEdge) {
     if (this.graph.identityEdges.some(e => e.linkId === edge.linkId && e.from === edge.from && e.to === edge.to)) return
@@ -151,7 +151,7 @@ export function runExtendedQuery(graph: GraphStoreV2, store: EvidenceStore, find
 /**
  * Legacy fixture route uses the same blast engine as KG tools.
  * 엔진이 게시한 피해 범위(Credentials 화면과 같은 값)를 쓰고, 없을 때(옛 스냅숏, 데모)만 브라우저에서 세어 「브라우저 추정」을 붙인다.
- * 닿는 수는 Credentials 화면처럼 권한을 얻었거나 그 계정으로 행동하는 객체만 센다(reachedNodes)
+ * 닿는 수는 Credentials 화면과 같이 요약에 저장된 집계를 우선 사용한다.
  */
 function credentialRisk(graph: GraphStoreV2, _store: EvidenceStore, _findings: FindingV2[], plan: Extract<AssistantPlan, { intent: 'credential_risk' }>,
   selectedKey: string | undefined, options: AssistantQueryOptions, builder: EvidenceBuilder): AssistantResult {
@@ -161,14 +161,16 @@ function credentialRisk(graph: GraphStoreV2, _store: EvidenceStore, _findings: F
     .map(o => {
       const published = publishedBlastFor(graph, o.fixture_key)?.account
       const radius = published ?? computeBlastRadius(o.fixture_key, 'account', { graph })
-      return { key: o.fixture_key, radius, reached: reachedNodes(radius).length, estimate: published ? '' : ', 브라우저 추정' }
+      return { key: o.fixture_key, radius, reached: reachedCountOf(radius), estimate: published ? '' : ', 브라우저 추정' }
     })
     .sort((a, b) => blastLevelRank(b.radius.highest?.level) - blastLevelRank(a.radius.highest?.level) || b.reached - a.reached).slice(0, 10)
   const chosen = rows.find(r => r.key === options.credentialKey) ?? rows[0]
   rows.forEach(row => { builder.object(row.key); builder.add('credential', row.key, objectLabel(graph, row.key), `소유 계정 탈취: ${row.reached}개, ${row.radius.highest?.level ?? '미확인'}, ${row.radius.certainty}${row.estimate}`) })
-  if (chosen?.radius.highest) blastPathTo(chosen.radius, chosen.radius.highest.key).forEach(hop => {
+  const selectedRadius = chosen && options.credentialBlast?.credentialKey === chosen.key ? options.credentialBlast : chosen?.radius
+  if (selectedRadius?.highest) blastPathTo(selectedRadius, selectedRadius.highest.key).forEach(hop => {
     builder.object(hop.from); builder.object(hop.to); hop.relationKeys.forEach(k => builder.relation(k))
   })
-  return { ...builder.result(rows.length ? '소유 계정 탈취 시나리오의 피해범위입니다. 토큰 단독 유출과 다릅니다.' : '현재 KG에서 해당 자격증명을 찾지 못했습니다.', source ? { sourceKey: source } : undefined),
+  const pathNote = selectedRadius?.nodeCount !== undefined && (selectedRadius.hopCount ?? 0) > 0 ? ' 이 요약에는 경로 상세가 포함되지 않습니다.' : ''
+  return { ...builder.result(rows.length ? `소유 계정 탈취 시나리오의 피해범위입니다. 토큰 단독 유출과 다릅니다.${pathNote}` : '현재 KG에서 해당 자격증명을 찾지 못했습니다.', source ? { sourceKey: source } : undefined),
     credentials: rows.map(r => ({ key: r.key, label: objectLabel(graph, r.key), summary: `소유 계정 탈취: ${r.reached}개${r.estimate}` })), credentialKey: chosen?.key }
 }

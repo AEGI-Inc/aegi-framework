@@ -29,7 +29,7 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
     if (!object) { add({ kind: 'object', ref: key, label: key, state: 'unknown', detail: '관련 객체를 현재 데이터에서 찾을 수 없습니다.' }); return }
     selection.objectKeys.push(key)
     const observations = object.canonical.source?.observations ?? []
-    add({ kind: 'object', ref: key, label: objectLabel(graph, key), detail: `${providerLabel(object.canonical.provider)}, ${object.canonical.object_type}\n${observations.map(o => `${o.api}, ${o.collected_at}`).join('\n') || '수집 출처가 저장되지 않았습니다.'}` })
+    add({ kind: 'object', ref: key, label: objectLabel(graph, key), detail: `${providerLabel(object.canonical.provider)}, ${object.canonical.object_type}\n${observations.map(o => `${o.api}, ${o.collected_at}`).join('\n') || '현재 조회 결과에서 수집 출처를 확인할 수 없습니다.'}` })
   }
   const addIdentity = (edge: IdentityEvidenceEdge) => {
     if (selection.identityEdges.some(e => e.linkId === edge.linkId && e.from === edge.from && e.to === edge.to)) return
@@ -50,7 +50,7 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
       selection.relationKeys.push(key)
       addObject(relation.sourceKey); addObject(relation.targetKey)
       if (relation.roleKey) addObject(relation.roleKey)
-      add({ kind: 'relation', ref: key, label: `${objectLabel(graph, relation.sourceKey)} → ${relation.relationType} → ${objectLabel(graph, relation.targetKey)}`, detail: `역할: ${relation.roleName || relation.roleKey || '해당 없음'}\n${JSON.stringify(relation.source)}` })
+      add({ kind: 'relation', ref: key, label: `${objectLabel(graph, relation.sourceKey)} → ${relation.relationType} → ${objectLabel(graph, relation.targetKey)}`, detail: `역할: ${relation.roleName || relation.roleKey || '해당 없음'}\n${relation.source ? JSON.stringify(relation.source) : '현재 조회 결과에서 관계 출처를 확인할 수 없습니다.'}` })
     }
     for (const id of finding.involvedLinkIds) {
       const link = graph.linksById.get(id)

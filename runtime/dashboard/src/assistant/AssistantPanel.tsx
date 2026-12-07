@@ -30,6 +30,8 @@ import { ASSET_ACCESS_QUESTION, DASHBOARD_GUIDES, emptySelection, hasGuide, type
 import { IMAGE_LIMIT, prepareAssistantImage, type AssistantImage } from './images'
 import { getConversation, openConversation, setActiveTurnId, startNewConversation, updateTurns, useConversations, type ConversationTurn } from './conversationStore'
 import { showPlatformDefaults } from '../model/platformDefaults'
+import { publishedBlastFor } from '../blast-radius/useBlastRadii'
+import { isSummaryBlast, useBlastRadius } from '../data/detail'
 import './assistant.css'
 
 const ERRORS = ASSISTANT_ERRORS
@@ -226,13 +228,20 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   const sourceChoice = !!plan && 'entity' in plan && (!selectedKey || !candidates.keys.includes(selectedKey)) && (candidates.keys.length > 1 || candidates.truncated)
   const targetChoice = !!plan && 'target' in plan && plan.target && (!targetKey || !targetCandidates.keys.includes(targetKey)) && (targetCandidates.keys.length > 1 || targetCandidates.truncated)
   const needsChoice = sourceChoice || targetChoice
-  const result = useMemo(() => {
+  const summaryResult = useMemo(() => {
     if (chatResult) {
       if (pathPlan && pathIndex > 0) return { ...chatResult, graph: runAssistantQuery(graph, context.evidenceStore, scopedFindings, pathPlan, undefined, { focus: activeFocus, pathIndex }).graph }
       return chatResult
     }
     return plan && !needsChoice ? runAssistantQuery(graph, context.evidenceStore, scopedFindings, plan, selectedKey, { focus: activeFocus, targetKey, pathIndex, credentialKey }) : null
   }, [chatResult, pathPlan, graph, context.evidenceStore, scopedFindings, plan, selectedKey, targetKey, pathIndex, credentialKey, activeFocus, needsChoice])
+  const blastKey = !chatResult && plan?.intent === 'credential_risk' ? summaryResult?.credentialKey : undefined
+  const publishedBlast = blastKey ? publishedBlastFor(graph, blastKey) : undefined
+  const { blast } = useBlastRadius(blastKey, publishedBlast)
+  const result = useMemo(() => {
+    if (!plan || plan.intent !== 'credential_risk' || !blast || !isSummaryBlast(publishedBlast) || isSummaryBlast(blast)) return summaryResult
+    return runAssistantQuery(graph, context.evidenceStore, scopedFindings, plan, selectedKey, { focus: activeFocus, credentialKey, credentialBlast: blast.account })
+  }, [plan, blast, publishedBlast, summaryResult, graph, context.evidenceStore, scopedFindings, selectedKey, activeFocus, credentialKey])
   useEffect(() => {
     if (!result || !activeTurn) return
     if (result.focus && requestFocusRevision.current === focusRevision.current) {

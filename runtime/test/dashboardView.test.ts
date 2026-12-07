@@ -3,6 +3,7 @@
  * 실패하는 시험을 먼저 만들고 구현으로 통과시킨다.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { fakeD1, loadSnapshot, SNAPSHOT_ID, type Dataset } from '../dashboard/server/testSnapshot.ts'
 import { AUTH_KEY, handleMeasured, issueSession, SESSION_COOKIE, type MeasuredEnv } from '../dashboard/server/measured.ts'
@@ -292,6 +293,7 @@ test('3. snapshot_changed: 받는 중 current 가 바뀌면 409 를 내고, 브�
   const progressEvents: string[] = []
   const fakeFetch: typeof fetch = async input => {
     const url = String(input)
+    if (url === '/api/measured/dataset-v2') return new Response(null, { status: 413 })
     if (url === '/api/measured/view/manifest') {
       attempt++
       const snap = attempt === 1 ? 'snap-v1' : 'snap-v2'
@@ -390,6 +392,10 @@ test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStor
   assert.equal(brSk.length, brFull.length)
   assert.deepEqual(brSk[0].token.highest, brFull[0].token.highest)
   assert.deepEqual(brSk[0].account.providers, brFull[0].account.providers)
+  const riskPlan = { intent: 'credential_risk' } as const
+  const fullRisk = runAssistantQuery(graphFull, evFull, [], riskPlan)
+  const summaryRisk = runAssistantQuery(graphSk, evSk, [], riskPlan)
+  assert.deepEqual(summaryRisk.credentials, fullRisk.credentials)
   // 4) 위협 pickFindings
   assert.deepEqual(pickFindings([], graphSk, evSk), pickFindings([], graphFull, evFull))
   // 5) 홈 Cross-SaaS 생태계 투영(projectSemanticGraph) — rawObject 를 뺀 노드·선·계층 구조가 같다
@@ -445,6 +451,10 @@ test('5. object/blast 상세: 키로 받은 객체가 원본과 같고, 50개 �
   assert.equal(blastRes.status, 200)
   const blastBody = await blastRes.json() as { blast: typeof blast[number] | null }
   assert.deepEqual(blastBody.blast, blast[0])
+  for (const route of ['object', 'blast']) {
+    const stale = await handleMeasured(await authedReq(`/api/measured/view/${route}?snapshot=previous&key=im:okta:ApiToken:tok-1`), env, { now: NOW })
+    assert.equal(stale.status, 409)
+  }
 })
 
 test('6. dataset-v2: 크기 기준을 넘으면 413, 넘지 않으면 200 번들을 돌려준다', async () => {
@@ -455,6 +465,11 @@ test('6. dataset-v2: 크기 기준을 넘으면 413, 넘지 않으면 200 번들
 
   const okRes = await handleMeasured(await authedReq('/api/measured/dataset-v2'), env, { now: NOW })
   assert.equal(okRes.status, 200)
+  const session = createDatasetSession(null, data => assert.deepEqual(data.objects[0], dsSmall.objects[0]), async input => {
+    assert.equal(input, '/api/measured/dataset-v2')
+    return okRes
+  })
+  assert.equal(await session.bootstrap(), 'ready')
 
   // 임계값 초과 스냅샷 (객체+관계 60,000 > 50,000)
   const { d1: d1Big, db: dbBig } = fakeD1()
@@ -465,6 +480,20 @@ test('6. dataset-v2: 크기 기준을 넘으면 413, 넘지 않으면 200 번들
   const err = await res413.json() as { error: string; detail: string }
   assert.equal(err.error, 'too_large')
   assert.ok(err.detail.includes('/api/measured/view/'))
+})
+
+test('조각으로 저장한 수집 범위 문서를 화면 manifest 에 복원한다', async () => {
+  const { d1, db } = fakeD1()
+  loadSnapshot(db, makeLargeSyntheticDataset(10, 5))
+  const coverage = { calls: [{ call_id: 'OK-02' }], padding: 'x'.repeat(1_100_000) }
+  const full = JSON.stringify(coverage)
+  const insert = db.prepare('INSERT OR REPLACE INTO snap_documents (snapshot_id, id, ord, detail) VALUES (?, ?, ?, ?)')
+  insert.run(SNAPSHOT_ID, 'coverage', 200, JSON.stringify({ $parts: 2, sha256: createHash('sha256').update(full).digest('hex') }))
+  insert.run(SNAPSHOT_ID, 'coverage#0', 201, full.slice(0, 600_000))
+  insert.run(SNAPSHOT_ID, 'coverage#1', 202, full.slice(600_000))
+  const res = await handleMeasured(await authedReq('/api/measured/view/manifest'), makeEnv(d1), { now: NOW })
+  assert.equal(res.status, 200)
+  assert.deepEqual((await res.json()).small.coverage, coverage)
 })
 
 test('7. 수집 사유 분류: 새·옛 접두어를 모두 분류한다', () => {

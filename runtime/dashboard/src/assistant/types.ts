@@ -31,7 +31,13 @@ export interface AssistantEventScope {
   total: number | null; nextOffset: number | null; detail: string; truncated: boolean
 }
 export interface AssistantEventGraph { nodes: AssistantEventNode[]; edges: AssistantEventEdge[]; scopes: AssistantEventScope[] }
-export interface AssistantQueryOptions { focus?: AssistantFocus; targetKey?: string; pathIndex?: number; credentialKey?: string }
+export interface AssistantQueryOptions {
+  focus?: AssistantFocus
+  targetKey?: string
+  pathIndex?: number
+  credentialKey?: string
+  credentialBlast?: import('../detection/v2/blastRadius').BlastRadius
+}
 export interface AssistantResult {
   answer: string; evidence: AssistantEvidence[]; graph: EvidenceGraphSelection
   eventGraph?: AssistantEventGraph

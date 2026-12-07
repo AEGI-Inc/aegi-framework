@@ -1,11 +1,13 @@
 import type { RawDataset } from './datasetStore'
 import { hasLocalServer } from '../demoMode'
+import { setDetailSnapshot } from './detail'
 
 export type LoginOutcome = { ok: true } | { ok: false; message: string }
 export type BootstrapResult = 'ready' | 'password'
 const UNAVAILABLE = '최신 실측 데이터가 아직 올라가 있지 않습니다.'
 const CONNECTION = '실측 데이터를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
 const MAX_SNAPSHOT_RETRIES = 3
+const BUNDLE_KEYS = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 
 const PART_ORDER = [
   'objects',
@@ -49,6 +51,25 @@ export function createDatasetSession(
 
   async function receive(): Promise<boolean> {
     try {
+      const bundle = await request('/api/measured/dataset-v2', { credentials: 'same-origin', cache: 'no-store' })
+      if (bundle.status !== 413) {
+        if (bundle.status === 401) { problem = undefined; return false }
+        if (!bundle.ok || !(bundle.headers.get('content-type') ?? '').includes('application/json')) {
+          problem = UNAVAILABLE
+          return false
+        }
+        const data = await bundle.json() as RawDataset & { variant?: string }
+        if (data.variant !== 'v2' || BUNDLE_KEYS.some(key => data[key] === undefined) ||
+            !Array.isArray(data.objects) || (!data.objects.length && !hasLocalServer())) {
+          problem = UNAVAILABLE
+          return false
+        }
+        const snapshotId = (data.derived as { snapshot_id?: unknown } | undefined)?.snapshot_id
+        setDetailSnapshot(typeof snapshotId === 'string' ? snapshotId : '')
+        register(data)
+        problem = undefined
+        return true
+      }
       for (let attempt = 0; attempt < MAX_SNAPSHOT_RETRIES; attempt++) {
         onProgress?.('실측 데이터 목록 확인 중…')
         const mRes = await request('/api/measured/view/manifest', { credentials: 'same-origin', cache: 'no-store' })
@@ -98,10 +119,12 @@ export function createDatasetSession(
               return false
             }
             const page = await pRes.json() as { items?: unknown[] }
-            if (!Array.isArray(page.items)) { problem = UNAVAILABLE; return false }
+            if (!Array.isArray(page.items) || !page.items.length || page.items.length > total - offset) {
+              problem = UNAVAILABLE
+              return false
+            }
             for (const item of page.items) items.push(item)
             emitProgress(part, items.length, total)
-            if (page.items.length === 0) break
             offset += page.items.length
           }
           if (snapshotChanged) break
@@ -145,6 +168,7 @@ export function createDatasetSession(
           },
         }
 
+        setDetailSnapshot(manifestBody.snapshot_id)
         register(raw)
         problem = undefined
         return true
