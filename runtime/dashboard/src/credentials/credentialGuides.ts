@@ -411,10 +411,10 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     sources: [{ title: 'Microsoft Entra 관리 센터 ↗', url: 'https://entra.microsoft.com/' }],
   },
   M365_CLIENT_ID: {
-    summary: 'Entra 앱 등록 Application (Client) ID (Graph 애플리케이션 권한 26종, Office 365 Management API 권한 3종, 관리자 동의)',
+    summary: 'Entra 앱 등록 Application (Client) ID (Graph 애플리케이션 권한 29종, Office 365 Management API 권한 1종, 관리자 동의)',
     steps: [
-      'Entra 앱 등록 > API permissions > Microsoft Graph > Application permissions 에 다음 26종을 넣습니다: AdministrativeUnit.Read.All, Application.Read.All, AuditLog.Read.All, BitlockerKey.ReadBasic.All, Channel.ReadBasic.All, Device.Read.All, DeviceLocalCredential.ReadBasic.All, Directory.Read.All, Domain.Read.All, ExternalConnection.Read.All, Files.Read.All, Group.Read.All, MailboxSettings.Read, OnPremDirectorySynchronization.Read.All, Organization.Read.All, Policy.Read.All, Policy.Read.PermissionGrant, RoleManagement.Read.All, SecurityAlert.Read.All, SecurityIncident.Read.All, SharePointTenantSettings.Read.All, Sites.Read.All, Team.ReadBasic.All, TeamMember.Read.All, User.Read.All, UserAuthenticationMethod.Read.All',
-      '같은 화면에서 Office 365 Management APIs > Application permissions 에 다음 3종을 넣습니다: ActivityFeed.Read, ActivityFeed.ReadDlp, ServiceHealth.Read',
+      'Entra 앱 등록 > API permissions > Microsoft Graph > Application permissions 에 다음 29종을 넣습니다: AdministrativeUnit.Read.All, Application.Read.All, AuditLog.Read.All, BitlockerKey.ReadBasic.All, Channel.ReadBasic.All, DelegatedAdminRelationship.Read.All, Device.Read.All, DeviceLocalCredential.ReadBasic.All, Directory.Read.All, Domain.Read.All, Domain-InternalFederation.Read.All, ExternalConnection.Read.All, Files.Read.All, Group.Read.All, MailboxSettings.Read, OnPremDirectorySynchronization.Read.All, Organization.Read.All, Policy.Read.All, Policy.Read.PermissionGrant, RoleManagement.Read.All, SecurityAlert.Read.All, SecurityIncident.Read.All, SharePointTenantSettings.Read.All, Sites.Read.All, Team.ReadBasic.All, TeamMember.Read.All, TeamsAppInstallation.Read.All, User.Read.All, UserAuthenticationMethod.Read.All',
+      '같은 화면에서 Office 365 Management APIs > Application permissions 에 ActivityFeed.Read 를 넣습니다',
       '[Grant admin consent] 를 눌러 관리자 동의를 줍니다.',
     ],
     notes: [
