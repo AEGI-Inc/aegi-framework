@@ -29,6 +29,9 @@ const { evalExpr, evalCond, getPath, present } = await tsImport('../../shared/ex
 const RUN_ID = options.run
 const OUT = options.out
 const cohortData = await loadCohort(COHORT, tsImport)
+if (cohortData.skippedPages?.length) {
+  console.warn(`[경고] 깨진 원본 쪽 ${cohortData.skippedPages.length}건을 건너뛰었습니다: ${cohortData.skippedPages.join(', ')}`)
+}
 const memlog = label => { if (!process.env.AEGI_NORMALIZE_MEMLOG) return; globalThis.gc?.(); console.error(`[mem] ${label} heap ${(process.memoryUsage().heapUsed / 1e9).toFixed(2)}GB at ${Math.round(process.uptime())}s, payload reads ${payloadStats.reads} (${(payloadStats.bytes / 1e9).toFixed(2)}GB)`) }
 memlog('loadCohort')
 const runtimeConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'runtime-config.json'), 'utf8'))
@@ -793,7 +796,7 @@ const runnerReport = {
   enrich_notes: enriched.notes,
   relation_rules: report.relation_rules,
   model_decisions: report.model_decisions,
-  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtimeUsedPages.has(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
+  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, skipped_pages: cohortData.skippedPages?.length ?? 0, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtimeUsedPages.has(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
   reference_outcomes: report.reference_outcomes,
   relation_outcomes: report.relation_outcomes,
   rule_source_units: runtime.outcomes,

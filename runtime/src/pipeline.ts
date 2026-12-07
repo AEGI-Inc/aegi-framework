@@ -144,6 +144,45 @@ async function deleteIntermediateSnapshot(local: LocalDb, snapshotId: string, re
   await local.exec.batch(statements)
 }
 
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err: any) {
+    return err?.code === 'EPERM'
+  }
+}
+
+function acquireCollectLock(lockFile: string): void {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true })
+  const payload = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx')
+      try {
+        fs.writeFileSync(fd, payload, 'utf8')
+      } finally {
+        fs.closeSync(fd)
+      }
+      return
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err
+      let existing: { pid?: unknown; startedAt?: unknown } | null = null
+      try {
+        existing = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
+      } catch {
+        // 깨진 잠금 파일은 죽은 것으로 보고 지운다
+      }
+      if (existing && typeof existing.pid === 'number' && existing.pid > 0 && isPidAlive(existing.pid)) {
+        const started = typeof existing.startedAt === 'string' ? existing.startedAt : '알 수 없음'
+        throw new Error(`다른 수집이 실행 중입니다 (pid ${existing.pid}, ${started})`)
+      }
+      fs.rmSync(lockFile, { force: true })
+    }
+  }
+  throw new Error(`수집 잠금 파일을 만들 수 없습니다: ${lockFile}`)
+}
+
 export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
@@ -151,6 +190,10 @@ export async function collectAndPublish(
   opts: { only?: string; signal?: AbortSignal } = {},
 ): Promise<PublishResult> {
   if (opts.signal?.aborted) throw new CollectionCancelledError()
+
+  const lockFile = path.join(DATA_DIR, 'collect.lock')
+  acquireCollectLock(lockFile)
+  try {
 
   const onlySet = opts.only ? new Set(opts.only.split(',').map(s => s.trim()).filter(Boolean)) : null
   // GitHub 토큰은 있는데 조직이 비어 있으면 소속 조직 자동 감지 및 채움
@@ -306,6 +349,9 @@ export async function collectAndPublish(
     throw new Error('받은 호출이 없다. `aegi doctor` 로 자격증명과 식별값을 확인한다')
   }
   return lastResult
+  } finally {
+    fs.rmSync(lockFile, { force: true })
+  }
 }
 
 /**
@@ -501,6 +547,13 @@ export async function importCollection(local: LocalDb, rawDir: string, runId: st
   const runs = readRuns(path.join(rawDir, 'runs'))
   const run = runId ? runs.find(r => r.run_id === runId) : runs.filter(r => Boolean(r.finished_at)).at(-1)
   if (!run) throw new Error(`${rawDir} 에 수집 실행${runId ? ` ${runId}` : ''} 이 없다 (runs/*.json)`)
+  if (!runId) {
+    const merged = mergeLatestRuns(rawDir, run, path.join(DATA_DIR, 'merged-import'), rawDir)
+    if (merged) {
+      log(`이전 수집 호출을 함께 가져옴: ${merged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
+      return normalizeAndPublish(local, merged.root, merged.runId, log, 1)
+    }
+  }
   return normalizeAndPublish(local, rawDir, run.run_id, log, 1)
 }
 

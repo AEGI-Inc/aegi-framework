@@ -63,7 +63,15 @@ export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: 
   const retryAfter = res.headers['retry-after']
   if (retryAfter !== undefined) {
     const after = Number(retryAfter)
-    return Number.isFinite(after) && after > 0 ? after : 1
+    if (Number.isFinite(after)) {
+      return after > 0 ? Math.min(after, RATE_RESET_ISO_WAIT_MAX_SECONDS) : 1
+    }
+    const dateMs = Date.parse(retryAfter)
+    if (Number.isFinite(dateMs)) {
+      const wait = Math.ceil((dateMs - nowMs) / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
+    return 1
   }
   const resetHeader = res.headers['x-rate-limit-reset']
   const reset = resetHeader === undefined ? NaN : Number(resetHeader)
@@ -72,7 +80,12 @@ export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: 
     return Math.min(Math.max(wait, 1), RATE_RESET_WAIT_MAX_SECONDS)
   }
   const isoResetHeader = res.headers['x-ratelimit-reset']
-  if (isoResetHeader !== undefined && !Number.isFinite(Number(isoResetHeader))) {
+  if (isoResetHeader !== undefined) {
+    const epochReset = isoResetHeader.trim() === '' ? NaN : Number(isoResetHeader)
+    if (Number.isFinite(epochReset)) {
+      const wait = Math.ceil(epochReset - nowMs / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
     const isoResetMs = Date.parse(isoResetHeader)
     if (Number.isFinite(isoResetMs)) {
       const wait = Math.ceil((isoResetMs - nowMs) / 1000) + 1
@@ -114,7 +127,8 @@ export class HttpLayer {
         continue
       }
       const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
-      if ((res.status === 429 || awsThrottle) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
+      const is403RateLimit = res.status === 403 && (res.headers['x-ratelimit-remaining'] === '0' || res.headers['retry-after'] !== undefined)
+      if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue

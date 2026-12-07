@@ -4,8 +4,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Credentials, type CollectorConfig } from './config'
-import { HttpLayer, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { atomicUpdateEnvFile, Credentials, parseEnvFile, type CollectorConfig } from './config'
+import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
 import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner } from './lib/runner'
 import { slackCalls } from './providers/slack'
@@ -186,4 +189,151 @@ test('SaaS 에 꺼진 기능을 부른 호출은 실패가 아니라 건너뜀�
   const okta = await runner().runAll([{ id: 'OK-X', provider: 'okta', title: 'x', credential: 'CRED-OK-01', run: async () => { throw new CallError('forbidden', 401, 'feature_not_enabled', 'E0000015') } }], {})
   assert.equal(okta.calls[0].completeness, 'skipped')
   assert.match(okta.calls[0].reasons[0], /^feature_not_enabled:/)
+})
+
+test('1. 같은 다음 쪽이 반복되면 모든 paginate 방식에서 partial(page_token_repeated)로 멈춘다', async () => {
+  const cases: Array<{ name: string; paginate: any; res: () => HttpResponse }> = [
+    { name: 'slack', paginate: { kind: 'slack' }, res: () => json(200, { items: [{ id: 1 }], response_metadata: { next_cursor: 'same-cursor' } }) },
+    { name: 'google', paginate: { kind: 'google' }, res: () => json(200, { items: [{ id: 1 }], nextPageToken: 'same-token' }) },
+    { name: 'link', paginate: { kind: 'link' }, res: () => json(200, { items: [{ id: 1 }] }, { link: '<https://example.test/items?page=2>; rel="next"' }) },
+    { name: 'jira-token', paginate: { kind: 'jira-token' }, res: () => json(200, { items: [{ id: 1 }], nextPageToken: 'same-jira', isLast: false }) },
+    { name: 'confluence', paginate: { kind: 'confluence' }, res: () => json(200, { items: [{ id: 1 }], _links: { next: '/items?cursor=same-conf' } }) },
+    { name: 'salesforce', paginate: { kind: 'salesforce' }, res: () => json(200, { items: [{ id: 1 }], nextRecordsUrl: '/items?next=same-sf', done: false }) },
+  ]
+  for (const c of cases) {
+    let count = 0
+    const h = harness([
+      route('GET', '/items', () => {
+        count++
+        if (count > 5) throw new Error(`${c.name}: infinite pagination loop`)
+        return c.res()
+      }),
+    ], {})
+    const run = await h.runner().runAll([{
+      id: `PAG-${c.name}`, provider: 'slack', title: c.name, credential: 'CRED-X',
+      run: async api => {
+        await api.list({ url: 'https://example.test/items', auth: null, paginate: c.paginate, items: b => b.items })
+      },
+    }], {})
+    assert.ok(count <= 2, `${c.name}: 요청 수 ${count} <= 2`)
+    assert.equal(run.calls[0].completeness, 'partial', `${c.name}: partial`)
+    assert.ok(run.calls[0].reasons.includes('page_token_repeated'), `${c.name}: reasons=${run.calls[0].reasons}`)
+  }
+})
+
+test('2. 200 HTML 본문이면 html_response 오류로 실패하고, items 가 배열이 아니면 partial(items_not_array)로 0건 처리한다', async () => {
+  const hHtml = harness([
+    route('GET', '/html', () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '  <!DOCTYPE html><html><body>SSO Login</body></html>' })),
+  ], {})
+  const runHtml = await hHtml.runner().runAll([{
+    id: 'HTML-01', provider: 'slack', title: 'html', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/html', auth: null, paginate: { kind: 'none' }, items: b => b })
+    },
+  }], {})
+  assert.equal(runHtml.calls[0].completeness, 'failed')
+  assert.equal(runHtml.calls[0].error_code, 'html_response')
+  assert.equal(runHtml.calls[0].record_count, 0)
+  assert.equal(rawFiles(hHtml.store).length, 0)
+
+  const hObj = harness([
+    route('GET', '/obj', () => json(200, { unexpected: 'object' })),
+  ], {})
+  const runObj = await hObj.runner().runAll([{
+    id: 'OBJ-01', provider: 'slack', title: 'obj', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/obj', auth: null, paginate: { kind: 'none' }, items: b => b })
+    },
+  }], {})
+  assert.equal(runObj.calls[0].completeness, 'partial')
+  assert.ok(runObj.calls[0].reasons.includes('items_not_array'))
+  assert.equal(runObj.calls[0].record_count, 0)
+})
+
+test('3. Retry-After 는 숫자 상한(3700)과 HTTP 날짜 형식을 모두 처리한다', () => {
+  const nowMs = Date.UTC(2026, 9, 21, 7, 26, 0) // 2026-10-21T07:26:00Z
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': '86400' }, body: {} }, 1, nowMs), 3700)
+  const futureHttpDate = new Date(nowMs + 120_000).toUTCString() // 120초 뒤
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': futureHttpDate }, body: {} }, 1, nowMs), 121)
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': 'not-a-date' }, body: {} }, 1, nowMs), 1)
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': '-5' }, body: {} }, 1, nowMs), 1)
+})
+
+test('4. 깨진 cursors.json 은 broken-* 로 옮기고 빈 커서로 수집을 계속하며 실행 로그에 남긴다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-cursor-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'cursors.json'), '{"slack.audit": {"last_event_at": ', 'utf8')
+    const store = new CollectStore(dir, 'run-broken-cursor')
+    const logs: string[] = []
+    const runner = new Runner({
+      store,
+      http: new HttpLayer({ transport: async () => json(200, {}), retryDelayMs: 0 }),
+      period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' },
+      log: line => logs.push(line),
+    })
+    const run = await runner.runAll([{ id: 'X-01', provider: 'slack', title: 'ok', credential: 'CRED-X', run: async () => {} }], {})
+    assert.equal(run.calls[0].completeness, 'full')
+    const files = fs.readdirSync(dir)
+    assert.ok(files.some(f => f.startsWith('cursors.json.broken-')), `broken 파일이 있어야 함: ${files.join(', ')}`)
+    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(dir, 'cursors.json'), 'utf8')))
+    assert.ok(logs.some(l => l.includes('cursors.json')), `로그에 cursors.json 경고가 있어야 함: ${logs.join(' | ')}`)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('6. GitHub 403 한도 초과는 대기 후 재시도하고, x-ratelimit-reset 숫자(epoch)도 기다리며, 일반 403 은 forbidden 으로 처리한다', async () => {
+  const nowMs = Date.UTC(2026, 9, 21, 7, 0, 0)
+  const resetEpoch = Math.floor(nowMs / 1000) + 30
+  // 429 + 숫자 x-ratelimit-reset
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'x-ratelimit-reset': String(resetEpoch) }, body: {} }, 1, nowMs), 31)
+
+  // 403 + remaining 0 + reset(지금+30초) 다음 200
+  let n1 = 0
+  const http1 = new HttpLayer({
+    transport: async () => (++n1 === 1 ? json(403, { message: 'rate limit' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetEpoch) }) : json(200, { ok: true })),
+    retryDelayMs: 0,
+    now: () => nowMs,
+  })
+  const res1 = await http1.send('https://api.github.com/orgs/test', null)
+  assert.equal(res1.status, 200)
+  assert.equal(n1, 2)
+
+  // 403 + retry-after 5 다음 200
+  let n2 = 0
+  const http2 = new HttpLayer({
+    transport: async () => (++n2 === 1 ? json(403, { message: 'secondary' }, { 'retry-after': '5' }) : json(200, { ok: true })),
+    retryDelayMs: 0,
+    now: () => nowMs,
+  })
+  const res2 = await http2.send('https://api.github.com/orgs/test', null)
+  assert.equal(res2.status, 200)
+  assert.equal(n2, 2)
+
+  // 403 + 한도 헤더 없음 -> forbidden 그대로
+  const hForbid = harness([route('GET', '/forbid', () => json(403, { message: 'Forbidden' }))], {})
+  const runForbid = await hForbid.runner().runAll([{
+    id: 'GH-403', provider: 'github', title: 'forbid', credential: 'CRED-GH',
+    run: async api => { await api.get({ url: 'https://api.github.com/forbid', auth: null }) },
+  }], {})
+  assert.equal(runForbid.calls[0].completeness, 'failed')
+  assert.equal(runForbid.calls[0].error_code, 'http_403')
+  assert.equal(hForbid.saas.requests.length, 1)
+})
+
+test('8. parseEnvFile 과 atomicUpdateEnvFile 은 줄 앞 export KEY=값 을 허용하고 갱신 시 중복 없이 KEY=새값 으로 쓴다', () => {
+  assert.deepEqual(parseEnvFile('export A=1\nB=two#keep\n# export C=3\n'), { A: '1', B: 'two#keep' })
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-env-'))
+  try {
+    const envFile = path.join(dir, '.env')
+    fs.writeFileSync(envFile, 'export A=1\nB=2\n', 'utf8')
+    atomicUpdateEnvFile(envFile, { A: '2' })
+    const updated = fs.readFileSync(envFile, 'utf8')
+    assert.deepEqual(parseEnvFile(updated), { A: '2', B: '2' })
+    const aLines = updated.split(/\r?\n/).filter(l => l.includes('A='))
+    assert.deepEqual(aLines, ['A=2'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

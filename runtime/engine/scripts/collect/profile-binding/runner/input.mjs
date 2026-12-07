@@ -8,13 +8,18 @@ export async function loadCohort(cohort, tsImport) {
   const { isRovoUiEnvelope } = await tsImport('../../imports/rovo.ts', import.meta.url)
   const recordFile = path.join(cohort.root, 'runs', cohort.run + '.json')
   if (!fs.existsSync(recordFile)) throw new Error(`Collection run record missing: ${recordFile}`)
-  let record = JSON.parse(fs.readFileSync(recordFile, 'utf8'))
+  let record
+  try {
+    record = JSON.parse(fs.readFileSync(recordFile, 'utf8'))
+  } catch (err) {
+    throw new Error(`Collection run record parse error (${recordFile}): ${err instanceof Error ? err.message : String(err)}`)
+  }
   if (record.run_id !== cohort.run || !Array.isArray(record.calls) || !record.finished_at) throw new Error('Collection run must be completed and match --run')
   // --without: 그 SaaS(provider) 또는 그 호출(provider:call)이 없던 것처럼 읽는다. 수집 기록의 호출 목록에서도 뺀다
   const without = cohort.without ?? []
   const dropped = (provider, call) => without.includes(provider) || without.includes(`${provider}:${call}`)
   if (without.length) record = { ...record, calls: record.calls.filter(c => !dropped(c.provider, c.call_id)) }
-  const dir = path.join(cohort.root, 'raw', cohort.run), pages = []
+  const dir = path.join(cohort.root, 'raw', cohort.run), pages = [], skippedPages = []
   if (!fs.existsSync(dir)) throw new Error('Collection run has no raw directory')
   const calls = new Set(record.calls.map(c => `${c.provider}\0${c.call_id}`))
   const envCacheMb = process.env.AEGI_NORMALIZE_PAYLOAD_CACHE_MB
@@ -32,7 +37,13 @@ export async function loadCohort(cohort, tsImport) {
     if (!fs.statSync(providerDir).isDirectory() || without.includes(provider)) continue
     for (const file of fs.readdirSync(providerDir).filter(f => f.endsWith('.json')).sort()) {
       const full = path.join(providerDir, file)
-      const env = JSON.parse(fs.readFileSync(full, 'utf8'))
+      let env
+      try {
+        env = JSON.parse(fs.readFileSync(full, 'utf8'))
+      } catch {
+        skippedPages.push(`${provider}/${file}`)
+        continue
+      }
       if (env.provider === provider && dropped(provider, env.call_id)) continue
       if (env.provider !== provider || !calls.has(`${provider}\0${env.call_id}`)) throw new Error(`Raw page does not match run record: ${provider}/${file}`)
       if (env.http_status < 200 || env.http_status >= 300 || !Number.isInteger(env.http_status)) {
@@ -46,9 +57,14 @@ export async function loadCohort(cohort, tsImport) {
       pages.push(page)
     }
   }
-  if (!pages.length) throw new Error('Collection run has no successful raw pages')
+  if (!pages.length) {
+    const detail = skippedPages.length
+      ? ` (깨진 원본 ${skippedPages.length}건 건너뜀: ${skippedPages.slice(0, 5).join(', ')})`
+      : ''
+    throw new Error(`Collection run has no successful raw pages${detail}`)
+  }
   // Evidence and coverage must use exactly the same run as Profile extraction.
-  return { pages, raw: new RawSet([{ record, pages }]) }
+  return { pages, raw: new RawSet([{ record, pages }]), skippedPages }
 }
 
 /** 원본 파일의 payload 를 읽어 최근에 쓴 것부터 budget 바이트(파일 크기 기준)까지 기억한다 */
