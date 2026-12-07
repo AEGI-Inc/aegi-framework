@@ -95,6 +95,19 @@ export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: 
   return Math.min(2 ** (attempt - 1), RATE_BACKOFF_MAX_SECONDS)
 }
 
+/**
+ * Google API 는 호출 한도 초과를 429 말고 403 으로도 알린다. 권한 오류 403 과는 본문 error.errors[].reason 으로 가른다.
+ * userRateLimitExceeded·rateLimitExceeded: 사용자·프로젝트 요청 속도 한도, quotaExceeded: 동시 요청 한도. 하루 한도(dailyLimitExceeded)는 다시 보내도 같아서 뺀다.
+ * https://developers.google.com/workspace/admin/directory/v1/limits , https://developers.google.com/workspace/gmail/api/guides/handle-errors
+ */
+const GOOGLE_RATE_LIMIT_REASONS = new Set(['userRateLimitExceeded', 'rateLimitExceeded', 'quotaExceeded'])
+export function isGoogleRateLimitResponse(res: HttpResponse): boolean {
+  if (res.status !== 403 || !res.body || typeof res.body !== 'object') return false
+  const errors = (res.body as { error?: { errors?: unknown } }).error?.errors
+  return Array.isArray(errors) && errors.some(e => GOOGLE_RATE_LIMIT_REASONS.has(String((e as { reason?: unknown })?.reason)))
+}
+const isGoogleRequest = (req: HttpRequest): boolean => /^https:\/\/[^/]*\.googleapis\.com\//.test(req.url)
+
 export class HttpLayer {
   constructor(private opts: HttpLayerOptions) {}
 
@@ -124,6 +137,12 @@ export class HttpLayer {
         if (!isNetworkError(err) || serverRetries >= 3) throw err
         serverRetries++
         await sleep(serverRetries * this.opts.retryDelayMs)
+        continue
+      }
+      // Google 의 한도 403 은 429 처럼 기다렸다 다시 보낸다 (헤더가 없어 지수 백오프)
+      if (isGoogleRequest(req) && isGoogleRateLimitResponse(res) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
+        rateRetries++
+        await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue
       }
       const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)

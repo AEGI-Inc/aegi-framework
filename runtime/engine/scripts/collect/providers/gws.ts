@@ -7,7 +7,8 @@
  */
 import { buildUrl, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { googleDwdAuthFactory, oauthRefreshTokenAuth, type GoogleKey } from '../lib/auth'
-import type { Auth } from '../lib/http'
+import { isGoogleRateLimitResponse, type Auth } from '../lib/http'
+import { mapLimit } from '../lib/concurrency'
 import { missingCredential } from '../config'
 import { maxIso, streamStart, type ProviderContext } from './common'
 import { runProbes, type ProbeTarget } from './probes'
@@ -55,7 +56,12 @@ const CI = 'https://cloudidentity.googleapis.com/v1'
  * GWS 는 호출마다 가장 대상·범위가 다른 토큰을 쓴다. 토큰 교환이 된 뒤의 401 은 자격증명이 죽은 것이 아니라
  * 그 호출의 관리자 권한 부족이다(09-27 GW-05 tokens 401). 그래서 403 처럼 그 호출만 실패시킨다.
  */
-export const gwsClassifier: Classifier = res => (res.status === 401 ? { kind: 'forbidden', code: 'http_401' } : httpClassifier(res))
+export const gwsClassifier: Classifier = res => {
+  if (res.status === 401) return { kind: 'forbidden', code: 'http_401' }
+  // 다시 보내고도 풀리지 않은 한도 403 은 권한 오류(http_403)와 구분해 남긴다
+  if (isGoogleRateLimitResponse(res)) return { kind: 'api', code: 'rate_limited' }
+  return httpClassifier(res)
+}
 /**
  * Apps Script getContent 응답에 매니페스트 요약을 붙인다 (GW-09·GW-12, SC-H).
  * 코드 본문(files[].source)은 지금처럼 정리 단계에서 지문이 된다 — 여기서는 본문을 남기지 않는다.
@@ -87,6 +93,8 @@ export function summarizeScriptContent(body: any): any {
 const FILE_FIELDS = 'nextPageToken,files(id,name,mimeType,owners(emailAddress,permissionId),parents,driveId,shared,webViewLink,createdTime,modifiedTime)'
 const PERM_FIELDS = 'nextPageToken,permissions(id,type,role,emailAddress,domain,allowFileDiscovery,deleted,displayName,pendingOwner)'
 const DRIVE_PERM_CONCURRENCY = 8
+/** 사용자·그룹마다 도는 조회를 한 번에 몇 개 보낼지. 요청 수는 그대로다. 한도 초과는 HTTP 층이 기다렸다 다시 보낸다 */
+export const GWS_FANOUT_CONCURRENCY = 4
 
 async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
   if (items.length === 0) return
@@ -208,15 +216,15 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         },
       })
       state.groupsListed = inventorySeen && !inventoryFailed
-      for (const grp of state.groups) {
+      await mapLimit(state.groups, GWS_FANOUT_CONCURRENCY, async grp => {
         await api.optional(`members:${grp.email}`, () => list(api, admin(GWS_COLLECT_SCOPES.member), buildUrl(`${DIR}/groups/${grp.id}/members`, { maxResults: 200 }), b => b?.members ?? [], { group: grp.email }))
-      }
+      })
     }),
     call('GW-05', '사용자 승인 서드파티 앱 토큰', async api => {
       // 실제 권한은 테넌트/수집 주체마다 다르다. 관리자도 시도하고 사용자별 실패만 partial로 남긴다.
-      for (const u of state.users) {
+      await mapLimit(state.users, GWS_FANOUT_CONCURRENCY, async u => {
         await api.optional(`tokens:${u.primaryEmail}`, () => api.get({ classify: gwsClassifier, url: `${DIR}/users/${u.id}/tokens`, auth: admin(GWS_COLLECT_SCOPES.security), params: { user: u.primaryEmail } }))
-      }
+      })
     }, () => (state.users.length ? null : 'depends_on:GW-03')),
     call('GW-06', '관리자 역할·배정', async api => {
       const auth = admin(GWS_COLLECT_SCOPES.role)
@@ -304,33 +312,35 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     // 사용자마다 가장해 불러야 나온다 (GW-09 는 주인 것만). 정지·보관 계정은 토큰 교환이 GWS 전체를 멈출 수 있어 뺀다
     call('GW-13', 'Apps Script 사용자별 실행 이력', async api => {
       const active = state.users.filter(u => !u.suspended && !u.archived)
-      for (const sc of scripts()) {
-        for (const u of active) {
+      // 받는 것은 동시에, state.executions 에 넣는 것은 스크립트·사용자 순서 그대로
+      const pairs = scripts().flatMap(sc => active.map(u => ({ sc, u }))).map((p, i) => ({ ...p, i }))
+      const got: any[][] = []
+      await mapLimit(pairs, GWS_FANOUT_CONCURRENCY, async ({ sc, u, i }) => {
           const rows = await api.optional(`processes:${u.primaryEmail}`, () =>
             list(api, as(u.primaryEmail, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.scriptId': sc.id, pageSize: 200 }), b => b?.processes ?? [], { script: sc.id, owner: sc.owner, user: u.primaryEmail }, { maxPages: 10 }))
-          for (const p of rows ?? []) state.executions.push({ user: u.primaryEmail, script: sc.id, processType: p?.processType, startTime: p?.startTime, duration: p?.duration })
-        }
-      }
+          got[i] = rows ?? []
+      })
+      for (const { sc, u, i } of pairs) for (const p of got[i] ?? []) state.executions.push({ user: u.primaryEmail, script: sc.id, processType: p?.processType, startTime: p?.startTime, duration: p?.duration })
       state.executionsCollected = true
     }, () => (isOAuth && !hasScope('script.processes') ? 'scope_not_granted:script.processes' : !state.scripts.size ? 'not_found:Apps Script 없음' : state.users.length ? null : 'depends_on:GW-03')),
     // 사용자별 전체 Apps Script 실행 이력 (스크립트 필터 없음). 문서에 묶인 스크립트는 어떤 목록 API 에도 안 나와,
     // 그 스크립트가 누구 이름으로 언제 돌았는지(프로젝트 이름, 함수, 트리거 종류)가 유일한 발견 경로다. 스크립트 id 는 주지 않는다
     call('GW-16', 'Apps Script 실행 이력 (사용자별 전체, 목록에 없는 스크립트 발견)', async api => {
-      for (const user of activeUsers()) {
+      await mapLimit(activeUsers(), GWS_FANOUT_CONCURRENCY, async user => {
         await api.optional(`processes:${user}`, () =>
           list(api, as(user, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.startTime': config.since, pageSize: 200 }), b => b?.processes ?? [], { user }, { maxPages: 10 }))
-      }
+      })
     }, () => (isOAuth && !hasScope('script.processes') ? 'scope_not_granted:script.processes' : state.users.length ? null : 'depends_on:GW-03')),
     // 자동 전달 설정 (SC-G). 사용자마다 그 사용자를 가장해 읽는다. 메일 본문은 읽지 않는다
     call('GW-15', 'Gmail 자동 전달 설정, 전달 주소, 메일 위임', async api => {
       const active = state.users.filter(u => !u.suspended && !u.archived)
-      for (const u of active) {
+      await mapLimit(active, GWS_FANOUT_CONCURRENCY, async u => {
         const auth = as(u.primaryEmail, GWS_COLLECT_SCOPES.gmailSettings)
         await api.optional(`gmail:${u.primaryEmail}:auto`, () => api.get({ classify: gwsClassifier, url: 'https://gmail.googleapis.com/gmail/v1/users/me/settings/autoForwarding', auth, params: { user: u.primaryEmail, kind: 'autoForwarding' } }))
         await api.optional(`gmail:${u.primaryEmail}:addresses`, () => api.get({ classify: gwsClassifier, url: 'https://gmail.googleapis.com/gmail/v1/users/me/settings/forwardingAddresses', auth, params: { user: u.primaryEmail, kind: 'forwardingAddresses' } }))
         // 메일 위임 (V2-R1). 같은 gmail.settings.basic 범위로 읽는다(users.settings.delegates.list)
         await api.optional(`gmail:${u.primaryEmail}:delegates`, () => api.get({ classify: gwsClassifier, url: 'https://gmail.googleapis.com/gmail/v1/users/me/settings/delegates', auth, params: { user: u.primaryEmail, kind: 'delegates' } }))
-      }
+      })
     }, () => (!state.users.length ? 'depends_on:GW-03' : (g.grantedScopes ?? []).includes('gmail.settings.basic') ? null : 'scope_not_granted:gmail.settings.basic')),
     // 웹앱 실행 시각의 토큰 사용 기록 (Reports token activity). 실행이 실제로 그 사용자의 토큰으로 API 를 불렀는지
     // (api_name·method_name·num_response_bytes) 를 본다. 전체 activity 는 너무 많아(09-27 25만 건) 실행 전후 구간만 받는다
@@ -367,9 +377,9 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     }),
     call('GW-18', '사용자 앱 비밀번호 (Asp)', async api => {
       const auth = admin(GWS_COLLECT_SCOPES.security)
-      for (const u of activeUsers()) {
+      await mapLimit(activeUsers(), GWS_FANOUT_CONCURRENCY, async u => {
         await api.optional(`asps:${u}`, () => list(api, auth, `${DIR}/users/${encodeURIComponent(u)}/asps`, b => b?.items ?? [], { user: u }))
-      }
+      })
     }, () => (state.users.length ? null : 'depends_on:GW-03')),
     call('GW-19', '공유 드라이브 및 권한', async api => {
       // drives.list: drive.readonly 가 필요하다. 권한 목록은 기존 metadata.readonly 토큰으로 읽는다.
@@ -387,17 +397,16 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     // 그룹 설정 (V2-P3, 판단표 3차 C02). 누가 가입, 열람, 게시할 수 있는지와 외부 멤버 허용을 그룹 속성으로 받는다. alt=json 이 없으면 Atom XML 로 온다
     call('GW-21', '그룹 설정 (Groups Settings)', async api => {
       const auth = admin(GWS_COLLECT_SCOPES.groupSettings)
-      for (const grp of state.groups) {
-        if (!grp?.email) continue
+      await mapLimit(state.groups.filter(grp => grp?.email), GWS_FANOUT_CONCURRENCY, async grp => {
         await api.optional(`group_settings:${grp.email}`, () => api.get({ classify: gwsClassifier, url: buildUrl(`https://www.googleapis.com/groups/v1/groups/${encodeURIComponent(grp.email)}`, { alt: 'json' }), auth, params: { group: grp.email } }))
-      }
+      })
     }, () => (!state.groups.length ? state.groupsListed ? 'not_found:Google 그룹 없음' : 'depends_on:GW-04' : (g.grantedScopes ?? []).includes('apps.groups.settings') ? null : 'scope_not_granted:apps.groups.settings')),
     // V2-P2 (판단표 3차 B21, B24, B25): 조건 없는 것. B23(구독, Forms watch)은 목록 API 가 호출한 프로젝트 것만 줘서 보류(V2-OPEN-27)
     // 캘린더 공유 규칙. 사용자마다 그 사용자를 가장해 기본 캘린더(primary)의 ACL 만 읽는다. 일정 내용은 읽지 않는다
     call('GW-22', '캘린더 공유 규칙 (기본 캘린더 ACL)', async api => {
-      for (const u of activeUsers()) {
+      await mapLimit(activeUsers(), GWS_FANOUT_CONCURRENCY, async u => {
         await api.optional(`calendar_acl:${u}`, () => list(api, as(u, GWS_COLLECT_SCOPES.calendarAcl), buildUrl('https://www.googleapis.com/calendar/v3/calendars/primary/acl', { maxResults: 250 }), b => b?.items ?? [], { user: u }))
-      }
+      })
     }, () => (isOAuth && !hasScope('calendar.acls.readonly') ? 'scope_not_granted:calendar.acls.readonly' : state.users.length ? null : 'depends_on:GW-03')),
     call('GW-23', '외부 공유 허용 도메인 (Cloud Identity)', async api => {
       await list(api, admin(GWS_COLLECT_SCOPES.allowlistedDomains), `${CI}/allowlistedDomains`, b => b?.allowlistedDomains ?? [])
