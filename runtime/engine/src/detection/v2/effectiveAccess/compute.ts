@@ -29,7 +29,7 @@ type RulesInput = ComputeInput & { fromRules: RuleRows }
 
 /** 일반 규칙 (General Access Graph). 규칙 파일이 계산한 행을 EA_RULES 차례로 넣는다 */
 function generalRules(input: RulesInput, ctx: RowContext, rows: EffectiveAccessRow[]): void {
-  for (const id of EA_RULES) rows.push(...input.fromRules[id](ctx))
+  for (const id of EA_RULES) for (const row of input.fromRules[id](ctx)) rows.push(row)
 }
 
 export function ruleInputs(graph: GraphStoreV2): Record<EaRuleId, number> {
@@ -48,7 +48,7 @@ export function ruleInputs(graph: GraphStoreV2): Record<EaRuleId, number> {
 
 export function computeEffectiveAccess(input: RulesInput): EffectiveAccessFile {
   const viewVersions = [...input.graph.linksById.values()].map(l => l.source?.view_version).filter((v): v is number => typeof v === 'number')
-  const ctx: RowContext = { computedAt: input.computedAt, inputsViewVersion: viewVersions.length ? Math.max(...viewVersions) : 1 }
+  const ctx: RowContext = { computedAt: input.computedAt, inputsViewVersion: viewVersions.length ? viewVersions.reduce((m, v) => (v > m ? v : m), -Infinity) : 1 }
   const rows: EffectiveAccessRow[] = []
   generalRules(input, ctx, rows)
   const seen = new Set<string>()

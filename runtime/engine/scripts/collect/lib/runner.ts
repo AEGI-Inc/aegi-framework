@@ -456,7 +456,7 @@ export class Runner {
         if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
         self.pagesByCall.get(key)!.push({ url: p.endpoint, request_params: p.params ?? {}, payload })
       }
-      self.labels.push(...sanitizer.labels.map((l: LabelHit) => ({ ...l, run_id: self.opts.store.runId, provider: call.provider, call_id: call.id, file })))
+      for (const l of sanitizer.labels) self.labels.push({ ...l, run_id: self.opts.store.runId, provider: call.provider, call_id: call.id, file })
       return payload
     }
 

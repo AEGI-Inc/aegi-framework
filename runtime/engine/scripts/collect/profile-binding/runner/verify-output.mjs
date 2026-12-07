@@ -186,16 +186,24 @@ check('model_version_matches_input',manifest.object_model.version===modelFreeze.
 // Okta API 토큰(00 + base64url 40자)이 16진수 글자만으로 될 확률은 약 3e-19 다. 「00」으로 시작하는 git SHA 같은 16진수 값은 칸 이름과 상관없이 토큰으로 보지 않는다
 const TOKEN = [/^xox[abposr]-/, /hooks\.slack\.com\/services\//, /^gh[pousr]_[A-Za-z0-9]{20,}/, /^00(?![0-9A-Fa-f]+$)[A-Za-z0-9_-]{38,}$/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/]
 const SECRET_LEAF = new Set(['access_token', 'refresh_token', 'client_secret', 'signing_secret', 'verification_token', 'bot_access_token', 'app_token', 'api_token', 'sharedSecret', 'privateKeyData', 'password', 'passwordHash', 'passwordSalt'])
+const JWK_PUBLIC_FIELDS = new Set(['n', 'e', 'x', 'y'])
+const JWK_SECRET_FIELDS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'k']
+const isJwkPublic = (parent, key) =>
+  JWK_PUBLIC_FIELDS.has(key) &&
+  parent && typeof parent === 'object' && !Array.isArray(parent) &&
+  typeof parent.kty === 'string' &&
+  !JWK_SECRET_FIELDS.some(s => s in parent && parent[s] != null)
 const leaks = []
-const scan = (v, where) => {
+const scan = (v, where, parent, key) => {
   if (typeof v === 'string') {
     const digest = /(?:^|[._])(?:sha|sha1|sha256|fingerprint)(?:$|_)/i.test(where) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(v)
     // 2026-11-08: JWKS·JsonWebKey 객체의 공개키 성분(n·e·x·y)은 비밀이 아니다. RSA 모듈러스가 「00」으로 시작하면 Okta 토큰 모양에 걸렸다(3회차 Okta 수집 앱 키, OK-07·08)
-    const jwkPublic = /(?:\.jwks\.keys\[\d+\]|WebKey:[^.]+)\.(?:n|e|x|y)$/.test(where)
+    // 2026-12-07: UserFactor.profile.keys[n] 등 경로와 무관하게 문자열 kty 와 비밀 성분 없음으로 공개키 성분을 판별한다
+    const jwkPublic = isJwkPublic(parent, key)
     if (!digest && !jwkPublic && TOKEN.some(r => r.test(v))) leaks.push(where)
   }
-  else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${where}[${i}]`))
-  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (SECRET_LEAF.has(k) && x != null && x !== '') leaks.push(`${where}.${k}`); scan(x, `${where}.${k}`) }
+  else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${where}[${i}]`, v, i))
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (SECRET_LEAF.has(k) && x != null && x !== '') leaks.push(`${where}.${k}`); scan(x, `${where}.${k}`, v, k) }
 }
 for (const o of objects) scan(o.canonical.properties, o.fixture_key)
 scan(relations,'relations');scan(links,'links');scan(observations,'observations');scan(evidenceLinks,'evidence_links')

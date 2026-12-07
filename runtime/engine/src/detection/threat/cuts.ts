@@ -56,7 +56,7 @@ function runAsOf(g: JudgeGraph): ReadonlySet<string> {
     for (const e of g.edges) if (e.kind === '실행 신원' && e.from !== e.to) push(next, e.from, e.to)
     const seen = new Set<string>()
     const stack = Object.keys(g.nodes).filter(k => g.nodes[k].kind === 'auto').flatMap(k => next.get(k) ?? [])
-    while (stack.length) { const k = stack.pop()!; if (seen.has(k)) continue; seen.add(k); stack.push(...(next.get(k) ?? [])) }
+    while (stack.length) { const k = stack.pop()!; if (seen.has(k)) continue; seen.add(k); for (const nxt of next.get(k) ?? []) stack.push(nxt) }
     s = seen
     RUN_AS.set(g, s)
   }

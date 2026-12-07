@@ -504,7 +504,7 @@ for (let pass = 0; pass < 2 && deferred.length; pass++) {
     if (!item && pass === 0 && st(d.P.file).rejected > before) { st(d.P.file).rejected--; report.records--; st(d.P.file).records--; report.rejected_identity.pop(); retry.push(d) }
   }
   deferred.length = 0
-  deferred.push(...retry)
+  for (const item of retry) deferred.push(item)
 }
 
 // ---------- 참조와 관계 ----------

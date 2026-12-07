@@ -1107,7 +1107,8 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       const hidden = (rows: Row[], on: boolean) => { if (on) for (const r of writeRows(rows)) if (r.ty.includes(UNAUTH)) r.f.add(HIDDEN) }
       hidden(sure, s.hid)
       hidden(more, a.hid)
-      res.push(...sure, ...more)
+      for (const r of sure) res.push(r)
+      for (const r of more) res.push(r)
       // 승인 범위 안의 읽기는 위협이 아니다. 기준선이 없을 때 서는 읽기 유형을 승인됨으로 Access Gap 벤에 남긴다
       // 조직 밖 목적지에 닿는 데이터 흐름으로 얻은 읽기는 위협 판정과 같이 데이터 반출로 남긴다
       if (approved) {

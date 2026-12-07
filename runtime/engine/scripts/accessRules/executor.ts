@@ -462,7 +462,7 @@ class Executor {
         }
         at[s.name] = via.length
         if (s.kind === 'relation') via.push(relationVia(b.hops[s.name].rel, this.graph))
-        else via.push(...b.links[s.name])
+        else for (const v of b.links[s.name]) via.push(v)
       }
       const index = (h: string) => at[h]
       const undecomposed: EaUndecomposed[] = []

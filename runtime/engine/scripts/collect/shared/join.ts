@@ -399,7 +399,8 @@ export function runJoin(
     const entryId = new Map<Entry, number>()
     const pairId = (x: Entry, y: Entry) => `${entryId.get(x) ?? entryId.set(x, entryId.size).get(x)}|${entryId.get(y) ?? entryId.set(y, entryId.size).get(y)}`
     if (same === 'co_occurs') {
-      result.unjoined.push(...[...missA, ...missB].filter(m => m.why === 'no_material'))
+      for (const m of missA) if (m.why === 'no_material') result.unjoined.push(m)
+      for (const m of missB) if (m.why === 'no_material') result.unjoined.push(m)
       for (const f of fields) {
         if (f.kind !== name || f.side !== 'record') continue
         if (!(f.source! in records)) {
@@ -413,7 +414,8 @@ export function runJoin(
         }
       }
     } else {
-      result.unjoined.push(...missA, ...missB)
+      for (const m of missA) result.unjoined.push(m)
+      for (const m of missB) result.unjoined.push(m)
       const bBy = new Map<string, Entry[]>()
       for (const y of B) (bBy.get(y.value) ?? bBy.set(y.value, []).get(y.value)!).push(y)
       const hitB = new Set<Entry>()
