@@ -111,7 +111,7 @@ export function outsideAccounts(graph: GraphStoreV2, opts: { hr?: readonly HrLea
   }
   // Cross-SaaS Shadow IAM (SC-M365-04, SC-SF-03, SC-SF-04, SC-SNOW-03):
   // 권위 IdP(okta, gws) 계정이 비활성화·퇴사 상태인데 강하게 연결된 다른 SaaS 계정이 활성으로 남아 있으면
-  // 그 사람 묶음을 조직 밖으로 두어 남은 직접 권한을 ThreatV2 비인가 접근으로 판정한다.
+  // 그 사람 묶음을 조직 밖으로 두어 남은 직접 권한을 ThreatV2 비인가 접근과 데이터 반출로 판정한다(조직 밖 사람, 2026-12-07 결정).
   for (const link of graph.linksById?.values() ?? []) {
     const members = (link.set ?? [])
       .map(m => graph.objectsByKey.get(m.object_key))

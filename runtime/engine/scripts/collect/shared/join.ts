@@ -227,9 +227,12 @@ export function normalize(value: unknown, transform: CrosswalkField['transform']
       v = m ? m[1] : ''
     }
     else if (t === 'okta_aws_group_role') {
-      // Okta AWS 앱 Group Mapping 기본 정규식 `aws#<라벨>#<역할>#<계정>` → `<계정>:<역할>`
-      const m = /^aws#[^#]+#([^#]+)#(\d{12})$/i.exec(v.trim())
-      v = m ? `${m[2]}:${m[1]}` : ''
+      // Okta AWS 앱 그룹 이름 → `<계정>:<역할>`. 두 형식을 읽는다:
+      // `aws#<라벨>#<역할>#<계정>`, Okta AWS Account Federation 앱 기본 Group Filter `aws_<계정>_<역할>`
+      const s = v.trim()
+      const m = /^aws#[^#]+#([^#]+)#(\d{12})$/i.exec(s)
+      const u = m ? null : /^aws_(\d{12})_([A-Za-z0-9+=,.@_-]+)$/i.exec(s)
+      v = m ? `${m[2]}:${m[1]}` : u ? `${u[1]}:${u[2]}` : ''
     }
     else if (t === 'salesforce_org_15') {
       // Salesforce 15/18자리 조직 ID(`00D...`) 앞 15자리

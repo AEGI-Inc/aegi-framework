@@ -416,7 +416,7 @@ kinds:
     tier: config_name
     makes: {link: [{level: disclosed_relation}], link_kind: saml_role_assignment}
     target_missing: report
-    note: Okta AWS Account Federation 앱의 사용자·그룹 배정 samlRoles[]/role 과 그룹 이름 규칙(aws#<라벨>#<역할>#<계정>)을 AWS IAMRole 과 잇는다
+    note: Okta AWS Account Federation 앱의 사용자·그룹 배정 samlRoles[]/role 과 그룹 이름 규칙(aws#<라벨>#<역할>#<계정>, Okta 기본 Group Filter aws_<계정>_<역할>)을 AWS IAMRole 과 잇는다
 
   vendor_foreign_key:
     meaning: IdP 가 대상 앱의 계정 id 를 적어 줬으면(프로비저닝), 두 계정은 벤더가 가리킨 같은 사람이다
@@ -551,7 +551,7 @@ kinds:
 #                           url_host (절대 주소의 호스트 이름, 소문자, 포트 뺌. 스킴이 없으면 빈 값) ·
 #                           arn_account (ARN arn:<partition>:<service>:<region>:<account>:... 의 다섯 번째 조각, 12자리 숫자가 아니면 빈 값) ·
 #                           s3_bucket (s3:// 뒤 첫 조각인 버킷 이름, s3:// 가 아니면 빈 값) ·
-#                           okta_aws_group_role (aws#<라벨>#<역할>#<계정> → <계정>:<역할>) ·
+#                           okta_aws_group_role (aws#<라벨>#<역할>#<계정> 또는 Okta 기본 Group Filter aws_<계정>_<역할> → <계정>:<역할>) ·
 #                           salesforce_org_15 (Salesforce 15/18자리 조직 ID 앞 15자리) ·
 #                           lambda_url_host (*.lambda-url.<region>.on.aws 호스트만 통과) ·
 #                           s3_bucket_host (<bucket>.s3(.<region>)?.amazonaws.com → <bucket>)
