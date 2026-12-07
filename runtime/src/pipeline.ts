@@ -476,7 +476,7 @@ export async function collectAndPublish(
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
 
-  const publishSession = async (stageLabel: string, providerLabel: string): Promise<void> => {
+  const publishSession = async (stageLabel: string, providerLabel: string, pendingRunIds?: ReadonlySet<string>): Promise<void> => {
     checkDiskSpace(DATA_DIR, log, statfsFn)
     const isFullCoverage = !opts.only && failedPublishProviders.size === 0 && targetProviders.every(p => completedConfigProviders.has(p))
     const coveredProviders = [...new Set(sessionRuns.flatMap(r => r.calls.map(c => c.provider)))]
@@ -494,6 +494,7 @@ export async function collectAndPublish(
       {
         excludeProviders: failedPublishProviders.size ? new Set(failedPublishProviders.keys()) : undefined,
         excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
+        excludeRunIds: pendingRunIds,
       },
     )
     let res: PublishResult
@@ -595,8 +596,10 @@ export async function collectAndPublish(
         stoppedRunInfo = { provider: p, done: doneCount, total: pCalls.length }
         break
       }
-      doneProvidersInSession.add(p)
-      onProviderDone?.(p)
+      if (!abnormalErr && pRun.ended !== 'time_limit') {
+        doneProvidersInSession.add(p)
+        onProviderDone?.(p)
+      }
     }
     return stageCollected
   }
@@ -639,10 +642,13 @@ export async function collectAndPublish(
       }
     }
 
+    // 아직 검증하지 않은 이번 단계의 실행은 이전 실행 검색에서도 배제한다.
+    const pendingRunIds = new Set(stageCollected.map(item => item.run.run_id))
     for (const item of stageCollected) {
+      pendingRunIds.delete(item.run.run_id)
       sessionRuns.push(item.run)
       try {
-        await publishSession(stageLabel, item.provider)
+        await publishSession(stageLabel, item.provider, pendingRunIds)
       } catch (err) {
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
         const msg = err instanceof Error ? err.message : String(err)
@@ -795,9 +801,8 @@ export function mergePhaseRuns(
 const SLACK_AUDIT_DEPENDENT_CALLS = new Set(['SL-13', 'SL-15'])
 
 /**
- * 이번 실행에 없는 호출(provider, call_id)마다 `full`·`partial` 로 끝난 가장 최근 완료 실행(`finished_at` 있음)에서
- * 해당 호출을 가져와 한 실행으로 합친다(엔진 collect/merge.ts 와 같은 호출 단위 규칙).
- * - 중지/비정상 종료된 실행(`finished_at` 없음)은 어느 경우에도 합치지 않는다.
+ * 이번에 받지 못한 호출은 이전 실행에서 보완한다. 중단된 설정 수집은 이전의 완료된 설정을 덮지 않는다.
+ * - 완료된 실행을 우선하고, 비정상 종료된 실행은 기록된 원본이 있는 호출만 가져온다.
  * - `SL-13`·`SL-15` 는 `SL-11` 과 같은 실행에서만 고른다.
  * - 원본은 기록에 있는 호출의 쪽만 복사한다. 붙일 호출이 없으면 null.
  */
@@ -806,7 +811,11 @@ export function mergeLatestRuns(
   run: RunRecord,
   mergedDir: string,
   runSourceDir = collectedDir,
-  opts: { excludeProviders?: ReadonlySet<string> | string[]; excludeCalls?: ReadonlySet<string> | string[] } = {},
+  opts: {
+    excludeProviders?: ReadonlySet<string> | string[]
+    excludeCalls?: ReadonlySet<string> | string[]
+    excludeRunIds?: ReadonlySet<string>
+  } = {},
 ): { root: string; runId: string; added: Array<{ provider: string; runId: string }> } | null {
   const excluded = opts.excludeProviders instanceof Set
     ? opts.excludeProviders
@@ -817,7 +826,12 @@ export function mergeLatestRuns(
   const usable = (c: RunRecord['calls'][number]) => c.completeness === 'full' || c.completeness === 'partial'
   const callKey = (provider: string, callId: string) => `${provider}\0${callId}`
 
-  const covered = new Set(run.calls.map(c => callKey(c.provider, c.call_id)))
+  const interruptedSettings = new Set(run.calls.filter(c => c.completeness === 'partial' &&
+    !AUDIT_LOG_CALL_IDS.has(c.call_id) && c.reasons?.some(reason =>
+      reason === 'stopped' || reason === 'network_interrupted' || reason.startsWith('time_limit:'),
+    )).map(c => callKey(c.provider, c.call_id)))
+  const covered = new Set(run.calls.filter(c => usable(c) && !interruptedSettings.has(callKey(c.provider, c.call_id)))
+    .map(c => callKey(c.provider, c.call_id)))
   // 이번 실행에 이미 SL-11 이 있으면 SL-13·SL-15 도 같은 실행 기준이므로 이전 실행에서 가져오지 않는다
   if (covered.has(callKey('slack', 'SL-11')) || excludedCalls.has('slack:SL-11')) {
     covered.add(callKey('slack', 'SL-13'))
@@ -826,7 +840,7 @@ export function mergeLatestRuns(
 
   const allOtherRuns = readRuns(path.join(collectedDir, 'runs'))
     .reverse()
-    .filter(r => r.run_id !== run.run_id)
+    .filter(r => r.run_id !== run.run_id && !opts.excludeRunIds?.has(r.run_id))
   // 끝 기록이 있는 완료 실행을 먼저 보고, 없으면 끝 기록 없는(비정상 종료) 실행에서 끝난 호출을 살린다
   const candidateRuns = [
     ...allOtherRuns.filter(r => Boolean(r.finished_at)),
@@ -879,6 +893,7 @@ export function mergeLatestRuns(
     for (const c of older.calls) {
       const key = callKey(c.provider, c.call_id)
       if (excluded.has(c.provider) || excludedCalls.has(`${c.provider}:${c.call_id}`) || covered.has(key) || !usable(c)) continue
+      if (interruptedSettings.has(key) && (c.completeness !== 'full' || !older.finished_at)) continue
       if (!hasCallRaw(older.run_id, c.provider, c.call_id)) continue
       covered.add(key)
       picked.push({ provider: c.provider, call: addInterrupted(c, older), run: older })
@@ -888,16 +903,18 @@ export function mergeLatestRuns(
   if (!picked.length) return null
 
   const runId = `${run.run_id}-merged`
+  const replaced = new Set(picked.map(p => callKey(p.provider, p.call.call_id)))
+  const keptCalls = run.calls.filter(c => !replaced.has(callKey(c.provider, c.call_id)))
   fs.rmSync(mergedDir, { recursive: true, force: true })
   const rawOut = path.join(mergedDir, 'raw', runId)
   fs.mkdirSync(rawOut, { recursive: true })
   fs.mkdirSync(path.join(mergedDir, 'runs'), { recursive: true })
 
   // 이번 실행(run)의 기록된 원본 복사
-  for (const provider of new Set(run.calls.map(c => c.provider))) {
+  for (const provider of new Set(keptCalls.map(c => c.provider))) {
     const from = path.join(runSourceDir, 'raw', run.run_id, provider)
     if (!fs.existsSync(from)) continue
-    const recorded = new Set(run.calls.filter(c => c.provider === provider).map(c => c.call_id))
+    const recorded = new Set(keptCalls.filter(c => c.provider === provider).map(c => c.call_id))
     const to = path.join(rawOut, provider)
     fs.mkdirSync(to, { recursive: true })
     for (const file of fs.readdirSync(from)) {
@@ -918,7 +935,7 @@ export function mergeLatestRuns(
     }
   }
 
-  const calls = [...run.calls, ...picked.map(p => p.call)]
+  const calls = [...keptCalls, ...picked.map(p => p.call)]
   fs.writeFileSync(
     path.join(mergedDir, 'runs', `${runId}.json`),
     JSON.stringify(

@@ -55,6 +55,28 @@ test('붙일 다른 SaaS 가 없으면 null', () => {
   assert.equal(mergeLatestRuns(only, record as any, path.join(only, 'merged')), null)
 })
 
+test('중단된 설정 호출의 쪽과 기록을 이전의 완료된 설정으로 함께 교체한다', () => {
+  const oldRun = run('preserve-full-1', '2026-12-01T10:00:00Z', [
+    ['okta', 'OK-03', 'full'], ['okta', 'OK-04', 'full'],
+  ])
+  const latest = run('preserve-full-2', '2026-12-01T11:00:00Z', [
+    ['okta', 'OK-03', 'partial'], ['okta', 'OK-04', 'skipped'],
+  ])
+  for (const c of latest.calls) c.reasons = ['stopped']
+  const oldRaw = path.join(collected, 'raw', oldRun.run_id, 'okta')
+  const latestRaw = path.join(collected, 'raw', latest.run_id, 'okta')
+  fs.writeFileSync(path.join(oldRaw, 'OK-03-0001.json'), 'previous full result')
+  fs.writeFileSync(path.join(latestRaw, 'OK-03-0002.json'), 'discarded partial page')
+
+  const merged = mergeLatestRuns(collected, latest, path.join(root, 'merged-preserve-full'))
+  assert.ok(merged)
+  const record = JSON.parse(fs.readFileSync(path.join(merged.root, 'runs', `${merged.runId}.json`), 'utf8'))
+  assert.deepEqual(record.calls.filter((c: Call) => ['OK-03', 'OK-04'].includes(c.call_id)), oldRun.calls)
+  const raw = path.join(merged.root, 'raw', merged.runId, 'okta')
+  assert.equal(fs.readFileSync(path.join(raw, 'OK-03-0001.json'), 'utf8'), 'previous full result')
+  assert.equal(fs.existsSync(path.join(raw, 'OK-03-0002.json')), false)
+})
+
 // Slack 감사 로그(SL-11)를 받다 수집기가 메모리 초과로 죽은 실행이 남아 있으면, 다음 수집의 병합이
 // 그 실행을 붙이고 기록에 없는 SL-11 원본까지 복사해 정규화가 "Raw page does not match run record" 로 멈췄다.
 // 수집기는 호출이 끝날 때마다 실행 기록을 쓰므로 죽은 실행은 finished_at 이 없고, 받던 호출은 원본 쪽만 남는다.

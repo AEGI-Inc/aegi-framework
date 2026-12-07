@@ -783,7 +783,7 @@ test('12. 파이프라인: 성공 시 게시 2번(1단계, 2단계), 1단계 합
   })
   assert.equal(publishCount, 2)
 
-  // 12b) 1단계 합친 게시 실패 → SaaS별 분리 게시로 okta 실패 가리고 slack 게시
+  // 12b) 두 번째 SaaS 를 처리하기 전 첫 번째 SaaS 의 정상 결과를 게시한다.
   fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
   fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
   const pubSnapshots: string[][] = []
@@ -793,7 +793,7 @@ test('12. 파이프라인: 성공 시 게시 2번(1단계, 2단계), 1단계 합
       normalizeAndPublish: async (_l: any, rawDir: string, runId: string) => {
         const r = JSON.parse(fs.readFileSync(path.join(rawDir, 'runs', `${runId}.json`), 'utf8'))
         const tags: string[] = r.calls.map((c: any) => `${c.provider}:${c.call_id}`)
-        if (tags.some(t => t.startsWith('okta:'))) throw new Error('okta normalize error')
+        if (tags.some(t => t.startsWith('slack:'))) throw new Error('slack normalize error')
         pubSnapshots.push(tags)
         return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
       },
@@ -802,8 +802,8 @@ test('12. 파이프라인: 성공 시 게시 2번(1단계, 2단계), 1단계 합
       pruneSnapshots: async () => {},
     },
   })
-  assert.equal(resIsolate.failedProviders?.[0]?.provider, 'okta')
-  assert.ok(pubSnapshots.at(-1)?.some(t => t.startsWith('slack:')))
+  assert.deepEqual(resIsolate.failedProviders?.map((failure: { provider: string }) => failure.provider), ['slack'])
+  assert.ok(pubSnapshots.at(-1)?.some(t => t.startsWith('okta:')))
 
   // 12c) 부드러운 중지: 1단계 첫 SaaS 수집 후 softStop → 남은 SaaS 안 돌고 받은 데까지 1번 게시
   fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
@@ -921,7 +921,6 @@ test('14. 재생 준비 메모리: 원본 1,000개가 있어도 준비 단계에
     calls: [{ provider: 'okta', call_id: 'T-01', completeness: 'partial', run_id: 'run-1', pages: 1000, record_count: 1000, reasons: ['stopped'], notes: [] }],
   }))
 
-  const { computeRequestKey } = await import('../engine/scripts/collect/lib/runner.ts')
   for (let i = 1; i <= 1000; i++) {
     const num = String(i).padStart(4, '0')
     const url = `https://example.test/bulk?page=${i}`
@@ -939,7 +938,7 @@ test('14. 재생 준비 메모리: 원본 1,000개가 있어도 준비 단계에
       collector_version: 'test',
       credential_ref: 'CRED-OK-01',
       sanitization: { secrets: 0, content_fields: 0, dropped_fields: 0, correlation_ids: 0 },
-      request_key: computeRequestKey('GET', url),
+      request_key: `v2:${i.toString(16).padStart(64, '0')}`,
       replayable: true,
       payload: { items: [{ id: `bulk-${i}`, pad: 'x'.repeat(512) }] },
     }
@@ -962,6 +961,7 @@ test('14. 재생 준비 메모리: 원본 1,000개가 있어도 준비 단계에
       }),
       period: { since: '2026-12-01T00:00:00Z', until: '2026-12-07T00:00:00Z' },
       resumeFromRunId: 'run-1',
+      now: () => new Date('2026-12-07T00:00:00Z'),
     } as any)
     // runAll 에서 매칭되지 않는 URL 1개만 요청해 initReplay 를 트리거
     await r.runAll([{
@@ -973,12 +973,11 @@ test('14. 재생 준비 메모리: 원본 1,000개가 있어도 준비 단계에
     }], {})
     // cursors.json (없으면 0번) 외에 1000개 파일을 JSON.parse 하지 않아야 함
     assert.ok(parseCount < 10, `JSON.parse 가 과도하게 호출됨: ${parseCount}회`)
-    const queues = (r as any).replayQueues as Map<string, Array<Record<string, unknown>>>
+    const queues = (r as any).replayQueues as Map<string, string[]>
     assert.equal(queues.size, 1000)
     for (const q of queues.values()) {
       for (const item of q) {
-        assert.equal('env' in item, false, 'replayQueues 항목에 env 가 없어야 한다')
-        assert.equal('payload' in item, false, 'replayQueues 항목에 payload 가 없어야 한다')
+        assert.equal(typeof item, 'string', '재생 목록에는 원본 파일 경로만 보관한다')
       }
     }
   } finally {

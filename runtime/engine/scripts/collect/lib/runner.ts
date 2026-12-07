@@ -10,6 +10,7 @@
  */
 import fs from 'fs'
 import path from 'path'
+import { createHmac } from 'node:crypto'
 import { Sanitizer, DEFAULT_RULES, mergeRules, sha256Hex, type LabelHit } from './sanitize'
 import { bodyText, isNetworkError, parseNextLink, rateLimitRemaining, shortError, type Auth, type HttpLayer, type HttpRequest, type HttpResponse, type ReadOnlyPostKind } from './http'
 import { ScopedAuthError, TokenError } from './auth'
@@ -17,7 +18,7 @@ import type { CallRecord, CollectStore, Completeness, CursorState, Envelope, Env
 
 const REPLAY_HEADER_BYTES = 64 * 1024
 
-function readReplayHeader(filePath: string): { requestKey: string; httpStatus: number } | null {
+function readReplayHeader(filePath: string): { requestKey: string; collectedAt: number } | null {
   let fd: number | undefined
   try {
     fd = fs.openSync(filePath, 'r')
@@ -26,13 +27,15 @@ function readReplayHeader(filePath: string): { requestKey: string; httpStatus: n
     const head = buf.subarray(0, bytesRead).toString('utf8')
     const payloadIdx = head.indexOf('"payload"')
     const prefix = payloadIdx >= 0 ? head.slice(0, payloadIdx) : head
-    const keyMatch = /"request_key"\s*:\s*"([^"\\]+)"/.exec(prefix)
+    const keyMatch = /"request_key"\s*:\s*"(v2:[\da-f]{64})"/.exec(prefix)
     const statusMatch = /"http_status"\s*:\s*(\d+)/.exec(prefix)
+    const collectedMatch = /"collected_at"\s*:\s*"([^"\\]+)"/.exec(prefix)
     const replayableMatch = /"replayable"\s*:\s*(true|false)\b/.exec(prefix)
     if (!keyMatch || !statusMatch || replayableMatch?.[1] !== 'true') return null
     const httpStatus = Number(statusMatch[1])
-    if (httpStatus < 200 || httpStatus >= 300) return null
-    return { requestKey: keyMatch[1], httpStatus }
+    const collectedAt = Date.parse(collectedMatch?.[1] ?? '')
+    if (httpStatus < 200 || httpStatus >= 300 || !Number.isFinite(collectedAt)) return null
+    return { requestKey: keyMatch[1], collectedAt }
   } catch {
     return null
   } finally {
@@ -42,8 +45,10 @@ function readReplayHeader(filePath: string): { requestKey: string; httpStatus: n
   }
 }
 
-export function computeRequestKey(method: string, url: string, body?: string): string {
-  return sha256Hex(`${method.toUpperCase()}\n${url}\n${body ?? ''}`)
+function computeRequestKey(secret: Buffer, call: CallDef, opts: GetOptions, req: HttpRequest): string {
+  const headers = Object.entries(req.headers).sort(([a], [b]) => a.localeCompare(b))
+  const request = [call.provider, call.id, call.credential, opts.auth?.ref, opts.params, req.method, req.url, req.body, headers]
+  return `v2:${createHmac('sha256', secret).update(JSON.stringify(request)).digest('hex')}`
 }
 
 function safePaginationHeaders(headers: Record<string, string>): Record<string, string> | undefined {
@@ -274,7 +279,8 @@ export class Runner {
   private keepPagesOf: Set<string> | null = null
   private deadlineMs: number | null
   private lastStop: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
-  private replayQueues = new Map<string, Array<{ filePath: string; httpStatus: number }>>()
+  private replayQueues = new Map<string, string[]>()
+  private replaySecret: Buffer | null = null
   private resumedRunByProvider = new Map<Provider, { runId: string; replayed: number }>()
   labels: LabelEntry[] = []
 
@@ -290,7 +296,7 @@ export class Runner {
     }
   }
 
-  private loadReplayForRun(provider: Provider, runId: string): void {
+  private loadReplayForRun(provider: Provider, runId: string, oldestPage: number): void {
     const dir = this.opts.store.dir
     if (!dir) return
     const rawDir = path.join(dir, 'raw', runId, provider)
@@ -299,11 +305,10 @@ export class Runner {
     for (const f of files) {
       const filePath = path.join(rawDir, f)
       const hdr = readReplayHeader(filePath)
-      if (!hdr) continue
-      const key = `${provider}\0${hdr.requestKey}`
-      const q = this.replayQueues.get(key)
-      if (q) q.push({ filePath, httpStatus: hdr.httpStatus })
-      else this.replayQueues.set(key, [{ filePath, httpStatus: hdr.httpStatus }])
+      if (!hdr || hdr.collectedAt < oldestPage) continue
+      const q = this.replayQueues.get(hdr.requestKey)
+      if (q) q.push(filePath)
+      else this.replayQueues.set(hdr.requestKey, [filePath])
     }
     if (!this.resumedRunByProvider.has(provider)) {
       this.resumedRunByProvider.set(provider, { runId, replayed: 0 })
@@ -311,7 +316,12 @@ export class Runner {
   }
 
   private initReplay(calls: CallDef[]): void {
-    if (this.opts.noResume) return
+    const hours = this.opts.resumeHours ?? 72
+    if (this.opts.noResume || hours <= 0) return
+    this.replaySecret = this.opts.store.replayKey()
+    if (!this.replaySecret) return
+    const nowMs = (this.opts.now?.() ?? new Date()).getTime()
+    const oldestPage = nowMs - hours * 3600_000
     const byProvider = new Map<Provider, string[]>()
     for (const c of calls) {
       const list = byProvider.get(c.provider)
@@ -319,15 +329,12 @@ export class Runner {
       else byProvider.set(c.provider, [c.id])
     }
     if (this.opts.resumeFromRunId) {
-      for (const p of byProvider.keys()) this.loadReplayForRun(p, this.opts.resumeFromRunId)
+      for (const p of byProvider.keys()) this.loadReplayForRun(p, this.opts.resumeFromRunId, oldestPage)
       return
     }
-    const hours = this.opts.resumeHours ?? 72
-    if (hours <= 0) return
-    const nowMs = (this.opts.now?.() ?? new Date()).getTime()
     for (const [p, callIds] of byProvider) {
       const prev = this.opts.store.findResumableRun(p, callIds, hours, nowMs)
-      if (prev) this.loadReplayForRun(p, prev.run_id)
+      if (prev) this.loadReplayForRun(p, prev.run_id, oldestPage)
     }
   }
 
@@ -536,46 +543,29 @@ export class Runner {
     async function fetchPage(opts: GetOptions, keep = true): Promise<{ res: HttpResponse; payload: unknown } | null> {
       const stop = self.stopInfo()
       if (stop) throw new StopRunError(stop.kind, stop.reason)
-      const method = opts.method ?? 'GET'
-      const reqKey = computeRequestKey(method, opts.url, opts.body)
-      const replayKey = `${call.provider}\0${reqKey}`
-      const replayQueue = self.replayQueues.get(replayKey)
-      if (replayQueue && replayQueue.length > 0) {
-        const hit = replayQueue.shift()!
-        let env: Envelope | null = null
-        try {
-          env = JSON.parse(fs.readFileSync(hit.filePath, 'utf8')) as Envelope
-        } catch {
-          env = null
-        }
-        if (env && env.replayable === true && env.http_status >= 200 && env.http_status < 300) {
-          const res: HttpResponse = {
-            status: env.http_status,
-            headers: env.response_headers ?? {},
-            body: env.payload,
-          }
-          rec.http_status = res.status
-          const mismatch = opts.verify?.(res.body)
-          if (mismatch) throw new TenantMismatchError(mismatch)
-          self.opts.store.linkOrCopyRaw(hit.filePath, call.provider, call.id)
-          rec.pages++
-          if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
-            const key = `${call.provider}/${call.id}`
-            if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
-            self.pagesByCall.get(key)!.push({ url: opts.url, request_params: opts.params ?? {}, payload: env.payload })
-          }
-          onReplay?.()
-          const info = self.resumedRunByProvider.get(call.provider)
-          if (info) info.replayed++
-          return { res, payload: env.payload }
-        }
-      }
+      let requestKey: string | undefined
+      let replayedFile: string | undefined
+      const secret = self.replaySecret
       const res = await self.opts.http.send(opts.url, opts.auth, {
         method: opts.method,
         body: opts.body,
         headers: opts.headers,
         readOnlyPost: opts.method === 'POST' ? (opts.readOnlyPost ?? 'graphql') : undefined,
         maxRetry429: opts.maxRetry429,
+        replay: secret && !opts.verify && !opts.transform ? req => {
+          requestKey = computeRequestKey(secret, call, opts, req)
+          const file = self.replayQueues.get(requestKey)?.shift()
+          if (!file) return undefined
+          let env: Envelope
+          try {
+            env = JSON.parse(fs.readFileSync(file, 'utf8')) as Envelope
+          } catch {
+            return undefined
+          }
+          if (env?.request_key !== requestKey || env.replayable !== true || env.http_status < 200 || env.http_status >= 300) return undefined
+          replayedFile = file
+          return { status: env.http_status, headers: env.response_headers ?? {}, body: env.payload }
+        } : undefined,
         onResponse: (req, res) =>
           collectApiWarnings(
             call.provider,
@@ -610,9 +600,22 @@ export class Runner {
       }
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
+      if (replayedFile) {
+        self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
+        rec.pages++
+        if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
+          const key = `${call.provider}/${call.id}`
+          if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
+          self.pagesByCall.get(key)!.push({ url: opts.url, request_params: opts.params ?? {}, payload: res.body })
+        }
+        onReplay?.()
+        const info = self.resumedRunByProvider.get(call.provider)
+        if (info) info.replayed++
+        return { res, payload: res.body }
+      }
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
       const payload = savePage({
-        endpoint: opts.url, method: opts.method ?? 'GET', requestBody: opts.body, responseHeaders: res.headers, params: opts.params, status: res.status, original: bodyText(res),
+        endpoint: opts.url, method: opts.method ?? 'GET', requestKey, responseHeaders: res.headers, params: opts.params, status: res.status, original: bodyText(res),
         body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation,
       }, keep)
       return { res, payload }
@@ -661,14 +664,14 @@ export class Runner {
 
     /** 응답 하나를 정리해 원본 봉투로 저장한다. HTTP(get·list)와 HTTP 가 아닌 출처(record)가 같이 쓴다 */
     function savePage(p: {
-      endpoint: string; method: string; requestBody?: string; responseHeaders?: Record<string, string>; params?: Record<string, unknown>; status: number; original: string; body: unknown
+      endpoint: string; method: string; requestKey?: string; responseHeaders?: Record<string, string>; params?: Record<string, unknown>; status: number; original: string; body: unknown
       transform?: (body: any) => any; rules?: RuleOverrides; credentialRef?: string; operation?: EnvelopeOperation
     }, keep = true): unknown {
       const transformed = p.transform ? p.transform(p.body) : p.body
       const sanitizer = new Sanitizer(mergeRules(DEFAULT_RULES, p.rules))
       const payload = sanitizer.value(transformed)
       const replayable =
-        !p.transform &&
+        p.requestKey &&
         sanitizer.stats.secrets === 0 &&
         sanitizer.stats.content_fields === 0 &&
         sanitizer.stats.dropped_fields === 0 &&
@@ -689,8 +692,7 @@ export class Runner {
         collector_version: COLLECTOR_VERSION,
         credential_ref: p.credentialRef ?? call.credential,
         sanitization: sanitizer.stats,
-        request_key: computeRequestKey(p.method, p.endpoint, p.requestBody),
-        ...(replayable ? { replayable: true } : {}),
+        ...(replayable ? { request_key: p.requestKey, replayable: true } : {}),
         ...(responseHeaders ? { response_headers: responseHeaders } : {}),
         ...(p.operation ? { operation: p.operation } : {}),
         payload,

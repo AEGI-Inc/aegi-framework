@@ -10,6 +10,7 @@
  */
 import fs from 'fs'
 import path from 'path'
+import { randomBytes } from 'node:crypto'
 import type { LabelHit, SanitizeStats } from './sanitize'
 
 export type Provider = 'github' | 'okta' | 'slack' | 'gws' | 'salesforce' | 'atlassian' | 'worker' | 'aws' | 'gcp' | 'microsoft' | 'onepassword' | 'snowflake'
@@ -33,7 +34,7 @@ export interface Envelope {
   /** 자격증명 ID 만 (CRED-GH-01 등) */
   credential_ref: string
   sanitization: SanitizeStats
-  /** 재생(이어 받기) 일치 확인용: method + url + body 의 sha256 */
+  /** 재생(이어 받기) 일치 확인용: 요청과 현재 자격증명의 로컬 HMAC */
   request_key?: string
   /** 저장된 payload 가 transform·Sanitizer 를 거치지 않아 원래 응답 본문과 같으면 true */
   replayable?: boolean
@@ -126,6 +127,23 @@ export class CollectStore {
   private pageCounters = new Map<string, number>()
 
   constructor(public dir: string | null, public runId: string) {}
+
+  replayKey(): Buffer | null {
+    if (!this.dir) return null
+    const file = path.join(this.dir, '.replay-key')
+    try {
+      fs.mkdirSync(this.dir, { recursive: true })
+      try {
+        fs.writeFileSync(file, randomBytes(32), { flag: 'wx', mode: 0o600 })
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null
+      }
+      const key = fs.readFileSync(file)
+      return key.length === 32 ? key : null
+    } catch {
+      return null
+    }
+  }
 
   private write(rel: string, data: unknown): string {
     const text = JSON.stringify(data, null, 2) + '\n'

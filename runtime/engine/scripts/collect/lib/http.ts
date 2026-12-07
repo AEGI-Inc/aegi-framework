@@ -32,6 +32,8 @@ export interface SendOptions {
   readOnlyPost?: ReadOnlyPostKind
   /** 이 요청의 429 재시도 횟수. 없으면 HttpLayer 의 값 */
   maxRetry429?: number
+  /** 현재 요청의 인증 헤더를 만든 뒤에만 저장된 응답을 골라 쓴다. */
+  replay?: (req: HttpRequest) => HttpResponse | undefined
   /** 최종 응답을 받았을 때 호출되는 콜백 */
   onResponse?: (req: HttpRequest, res: HttpResponse) => void
 }
@@ -135,6 +137,8 @@ export class HttpLayer {
         }
         const headers: Record<string, string> = { ...baseHeaders, ...(auth ? await auth.headers(method, url, options.body, baseHeaders) : {}) }
         req = { method, url, headers, body: options.body }
+        const replayed = options.replay?.(req)
+        if (replayed) return replayed
         res = await this.opts.transport(req)
       } catch (err) {
         // 연결 끊김·시간 초과·본문 수신 중 끊김은 1·2·4·8·16·30초 간격으로 최대 6회 다시 보낸다(읽기 요청만 보내므로 안전하다).
