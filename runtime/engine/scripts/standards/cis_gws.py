@@ -95,8 +95,8 @@ R.setting("4.1.3.1", "security.advanced_protection_program", "enableAdvancedProt
 R.absent("4.1.4.1", "Post-SSO verification", "GW-24 security.login_challenges 에는 enableEmployeeIdChallenge(직원 ID 챌린지)만 있다")
 R.setting("4.1.5.1", "security.password", "allowedStrength,minimumLength,enforceRequirementsAtLogin,allowReuse,expirationDuration",
           lambda v: v.get("allowedStrength") == "STRONG" and v.get("minimumLength", 0) >= 14 and v.get("enforceRequirementsAtLogin") is True
-                    and v.get("allowReuse") is False and dur(v.get("expirationDuration", "0s")) == 365 * 86400,
-          "STRONG, 14자 이상, 다음 로그인 때 적용, 재사용 금지, 만료 365일")
+                    and v.get("allowReuse") is False and (dur(v.get("expirationDuration")) or 0) > 0 and (dur(v.get("expirationDuration")) or 0) <= 365 * 86400,
+          "STRONG, 14자 이상, 다음 로그인 때 적용, 재사용 금지, 만료 365일 이하")
 
 # ---- 4.2 접근·데이터 통제 ----
 R.absent("4.2.1.1", "Google 서비스별 앱 접근 제한(Manage Google Services)")
@@ -107,7 +107,7 @@ R.absent("4.2.2.1", "컨텍스트 인식 액세스 지역 제한")
 dlp = [x for x in R.pol.get("rule.dlp", []) if x["value"].get("state", "ACTIVE") == "ACTIVE" and any(t.startswith("google.workspace.drive.") for t in x["value"].get("triggers", []))]
 R.emit("4.2.3.1", "pass" if dlp else "fail", {"source": "GW-24 rule.dlp", "field": "triggers, state", "condition": "Drive 트리거가 있는 활성 규칙 1개 이상", "combine": "규칙 수"},
        "규칙 1개 이상", [{**R.pkey(x["name"]), "name": x["value"].get("displayName"), "value": x["value"].get("triggers"), "status": "pass"} for x in dlp])
-R.setting("4.2.4.1", "security.session_controls", "webSessionDuration", lambda v: dur(v.get("webSessionDuration", "0s")) <= 43200, "<= 43200s (12시간)")
+R.setting("4.2.4.1", "security.session_controls", "webSessionDuration", lambda v: None if dur(v.get("webSessionDuration")) is None else (0 < dur(v.get("webSessionDuration")) <= 43200), "<= 43200s (12시간)")
 R.absent("4.2.5.1", "Google Cloud 세션 제어")
 
 # ---- 4.3·5 정기 검토 ----
@@ -115,16 +115,17 @@ for i in ("4.3.1", "4.3.2", "5.1.1.1", "5.1.1.2"):
     R.emit(i, "manual", {"source": "없음", "field": "보고서·대시보드 정기 검토", "condition": "", "combine": ""})
 
 # ---- 6 시스템 정의 경보 규칙: 켜짐, 정해진 심각도, 받는 사람(전체 슈퍼 관리자) ----
+SEV_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3}
 alerts = {x["value"].get("displayName"): x for x in R.pol.get("rule.system_defined_alerts", [])}
 for i, name, sev in [("6.1", "User's password changed", "MEDIUM"), ("6.2", "Government-backed attacks", "HIGH"), ("6.3", "User suspended due to suspicious activity", "HIGH"),
                      ("6.4", "User granted Admin privilege", "MEDIUM"), ("6.5", "Suspicious programmatic login", "LOW"), ("6.6", "Suspicious login", "LOW"),
                      ("6.7", "Leaked password", "MEDIUM"), ("6.8", "Gmail potential employee spoofing", "MEDIUM")]:
-    rule = {"source": "GW-24 rule.system_defined_alerts", "field": "state, alertCenterConfig.severity, recipients", "condition": f"ACTIVE, 심각도 {sev}, 전체 슈퍼 관리자에게", "combine": "이름이 같은 시스템 규칙 하나"}
+    rule = {"source": "GW-24 rule.system_defined_alerts", "field": "state, alertCenterConfig.severity, recipients", "condition": f"ACTIVE, 심각도 {sev} 이상, 전체 슈퍼 관리자에게", "combine": "이름이 같은 시스템 규칙 하나"}
     x = alerts.get(name)
     if not x: R.emit(i, "not_collected", rule, note=f"'{name}' 규칙이 수집에 없다"); continue
     ac = (x["value"].get("action") or {}).get("alertCenterAction") or {}
     val = {"state": x["value"].get("state"), "severity": (ac.get("alertCenterConfig") or {}).get("severity"), "allSuperAdmins": any(r.get("allSuperAdmins") for r in ac.get("recipients", []))}
-    st = "pass" if val["state"] == "ACTIVE" and val["severity"] == sev and val["allSuperAdmins"] else "fail"
+    st = "pass" if val["state"] == "ACTIVE" and SEV_RANK.get(val["severity"], 0) >= SEV_RANK[sev] and val["allSuperAdmins"] else "fail"
     R.emit(i, st, rule, rule["condition"], [{**R.pkey(x["name"]), "name": name, "value": val, "status": st}], note="이메일 알림 켜짐 여부는 값에 없어 보지 않았다")
 
 R.write(OUT, STD, 1, RAW)

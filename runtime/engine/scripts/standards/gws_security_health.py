@@ -18,8 +18,6 @@ users = R.users
 S = lambda **k: k
 RULE = lambda src, field, cond="", comb="": {"source": src, "field": field, "condition": cond, "combine": comb}
 
-_c = json.load(open(os.path.join(R.gw, "GW-03-0001.json"), encoding="utf-8"))
-NOW = datetime.datetime.fromisoformat(_c["collected_at"].replace("Z", "+00:00"))
 
 
 def nc(iid, source, field, note, cond=""):
@@ -182,7 +180,7 @@ for i, who, lbl in [
 DNS = ["Gmail: DKIM", "Gmail: SPF record", "Gmail: DMARC", "Gmail: MX record configuration", "Gmail: MTA-STS configuration"]
 for i in DNS:
     nc(i, "DNS", "TXT·MX 레코드", "DNS 조회는 수집하지 않는다")
-mob_pages = R.payloads("RG-GW-directory.mobiledevices.list")
+mob_pages = list(R.payloads("RG-GW-directory.mobiledevices.list"))
 mob_devs = [d for pl in mob_pages if isinstance(pl, dict) for d in (pl.get("mobiledevices") or [])]
 for i in titles:
     if i == "Device management: Mobile inactivity reports":

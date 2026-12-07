@@ -19,10 +19,11 @@ def pages(root, call):
         e = json.load(open(f, encoding="utf-8")); yield e.get("request_params") or {}, e["payload"], e
 
 org = next(p for _, p, _ in pages(RAW, "GH-01"))
-repos = next(p for _, p, _ in pages(RAW, "GH-05"))
-collected_at = next(e["collected_at"] for _, _, e in pages(RAW, "GH-05"))
+repos = [r for _, p, _ in pages(RAW, "GH-05") if isinstance(p, list) for r in p]
+active_repos = [r for r in repos if not r.get("archived")]
+collected_at = next((e["collected_at"] for _, _, e in pages(RAW, "GH-05") if e.get("collected_at")), "1970-01-01T00:00:00Z")
 rules = {rp["repo"]: p or [] for rp, p, _ in pages(EXTRA, "GHS-03") if rp.get("repo")}   # 기본 브랜치에 적용되는 규칙(룰셋 포함)
-actions = next(p for _, p, _ in pages(EXTRA, "GHS-01"))
+actions = next((p for _, p, _ in pages(EXTRA, "GHS-01")), None)
 repo_hooks = collections.defaultdict(list)
 for rp, p, _ in pages(RAW, "GH-15"):
     if rp.get("repo"): repo_hooks[rp["repo"]] += [h for h in p if isinstance(h, dict) and "id" in h]
@@ -127,16 +128,28 @@ emit("Prevent data leaks / scope PATs", "org_policy", {"source": "GH-13 /orgs/{o
 ts = [{**REPO(r), "value": r["visibility"], "status": "pass" if r["visibility"] != "public" else "unknown"} for r in repos]
 emit("Prevent data leaks / convert public to private", "pass" if all(t["status"] == "pass" for t in ts) else "org_policy", {"source": "GH-05 /orgs/{org}/repos", "field": "visibility", "condition": "공개 저장소가 없음(있으면 공개가 적절한지는 조직이 정함)", "combine": "저장소마다 보고, 공개 저장소가 하나라도 있으면 조직 판단"},
      "공개 저장소 전환 검토", ts, "두 저장소 모두 private 이라 전환할 대상이 없다")
-emit("Prevent data leaks / verify domain", "pass", {"source": "GH-21 membersWithRole.organizationVerifiedDomainEmails", "field": "organizationVerifiedDomainEmails", "condition": "인증된 도메인 메일이 있는 구성원이 1명 이상", "combine": "조직 하나"},
-     "인증된 도메인 1개 이상", [{**ORG, "value": {"인증된 도메인 메일이 있는 구성원 수": 3, "구성원 수": 3}, "status": "pass"}],
-     "항목 임계는 organization.domains 를 보라 했으나 이 호출은 수집하지 않았다(GH-31 FORBIDDEN). 대신 GH-21 이 구성원 3명 모두에게 인증된 도메인 메일을 돌려주므로 인증된 도메인이 있다고 읽었다. 조직 is_verified 는 false 다(별개 배지 설정, Mondoo verified-domain 항목은 그 값을 본다)")
+gh21_pages = [p for _, p, _ in pages(RAW, "GH-21")]
+if not gh21_pages:
+    emit("Prevent data leaks / verify domain", "not_collected", {"source": "GH-21 membersWithRole.organizationVerifiedDomainEmails", "field": "organizationVerifiedDomainEmails", "condition": "인증된 도메인 메일이 있는 구성원이 1명 이상", "combine": "조직 하나"},
+         "인증된 도메인 1개 이상", note="GH-21 GraphQL 구성원 도메인 원본이 수집에 없다")
+else:
+    gh21_members = []
+    for pl in gh21_pages:
+        if isinstance(pl, dict):
+            nodes = (((pl.get("data") or {}).get("organization") or {}).get("membersWithRole") or {}).get("nodes") or []
+            gh21_members.extend(n for n in nodes if isinstance(n, dict))
+    verified_cnt = sum(1 for m in gh21_members if m.get("organizationVerifiedDomainEmails"))
+    st_vd = "pass" if verified_cnt >= 1 else ("fail" if gh21_members else "unknown")
+    emit("Prevent data leaks / verify domain", st_vd, {"source": "GH-21 membersWithRole.organizationVerifiedDomainEmails", "field": "organizationVerifiedDomainEmails", "condition": "인증된 도메인 메일이 있는 구성원이 1명 이상", "combine": "조직 하나"},
+         "인증된 도메인 1개 이상", [{**ORG, "value": {"인증된 도메인 메일이 있는 구성원 수": verified_cnt, "구성원 수": len(gh21_members)}, "status": st_vd}],
+         "GH-21 구성원의 organizationVerifiedDomainEmails 로 인증된 도메인 유무를 판정한다")
 absent("Prevent data leaks / verified email domains", "notificationDeliveryRestrictionEnabledSetting", "GH-31 GraphQL 이 FORBIDDEN 으로 실패했다")
 manual("Prevent data leaks / customer agreement", "계약 체결", "SaaS 설정값이 아니다")
 manual("Prevent data leaks / accidental commits", "기여자 교육·절차", "SaaS 설정값이 아니다")
 manual("Detect data leaks / partner alerts", "파트너 경고(공개 저장소 기본 동작)", "값으로 위반이 정해지지 않는다")
 def sa(iid, key):
-    ts = [{**REPO(r), "value": ((r.get("security_and_analysis") or {}).get(key) or {}).get("status"), "status": "pass" if ((r.get("security_and_analysis") or {}).get(key) or {}).get("status") == "enabled" else "fail"} for r in repos]
-    emit(iid, worst(ts), {"source": "GH-05 /orgs/{org}/repos", "field": f"security_and_analysis.{key}.status", "condition": "== enabled", "combine": "저장소마다 보고 하나라도 어기면 위반"}, f"{key}.status = enabled", ts)
+    ts = [{**REPO(r), "value": ((r.get("security_and_analysis") or {}).get(key) or {}).get("status"), "status": "pass" if ((r.get("security_and_analysis") or {}).get(key) or {}).get("status") == "enabled" else "fail"} for r in active_repos]
+    emit(iid, worst(ts), {"source": "GH-05 /orgs/{org}/repos", "field": f"security_and_analysis.{key}.status", "condition": "== enabled", "combine": "보관되지 않은 저장소마다 보고 하나라도 어기면 위반"}, f"{key}.status = enabled", ts)
 sa("Detect data leaks / secret scanning alerts for users", "secret_scanning")
 manual("Detect data leaks / secret leak report", "무료 비밀 유출 보고서 실행", "일회성 작업이라 설정값이 아니다")
 sa("Detect data leaks / push protection", "secret_scanning_push_protection")

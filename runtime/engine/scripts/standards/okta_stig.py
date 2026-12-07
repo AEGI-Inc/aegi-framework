@@ -33,7 +33,7 @@ policies = {x["id"]: x for rp, x in load("OK-10") if not rp.get("policy") and "i
 rules = {}
 for rp, x in load("OK-10"):
     if rp.get("policy") and "id" in x: rules.setdefault(rp["policy"], []).append(x)
-for v in rules.values(): v.sort(key=lambda r: r.get("priority", 99))
+for v in rules.values(): v.sort(key=lambda r: r.get("priority") if r.get("priority") is not None else 9999)
 authenticators = [x for _, x in load("OK-22", "authenticators")]
 zones = [x for _, x in load("OK-22", "zones")]
 idps = [x for _, x in load("OK-18")]
@@ -55,14 +55,14 @@ def worst(ts):
     return max((t["status"] for t in ts), key=lambda s: order[s]) if ts else "unknown"
 
 # 1) 비밀번호 정책: 활성 PASSWORD 정책마다 본다. 하나라도 어기면 위반
-PW = [("OKTA-APP-000170", "settings.password.lockout.maxAttempts", lambda v: v == 3, "== 3"),
+PW = [("OKTA-APP-000170", "settings.password.lockout.maxAttempts", lambda v: 1 <= v <= 3, "1..3"),
       ("OKTA-APP-000650", "settings.password.complexity.minLength", lambda v: v >= 15, ">= 15"),
       ("OKTA-APP-000670", "settings.password.complexity.minUpperCase", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000680", "settings.password.complexity.minLowerCase", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000690", "settings.password.complexity.minNumber", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000700", "settings.password.complexity.minSymbol", lambda v: v >= 1, ">= 1"),
       ("OKTA-APP-000740", "settings.password.age.minAgeMinutes", lambda v: v >= 1440, ">= 1440"),
-      ("OKTA-APP-000745", "settings.password.age.maxAgeDays", lambda v: v == 60, "== 60"),
+      ("OKTA-APP-000745", "settings.password.age.maxAgeDays", lambda v: 1 <= v <= 60, "1..60"),
       ("OKTA-APP-002980", "settings.password.complexity.dictionary.common.exclude", lambda v: v is True, "== true"),
       ("OKTA-APP-003010", "settings.password.age.historyCount", lambda v: v >= 5, ">= 5")]
 pw = [p for p in policies.values() if p.get("type") == "PASSWORD" and p.get("status") == "ACTIVE"]
@@ -74,11 +74,12 @@ for iid, path, ok, want in PW:
     emit(iid, worst(ts), {"source": "OK-10 PASSWORD 정책", "field": path, "condition": want, "combine": "활성 정책마다 보고 하나라도 어기면 위반"}, want, ts)
 
 # 2) 전역 세션 정책(Default Policy): 1순위 규칙이 Default Rule 이 아닌 별도 규칙이어야 하고 그 값을 본다
-SO = [("OKTA-APP-000020", "actions.signon.session.maxSessionIdleMinutes", lambda v: v == 15, "== 15"),
-      ("OKTA-APP-001665", "actions.signon.session.maxSessionLifetimeMinutes", lambda v: v == 1080, "== 1080"),
+SO = [("OKTA-APP-000020", "actions.signon.session.maxSessionIdleMinutes", lambda v: 1 <= v <= 15, "1..15"),
+      ("OKTA-APP-001665", "actions.signon.session.maxSessionLifetimeMinutes", lambda v: 1 <= v <= 1080, "1..1080"),
       ("OKTA-APP-001710", "actions.signon.session.usePersistentCookie", lambda v: v is False, "== false")]
 default = next((p for p in policies.values() if p.get("type") == "OKTA_SIGN_ON" and p.get("name") == "Default Policy"), None)
-top = (rules.get(default["id"]) or [None])[0] if default else None
+active_default_rules = [r for r in rules.get(default["id"], []) if r.get("status") == "ACTIVE"] if default else []
+top = (active_default_rules or [None])[0]
 for iid, path, ok, want in SO:
     rule = {"source": "OK-10 Global Session Policy 규칙", "field": path, "condition": f"1순위 규칙이 Default Rule 이 아니고 {want}", "combine": "구조 조건을 어기면 값과 무관하게 위반"}
     if not default: emit(iid, "unknown", rule, want, note="Default Policy 없음"); continue
@@ -102,12 +103,7 @@ for iid, pname, kind in [("OKTA-APP-000560", "Okta Admin Console", "mfa"), ("OKT
         st = "unknown" if not rs else ("pass" if v and all(x == "REQUIRED" for x in v) else "fail")
     emit(iid, st, rule, rule["condition"], [{**key("PolicyRule", rs[0]["id"]), "name": rs[0].get("name"), "value": v, "status": st}] if rs else [])
 
-# 4) 인증자: Smart Card 인증자가 있고 활성, Okta Verify 의 FIPS 준수가 켜짐
-sc = [a for a in authenticators if a.get("type") == "smart_card_idp" or "smart" in (a.get("name") or "").lower()]
-emit("OKTA-APP-001670", "pass" if any(a.get("status") == "ACTIVE" for a in sc) else "fail",
-     {"source": "OK-22 /api/v1/authenticators", "field": "type·name 이 Smart Card 인 인증자의 status", "condition": "있고 ACTIVE", "combine": "하나라도 활성이면 통과"},
-     "Smart Card 인증자 ACTIVE", [{**key("AuthenticatorBase", a["id"]), "name": a["name"], "value": a.get("status"), "status": "pass" if a.get("status") == "ACTIVE" else "fail"} for a in sc],
-     note="" if sc else f"인증자 목록에 Smart Card 없음 ({', '.join(a['name'] for a in authenticators)})")
+# 4) 인증자: Okta Verify 의 FIPS 준수가 켜짐 (OKTA-APP-001670 DoD Smart Card 인증자 전용 항목은 제외)
 ov = next((a for a in authenticators if a.get("key") == "okta_verify"), None)
 fv = get(ov, "settings.compliance.fips") if ov else None
 st = "unknown" if fv is None else ("pass" if fv == "REQUIRED" else "fail")
@@ -115,12 +111,7 @@ emit("OKTA-APP-001700", st, {"source": "OK-22 /api/v1/authenticators", "field": 
      "FIPS 준수 켜짐(REQUIRED)", [{**key("AuthenticatorBase", ov["id"]), "name": ov["name"], "value": fv, "status": st}] if ov else [],
      note="API 값 REQUIRED 를 콘솔의 'FIPS Compliance 켜짐'으로 본 것은 필드 이름에 따른 해석이다(출처 미확인)")
 
-# 5) Smart Card IdP: 활성인지는 판정, 인증서가 DOD 승인 CA 인지는 조직이 정한 CA 목록이 필요
-sci = [i for i in idps if i.get("type") in ("X509", "SMART_CARD")]
-emit("OKTA-APP-001920", "fail" if not any(i.get("status") == "ACTIVE" for i in sci) else "org_policy",
-     {"source": "OK-18 /api/v1/idps", "field": "type 이 Smart Card(X509) 인 IdP 의 status, 인증서 체인", "condition": "ACTIVE 이고 인증서가 승인 CA", "combine": "IdP 가 없거나 비활성이면 위반, 있으면 CA 목록 필요"},
-     "", [{**key("IdentityProvider", i["id"]), "name": i.get("name"), "value": i.get("status"), "status": "pass" if i.get("status") == "ACTIVE" else "fail"} for i in sci],
-     note="" if sci else "IdP 목록이 비어 있음")
+# 5) OKTA-APP-001920 (미 국방부 DoD Smart Card X.509 IdP 전용 항목)는 일반/국내 기업 비해당 항목으로 제외한다.
 
 # 6) 네트워크
 dz = next((z for z in zones if z.get("type") == "DYNAMIC_V2"), None)
@@ -137,12 +128,14 @@ emit("OKTA-APP-003242", "fail" if net in (None, "ANYWHERE") else "org_policy",
      "", [{**key("PolicyRule", top["id"]), "name": top.get("name"), "value": net, "status": "fail" if net in (None, "ANYWHERE") else "unknown"}] if top else [])
 ts = []
 for a in apps:
+    if a.get("status") != "ACTIVE" or a.get("signOnMode") in ("BOOKMARK", None):
+        continue
     pid = (get(a, "_links.accessPolicy.href") or "").rstrip("/").split("/")[-1]
     rs = rules.get(pid, [])
     has = any(get(r, "conditions.network.connection") not in (None, "ANYWHERE") for r in rs if r.get("status") == "ACTIVE")
     ts.append({**key("Application", a["id"]), "name": a["label"], "value": [get(r, "conditions.network.connection") for r in rs], "status": "pass" if has else "fail"})
 emit("OKTA-APP-003244", worst(ts), {"source": "OK-07 앱, OK-10 앱 로그인 정책 규칙", "field": "앱의 accessPolicy 규칙 conditions.network.connection", "condition": "활성 규칙 중 하나라도 네트워크 영역 조건이 있음",
-     "combine": "앱 하나라도 네트워크 조건이 없으면 위반. 필요한 허용·차단 목록이 다 들어 있는지는 보지 않음"}, "", ts)
+     "combine": "활성 앱(BOOKMARK 제외) 하나라도 네트워크 조건이 없으면 위반. 필요한 허용·차단 목록이 다 들어 있는지는 보지 않음"}, "", ts)
 
 # 7) API 토큰
 ts = [{**key("ApiToken", t["id"]), "name": t.get("name"), "value": get(t, "network.connection"), "status": "fail" if get(t, "network.connection") in (None, "ANYWHERE") else "pass"} for t in tokens]
