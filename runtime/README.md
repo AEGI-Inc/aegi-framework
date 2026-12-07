@@ -8,11 +8,13 @@
 
 화면과 판정은 `runtime/dashboard/`, `runtime/engine/`에서 직접 관리한다.
 
-수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 밖으로 나가는 요청은 넷뿐이다.
-- 각 SaaS의 읽기 API(조회 호출만)
-- Splunk를 연결한 경우 그 Splunk의 검색 REST
-- AI 키를 넣은 경우 그 AI 회사 API. 질문과 함께, AI 가 답하려고 조회한 그래프·감사 로그 결과(계정, 이메일, 권한, 이벤트 등)도 간다. 자격증명은 가지 않는다.
-- 브라우저가 화면 글꼴을 `cdn.jsdelivr.net` 에서 받는다. 수집 데이터는 담기지 않는다. 막힌 망에서는 글꼴만 OS 기본 글꼴로 바뀐다.
+수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 수집 대상 SaaS API 외에 밖으로 나가는 요청은 없으며, 예외는 사용자가 직접 켠 기능(Splunk 연결, AI 비서)뿐이다.
+- **수집 대상 SaaS API**: 조회 호출(GET과 허용된 읽기용 POST)만 보낸다.
+- **Splunk 연결**(설정한 경우): 사용자가 지정한 `SPLUNK_URL`의 검색 REST(`/services/search/jobs`)로만 조회한다.
+- **AI 비서**(`AEGI_ASSISTANT_API_KEY`를 넣고 비서를 쓸 때만):
+  - 전송 대상: 선택한 제공자 호스트 — Anthropic(`https://api.anthropic.com`), Gemini(`https://generativelanguage.googleapis.com/v1beta/openai`), OpenAI(`https://api.openai.com/v1`), 또는 `AEGI_ASSISTANT_BASE_URL`로 지정한 HTTPS 주소.
+  - 전송 데이터: 질문(첨부 이미지 포함), 대화 맥락(대화 이력, 화면 초점, 작업 공간 정보), 그리고 AI가 답하려고 조회한 그래프·위협·감사 로그 결과(객체 키, 이름, 이메일, 권한, 로그 이벤트 등). SaaS 자격증명은 가지 않는다. Adapters의 연결 시험은 합성 문장만 보내고 그래프 데이터는 보내지 않는다.
+  - 끄는 방법: Adapters의 「AI 연결」 카드나 `.env`에서 `AEGI_ASSISTANT_API_KEY`를 비우면 요청 전에 차단되어 꺼진다.
 
 ## 필요한 것
 
