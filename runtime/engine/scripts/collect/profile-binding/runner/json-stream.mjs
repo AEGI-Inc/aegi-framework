@@ -1,15 +1,39 @@
 // JSON.stringify(v, null, 1) + '\n' 과 같은 바이트를 조각으로 낸다. 배열은 원소마다 나눠 큰 출력도 한 문자열로 만들지 않는다
 // (V8 문자열 한도가 약 512MB 라 10,000명 objects.json 을 한 번에 만들 수 없다)
 export function* jsonChunks(v, size = 1 << 20) {
-  if (!Array.isArray(v) || !v.length) { yield JSON.stringify(v, null, 1) + '\n'; return }
-  let buf = '[\n'
-  for (let i = 0; i < v.length; i++) {
-    // 배열 안 원소는 한 칸 들여 쓴다. 문자열 안 줄바꿈은 \n 으로 이스케이프되므로 실제 줄바꿈은 서식뿐이다
-    const s = JSON.stringify(v[i], null, 1)
-    buf += ' ' + (s === undefined ? 'null' : s.replaceAll('\n', '\n ')) + (i < v.length - 1 ? ',\n' : '\n')
+  let buf = ''
+  for (const piece of pretty(v, 0)) {
+    buf += piece
     if (buf.length >= size) { yield buf; buf = '' }
   }
-  yield buf + ']\n'
+  yield buf + '\n'
+}
+
+// JSON.stringify(v, null, 1) 과 같은 바이트. 한 문자열로 만들 수 없을 만큼 크면 배열과 객체를 원소 단위로 나눈다
+function* pretty(v, ind) {
+  let s
+  try { s = JSON.stringify(v, null, 1) } catch (e) { if (!(e instanceof RangeError)) throw e }
+  if (s !== undefined || v === undefined) { yield ind ? s.replaceAll('\n', '\n' + ' '.repeat(ind)) : s; return }
+  const pad = ' '.repeat(ind + 1)
+  const skip = x => x === undefined || typeof x === 'function' || typeof x === 'symbol'
+  if (Array.isArray(v)) {
+    yield '[\n'
+    for (let i = 0; i < v.length; i++) {
+      yield pad
+      if (skip(v[i])) yield 'null'; else yield* pretty(v[i], ind + 1)
+      yield i < v.length - 1 ? ',\n' : '\n'
+    }
+    yield ' '.repeat(ind) + ']'
+    return
+  }
+  const keys = Object.keys(v).filter(k => !skip(v[k]))
+  yield '{\n'
+  for (let i = 0; i < keys.length; i++) {
+    yield pad + JSON.stringify(keys[i]) + ': '
+    yield* pretty(v[keys[i]], ind + 1)
+    yield i < keys.length - 1 ? ',\n' : '\n'
+  }
+  yield ' '.repeat(ind) + '}'
 }
 
 import fs from 'node:fs'
