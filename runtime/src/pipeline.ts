@@ -302,6 +302,8 @@ export async function collectAndPublish(
   for (const f of readPublishFailures()) for (const id of f.call_ids) blockedRunCalls.add(failedRunCallKey(f.run_id, f.provider, id))
   // 직전 게시에 함께 합쳤던 이전 실행. 검증 오류의 원인이 이번 수집인지 이전 실행인지 가를 때 쓴다
   let lastMergedOlder: Array<{ provider: string; runId: string }> = []
+  // 게시에 성공한 적이 있는 실행. 원인 후보에서 뺀다
+  const publishedRuns = new Set(readPublishedRuns().map(r => publishedRunKey(r.run_id, r.provider)))
   const rememberFailure = (run: RunRecord, provider: string, stage: PublishFailureRecord['stage'], reason: string): void => {
     const callIds = run.calls.filter(c => c.provider === provider).map(c => c.call_id)
     for (const id of callIds) blockedRunCalls.add(failedRunCallKey(run.run_id, provider, id))
@@ -346,6 +348,18 @@ export async function collectAndPublish(
     lastPublishedSnapId = res.snapshotId
     lastResult = res
     log(`${stageLabel} ${providerName} 게시 완료 (${res.snapshotId})`)
+    const nowPublished = [
+      ...sessionRuns.flatMap(r => [...new Set(r.calls.map(c => c.provider))].map(provider => ({ run_id: r.run_id, provider }))),
+      ...lastMergedOlder.map(o => ({ run_id: o.runId, provider: o.provider })),
+    ].filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
+    if (nowPublished.length) {
+      for (const r of nowPublished) publishedRuns.add(publishedRunKey(r.run_id, r.provider))
+      try {
+        recordPublishedRuns(nowPublished)
+      } catch (err) {
+        log(`경고: 게시 성공 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
+      }
+    }
     try {
       if (prevSnapId && prevSnapId !== res.snapshotId) {
         await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
@@ -399,12 +413,13 @@ export async function collectAndPublish(
         if (err instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
         const msg = err instanceof Error ? err.message : String(err)
         if (isValidationFailure(msg)) {
-          const older = lastMergedOlder
+          // 게시에 성공한 적이 있는 이전 실행은 원인 후보가 아니다
+          const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
           if (!older.length) {
-            // 이전 실행을 합치지 않았으니 원인은 이번 수집이다
+            // 함께 합친 이전 실행이 없거나 모두 게시된 적이 있으니 원인은 이번 수집이다
             rememberFailure(pRun, p, stageLabel === '2단계' ? 'log' : 'config', msg)
           } else {
-            // 함께 합친 이전 실행을 빼고 한 번 더 게시한다. 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
+            // 게시된 적이 없는 이전 실행을 빼고 한 번 더 게시한다. 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
             const all = readRuns()
             const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
               .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
@@ -571,10 +586,39 @@ export function readPublishFailures(): PublishFailureRecord[] {
     fs.existsSync(path.join(COLLECTED_DIR, 'runs', `${f.run_id}.json`)))
 }
 
+const publishedRunKey = (runId: string, provider: string) => `${runId}\0${provider}`
+
+/** 게시에 성공한 적이 있는 실행(실행 ID·SaaS). 검증 오류가 났을 때 원인 후보에서 뺀다 */
+function readPublishedRuns(): Array<{ run_id: string; provider: string }> {
+  let list: unknown
+  try {
+    list = JSON.parse(fs.readFileSync(publishFailuresFile(), 'utf8'))?.published
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list.filter((f): f is { run_id: string; provider: string } =>
+    typeof f?.run_id === 'string' && typeof f?.provider === 'string' &&
+    fs.existsSync(path.join(COLLECTED_DIR, 'runs', `${f.run_id}.json`)))
+}
+
+function writePublishState(failures: PublishFailureRecord[], published: Array<{ run_id: string; provider: string }>): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.writeFileSync(publishFailuresFile(), JSON.stringify({ version: 1, failures, published }, null, 2))
+}
+
 function recordPublishFailure(rec: PublishFailureRecord): void {
   const failures = [...readPublishFailures().filter(f => !(f.run_id === rec.run_id && f.provider === rec.provider)), rec]
-  fs.mkdirSync(DATA_DIR, { recursive: true })
-  fs.writeFileSync(publishFailuresFile(), JSON.stringify({ version: 1, failures }, null, 2))
+  writePublishState(failures, readPublishedRuns())
+}
+
+function recordPublishedRuns(runs: Array<{ run_id: string; provider: string }>): void {
+  const seen = new Set<string>()
+  const published = [...readPublishedRuns(), ...runs].filter(r => {
+    const k = publishedRunKey(r.run_id, r.provider)
+    return seen.has(k) ? false : (seen.add(k), true)
+  })
+  writePublishState(readPublishFailures(), published)
 }
 
 /**
