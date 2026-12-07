@@ -110,6 +110,8 @@ export function isGoogleRateLimitResponse(res: HttpResponse): boolean {
 }
 const isGoogleRequest = (req: HttpRequest): boolean => /^https:\/\/[^/]*\.googleapis\.com\//.test(req.url)
 
+export const NETWORK_RETRY_DELAYS_SECONDS = [1, 2, 4, 8, 16, 30] as const
+
 export class HttpLayer {
   constructor(private opts: HttpLayerOptions) {}
 
@@ -119,6 +121,7 @@ export class HttpLayer {
       throw new ReadOnlyViolation(`수집기는 쓰기 요청을 보내지 않는다: ${method} ${url}`)
     }
     let serverRetries = 0
+    let networkRetries = 0
     let rateRetries = 0
     let authRetried = false
     for (;;) {
@@ -134,11 +137,11 @@ export class HttpLayer {
         req = { method, url, headers, body: options.body }
         res = await this.opts.transport(req)
       } catch (err) {
-        // 연결 끊김·시간 초과처럼 응답 없이 실패하면 5xx 와 같은 횟수만큼 다시 보낸다(읽기 요청만 보내므로 다시 보내도 된다).
+        // 연결 끊김·시간 초과·본문 수신 중 끊김은 1·2·4·8·16·30초 간격으로 최대 6회 다시 보낸다(읽기 요청만 보내므로 안전하다).
         // 토큰 거절 같은 다른 오류는 다시 보내도 같으므로 그대로 던진다
-        if (!isNetworkError(err) || serverRetries >= 3) throw err
-        serverRetries++
-        await sleep(serverRetries * this.opts.retryDelayMs)
+        if (!isNetworkError(err) || networkRetries >= NETWORK_RETRY_DELAYS_SECONDS.length) throw err
+        const waitSec = NETWORK_RETRY_DELAYS_SECONDS[networkRetries++]!
+        await sleep(waitSec * this.opts.retryDelayMs)
         continue
       }
       // Google 의 한도 403 은 429 처럼 기다렸다 다시 보낸다 (헤더가 없어 지수 백오프)
@@ -197,12 +200,14 @@ function isAwsThrottleResponse(res: HttpResponse): boolean {
   return AWS_THROTTLE_CODES.test(normalized.trim())
 }
 
-/** 응답을 받지 못한 연결 오류인가 (Node fetch 는 TypeError('fetch failed') 에 cause.code 를 단다) */
+/** 응답을 받지 못했거나 본문을 읽다 끊긴 연결 오류인가 (undici terminated, other side closed, cause.code 등) */
 export function isNetworkError(err: unknown): boolean {
-  const e = err as { message?: string; code?: unknown; cause?: { code?: unknown } } | null
-  const code = e?.code ?? e?.cause?.code
+  const e = err as { message?: string; code?: unknown; cause?: { code?: unknown; message?: string } } | null
+  if (!e) return false
+  const code = e.code ?? e.cause?.code
   if (typeof code === 'string' && /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|UND_ERR_)/.test(code)) return true
-  return err instanceof TypeError && /fetch failed/i.test(e?.message ?? '')
+  const msg = `${e.message ?? ''}\n${e.cause?.message ?? ''}`
+  return /\b(fetch failed|terminated|other side closed|socket hang up|premature close)\b/i.test(msg)
 }
 
 const GCP_LOG_BODY_KEYS = new Set(['resourceNames', 'filter', 'orderBy', 'pageSize', 'pageToken'])

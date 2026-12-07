@@ -33,6 +33,12 @@ export interface Envelope {
   /** 자격증명 ID 만 (CRED-GH-01 등) */
   credential_ref: string
   sanitization: SanitizeStats
+  /** 재생(이어 받기) 일치 확인용: method + url + body 의 sha256 */
+  request_key?: string
+  /** 저장된 payload 가 transform·Sanitizer 를 거치지 않아 원래 응답 본문과 같으면 true */
+  replayable?: boolean
+  /** 재생 시 페이지 넘김에 필요한 안전 응답 헤더 (link, nextpageuri) */
+  response_headers?: Record<string, string>
   /**
    * 수집 API 목록 호출(scripts/collect/api-list)이 실행한 IR operation. 손으로 쓴 호출에는 없다.
    * 정규화기는 이 값과 엔드포인트가 맞을 때만 Profile binding 의 operation 으로 이 페이지를 읽는다
@@ -77,6 +83,8 @@ export interface RunRecord {
   collector_version: string
   started_at: string
   finished_at?: string
+  ended?: 'complete' | 'stopped' | 'time_limit'
+  interrupted_runs?: string[]
   args: Record<string, unknown>
   period: { since: string; until: string }
   calls: CallRecord[]
@@ -162,6 +170,59 @@ export class CollectStore {
   writeRaw(env: Envelope): string {
     const name = `${env.call_id}-${String(env.page).padStart(4, '0')}.json`
     return this.write(path.posix.join('raw', this.runId, env.provider, name), env)
+  }
+
+  /** 이전 실행의 원본 쪽 파일을 새 실행 폴더로 하드링크(실패 시 복사)한다 */
+  linkOrCopyRaw(srcFile: string, provider: Provider, callId: string): string {
+    const page = this.nextPage(provider, callId)
+    const name = `${callId}-${String(page).padStart(4, '0')}.json`
+    const rel = path.posix.join('raw', this.runId, provider, name)
+    if (!this.dir) {
+      this.memory.set(rel, fs.existsSync(srcFile) ? fs.readFileSync(srcFile, 'utf8') : '{}')
+      return rel
+    }
+    const dst = path.join(this.dir, rel)
+    fs.mkdirSync(path.dirname(dst), { recursive: true })
+    try {
+      fs.linkSync(srcFile, dst)
+    } catch {
+      fs.copyFileSync(srcFile, dst)
+    }
+    return rel
+  }
+
+  readRuns(): RunRecord[] {
+    if (!this.dir) return []
+    const runsDir = path.join(this.dir, 'runs')
+    if (!fs.existsSync(runsDir)) return []
+    const out: RunRecord[] = []
+    for (const f of fs.readdirSync(runsDir).filter(f => f.endsWith('.json')).sort()) {
+      try {
+        out.push(JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8')) as RunRecord)
+      } catch {
+        // 깨진 실행 기록은 건너뛴다
+      }
+    }
+    return out
+  }
+
+  findResumableRun(provider: Provider, callIds: string[], maxAgeHours: number, nowMs: number): RunRecord | null {
+    if (!this.dir || maxAgeHours <= 0) return null
+    const maxAgeMs = maxAgeHours * 3600_000
+    const callSet = new Set(callIds)
+    const runs = this.readRuns().reverse()
+    for (const r of runs) {
+      if (r.run_id === this.runId) continue
+      const matchesProvider = r.calls.some(c => c.provider === provider) || (Array.isArray(r.args?.only) && r.args.only.includes(provider))
+      if (!matchesProvider) continue
+      if (callSet.size > 0 && r.calls.length > 0 && !r.calls.some(c => c.provider === provider && callSet.has(c.call_id))) continue
+      if (r.ended === 'complete') return null
+      if (r.finished_at && !r.ended) return null
+      const startedMs = Date.parse(r.started_at)
+      if (!Number.isFinite(startedMs) || nowMs - startedMs > maxAgeMs) return null
+      return r
+    }
+    return null
   }
 
   writeRun(run: RunRecord): void {

@@ -13,7 +13,7 @@ import { getHead, pruneSnapshots, SNAPSHOT_TABLES } from '../engine/scripts/load
 import { collectorConfig, missingIdentifiers } from './collectorConfig.ts'
 import type { LocalDb } from './db.ts'
 import { clearLogCache } from './logs.ts'
-import { COLLECTED_DIR, DATA_DIR, DATASETS_DIR, ENGINE_DIR, ENV_FILE, HOME, IM_MODEL_DIR, SAMPLE_DIR } from './paths.ts'
+import { COLLECTED_DIR, DATA_DIR, DATASETS_DIR, DB_FILE, ENGINE_DIR, ENV_FILE, HOME, IM_MODEL_DIR, SAMPLE_DIR } from './paths.ts'
 import { publishDataset, type PublishResult } from './publish.ts'
 import { judgeStandards } from './standards.ts'
 import { readRuns } from './status.ts'
@@ -30,6 +30,130 @@ export class CollectionCancelledError extends Error {
   constructor(message = '수집이 사용자에 의해 중지되었습니다.') {
     super(message)
     this.name = 'CollectionCancelledError'
+  }
+}
+
+/**
+ * 수집 단계의 부드러운 중지(받은 데까지 게시)와 정규화/게시 단계의 즉시 취소(게시 안 함)를 구분한다.
+ */
+export class CollectStopController {
+  private _softStopped = false
+  private _abortController = new AbortController()
+  private _softListeners = new Set<() => void>()
+
+  get softStopped(): boolean {
+    return this._softStopped
+  }
+
+  get aborted(): boolean {
+    return this._abortController.signal.aborted
+  }
+
+  get signal(): AbortSignal {
+    return this._abortController.signal
+  }
+
+  requestSoftStop(): void {
+    if (this._softStopped) return
+    this._softStopped = true
+    for (const cb of this._softListeners) cb()
+  }
+
+  abort(): void {
+    this._abortController.abort()
+  }
+
+  onSoftStop(cb: () => void): () => void {
+    if (this._softStopped) {
+      cb()
+      return () => {}
+    }
+    this._softListeners.add(cb)
+    return () => this._softListeners.delete(cb)
+  }
+}
+
+export function linkOrCopyFile(src: string, dst: string, linkFn: (s: string, d: string) => void = fs.linkSync): void {
+  try {
+    linkFn(src, dst)
+  } catch {
+    fs.copyFileSync(src, dst)
+  }
+}
+
+const GB = 1024 ** 3
+
+function checkDiskSpace(targetDir: string, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync): void {
+  fs.mkdirSync(targetDir, { recursive: true })
+  const st = statfsFn(targetDir)
+  const freeBytes = Number(st.bavail) * Number(st.bsize)
+  const freeGb = (freeBytes / GB).toFixed(1)
+  if (freeBytes < 2 * GB) {
+    throw new Error(`디스크 여유가 ${freeGb}GB 라 시작하지 않습니다. 데이터 폴더(${targetDir}) 디스크를 비워 주세요`)
+  }
+  if (freeBytes < 10 * GB) {
+    log(`경고: 데이터 폴더(${targetDir}) 디스크 여유가 ${freeGb}GB 입니다`)
+  }
+}
+
+export async function cleanupDatasetDirs(local: LocalDb, currentRunId: string | null, log?: Log): Promise<void> {
+  if (!fs.existsSync(DATASETS_DIR)) return
+  const keep = new Set<string>(['sample', 'empty'])
+  if (currentRunId) keep.add(currentRunId)
+  let usedSnapshotQuery = false
+  try {
+    const res = await local.exec.query<{ dataset_name?: string | null }>(`SELECT dataset_name FROM graph_snapshots WHERE status = 'ready'`)
+    for (const row of res.rows) {
+      if (typeof row.dataset_name === 'string' && row.dataset_name.startsWith('collected/')) {
+        keep.add(row.dataset_name.slice('collected/'.length))
+        usedSnapshotQuery = true
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  const entries = fs.readdirSync(DATASETS_DIR, { withFileTypes: true }).filter(e => e.isDirectory())
+  if (!usedSnapshotQuery && entries.length > 3) {
+    const sorted = entries
+      .filter(e => !keep.has(e.name))
+      .map(e => ({ name: e.name, mtime: fs.statSync(path.join(DATASETS_DIR, e.name)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+    for (const item of sorted.slice(0, 3)) keep.add(item.name)
+  }
+  for (const entry of entries) {
+    if (keep.has(entry.name)) continue
+    try {
+      fs.rmSync(path.join(DATASETS_DIR, entry.name), { recursive: true, force: true })
+    } catch (err) {
+      log?.(`경고: 옛 데이터셋 폴더(${entry.name}) 삭제 실패 (${err instanceof Error ? err.message : String(err)})`)
+    }
+  }
+}
+
+async function maybeVacuumDb(local: LocalDb, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync): Promise<void> {
+  if (!fs.existsSync(DB_FILE)) return
+  try {
+    const [pcRes, flRes, psRes] = await Promise.all([
+      local.exec.query<{ page_count?: number }>('PRAGMA page_count'),
+      local.exec.query<{ freelist_count?: number }>('PRAGMA freelist_count'),
+      local.exec.query<{ page_size?: number }>('PRAGMA page_size'),
+    ])
+    const pageCount = Number(pcRes.rows[0]?.page_count ?? 0)
+    const freelistCount = Number(flRes.rows[0]?.freelist_count ?? 0)
+    const pageSize = Number(psRes.rows[0]?.page_size ?? 4096)
+    if (pageCount <= 0 || freelistCount / pageCount <= 0.25) return
+    const dbSize = fs.statSync(DB_FILE).size
+    const st = statfsFn(DATA_DIR)
+    const freeBytes = Number(st.bavail) * Number(st.bsize)
+    if (freeBytes < dbSize) {
+      log(`경고: 디스크 여유가 DB 크기(${(dbSize / GB).toFixed(1)}GB)보다 작아 VACUUM 을 건너뜁니다`)
+      return
+    }
+    await local.exec.query('VACUUM')
+    const reclaimedGb = ((freelistCount * pageSize) / GB).toFixed(2)
+    log(`VACUUM 으로 ${reclaimedGb}GB 정리`)
+  } catch (err) {
+    log(`경고: SQLite VACUUM 실패 (${err instanceof Error ? err.message : String(err)})`)
   }
 }
 
@@ -90,42 +214,78 @@ export function planTwoPhaseCalls(env: Record<string, string>, only?: string): {
 }
 
 /** 수집은 엔진 CLI 를 자식 프로세스로 돌린다. 배포 zip 에는 미리 묶은 dist/collect.mjs 가 있고, 저장소에서는 engine 원본을 tsx 로 돌린다 */
-async function runCollector(args: string[], log: Log, extraEnv: Record<string, string> = {}, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) throw new CollectionCancelledError()
+async function runCollector(
+  args: string[],
+  log: Log,
+  extraEnv: Record<string, string> = {},
+  signal?: AbortSignal,
+  stopController?: CollectStopController,
+): Promise<void> {
+  if (signal?.aborted || stopController?.aborted) throw new CollectionCancelledError()
   const bundled = path.join(HOME, 'dist', 'collect.mjs')
   const source = path.join(ENGINE_DIR, 'scripts', 'collect', 'run.ts')
   const argv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, argv, { stdio: ['ignore', 'pipe', 'pipe'], cwd: HOME, env: { ...process.env, ...extraEnv, AEGI_HOME: HOME } })
+    const child = spawn(process.execPath, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: HOME, env: { ...process.env, ...extraEnv, AEGI_HOME: HOME } })
     let cancelled = false
+    let softKillTimer: ReturnType<typeof setTimeout> | null = null
     const onAbort = () => {
       cancelled = true
+      if (softKillTimer) { clearTimeout(softKillTimer); softKillTimer = null }
       try {
         child.kill()
       } catch {
         // pass
       }
     }
+    const offSoftStop = stopController?.onSoftStop(() => {
+      try {
+        if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.write('stop\n')
+        }
+      } catch {
+        // pass
+      }
+      if (!softKillTimer) {
+        softKillTimer = setTimeout(() => {
+          try {
+            child.kill()
+          } catch {
+            // pass
+          }
+        }, 30_000)
+        softKillTimer.unref()
+      }
+    })
     signal?.addEventListener('abort', onAbort, { once: true })
+    const abortSig = stopController?.signal
+    abortSig?.addEventListener('abort', onAbort, { once: true })
 
     const rlOut = readline.createInterface({ input: child.stdout, crlfDelay: Infinity })
     rlOut.on('line', line => log(line))
     const rlErr = readline.createInterface({ input: child.stderr, crlfDelay: Infinity })
     rlErr.on('line', line => log(line))
 
-    child.on('error', err => {
+    const cleanupListeners = () => {
+      if (softKillTimer) { clearTimeout(softKillTimer); softKillTimer = null }
       signal?.removeEventListener('abort', onAbort)
+      abortSig?.removeEventListener('abort', onAbort)
+      offSoftStop?.()
+    }
+
+    child.on('error', err => {
+      cleanupListeners()
       rlOut.close(); rlErr.close()
-      reject(cancelled || signal?.aborted ? new CollectionCancelledError() : err)
+      reject(cancelled || signal?.aborted || abortSig?.aborted ? new CollectionCancelledError() : err)
     })
     child.on('close', code => {
-      signal?.removeEventListener('abort', onAbort)
-      if (cancelled || signal?.aborted) {
+      cleanupListeners()
+      if (cancelled || signal?.aborted || abortSig?.aborted) {
         reject(new CollectionCancelledError())
         return
       }
-      // 종료 코드 1 은 일부 호출 실패다. 받은 것만으로 계속하고, 받은 것이 없으면 아래에서 멈춘다
-      if (code !== 0 && code !== 1) reject(new Error(`수집이 실패했다 (종료 코드 ${code})`))
+      // 종료 코드 1 은 일부 호출 실패, 3 은 부드러운 중지/시간 상한이다. 받은 것만으로 계속한다
+      if (code !== 0 && code !== 1 && code !== 3) reject(new Error(`수집이 실패했다 (종료 코드 ${code})`))
       else resolve()
     })
   })
@@ -189,6 +349,7 @@ export interface CollectPublishHooks {
   getHead?: typeof getHead
   deleteIntermediateSnapshot?: typeof deleteIntermediateSnapshot
   pruneSnapshots?: typeof pruneSnapshots
+  statfsSync?: typeof fs.statfsSync
 }
 
 export interface FailedPublishProvider {
@@ -201,13 +362,32 @@ export type CollectPublishResult = PublishResult & {
   failedProviders?: FailedPublishProvider[]
 }
 
+function providerTimeLimitMinutes(env: Record<string, string>, provider: string): number | undefined {
+  const key = `AEGI_COLLECT_TIME_LIMIT_MINUTES_${provider.toUpperCase()}`
+  const specific = (env[key] ?? process.env[key])?.trim()
+  if (specific !== undefined && specific !== '') {
+    const n = Number(specific)
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+  }
+  const globalVal = (env.AEGI_COLLECT_TIME_LIMIT_MINUTES ?? process.env.AEGI_COLLECT_TIME_LIMIT_MINUTES)?.trim()
+  if (globalVal !== undefined && globalVal !== '') {
+    const n = Number(globalVal)
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+  }
+  return undefined
+}
+
 export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
   log: Log,
-  opts: { only?: string; signal?: AbortSignal; hooks?: CollectPublishHooks } = {},
+  opts: { only?: string; resume?: boolean; signal?: AbortSignal; stopController?: CollectStopController; hooks?: CollectPublishHooks } = {},
 ): Promise<CollectPublishResult> {
-  if (opts.signal?.aborted) throw new CollectionCancelledError()
+  const effectiveSignal = opts.stopController?.signal ?? opts.signal
+  if (effectiveSignal?.aborted) throw new CollectionCancelledError()
+
+  const statfsFn = opts.hooks?.statfsSync ?? fs.statfsSync
+  checkDiskSpace(DATA_DIR, log, statfsFn)
 
   const lockFile = path.join(DATA_DIR, 'collect.lock')
   acquireCollectLock(lockFile)
@@ -296,7 +476,8 @@ export async function collectAndPublish(
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
 
-  const publishSession = async (stageLabel: string, providerName: string): Promise<void> => {
+  const publishSession = async (stageLabel: string, providerLabel: string): Promise<void> => {
+    checkDiskSpace(DATA_DIR, log, statfsFn)
     const isFullCoverage = !opts.only && failedPublishProviders.size === 0 && targetProviders.every(p => completedConfigProviders.has(p))
     const coveredProviders = [...new Set(sessionRuns.flatMap(r => r.calls.map(c => c.provider)))]
     const sessionMerged = mergeSessionRuns(
@@ -316,95 +497,196 @@ export async function collectAndPublish(
       },
     )
     let res: PublishResult
+    let publishedRunId: string
     if (latestMerged) {
       log(`이전 수집 호출을 함께 게시: ${latestMerged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
-      res = await normPub(local, latestMerged.root, latestMerged.runId, log, 2, opts.signal, true)
+      publishedRunId = latestMerged.runId
+      res = await normPub(local, latestMerged.root, latestMerged.runId, log, 2, effectiveSignal, true)
     } else {
-      res = await normPub(local, sessionMerged.root, sessionMerged.runId, log, 2, opts.signal, true)
+      publishedRunId = sessionMerged.runId
+      res = await normPub(local, sessionMerged.root, sessionMerged.runId, log, 2, effectiveSignal, true)
     }
     const prevSnapId = lastPublishedSnapId
     lastPublishedSnapId = res.snapshotId
     lastResult = res
-    log(`${stageLabel} ${providerName} 게시 완료 (${res.snapshotId})`)
+    log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
     try {
       if (prevSnapId && prevSnapId !== res.snapshotId) {
         await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
       }
       await pruneSnaps(local.exec)
+      await cleanupDatasetDirs(local, publishedRunId, log)
+      await maybeVacuumDb(local, log, statfsFn)
     } catch (err) {
       log(`경고: 스냅샷 정리 실패 (${err instanceof Error ? err.message : String(err)}) — 게시 결과(${res.snapshotId})는 유지됩니다`)
     }
   }
 
-  const runStagePerProvider = async (
-    stageLabel: '1단계' | '2단계',
+  const isSoftStopped = () => Boolean(opts.stopController?.softStopped)
+  const doneProvidersInSession = new Set<string>()
+  let stoppedRunInfo: { provider: string; done: number; total: number } | null = null
+
+  const collectStage = async (
     stepPrefix: string,
     stepSuffix: string,
     providers: string[],
     callsByProvider: Record<string, string[]>,
     onProviderDone?: (p: string) => void,
-  ): Promise<void> => {
+  ): Promise<Array<{ provider: string; run: RunRecord }>> => {
+    const stageCollected: Array<{ provider: string; run: RunRecord }> = []
     for (let i = 0; i < providers.length; i++) {
       const p = providers[i]!
       if (failedPublishProviders.has(p)) continue
       const pCalls = callsByProvider[p] ?? []
       if (!pCalls.length) continue
-      if (opts.signal?.aborted) throw new CollectionCancelledError()
+      if (effectiveSignal?.aborted) throw new CollectionCancelledError()
+      if (isSoftStopped()) break
       log(`1/4 ${stepPrefix} [${i + 1}/${providers.length}] ${p} (${stepSuffix})`)
       const before = new Set(readRuns().map(r => r.run_id))
-      try {
-        await runCol(
-          ['--config', configFile, '--env', ENV_FILE, '--out', COLLECTED_DIR, '--full', '--only', p, '--calls', pCalls.join(',')],
-          log,
-          extraEnv,
-          opts.signal,
-        )
-      } catch (err) {
-        if (err instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
-        log(`경고: ${p} ${stepPrefix} 실패 (${err instanceof Error ? err.message : String(err)}) — 다음 SaaS 를 계속 진행합니다`)
-        continue
+      const cliArgs = ['--config', configFile, '--env', ENV_FILE, '--out', COLLECTED_DIR, '--full', '--checkpoint', '--only', p, '--calls', pCalls.join(',')]
+      if (opts.resume === false) cliArgs.push('--no-resume')
+      const limitMin = providerTimeLimitMinutes(effectiveEnv, p)
+      if (limitMin !== undefined) {
+        cliArgs.push('--deadline', new Date(Date.now() + limitMin * 60_000).toISOString(), '--time-limit-minutes', String(limitMin))
       }
-      if (opts.signal?.aborted) throw new CollectionCancelledError()
-      const pRun = readRuns().filter(r => !before.has(r.run_id) && Boolean(r.finished_at)).at(-1)
+      let abnormalErr: Error | null = null
+      try {
+        await runCol(cliArgs, log, extraEnv, effectiveSignal, opts.stopController)
+      } catch (err) {
+        if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        abnormalErr = err instanceof Error ? err : new Error(String(err))
+      }
+      if (effectiveSignal?.aborted) throw new CollectionCancelledError()
+      const newRuns = readRuns().filter(r => !before.has(r.run_id))
+      const pRun = newRuns.at(-1)
       if (!pRun) {
-        log(`경고: ${p} ${stepPrefix} 완료 기록이 없어 건너뜁니다`)
+        if (abnormalErr) {
+          log(`경고: ${p} ${stepPrefix} 실패 (${abnormalErr.message}) — 다음 SaaS 를 계속 진행합니다`)
+        } else {
+          log(`경고: ${p} ${stepPrefix} 완료 기록이 없어 건너뜁니다`)
+        }
+        if (isSoftStopped()) {
+          stoppedRunInfo = { provider: p, done: 0, total: pCalls.length }
+          break
+        }
         continue
       }
-      if (countDone(pRun) === 0) continue
-      sessionRuns.push(pRun)
+      const doneCount = countDone(pRun)
+      if (abnormalErr) {
+        if (doneCount === 0) {
+          log(`경고: ${p} ${stepPrefix} 실패 (${abnormalErr.message}) — 다음 SaaS 를 계속 진행합니다`)
+          if (isSoftStopped()) {
+            stoppedRunInfo = { provider: p, done: 0, total: pCalls.length }
+            break
+          }
+          continue
+        }
+        log(`경고: ${p} 수집이 비정상 종료됐습니다. 끝난 호출 ${doneCount}개는 게시합니다`)
+      }
+      if (doneCount === 0) {
+        if (isSoftStopped() || pRun.ended === 'stopped') {
+          stoppedRunInfo = { provider: p, done: 0, total: pCalls.length }
+          break
+        }
+        continue
+      }
+      stageCollected.push({ provider: p, run: pRun })
+      if (isSoftStopped() || pRun.ended === 'stopped') {
+        stoppedRunInfo = { provider: p, done: doneCount, total: pCalls.length }
+        break
+      }
+      doneProvidersInSession.add(p)
       onProviderDone?.(p)
-      try {
-        await publishSession(stageLabel, p)
-      } catch (err) {
-        if (err instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
+    }
+    return stageCollected
+  }
+
+  const publishStageBatch = async (
+    stageLabel: '1단계' | '2단계',
+    stageCollected: Array<{ provider: string; run: RunRecord }>,
+  ): Promise<void> => {
+    if (!stageCollected.length) return
+    for (const item of stageCollected) sessionRuns.push(item.run)
+    const label = stageCollected.map(item => item.provider).join(', ')
+    try {
+      await publishSession(stageLabel, label)
+      return
+    } catch (err) {
+      if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+      if (stageCollected.length === 1) {
+        const onlyItem = stageCollected[0]!
         const msg = err instanceof Error ? err.message : String(err)
-        if (stageLabel === '2단계' && completedConfigProviders.has(p)) {
-          log(`경고: ${p} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
-          failedLogPublishProviders.set(p, msg)
-          const idx = sessionRuns.lastIndexOf(pRun)
+        if (stageLabel === '2단계' && completedConfigProviders.has(onlyItem.provider)) {
+          log(`경고: ${onlyItem.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
+          failedLogPublishProviders.set(onlyItem.provider, msg)
+          const idx = sessionRuns.lastIndexOf(onlyItem.run)
           if (idx >= 0) sessionRuns.splice(idx, 1)
-          for (const c of pRun.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
+          for (const c of onlyItem.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
         } else {
-          log(`경고: ${p} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${p} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
-          failedPublishProviders.set(p, msg)
-          completedConfigProviders.delete(p)
+          log(`경고: ${onlyItem.provider} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${onlyItem.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
+          failedPublishProviders.set(onlyItem.provider, msg)
+          completedConfigProviders.delete(onlyItem.provider)
           for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
-            if (sessionRuns[idx]!.calls.every(c => c.provider === p)) sessionRuns.splice(idx, 1)
+            if (sessionRuns[idx]!.calls.every(c => c.provider === onlyItem.provider)) sessionRuns.splice(idx, 1)
+          }
+        }
+        return
+      }
+      log(`경고: ${stageLabel} 일괄 게시 실패 — SaaS 별로 분리해 실패한 SaaS 를 가립니다 (${err instanceof Error ? err.message : String(err)})`)
+      for (const item of stageCollected) {
+        const idx = sessionRuns.lastIndexOf(item.run)
+        if (idx >= 0) sessionRuns.splice(idx, 1)
+      }
+    }
+
+    for (const item of stageCollected) {
+      sessionRuns.push(item.run)
+      try {
+        await publishSession(stageLabel, item.provider)
+      } catch (err) {
+        if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        const msg = err instanceof Error ? err.message : String(err)
+        if (stageLabel === '2단계' && completedConfigProviders.has(item.provider)) {
+          log(`경고: ${item.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
+          failedLogPublishProviders.set(item.provider, msg)
+          const idx = sessionRuns.lastIndexOf(item.run)
+          if (idx >= 0) sessionRuns.splice(idx, 1)
+          for (const c of item.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
+        } else {
+          log(`경고: ${item.provider} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${item.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
+          failedPublishProviders.set(item.provider, msg)
+          completedConfigProviders.delete(item.provider)
+          for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
+            if (sessionRuns[idx]!.calls.every(c => c.provider === item.provider)) sessionRuns.splice(idx, 1)
           }
         }
       }
     }
   }
 
-  // 1단계: SaaS별 설정 수집 (감사 로그 제외) -> SaaS 하나 끝날 때마다 즉시 게시
+  // 1단계: 모든 SaaS 설정 수집 (감사 로그 제외) -> 1단계 끝난 뒤 한 번 게시
   const configProviders = targetProviders.filter(p => (plan.configCallsByProvider[p]?.length ?? 0) > 0)
-  await runStagePerProvider('1단계', '설정 수집', '감사 로그 제외', configProviders, plan.configCallsByProvider, p => {
+  const stage1Collected = await collectStage('설정 수집', '감사 로그 제외', configProviders, plan.configCallsByProvider, p => {
     completedConfigProviders.add(p)
   })
+  if (isSoftStopped() || stoppedRunInfo) {
+    const doneStr = doneProvidersInSession.size > 0 ? [...doneProvidersInSession].join(', ') : '없음'
+    const stoppedStr = stoppedRunInfo ? `, 멈춘 SaaS: ${stoppedRunInfo.provider} 호출 ${stoppedRunInfo.done}/${stoppedRunInfo.total}` : ''
+    log(`중지: 받은 데까지 게시합니다 (끝난 SaaS: ${doneStr}${stoppedStr})`)
+    await publishStageBatch('1단계', stage1Collected)
+  } else {
+    await publishStageBatch('1단계', stage1Collected)
 
-  // 2단계: SaaS별 로그 수집 (감사 로그) -> SaaS 하나 끝날 때마다 1단계와 합쳐 재게시
-  const logProviders = targetProviders.filter(p => (plan.logCallsByProvider[p]?.length ?? 0) > 0)
-  await runStagePerProvider('2단계', '로그 수집', '감사 로그 — 오래 걸릴 수 있음', logProviders, plan.logCallsByProvider)
+    // 2단계: 모든 SaaS 로그 수집 (감사 로그) -> 2단계 끝난 뒤 1단계와 합쳐 한 번 게시
+    const logProviders = targetProviders.filter(p => (plan.logCallsByProvider[p]?.length ?? 0) > 0)
+    const stage2Collected = await collectStage('로그 수집', '감사 로그 — 오래 걸릴 수 있음', logProviders, plan.logCallsByProvider)
+    if (isSoftStopped() || stoppedRunInfo) {
+      const doneStr = doneProvidersInSession.size > 0 ? [...doneProvidersInSession].join(', ') : '없음'
+      const stoppedStr = stoppedRunInfo ? `, 멈춘 SaaS: ${stoppedRunInfo.provider} 호출 ${stoppedRunInfo.done}/${stoppedRunInfo.total}` : ''
+      log(`중지: 받은 데까지 게시합니다 (끝난 SaaS: ${doneStr}${stoppedStr})`)
+    }
+    await publishStageBatch('2단계', stage2Collected)
+  }
 
   const failedProviders: FailedPublishProvider[] = [
     ...[...failedPublishProviders.entries()].map(([provider, reason]): FailedPublishProvider => ({ provider, stage: 'config', reason })),
@@ -448,25 +730,39 @@ export function mergeSessionRuns(
   fs.mkdirSync(rawOut, { recursive: true })
   fs.mkdirSync(path.join(mergedDir, 'runs'), { recursive: true })
 
+  const interruptedRuns = new Set<string>()
   for (const r of runs) {
+    if (!r.finished_at) interruptedRuns.add(r.run_id)
+    for (const id of r.interrupted_runs ?? []) interruptedRuns.add(id)
     const rawRoot = path.join(collectedDir, 'raw', r.run_id)
     if (!fs.existsSync(rawRoot)) continue
     for (const provider of new Set(r.calls.map(c => c.provider))) {
       const from = path.join(rawRoot, provider)
       if (!fs.existsSync(from)) continue
-      const recorded = new Set(r.calls.filter(c => c.provider === provider).map(c => c.call_id))
+      const recorded = new Set(
+        r.calls
+          .filter(c => c.provider === provider && (r.finished_at || c.completeness === 'full' || c.completeness === 'partial'))
+          .map(c => c.call_id),
+      )
       const to = path.join(rawOut, provider)
       fs.mkdirSync(to, { recursive: true })
       for (const file of fs.readdirSync(from)) {
         const callId = /^(.+)-\d+\.json$/.exec(file)?.[1]
-        if (callId && recorded.has(callId)) fs.copyFileSync(path.join(from, file), path.join(to, file))
+        if (callId && recorded.has(callId)) linkOrCopyFile(path.join(from, file), path.join(to, file))
       }
     }
   }
 
   const callsMap = new Map<string, RunRecord['calls'][number]>()
   for (const r of runs) {
-    for (const c of r.calls) callsMap.set(`${c.provider}:${c.call_id}`, c)
+    for (const c of r.calls) {
+      if (!r.finished_at && c.completeness !== 'full' && c.completeness !== 'partial') continue
+      const reasons = c.reasons ?? []
+      const nextCall = !r.finished_at && !reasons.includes('interrupted_run')
+        ? { ...c, reasons: [...reasons, 'interrupted_run'] }
+        : c
+      callsMap.set(`${c.provider}:${c.call_id}`, nextCall)
+    }
   }
   const nextArgs = { ...(lastRun.args ?? {}) }
   if (opts.only && opts.only.length > 0) nextArgs.only = opts.only
@@ -476,6 +772,7 @@ export function mergeSessionRuns(
     ...lastRun,
     run_id: runId,
     started_at: firstRun.started_at,
+    ...(interruptedRuns.size > 0 ? { interrupted_runs: [...interruptedRuns].sort() } : {}),
     args: nextArgs,
     calls: [...callsMap.values()],
   }
@@ -527,9 +824,14 @@ export function mergeLatestRuns(
     covered.add(callKey('slack', 'SL-15'))
   }
 
-  const finishedRuns = readRuns(path.join(collectedDir, 'runs'))
+  const allOtherRuns = readRuns(path.join(collectedDir, 'runs'))
     .reverse()
-    .filter(r => r.run_id !== run.run_id && Boolean(r.finished_at))
+    .filter(r => r.run_id !== run.run_id)
+  // 끝 기록이 있는 완료 실행을 먼저 보고, 없으면 끝 기록 없는(비정상 종료) 실행에서 끝난 호출을 살린다
+  const candidateRuns = [
+    ...allOtherRuns.filter(r => Boolean(r.finished_at)),
+    ...allOtherRuns.filter(r => !r.finished_at),
+  ]
 
   const hasCallRaw = (runId: string, provider: string, callId: string): boolean => {
     const dir = path.join(collectedDir, 'raw', runId, provider)
@@ -538,21 +840,29 @@ export function mergeLatestRuns(
   }
 
   const picked: Array<{ provider: string; call: RunRecord['calls'][number]; run: RunRecord }> = []
+  const interruptedRuns = new Set<string>(run.interrupted_runs ?? [])
+  if (!run.finished_at) interruptedRuns.add(run.run_id)
+  const addInterrupted = (c: RunRecord['calls'][number], r: RunRecord): RunRecord['calls'][number] => {
+    if (r.finished_at) return c
+    interruptedRuns.add(r.run_id)
+    const reasons = c.reasons ?? []
+    return reasons.includes('interrupted_run') ? c : { ...c, reasons: [...reasons, 'interrupted_run'] }
+  }
   let slackAuditRunId: string | null = null
 
-  // 1) SL-11 이 아직 없으면 SL-11 의 가장 최근 완료 실행을 먼저 결정해 SL-13·SL-15 와 같은 실행으로 묶는다
+  // 1) SL-11 이 아직 없으면 SL-11 의 가장 최근 실행을 먼저 결정해 SL-13·SL-15 와 같은 실행으로 묶는다
   if (!excluded.has('slack') && !excludedCalls.has('slack:SL-11') && !covered.has(callKey('slack', 'SL-11'))) {
-    for (const older of finishedRuns) {
+    for (const older of candidateRuns) {
       const sl11 = older.calls.find(c => c.provider === 'slack' && c.call_id === 'SL-11' && usable(c))
       if (!sl11 || !hasCallRaw(older.run_id, 'slack', 'SL-11')) continue
       slackAuditRunId = older.run_id
       covered.add(callKey('slack', 'SL-11'))
-      picked.push({ provider: 'slack', call: sl11, run: older })
+      picked.push({ provider: 'slack', call: addInterrupted(sl11, older), run: older })
       for (const depId of SLACK_AUDIT_DEPENDENT_CALLS) {
         covered.add(callKey('slack', depId))
         const dep = older.calls.find(c => c.provider === 'slack' && c.call_id === depId && usable(c))
         if (dep && hasCallRaw(older.run_id, 'slack', depId)) {
-          picked.push({ provider: 'slack', call: dep, run: older })
+          picked.push({ provider: 'slack', call: addInterrupted(dep, older), run: older })
         }
       }
       break
@@ -564,14 +874,14 @@ export function mergeLatestRuns(
     }
   }
 
-  // 2) 나머지 모든 호출을 최신 완료 실행부터 호출 단위로 고른다
-  for (const older of finishedRuns) {
+  // 2) 나머지 모든 호출을 최신 실행부터 호출 단위로 고른다
+  for (const older of candidateRuns) {
     for (const c of older.calls) {
       const key = callKey(c.provider, c.call_id)
       if (excluded.has(c.provider) || excludedCalls.has(`${c.provider}:${c.call_id}`) || covered.has(key) || !usable(c)) continue
       if (!hasCallRaw(older.run_id, c.provider, c.call_id)) continue
       covered.add(key)
-      picked.push({ provider: c.provider, call: c, run: older })
+      picked.push({ provider: c.provider, call: addInterrupted(c, older), run: older })
     }
   }
 
@@ -604,12 +914,24 @@ export function mergeLatestRuns(
     fs.mkdirSync(to, { recursive: true })
     for (const file of fs.readdirSync(from)) {
       const callId = /^(.+)-\d+\.json$/.exec(file)?.[1]
-      if (callId === p.call.call_id) fs.copyFileSync(path.join(from, file), path.join(to, file))
+      if (callId === p.call.call_id) linkOrCopyFile(path.join(from, file), path.join(to, file))
     }
   }
 
   const calls = [...run.calls, ...picked.map(p => p.call)]
-  fs.writeFileSync(path.join(mergedDir, 'runs', `${runId}.json`), JSON.stringify({ ...run, run_id: runId, calls }, null, 2))
+  fs.writeFileSync(
+    path.join(mergedDir, 'runs', `${runId}.json`),
+    JSON.stringify(
+      {
+        ...run,
+        run_id: runId,
+        ...(interruptedRuns.size > 0 ? { interrupted_runs: [...interruptedRuns].sort() } : {}),
+        calls,
+      },
+      null,
+      2,
+    ),
+  )
 
   const addedSeen = new Set<string>()
   const added: Array<{ provider: string; runId: string }> = []

@@ -7,7 +7,7 @@
  * Slack 은 오류도 HTTP 200 + ok:false 로 준다. 그 error 코드로 401/403/partial 을 가른다.
  * 메시지 본문은 지문·길이·링크 참조만 남는다 (sanitize.ts 의 text 규칙).
  */
-import { buildUrl, CallError, type CallApi, type CallDef, type Classifier } from '../lib/runner'
+import { buildUrl, CallError, envPositiveInt, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { bearerAuth } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
@@ -30,7 +30,7 @@ const AUTH_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'tok
 const FORBIDDEN_ERRORS = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission', 'feature_not_enabled', 'not_authorized', 'access_denied', 'team_access_not_granted', 'ekm_access_denied', 'restricted_action'])
 const UNSEEN_ERRORS = new Set(['channel_not_found', 'not_in_channel'])
 /** SL-09 team.integrationLogs 를 넘길 최대 쪽 수 (쪽마다 100건) */
-const INTEGRATION_LOG_MAX_PAGES = 50
+const INTEGRATION_LOG_MAX_PAGES: number | undefined = undefined
 
 export const slackClassifier: Classifier = res => {
   const body = res.body as { ok?: boolean; error?: string } | null
@@ -199,13 +199,14 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       await api.optional('integration_logs', async () => {
         let page = 1
         let pages = 1
+        const maxPages = INTEGRATION_LOG_MAX_PAGES ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES')
         do {
           const body: any = await get(api, 'ORG', 'team.integrationLogs', { team_id: s.teamId, count: 100, page }, { page })
           pages = Number(body?.paging?.pages ?? 1)
           page++
-        } while (page <= pages && page <= INTEGRATION_LOG_MAX_PAGES)
+        } while (page <= pages && (!maxPages || page <= maxPages))
         // 상한에서 멈췄으면 남은 쪽을 못 받은 것이다. full 로 두지 않는다
-        if (page <= pages) api.partial(`integration_logs:max_pages:${INTEGRATION_LOG_MAX_PAGES}`)
+        if (page <= pages && maxPages) api.partial(`limit:max_pages=${maxPages}`)
       })
     }, () => (s.integrationLogs ? null : 'config_missing:slack.integrationLogs (ORG 토큰 admin scope 필요)')),
     // 찾은 앱 전부. 설정 토큰 주인이 만든 앱만 매니페스트를 내준다 — 남의 앱은 그 앱만 partial 로 남긴다
