@@ -15,7 +15,7 @@ recs = []
 for f in sorted(glob.glob(os.path.join(RAW, "salesforce", "SFS-01-*.json"))):
     pl = json.load(open(f, encoding="utf-8")).get("payload") or {}
     if isinstance(pl, dict) and isinstance(pl.get("records"), list):
-        recs.extend(pl["records"])
+        recs.extend(r for r in pl["records"] if isinstance(r, dict) and r.get("DurableId"))
 items = []
 for r in recs:
     rt = r.get("RiskType")

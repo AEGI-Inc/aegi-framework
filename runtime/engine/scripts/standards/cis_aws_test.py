@@ -20,10 +20,14 @@ class CisAwsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             raw, ds, out = os.path.join(work, "raw"), os.path.join(work, "ds"), os.path.join(work, "out")
             os.makedirs(out)
-            # AWS-02: IAM 사용자 2명 (alice는 활성 키 2개+90일 초과+직접 정책, bob은 키 1개+비활성 키 1개+그룹 권한)
+            # AWS-02: 실제 수집 형식 반영 (UserId/RoleId, CreateDate epoch 초, payload.Document)
             write_json(
                 os.path.join(raw, "aws", "AWS-02-0001.json"),
-                {"collected_at": "2026-12-06T00:00:00Z", "request_params": {"kind": "users"}, "payload": {"Users": [{"UserName": "alice"}, {"UserName": "bob"}]}},
+                {
+                    "collected_at": "2026-12-06T00:00:00Z",
+                    "request_params": {"kind": "users"},
+                    "payload": {"Users": [{"UserId": "AIDAALICE1", "UserName": "alice"}, {"UserId": "AIDABOB1", "UserName": "bob"}]},
+                },
             )
             write_json(
                 os.path.join(raw, "aws", "AWS-02-0002.json"),
@@ -32,8 +36,8 @@ class CisAwsTest(unittest.TestCase):
                     "request_params": {"kind": "access_keys", "user_name": "alice"},
                     "payload": {
                         "AccessKeyMetadata": [
-                            {"UserName": "alice", "AccessKeyId": "AKIAOLD1", "Status": "Active", "CreateDate": "2026-01-01T00:00:00Z"},
-                            {"UserName": "alice", "AccessKeyId": "AKIANEW2", "Status": "Active", "CreateDate": "2026-11-20T00:00:00Z"},
+                            {"UserName": "alice", "AccessKeyId": "AKIAOLD1", "Status": "Active", "CreateDate": 1767225600},
+                            {"UserName": "alice", "AccessKeyId": "AKIANEW2", "Status": "Active", "CreateDate": 1795132800},
                         ]
                     },
                 },
@@ -45,8 +49,8 @@ class CisAwsTest(unittest.TestCase):
                     "request_params": {"kind": "access_keys", "user_name": "bob"},
                     "payload": {
                         "AccessKeyMetadata": [
-                            {"UserName": "bob", "AccessKeyId": "AKIABOB1", "Status": "Active", "CreateDate": "2026-11-15T00:00:00Z"},
-                            {"UserName": "bob", "AccessKeyId": "AKIABOB2", "Status": "Inactive", "CreateDate": "2024-01-01T00:00:00Z"},
+                            {"UserName": "bob", "AccessKeyId": "AKIABOB1", "Status": "Active", "CreateDate": 1794700800},
+                            {"UserName": "bob", "AccessKeyId": "AKIABOB2", "Status": "Inactive", "CreateDate": 1704067200},
                         ]
                     },
                 },
@@ -60,7 +64,7 @@ class CisAwsTest(unittest.TestCase):
                 {
                     "collected_at": "2026-12-06T00:00:00Z",
                     "request_params": {"kind": "managed_policy_version", "policy_arn": "arn:aws:iam::111122223333:policy/OverAdmin", "policy_name": "OverAdmin"},
-                    "payload": {"PolicyVersion": {"Document": json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})}},
+                    "payload": {"Document": json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})},
                 },
             )
             # AWS-03: 보안 그룹 (sg-bad는 0.0.0.0/0 SSH 22 허용, ::/0 미허용)
@@ -112,7 +116,7 @@ class CisAwsTest(unittest.TestCase):
             write_json(
                 os.path.join(ds, "objects.json"),
                 [
-                    {"fixture_key": "im:aws:IAMUser:alice"},
+                    {"fixture_key": "im:aws:IAMUser:AIDAALICE1"},
                     {"fixture_key": "im:aws:S3Bucket:b-bad"},
                     {"fixture_key": "im:aws:SecurityGroup:sg-bad"},
                 ],

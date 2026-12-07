@@ -82,9 +82,13 @@ class StandardsQualityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             raw, ds, out = os.path.join(work, "raw"), os.path.join(work, "ds"), os.path.join(work, "out")
             os.makedirs(out)
-            # 파일 번호가 0001이고 INFORMATIONAL 항목 포함
+            # SFS-01-0001은 점수 파일(DurableId 없음), SFS-01-0002는 항목 파일(DurableId 있음)
             write_json(
                 os.path.join(raw, "salesforce", "SFS-01-0001.json"),
+                {"payload": {"records": [{"Score": 82}]}},
+            )
+            write_json(
+                os.path.join(raw, "salesforce", "SFS-01-0002.json"),
                 {
                     "payload": {
                         "records": [
@@ -228,6 +232,31 @@ class StandardsQualityTest(unittest.TestCase):
             by_id = {i["item_id"]: i["status"] for i in data["items"]}
             self.assertNotIn("GWS.COMMONCONTROLS.15.1", by_id, "미국 연방 US 리전 전용 항목은 제외되어야 한다")
             self.assertNotIn("GWS.COMMONCONTROLS.15.2", by_id, "미국 연방 보조 데이터 저장소 항목은 제외되어야 한다")
+
+    def test_aegi_common_okta_staged_not_treated_as_suspended(self):
+        with tempfile.TemporaryDirectory() as work:
+            raw, ds, out = os.path.join(work, "raw"), os.path.join(work, "ds"), os.path.join(work, "out")
+            os.makedirs(out)
+            write_json(os.path.join(ds, "objects.json"), [])
+            write_json(
+                os.path.join(raw, "okta", "OK-02-0001.json"),
+                {
+                    "collected_at": "2026-12-06T00:00:00Z",
+                    "payload": [
+                        {"id": "u-staged", "status": "STAGED", "created": "2026-12-01T00:00:00Z", "profile": {"email": "newhire@example.com", "login": "newhire@example.com"}},
+                        {"id": "u-susp", "status": "SUSPENDED", "created": "2026-01-01T00:00:00Z", "profile": {"email": "former@example.com", "login": "former@example.com"}},
+                    ],
+                },
+            )
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", AEGI_STD_RAW=raw, AEGI_STD_DATASET=ds, AEGI_STD_OUT=out)
+            res = subprocess.run(
+                [sys.executable, "-c", "import json, aegi_common as A; accs, _ = A.okta_accounts(); print(json.dumps({a.name: a.active for a in accs}))"],
+                cwd=HERE, env=env, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            by_name = json.loads(res.stdout)
+            self.assertTrue(by_name["newhire@example.com"], "STAGED 계정은 IdP 정지(퇴사자)로 취급하면 안 된다")
+            self.assertFalse(by_name["former@example.com"])
 
     def test_build_standard_results_call_id_matches_rg_gw(self):
         import build_standard_results as B

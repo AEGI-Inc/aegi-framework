@@ -76,7 +76,7 @@ def okta_accounts():
         rows = e["payload"] if isinstance(e["payload"], list) else list((e["payload"] or {}).values())
         for u in rows:
             p = u.get("profile") or {}
-            out.append(Account(f"im:okta:User:{u['id']}", p.get("login") or u["id"], u.get("status") not in ("SUSPENDED", "DEPROVISIONED", "STAGED", "PROVISIONED"),
+            out.append(Account(f"im:okta:User:{u['id']}", p.get("login") or u["id"], u.get("status") not in ("SUSPENDED", "DEPROVISIONED"),
                                parse_time(u.get("lastLogin")), parse_time(u.get("created")), emails(p.get("email"), p.get("login"))))
     return out, collected_at(envs)
 

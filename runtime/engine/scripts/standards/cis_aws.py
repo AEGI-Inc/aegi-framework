@@ -28,10 +28,21 @@ def load_aws(call, kind=None):
 
 
 def parse_iso(v):
-    if not v:
+    if v is None or v == "":
         return None
+    if isinstance(v, (int, float)):
+        ts = float(v)
+        if ts > 1e12:
+            ts /= 1000.0
+        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+    s = str(v).strip()
+    if s.replace(".", "", 1).isdigit():
+        ts = float(s)
+        if ts > 1e12:
+            ts /= 1000.0
+        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
     try:
-        t = datetime.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        t = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
         if t.tzinfo is None:
             t = t.replace(tzinfo=datetime.timezone.utc)
         return t
@@ -130,6 +141,21 @@ def main():
     # ---- 1.13 & 1.14: IAM 활성 액세스 키 개수(<=1) 및 회전 주기(<=90일) ----
     key_pages = load_aws("AWS-02", "access_keys")
     user_pages = load_aws("AWS-02", "users")
+    role_pages = load_aws("AWS-02", "roles")
+    user_id_by_name = {
+        u["UserName"]: u["UserId"]
+        for _, pl, _ in user_pages
+        if isinstance(pl, dict)
+        for u in as_list(pl.get("Users"))
+        if isinstance(u, dict) and u.get("UserName") and u.get("UserId")
+    }
+    role_id_by_name = {
+        r["RoleName"]: r["RoleId"]
+        for _, pl, _ in role_pages
+        if isinstance(pl, dict)
+        for r in as_list(pl.get("Roles"))
+        if isinstance(r, dict) and r.get("RoleName") and r.get("RoleId")
+    }
     if not key_pages and not user_pages:
         emit("1.13", "IAM 사용자 활성 액세스 키 1개 이하 유지", "aws-cis-1.13", "not_collected",
              {"source": "AWS-02 IAM ListAccessKeys", "field": "Status", "condition": "활성 키 <= 1", "combine": "사용자별"},
@@ -152,7 +178,7 @@ def main():
                 all_active_keys.append((uname, k))
 
         ts_113 = [
-            {**tkey("IAMUser", u), "name": u, "value": len(ks), "status": "pass" if len(ks) <= 1 else "fail"}
+            {**tkey("IAMUser", user_id_by_name.get(u, u)), "name": u, "value": len(ks), "status": "pass" if len(ks) <= 1 else "fail"}
             for u, ks in sorted(active_by_user.items())
         ]
         emit("1.13", "IAM 사용자 활성 액세스 키 1개 이하 유지", "aws-cis-1.13", worst(ts_113),
@@ -202,7 +228,7 @@ def main():
             if isinstance(u, dict) and u.get("UserName")
         } | set(direct_by_user.keys()))
         ts_115 = [
-            {**tkey("IAMUser", u), "name": u, "value": direct_by_user.get(u, []), "status": "pass" if not direct_by_user.get(u) else "fail"}
+            {**tkey("IAMUser", user_id_by_name.get(u, u)), "name": u, "value": direct_by_user.get(u, []), "status": "pass" if not direct_by_user.get(u) else "fail"}
             for u in all_users
         ]
         emit("1.15", "IAM 사용자 직접 정책 연결 금지", "aws-cis-1.15", worst(ts_115),
@@ -225,7 +251,11 @@ def main():
         for rp, pl, _ in pol_pages:
             if not isinstance(pl, dict):
                 continue
-            raw_doc = (pl.get("PolicyVersion") or {}).get("Document") if "PolicyVersion" in pl else pl.get("PolicyDocument")
+            raw_doc = (
+                pl.get("Document")
+                or ((pl.get("PolicyVersion") or {}).get("Document") if isinstance(pl.get("PolicyVersion"), dict) else None)
+                or pl.get("PolicyDocument")
+            )
             doc = parse_policy_doc(raw_doc)
             if doc is None:
                 continue
@@ -234,12 +264,17 @@ def main():
                 pid = rp.get("policy_arn") or rp.get("policy_name") or ""
                 pname = rp.get("policy_name") or pid
                 ref = tkey("IAMPolicy", pid)
-            else:
-                owner = rp.get("user_name") or rp.get("role_name") or rp.get("group_name") or ""
+            elif rp.get("role_name"):
+                owner = rp["role_name"]
                 pname = f"{owner}/{rp.get('policy_name', '')}"
-                ref = tkey("IAMRole" if rp.get("role_name") else "IAMUser", owner)
+                ref = tkey("IAMRole", role_id_by_name.get(owner, owner))
+            else:
+                owner = rp.get("user_name") or rp.get("group_name") or ""
+                pname = f"{owner}/{rp.get('policy_name', '')}"
+                ref = tkey("IAMUser", user_id_by_name.get(owner, owner))
             ts_116.append({**ref, "name": pname, "value": "Allow *:*" if is_admin else "scoped", "status": "fail" if is_admin else "pass"})
-        emit("1.16", "전체 관리자 와일드카드 IAM 정책 제한", "aws-cis-1.16", worst(ts_116),
+        st_116 = worst(ts_116) if ts_116 else ("unknown" if pol_pages else "pass")
+        emit("1.16", "전체 관리자 와일드카드 IAM 정책 제한", "aws-cis-1.16", st_116,
              {"source": "AWS-02 IAM PolicyDocument", "field": "Statement[].Effect, Action, Resource", "condition": "Allow Action:* Resource:* 없음", "combine": "하나라도 해당하면 위반"},
              "와일드카드 관리자 정책 0개", ts_116)
 
