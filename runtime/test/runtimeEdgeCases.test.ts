@@ -35,17 +35,18 @@ test('normalizeOktaOrgUrl은 앞뒤 공백과 여러 개의 끝 슬래시를 정
   assert.equal(normalizeOktaOrgUrl('https://acme.okta.com//'), 'https://acme.okta.com')
 })
 
-test('collectorConfig는 잘못된 AEGI_COLLECT_SINCE나 공백을 안전한 기본 ISO 시각으로 폴백한다', () => {
+test('collectorConfig는 잘못된 AEGI_COLLECT_SINCE나 느슨한 입력(숫자·연도·영문 날짜)을 안전한 기본 ISO 시각으로 폴백한다', () => {
   const now = new Date('2026-12-07T00:00:00Z')
-  const cfgInvalid = collectorConfig({ AEGI_COLLECT_SINCE: 'not-a-date' }, now)
-  assert.equal(Number.isFinite(Date.parse(cfgInvalid.since)), true)
-  assert.equal(cfgInvalid.since, '2026-11-07T00:00:00Z')
-
-  const cfgBlank = collectorConfig({ AEGI_COLLECT_SINCE: '   ' }, now)
-  assert.equal(cfgBlank.since, '2026-11-07T00:00:00Z')
+  for (const bad of ['not-a-date', '   ', '1', '2026', 'Dec 1']) {
+    const cfg = collectorConfig({ AEGI_COLLECT_SINCE: bad }, now)
+    assert.equal(cfg.since, '2026-11-07T00:00:00Z', `잘못된 값(${bad})은 기본 30일 전으로 폴백해야 한다`)
+  }
 
   const cfgDateOnly = collectorConfig({ AEGI_COLLECT_SINCE: ' 2026-11-01 ' }, now)
   assert.equal(cfgDateOnly.since, '2026-11-01T00:00:00Z')
+
+  const cfgIso = collectorConfig({ AEGI_COLLECT_SINCE: '2026-11-01T09:30:00Z' }, now)
+  assert.equal(cfgIso.since, '2026-11-01T09:30:00Z')
 })
 
 test('AWS가 대시보드 SUPPORTED_PROVIDERS, PROVIDERS_WITH_LOGO, AI Assistant PROVIDERS에 모두 등록되어 있다', () => {

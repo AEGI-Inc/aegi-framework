@@ -104,7 +104,8 @@ export function collectorConfig(env: Record<string, string>, now = new Date()): 
   const days = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : DEFAULT_SINCE_DAYS
   const fallbackSince = new Date(now.getTime() - days * 86400_000).toISOString().replace(/\.\d+Z$/, 'Z')
   const rawSince = env.AEGI_COLLECT_SINCE?.trim()
-  const parsedSince = rawSince ? Date.parse(rawSince) : Number.NaN
+  const isIsoSince = Boolean(rawSince && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/.test(rawSince))
+  const parsedSince = isIsoSince ? Date.parse(rawSince!) : Number.NaN
   const since = Number.isFinite(parsedSince) ? new Date(parsedSince).toISOString().replace(/\.\d+Z$/, 'Z') : fallbackSince
   const gwsScopes = list(env.GWS_GRANTED_SCOPES).map(s => s.replace('https://www.googleapis.com/auth/', ''))
   const hasGwsKey = Boolean(env.GWS_COLLECTOR_SA_KEY || env.GWS_COLLECTOR_SA_KEY_FILE)
