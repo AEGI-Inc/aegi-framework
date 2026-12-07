@@ -12,7 +12,7 @@ flowchart LR
   S2["2. Information Map<br/>벤더 API 구조 분석<br/>식별자 연결, 정보 지도"]
   S3["3. IM 오브젝트 모델<br/>V3.2<br/>Interface 9종<br/>Relation 17종"]
   S4["4. IM Profile 정규화<br/>API 응답을 통합 그래프로<br/>Effective Access, Lineage"]
-  S5["5. 판정과 도입<br/>위협 유형 4종<br/>연결 규칙 260개<br/>컴플라이언스, 대시보드"]
+  S5["5. 판정과 도입<br/>위협 유형 4종<br/>연결 규칙 265개<br/>컴플라이언스, 대시보드"]
   S1 --> S2 --> S3 --> S4 --> S5
 ```
 
@@ -41,7 +41,7 @@ aegi-framework/
 │   │   ├── specs/                 Object, Relation, Link, Effective Access, Profile 규격
 │   │   ├── ontology/              YAML 온톨로지
 │   │   └── im-model/              Information Map, IM 추출 도구, V3.2 고정본
-│   ├── connection-rules/          SaaS 쌍 21개, 연결 확인 규칙 260개, 연결 지도
+│   ├── connection-rules/          SaaS 쌍 21개, 연결 확인 규칙 265개, 연결 지도
 │   ├── threat-mapping/            SaaS 객체별 위협 표
 │   │                              Okta, Google Workspace, GitHub, Slack, Salesforce,
 │   │                              Atlassian, Microsoft 365, Gemini, 1Password, Snowflake
@@ -75,8 +75,8 @@ aegi-framework/
 
 | 구분 | SaaS |
 | --- | --- |
-| 수집, 정규화, 판정 (9개) | Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Google Cloud / Gemini Enterprise, 1Password |
-| Splunk 감사 로그 해석 (10개) | 위 9개와 Snowflake |
+| 수집, 정규화, 판정 (10개) | Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Gemini Enterprise, 1Password, AWS |
+| Splunk 감사 로그 해석 (10개) | AWS를 제외한 위 9개와 Snowflake |
 
 아래 명령으로 런타임을 실행하세요.
 
@@ -87,7 +87,23 @@ aegi-framework/
 
 ### 새 SaaS 추가
 
-Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS는 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)을 따르세요.
+Workday나 사내 자체 SaaS처럼 지원 목록에 없는 SaaS도 직접 추가할 수 있다. 수집기와 정규화 규칙을 새로 작성해야 하므로 AI 코딩 에이전트(Codex, Claude Code, Gemini 등)와 함께 진행하기를 권한다.
+
+1. 전체 흐름은 [새 SaaS 추가 플레이북](docs/03-enterprise-adoption/adding-new-saas.md)에서 먼저 확인하세요.
+2. 이 저장소 폴더에서 AI 에이전트를 열고 아래처럼 지시하세요. 에이전트가 따를 절차는 [AGENTS.md](AGENTS.md)에 있다.
+
+```text
+AGENTS.md 를 처음부터 끝까지 읽고 그 절차대로 <SaaS 이름>을 새 SaaS 로 추가해 줘.
+시작 전에 「시작 전에 담당자에게 물을 것」을 나한테 물어보고,
+단계마다 완료 조건을 확인한 뒤 다음 단계로 가. 끝나면 보고서를 남겨.
+```
+
+Claude Code를 쓰면 저장소 루트에 `CLAUDE.md`를 만들고 `@AGENTS.md` 한 줄을 넣으세요. 정규화 규칙 문법은 [overlay 규칙 참고서](docs/03-enterprise-adoption/overlay-rules-reference.md)에 있다.
+
+알아 둘 점
+- 토큰과 키는 에이전트에게 주지 말고 담당자가 화면(Adapters)이나 `.env`에 직접 넣으세요.
+- 외부 LLM으로 명세를 채점하는 선택 도구는 담당자가 허락할 때만 쓴다.
+- 기존 객체, 관계 종류로 표현할 수 없는 것이 나오면 에이전트가 멈추고 보고한다. 그때 AEGI로 연락 주세요.
 
 ## 무결성과 배포 안전성 검증
 

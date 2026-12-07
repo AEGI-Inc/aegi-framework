@@ -1,0 +1,37 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: events
+object_type: EventBridgeConnection
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: ConnectionArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-EV-CONN-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-15
+        request: {kind: eventbridge_connections}
+        items: Connections
+    id_expr: ConnectionArn
+    properties:
+      arn: ConnectionArn
+      name: Name
+      authorization_type: AuthorizationType
+      state: ConnectionState
+      account_id: AccountId
+      region: Region
+    display: "{Name|ConnectionArn}"
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]

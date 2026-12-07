@@ -21,7 +21,6 @@ import {
 } from '../model/exception'
 import type { OutsideDestination } from '../findings/outsideDestinations'
 import { scenarioTag, findingTagKey, tagClass } from '../findings/scenarioTags'
-import { severityClass, severityLabel } from '../findings/severity'
 import { applyExceptions, type FindingView } from './applyExceptions'
 import { buildExceptions, type DraftScope, type ExceptionDraft } from './useExceptions'
 import { loadActor } from './store'
@@ -105,7 +104,7 @@ export interface ExceptionDialogProps {
   now: Date
   onCancel: () => void
   onSubmit: (draft: ExceptionDraft) => void
-  /** 이 위협이 닿는 조직 밖 목적지. 있으면 범위 「목적지 전체」를 둔다 */
+  /** 이 위협이 닿는 조직 외부 목적지. 있으면 범위 「목적지 전체」를 둔다 */
   destinations?: OutsideDestination[]
   /** 이 예외를 더하면 새로 가려지는 위협 수. 목적지 전체는 다른 위협까지 가리므로 전체 위협으로 센다 */
   countHidden?: (drafts: ThreatException[]) => number
@@ -209,7 +208,6 @@ export default function ExceptionDialog({ view, dataset, now, onCancel, onSubmit
           <div className="ex-dialog-title">
             <h2 id="ex-dialog-title">예외 처리</h2>
             <span className="ex-dialog-tags">
-              <b className={`fn-severity-badge ${severityClass(view.finding.severity)}`}>{severityLabel(view.finding.severity)}</b>
               <span className={`scenario-tag-badge ${tagClass(findingTagKey(finding))}`}>{tag.label}</span>
               <small>{finding.id}</small>
             </span>
@@ -249,7 +247,7 @@ export default function ExceptionDialog({ view, dataset, now, onCancel, onSubmit
 
           {scope === 'destination' && (
             <fieldset className="ex-field">
-              <legend>조직 밖 목적지</legend>
+              <legend>조직 외부 목적지</legend>
               <ul className="ex-subject-list">
                 {destinations.map(dest => (
                   <li key={dest.key}>

@@ -123,7 +123,7 @@ function factsFor(context: KgContext, result: AssistantResult): Omit<KgFact, 'id
       const f = context.findings.find(f => f.id === e.ref)
       // providers 는 탐지 경로 그림의 SaaS 다(App.tsx withPathProviders)
       // certainty, basis: 위협 판정의 확실도(확인, 추정)와 근거 종류(실행 기록, 구성 기반). 없으면 미확인
-      if (f) data = { severity: f.severity, category: categoryOf(f), ...(f.types ? { types: f.types } : {}), certainty: certaintyOf(f), basis: basisOf(f), providers: f.providerSet,
+      if (f) data = { category: categoryOf(f), ...(f.threatPointLabel ? { point: f.threatPointLabel } : {}), ...(f.types ? { types: f.types } : {}), certainty: certaintyOf(f), basis: basisOf(f), providers: f.providerSet,
         summary: clip(f.summary, 1500), objectKeys: f.involvedObjectKeys, relationKeys: f.involvedRelationKeys, observationIds: f.evidenceObservationIds,
         checks: (f.checks ?? []).map(c => ({ label: clip(c.label), state: c.state, detail: clip(c.detail, 1000) })) }
     } else if (['access', 'remediation', 'credential', 'reference'].includes(e.kind)) detail = clip(e.detail, 2000)
@@ -133,14 +133,14 @@ function factsFor(context: KgContext, result: AssistantResult): Omit<KgFact, 'id
 const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 /** access_gaps 사람 목록 상한. 위협 하나만 볼 때(gapId)는 더 많이 */
 const GAP_PEOPLE_LIST = 15, GAP_PEOPLE_ONE = 60
-/** 새로 생긴 권한이 있고 수에서 빼지 않은 사람. 권한 없는 접근자와 권한 초과 접근자다(Access Gaps 화면 isGapPerson 과 같다) */
+/** 신규 권한이 있고 수에서 빼지 않은 사람. 권한 없는 접근자와 권한 초과 접근자다(Access Gaps 화면 isGapPerson 과 같다) */
 const isGapPerson = (p: ThreatGapPersonV2) => p.gained.length > 0 && !p.excluded
-/** 직접 권한 값. Access Gaps 사람 표 directText 와 같은 글(조직 밖 직접 공유, 승인 범위 안). 누구나 공유는 directVia 로 따로 단다 */
-const gapDirect = (p: ThreatGapPersonV2) => p.share && !p.excluded ? `직접 공유 ${p.share}, 조직 밖` : !p.direct ? '없음' : p.share && p.excluded === '승인됨' ? `직접 공유 ${p.direct}, 승인 범위 안` : p.direct
+/** 직접 권한 값. Access Gaps 사람 표 directText 와 같은 글(조직 외부 직접 공유, 승인 범위 안). 누구나 공유는 directVia 로 따로 단다 */
+const gapDirect = (p: ThreatGapPersonV2) => p.share && !p.excluded ? `직접 공유 ${p.share}, 조직 외부` : !p.direct ? '없음' : p.share && p.excluded === '승인됨' ? `직접 공유 ${p.direct}, 승인 범위 안` : p.direct
 /** 사람 칸 이름. Access Gaps 화면의 두 수와 벤 칸과 같은 말 */
 const gapColumn = (p: ThreatGapPersonV2) => p.excluded ? `제외(${p.excluded})` : isGapPerson(p) ? (p.direct ? '권한 초과 접근자' : '권한 없는 접근자') : p.derived ? '직접 권한과 파생 접근' : '직접 권한만'
 /** 화면 머리와 같은 수: 직접 권한, 파생 접근, 권한 없는 접근자, 권한 초과 접근자 */
-/** 위협 판정 키 이름. 그래프 객체는 다른 도구와 같은 이름, 가상 키(메일함, 조직 밖 주소, 사용자 속성, 누구나)는 화면과 같은 이름 */
+/** 위협 판정 키 이름. 그래프 객체는 다른 도구와 같은 이름, 가상 키(메일함, 조직 외부 주소, 사용자 속성, 누구나)는 화면과 같은 이름 */
 const gapKeyLabel = (graph: GraphStoreV2, key: string) => graph.objectsByKey.has(key) ? objectLabel(graph, key) : keyName(key, graph)
 const gapCountText = (g: ThreatAccessGapV2) => `직접 권한 ${g.directCount}명, 파생 접근 ${g.derivedCount}명, 권한 없는 접근자 ${g.unauthorized}명, 권한 초과 접근자 ${g.excess}명`
 /** 위협 하나의 Access Gap 벤. 칸 이름은 Access Gaps 상세와 같고 인원은 엔진이 센 값이다 */
@@ -148,7 +148,7 @@ function gapData(graph: GraphStoreV2, f: FindingV2, limit: number) {
   const g = f.threatAccessGap!, path = f.threatPath
   const people = [...g.people].sort((a, b) => Number(isGapPerson(b)) - Number(isGapPerson(a)) || Number(!!b.excluded) - Number(!!a.excluded) || Number(!!b.derived) - Number(!!a.derived))
   const byColumn = g.people.reduce<Record<string, number>>((n, p) => ({ ...n, [gapColumn(p)]: (n[gapColumn(p)] ?? 0) + 1 }), {})
-  return { gapId: f.id, threat: clip(f.title), type: f.primaryType ?? null, severity: f.severity,
+  return { gapId: f.id, threat: clip(f.title), type: f.primaryType ?? null,
     ...(path ? { point: { key: path.point, label: gapKeyLabel(graph, path.point) }, target: { key: path.target, label: gapKeyLabel(graph, path.target) } } : {}),
     directCount: g.directCount, derivedCount: g.derivedCount, unauthorized: g.unauthorized, excess: g.excess, counts: gapCountText(g), peopleByColumn: byColumn,
     people: people.slice(0, limit).map(p => ({ name: gapKeyLabel(graph, p.person), column: gapColumn(p), direct: gapDirect(p), derived: p.derived ?? '없음',
@@ -580,15 +580,15 @@ export function executeKgTool(context: KgContext, call: KgCall, index: number): 
       } else result = empty('현재 KG에 해당 객체 키가 없습니다. search_objects로 실제 키를 조회하세요.')
     } else if (name === 'findings' && !args.findingId) {
       // 조건으로 고르는 일은 코드가 한다. 관련 SaaS 는 탐지 경로 그림의 SaaS
-      const all = findings.filter(f => (!args.key || f.involvedObjectKeys.includes(String(args.key))) && (!args.severity || f.severity === args.severity)
+      const all = findings.filter(f => (!args.key || f.involvedObjectKeys.includes(String(args.key)))
         && (!args.category || categoryOf(f) === args.category || !!f.types?.includes(args.category as never)) && (!args.provider || f.providerSet.includes(args.provider as Provider)))
       all.slice(offset, offset + limit).forEach(f => builder.add('finding', f.id, f.title, f.summary))
       truncated = offset + limit < all.length
       // 목록 전체를 코드가 센다. 모델이 페이지를 직접 세다 틀리지 않게
       const tally = (values: string[]) => entriesText(countEntries(values))
-      const conditions = [args.severity && `심각도 ${args.severity}`, args.category && `종류 ${args.category}`, args.provider && `관련 SaaS ${args.provider}`].filter(Boolean)
+      const conditions = [args.category && `종류 ${args.category}`, args.provider && `관련 SaaS ${args.provider}`].filter(Boolean)
       const scope = conditions.length ? `조건(${conditions.join(', ')})에 맞는 탐지 ${all.length}개(현재 표시 범위 전체 ${findings.length}개 중)` : `현재 표시 범위의 탐지 ${all.length}개`
-      result = builder.result(`${scope}, offset ${offset}, 최대 ${limit}개 표시. 아래 수는 이 조회 전체 ${all.length}개 기준입니다.\n심각도별: ${tally(all.map(f => f.severity))}\n종류별: ${tally(all.map(categoryOf))}\n확실도별: ${tally(all.map(certaintyOf))}\n근거별: ${tally(all.map(basisOf))}\n관련 SaaS별(탐지에 걸린 객체의 SaaS, 한 탐지가 여러 SaaS에 들어감): ${tally(all.flatMap(f => [...new Set(f.providerSet)]))}`)
+      result = builder.result(`${scope}, offset ${offset}, 최대 ${limit}개 표시. 아래 수는 이 조회 전체 ${all.length}개 기준입니다.\n연동 지점별: ${tally(all.map(f => f.threatPointLabel ?? '없음'))}\n종류별: ${tally(all.map(categoryOf))}\n확실도별: ${tally(all.map(certaintyOf))}\n근거별: ${tally(all.map(basisOf))}\n관련 SaaS별(탐지에 걸린 객체의 SaaS, 한 탐지가 여러 SaaS에 들어감): ${tally(all.flatMap(f => [...new Set(f.providerSet)]))}`)
     } else if (parsedPlan) {
       if (args.key && !graph.objectsByKey.has(String(args.key)) || args.targetKey && !graph.objectsByKey.has(String(args.targetKey))) result = empty('현재 KG에 해당 객체 키가 없습니다. search_objects로 실제 키를 조회하세요.')
       // 동일인 연결은 사람 계정에만 계산한다. 봇, 그룹, 서비스 계정을 「객체 없음」으로 답하지 않는다
@@ -613,7 +613,6 @@ export function finishKgExecution(context: KgContext, name: string, args: ToolAr
   let result = resultIn
   const facts = [...(factsIn ?? factsFor(context, result))]
   if (!facts.length && args && (name === 'search_objects' || name === 'identity_links' || name === 'accounts' || name === 'relations' || name === 'access_gaps' || name === 'credential_blast' || name === 'findings' && !args.findingId)) facts.push({ kind: 'reference', ref: `lookup:${name}`, label: '조회 범위와 결과', detail: clip(result.answer, 2000) })
-  if (name === 'remediation') facts.sort((a, b) => Number(b.kind === 'remediation') - Number(a.kind === 'remediation'))
   // 상한을 넘으면 근거를 버리기 전에 조회 중심이 아닌 객체의 규칙 속성부터 뒤에서 줄인다. 관계와 연결 근거가 속성에 밀려 빠지지 않게
   let trimmed = 0
   const size = () => modelToolJson({ summary: clip(result.answer + trimNote(trimmed), 8000), facts: facts.slice(0, 60).map((f, i) => ({ ...f, id: `T${index}-E${i + 1}` })), truncated: true }).length
@@ -666,7 +665,6 @@ export function mergeKgResults(results: AssistantResult[]): AssistantResult {
     base.graph.identityEdges.push(...r.graph.identityEdges)
     base.focus = { ...base.focus, ...r.focus }
     if (r.paths) { base.paths = r.paths; base.pathsTruncated = r.pathsTruncated }
-    if (r.actions) base.actions = [...(base.actions ?? []), ...r.actions]
     if (r.credentials) base.credentials = r.credentials
     if (r.navigation) base.navigation = [...(base.navigation ?? []), ...r.navigation]
   }

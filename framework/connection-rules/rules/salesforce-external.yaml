@@ -156,3 +156,23 @@ methods:
   - https://developer.salesforce.com/blogs/2026/06/how-to-secure-salesforce-hosted-mcp-servers (Event Log File Browser 에서 API Total Usage 필터) [Exa 검색 발췌, 원문 미열람]
   - https://developer.salesforce.com/docs/platform/hosted-mcp-servers/references/reference/sobject-reads.html (서버 URL api.salesforce.com/platform/mcp/v1/platform/sobject-reads, 읽기 전용) [Exa]
   note: '서버 URL 은 테넌트와 무관한 공통 주소라 식별 값이 아니다. 식별은 External Client App 의 Consumer Key 로 한다. 이 방법은 external_client_app 과 같은 ECA 객체를 쓰지만, MCP 서버 활성화와 API_CLIENT_CATEGORY 가 MCP 경로를 가르므로 새로 둔다. 같은 호스팅 서버를 쓰는 다른 인스턴스는 slack-salesforce 의 slackbot_salesforce_mcp (Slackbot 쪽)이고, 이 파일에는 넣지 않는다. Google 쪽 Gemini 연결도 같은 서버(sobject-reads)를 요구하지만 그것은 rules_additions 항목 E 로 적는다. 문서에 없음: MCP Servers 목록을 읽는 API, MCP 도구 호출의 시각 필드 이름, 클라이언트 쪽 로그. Claude 의 콜백 URL https://claude.ai/api/mcp/auth_callback 은 공식 문서에 적혀 있어 ECA 식별 근거로 쓸 수 있다.'
+- id: flow_send_email_external
+  type: event_delivery
+  what: Flow 의 Send Email 동작(emailSimple) 또는 Email Alert 동작이 Salesforce 밖의 메일 주소로 레코드 내용(제목·본문, 템플릿 병합 필드)을 보냄. 수신자 주소는 Flow 안에 직접 적거나 변수로 받는다
+  identify:
+    api: 'salesforce Tooling API Flow.Metadata.actionCalls (actionType emailSimple 의 inputParameters recipientAddresses, ccAddresses, bccAddresses, senderType; actionType emailAlert 의 actionName); Tooling WorkflowAlert (CcEmails, Metadata.recipients, senderType)'
+    when: 활성 Flow 에 emailSimple 또는 emailAlert 동작이 있고 수신자 주소가 조직 밖 도메인
+  points_to:
+  - tier: config_name
+    a: salesforce Flow 의 recipientAddresses·ccAddresses·bccAddresses 에 직접 적힌 주소, 또는 WorkflowAlert.CcEmails 의 주소
+    b: 받는 쪽 메일 주소의 도메인
+    check: a 의 도메인이 조직 밖이다
+    if_unreadable: '변수로 받는 주소는 Flow 정의만으로 값을 알 수 없다. managed package 안의 Flow 는 Metadata 가 비어 있다'
+  sources:
+  - https://developer.salesforce.com/docs/platform/api-action/guide/actions-obj-email-simple.html [Exa] (emailSimple 입력 recipientAddresses, ccAddresses, bccAddresses, senderType, emailSubject, emailBody, emailTemplateId)
+  - https://developer.salesforce.com/docs/atlas.en-us.api_meta.meta/api_meta/meta_visual_workflow.htm [Exa] (Flow.actionCalls, actionName·actionType·inputParameters, emailAlert·emailSimple)
+  - https://developer.salesforce.com/docs/atlas.en-us.api_tooling.meta/api_tooling/tooling_api_objects_flow.htm [Exa] (Tooling Flow.Metadata, managed package 이면 Metadata 없음)
+  - https://developer.salesforce.com/docs/atlas.en-us.api_meta.meta/api_meta/meta_workflow.htm [Exa] (WorkflowAlert ccEmails, recipients, senderType)
+  - https://help.salesforce.com/s/articleView?id=platform.flow_ref_elements_emailalert.htm&language=en_US&type=5 [Exa] (Flow 의 Email Alert 동작)
+  - https://help.salesforce.com/s/articleView?id=sf.customize_wfalerts.htm&language=en_US&type=5 [Exa] (Additional Emails 에 Salesforce 사용자·리드·연락처가 아닌 주소 최대 5개)
+  note: 로그 등급 없음. 메일이 나간 사실을 남기는 Salesforce 감사 기록은 문서에서 확인하지 못했다. outbound_message(SOAP 메시지를 endpoint 로 보냄)와는 다른 방법이다

@@ -1,7 +1,7 @@
-import { Fragment, useState, useMemo, useEffect, type ReactNode } from 'react'
-import type { FindingV2, ThreatCutView } from './model/findingV2'
-import { cutOutcome, cutVia } from './findings/threatV2'
+import { Fragment, useState, useMemo, useEffect, useRef, type ReactNode } from 'react'
+import type { FindingV2 } from './model/findingV2'
 import { subjectParticle } from './findings/headcount'
+import { josa } from './utils/objectPhrase'
 import type { GraphStoreV2 } from './model/graph'
 import type { EvidenceStore, EvidenceObservation, FindingEvidenceLink } from './model/evidence'
 import ProviderLogo from './ProviderLogo'
@@ -9,27 +9,27 @@ import { Activity, ArrowRight, Check, Copy, History, ShieldOff, Waypoints } from
 import { DetailButton, DetailCrumb, DetailGroup, DetailPager } from './ui/DetailBar'
 import { useRelatedEventCount } from './timeline/relatedEvents'
 import { scenarioTag, findingTagKey, tagClass } from './findings/scenarioTags'
-import { severityClass, severityLabel } from './findings/severity'
 import { providerLogoId, providerName } from './findings/providers'
 import { evidenceFieldLabel, evidenceFieldValue, groupEvidence, type EvidenceGroup } from './findings/evidenceGroups'
 import ThreatPathGraph from './findings/ThreatPathGraph'
+import ThreatObjectCard from './findings/ThreatObjectCard'
+import { useLastRemediation } from './findings/lastRemediation'
+import { remediationMarks, remediationView } from './findings/remediationAnswer'
+import OpenInSaasButton from './links/OpenInSaasButton'
+import { openInSaasLink } from './links/openInSaas'
 import { findingEvidenceLinks, findingPathLayout } from './findings/findingPath'
-import { sortByPriority } from './findings/remediationMeta'
 import ThreatAccessGapPanel from './findings/ThreatAccessGapPanel'
 import type { FindingView } from './exceptions/applyExceptions'
 import { RevokeForm } from './exceptions/ExceptionsPage'
 import { expiryText } from './exceptions/format'
 import { REASON_LABELS, SCOPE_LABELS, type ThreatException } from './model/exception'
 import { HINT_LABELS, MATCH_LEVEL_LABELS, type FalsePositiveHint } from './exceptions/falsePositiveHints'
-import { formatKst, utcTitle } from './utils/time'
-import { reportSentence } from './findings/reportSentence'
+import { formatKst } from './utils/time'
 import EffectiveAccessPanel, { EffectiveAccessDetail } from './findings/EffectiveAccessPanel'
 import type { EffectiveAccessFile } from './detection/v2/effectiveAccess/types'
 import { observationKindLabel } from './findings/observationKind'
-import type { ResolvedRelation } from './model/relation'
-import { objectLabel } from './blast-radius/blastLabels'
-import { relationLabel } from './semantic-graph/edgeExplain'
 import { findingSpread } from './findings/threatSpread'
+import { pathGroupLabel } from './findings/threatPathGroup'
 import { similarThreats } from './findings/similarThreats'
 import { hasLocalServer } from './demoMode'
 import { isCollectorStatusConfigured } from './credentials/store'
@@ -43,6 +43,8 @@ export interface FindingDetailProps {
   effectiveAccess?: EffectiveAccessFile
   /** 뒤로 가기가 돌아갈 화면. 목록에서 열렸는지 그래프에서 열렸는지에 따라 다르다. */
   onBack: () => void
+  /** 맨 위 경로의 묶음 이름을 눌렀을 때. Threat 목록에서 이 위협의 묶음을 펼친다(2026-12-07) */
+  onOpenGroup?: () => void
   backLabel: string
   onSelectObjectInGraph?: (objectKey: string) => void
   /** 「관련 이벤트 n건」: 이 위협에 든 객체의 최근 7일 조회를 추가한 Event Board 를 연다 */
@@ -62,22 +64,14 @@ export interface FindingDetailProps {
   onExceptionLike?: (exception: ThreatException) => void
   /** 제목 칸 바로 아래에 둘 처리 칸 (처리 상태, 담당자, 메모) */
   handlingSlot?: ReactNode
+  /** 탐지 경로 그래프 칸 아래에 둘 AI 조치 칸(findings/AiRemediation.tsx, 2026-12-05) */
+  aiSlot?: ReactNode
   /** 위협 목록 순서의 이전, 다음. 기록을 쌓지 않고 옮긴다 */
   pager?: { index: number; total: number; onPrev?: () => void; onNext?: () => void }
-  /** 이 데이터의 수집 시각 (ISO) */
-  collectedAt?: string
   onOpenThreatSpread?: (originKey: string, spreadKeys: string[]) => void
   allFindings?: readonly FindingV2[]
   onSelectFinding?: (findingId: string) => void
 }
-
-/** 판정 근거 표의 행 순서 */
-const CHECK_GROUPS: { key: NonNullable<FindingV2['checks']>[number]['group']; title: string }[] = [
-  { key: 'route', title: '권한을 얻는 경로' },
-  { key: 'level', title: '얻는 권한 수준' },
-  { key: 'unknown', title: '미수집' },
-  { key: 'inferred', title: '추정' },
-]
 
 export default function FindingDetail({
   finding,
@@ -85,6 +79,7 @@ export default function FindingDetail({
   evidenceStore,
   effectiveAccess,
   onBack,
+  onOpenGroup,
   backLabel,
   onSelectObjectInGraph,
   onOpenEvents,
@@ -97,22 +92,13 @@ export default function FindingDetail({
   fpHint,
   onExceptionLike,
   handlingSlot,
+  aiSlot,
   pager,
-  collectedAt,
   onOpenThreatSpread,
   allFindings,
   onSelectFinding,
 }: FindingDetailProps) {
   const [revoking, setRevoking] = useState(false)
-  /** 차단 지점 목록에서 고른 번호. 「차단 지점 보기」는 우선 조치인 차단 1을 고르고 목록 상자를 잠깐 빨갛게 두른다 */
-  const [hotCut, setHotCut] = useState<number | null>(null)
-  const [cutFlash, setCutFlash] = useState(false)
-  useEffect(() => { setHotCut(null); setCutFlash(false) }, [finding.id])
-  useEffect(() => {
-    if (!cutFlash) return
-    const timer = window.setTimeout(() => setCutFlash(false), 2400)
-    return () => window.clearTimeout(timer)
-  }, [cutFlash])
   const relatedEvents = useRelatedEventCount(onOpenEvents ? finding.involvedObjectKeys : [])
   const spread = useMemo(
     () => findingSpread(finding, graph, evidenceStore),
@@ -124,6 +110,21 @@ export default function FindingDetail({
   )
   const exceptionState = view?.state ?? 'open'
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null)
+  /** 객체 카드를 띄운 노드(수집한 객체만). 선이나 증적을 누르면 지금처럼 그래프 아래 칸에 원본이 나온다(2026-12-07 시안 A) */
+  const [cardKey, setCardKey] = useState<string | null>(null)
+  const graphStageRef = useRef<HTMLDivElement>(null)
+  const clearSelection = () => {
+    setSelectedElementId(null)
+    setCardKey(null)
+  }
+  const selectElement = (id: string) => {
+    setSelectedElementId(id)
+    setCardKey(null)
+  }
+  const selectNode = (refId: string) => {
+    setSelectedElementId(refId)
+    setCardKey(graph.objectsByKey.has(refId) ? refId : null)
+  }
   /**
    * 탐지 경로를 어느 면으로 볼지.
    *
@@ -150,11 +151,10 @@ export default function FindingDetail({
   }
 
   useEffect(() => {
-    setSelectedElementId(null)
-    // 증적 연결이 없는 Finding(설정만으로 성립하는 위협)은 관측 경로가 비어 잠재 경로를 먼저 보인다.
-    // 위협 판정 V2 위협은 증적이 있어도 엔진 경로(사람과 차단 지점)를 그린 잠재 경로를 먼저 보인다
-    setPathView(finding.ruleId !== 'threat-v2' && finding.evidenceLinkIds.length ? 'observed' : 'possible')
-  }, [finding.id, finding.ruleId, finding.evidenceLinkIds.length])
+    clearSelection()
+    // 위협 판정 V2 위협은 증적이 있어도 엔진 경로(사람과 진입 간선)를 그린 잠재 경로를 먼저 보인다
+    setPathView('possible')
+  }, [finding.id])
 
   // Gather involved observations
   const observations: EvidenceObservation[] = useMemo(() => {
@@ -167,58 +167,18 @@ export default function FindingDetail({
   const evidenceLinks: FindingEvidenceLink[] = useMemo(() => findingEvidenceLinks(finding, evidenceStore), [finding, evidenceStore])
 
   /**
-   * 판정에 쓴 관계의 증적. 피해범위처럼 설정만으로 성립하는 판정은 활동 증적(observation)이
-   * 하나도 없어, 증적 칸이 비고 「실측 0건」만 남았다. 그 판정의 근거는 관계(권한, 소유, 멤버십)이고,
-   * 관계마다 어느 API에서 언제 모았는지가 붙어 있다. 그것을 증적으로 같이 보인다.
-   */
-  const relationRecords: ResolvedRelation[] = useMemo(() => {
-    const seen = new Set<string>()
-    return (finding.involvedRelationKeys ?? [])
-      .filter(key => !seen.has(key) && (seen.add(key), true))
-      .map(key => graph.relationsByKey.get(key))
-      .filter((relation): relation is ResolvedRelation => !!relation)
-  }, [finding.involvedRelationKeys, graph])
-
-  // 조치는 급한 것부터 위로 올린다. 목록 자체는 하나도 빠지지 않는다.
-  const orderedRemediation = useMemo(() => sortByPriority(finding.remediation), [finding.remediation])
-
-  const checks = finding.checks ?? []
-  const measuredCount = observations.filter(obs => obs.provenance.record === 'measured').length
-  const checkGroups = CHECK_GROUPS.map(g => ({ title: g.title, list: checks.filter(c => c.group === g.key) })).filter(g => g.list.length)
-
-
-  /**
    * 탐지 경로 배치. 두 보기 모두 SaaS 상자 × 시작, 경유, 대상 칸의 같은 판이다(threatPathModel).
    */
   const layout = useMemo(
     () => findingPathLayout(pathView, finding, graph, evidenceStore, evidenceLinks),
     [pathView, evidenceLinks, graph, evidenceStore, finding]
   )
-
-  /**
-   * 위협 판정 V2 차단 지점. 번호는 권장 조치 순서와 같다. 그림에 그 간선이 있으면 선 이름표에 번호를 단다.
-   * 호출 제한(from *)은 사람마다 선이 있어 「호출」 이름이 붙은 선 하나에만 단다
-   */
-  const cuts = useMemo(() => finding.threatCuts ?? [], [finding])
-  const [cutMarks, nodeCutMarks] = useMemo(() => {
-    if (!cuts.length) return [undefined, undefined]
-    const marks = new Map<string, number[]>()
-    const nodeMarks = new Map<string, number[]>()
-    // 함께 끊는 조합은 간선마다 같은 번호를 단다
-    cuts.forEach((c, i) => [c.at, ...(c.with ?? [])].forEach(at => {
-      // 실행 신원을 호출자 권한으로 바꾸는 조치처럼 간선이 자기 자신이면 선이 없어 그 노드에 단다
-      if (at.from === at.to) {
-        const node = layout.nodes.find(n => n.id === at.from) ?? layout.nodes.find(n => n.refId === at.from)
-        if (node) nodeMarks.set(node.id, [...(nodeMarks.get(node.id) ?? []), i + 1])
-        return
-      }
-      const edge = layout.edges.find(e => e.id === `${at.from}|${at.to}`)
-      if (edge) marks.set(edge.id, [...(marks.get(edge.id) ?? []), i + 1])
-    }))
-    return [marks, nodeMarks]
-  }, [cuts, layout])
-  /** 새 위협의 권장 조치가 차단 지점뿐이면 오른쪽 권장 조치 칸을 숨긴다. 같은 조치가 그래프 옆 목록에 있다 */
-  const actionsInCuts = finding.ruleId === 'threat-v2' && cuts.length > 0 && finding.remediation.every(step => step.id.startsWith('cut-'))
+  /* AI 조치 답이 끊는 선. 그래프에 조치 번호를 단다(2026-12-06) */
+  const remediation = useLastRemediation(finding.id)
+  const cutMarks = useMemo(() => {
+    const turn = remediation?.turn
+    return remediationMarks(turn?.answer && turn.result ? remediationView(turn.answer, turn.result.evidence) : null, finding, layout)
+  }, [remediation, finding, layout])
 
   const selectedNodeDetail = useMemo(() => {
     if (!selectedElementId) return null
@@ -230,6 +190,7 @@ export default function FindingDetail({
         subtitle: `${providerName(obj.canonical.provider)}, ${obj.canonical.object_type}`,
         properties: obj.canonical.properties,
         id: obj.fixture_key,
+        link: openInSaasLink(obj, graph.objectsByKey),
       }
     }
     if (evidenceStore.observationsById.has(selectedElementId)) {
@@ -272,6 +233,7 @@ export default function FindingDetail({
     | { state: 'done' }
     | { state: 'failed'; error: string }
     | { state: 'conflict' }
+    | { state: 'cancelled' }
 
   const [recheck, setRecheck] = useState<RecheckState>({ state: 'idle' })
   const [activeJob, setActiveJob] = useState<{ jobId: string; startTime: number } | null>(null)
@@ -306,8 +268,11 @@ export default function FindingDetail({
       } else if (status.state === 'failed') {
         setActiveJob(null)
         setRecheck({ state: 'failed', error: status.error || '수집에 실패했습니다.' })
+      } else if (status.state === 'cancelled') {
+        setActiveJob(null)
+        setRecheck({ state: 'cancelled' })
       } else {
-        setRecheck({ state: 'running', step: status.step, elapsed })
+        setRecheck({ state: 'running', step: status.state === 'cancelling' ? '정리 중…' : status.step, elapsed })
       }
     }, 2000)
     return () => clearInterval(interval)
@@ -343,11 +308,14 @@ export default function FindingDetail({
     if (effectiveAccess?.rows.some(row => row.id === eaDetailId && row.x_asked_by.rule_id === finding.ruleId)) return detail
   }
 
+  // Threat 목록 묶음 이름. 묶음 키가 없는 위협은 묶음 이름이 위협 제목이라 적지 않는다
+  const groupLabel = finding.pathGroupKey ? pathGroupLabel(finding) : undefined
+
   return (
     <main className="finding-detail-workbench">
       {/* 화면 이름 줄. 다른 화면과 같은 꼴이다. 되돌아가기 · 그래프 이동은 여기에 둔다. */}
       <div className="page-title-bar page-title-bar-inset">
-        <DetailCrumb back={backLabel} onBack={onBack} title="위협 상세" meta={finding.id} />
+        <DetailCrumb back={backLabel} onBack={onBack} group={groupLabel} onGroup={onOpenGroup} title="위협 상세" meta={finding.id} />
         <div className="page-head-actions">
           {/* 위협을 차례로 볼 때 목록에 돌아가지 않는다. Access Gaps, Exceptions 상세와 같은 이전, 다음이다 */}
           {pager && pager.total > 1 && <DetailPager index={pager.index} total={pager.total} unit="위협" onPrev={pager.onPrev} onNext={pager.onNext} />}
@@ -363,7 +331,7 @@ export default function FindingDetail({
             if (!showException && !openGraph && !openBoard) return null
             return (
               <DetailGroup label="위협 작업">
-                {showException && <DetailButton iconOnly label="이 위협을 예외 처리" icon={<ShieldOff size={15} strokeWidth={2} aria-hidden="true" />} onClick={onException} />}
+                {showException && <DetailButton label="예외 처리" icon={<ShieldOff size={15} strokeWidth={2} aria-hidden="true" />} onClick={onException} />}
                 {openGraph && <DetailButton label="Cross-SaaS Graph" icon={<Waypoints size={15} strokeWidth={2} aria-hidden="true" />} onClick={openGraph} />}
                 {openBoard && <DetailButton label="Event Board" count={relatedEvents} icon={<Activity size={15} strokeWidth={2} aria-hidden="true" />} onClick={openBoard} />}
               </DetailGroup>
@@ -402,6 +370,11 @@ export default function FindingDetail({
                   다른 수집이 실행 중입니다
                 </span>
               )}
+              {recheck.state === 'cancelled' && (
+                <span className="fd-recheck-status" role="status">
+                  수집이 중지되었습니다
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -411,11 +384,11 @@ export default function FindingDetail({
 
         <div className="fd-header-meta">
           <div className="fd-tags-row">
-            {/* 심각도는 늘 분류 앞에 둔다 */}
-            <span className={`fn-severity-badge ${severityClass(finding.severity)}`}>{severityLabel(finding.severity)}</span>
             <span className={`scenario-tag-badge lg ${tagClass(findingTagKey(finding))}`} title={scenarioTag(findingTagKey(finding)).description}>
               {scenarioTag(findingTagKey(finding)).label}
             </span>
+            {/* Threat 목록에서 이 위협이 들어 있는 묶음 이름(2026-12-07 시안 A) */}
+            {groupLabel && <span className="fd-group-name">{groupLabel}</span>}
             {/* 상태는 예외로 가렸을 때만 적는다. 열린 상태가 기본이라 「열림」은 적지 않는다. */}
             {exceptionState === 'excepted' && (
               <span className={`fd-status-badge is-${exceptionState}`}>
@@ -444,19 +417,18 @@ export default function FindingDetail({
           </h2>
           {finding.threatHeadline ? (
             <p className="fd-summary fd-headline">
-              <b>{finding.threatHeadline.count}</b>{subjectParticle(finding.threatHeadline.count)} <b>{finding.threatHeadline.point}</b>을 거쳐 <b>{finding.threatHeadline.target}</b>에
-              {finding.threatHeadline.types.map(type => <em key={type}>{type}</em>)}
+              {/* 대상이 연동 지점 자신이면 대상이 빈 글이라 「n명이 X에」. 유형 앞 띄어쓰기는 복사한 글에도 남도록 글자로 넣는다 */}
+              <b>{finding.threatHeadline.count}</b>{subjectParticle(finding.threatHeadline.count)} <b>{finding.threatHeadline.point}</b>
+              {/* 접속자 권한 차용은 「X를 연 관리자 2명의 권한을 빌려 Y에」 */}
+              {finding.threatHeadline.target && finding.threatHeadline.lentFrom
+                ? <>{josa(finding.threatHeadline.point, '을/를').slice(finding.threatHeadline.point.length)} 연 <b>{finding.threatHeadline.lentFrom}</b>의 권한을 빌려 <b>{finding.threatHeadline.target}</b>에</>
+                : finding.threatHeadline.target
+                ? <>{josa(finding.threatHeadline.point, '을/를').slice(finding.threatHeadline.point.length)} 통해 <b>{finding.threatHeadline.target}</b>에</>
+                : '에'}
+              {finding.threatHeadline.types.map(type => <Fragment key={type}>{' '}<em>{type}</em></Fragment>)}
             </p>
           ) : (
             <p className="fd-summary">{finding.summary}</p>
-          )}
-          {/* 새 위협은 사람, 경유, 대상을 엔진이 정한다. 3단계 확산 탐색의 객체 수는 그 판정과 달라 적지 않는다 */}
-          {spread && finding.ruleId !== 'threat-v2' && (
-            <p className="fd-spread-sentence">
-              {spread.objectCount > 0
-                ? `이 위협에서 ${spread.providers.length}개 SaaS, ${spread.objectCount}개${spread.truncated ? ' 이상의' : ''} 객체까지 접근할 수 있습니다`
-                : '추가 확산 경로를 찾지 못했습니다'}
-            </p>
           )}
         </div>
 
@@ -553,48 +525,6 @@ export default function FindingDetail({
         )}
       </header>
 
-      {/* 할 일을 위로. 권장 조치가 화면 2장 아래(약 1,020px)에 있어, 무엇을 해야 하는지 보려면 내려야 했다 */}
-      {(() => {
-        const first = orderedRemediation[0]
-        const synthetic = observations.length - measuredCount
-        return (
-          <section className="fd-summary-line" aria-label="요약">
-            {first && (
-              <div className="fd-summary-cell fd-summary-main">
-                <span>우선 조치</span>
-                <b>{first.title}</b>
-                {/* 권장 조치 칸을 뺐다. 차단 지점이면 그래프 옆 목록으로 간다. 아니면 단추를 두지 않는다 */}
-                {actionsInCuts && (
-                  <button
-                    type="button"
-                    className="fd-summary-btn"
-                    onClick={() => {
-                      document.querySelector('.fd-cut-side')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-                      setHotCut(1)
-                      setCutFlash(true)
-                    }}
-                  >
-                    차단 지점 보기
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="fd-summary-cell">
-              <span>근거</span>
-              <b>{observations.length > 0 ? `활동 증적 ${observations.length}건` : relationRecords.length > 0 ? `관계 증적 ${relationRecords.length}건` : '증적 없음'}</b>
-              {measuredCount > 0 && <i className="fd-record-badge measured">실측 {measuredCount}</i>}
-              {synthetic > 0 && <i className="fd-record-badge synthetic">합성 {synthetic}</i>}
-            </div>
-            {collectedAt && (
-              <div className="fd-summary-cell">
-                <span>수집</span>
-                <b title={utcTitle(collectedAt)}>{formatKst(collectedAt)}</b>
-              </div>
-            )}
-          </section>
-        )
-      })()}
-
       {handlingSlot}
 
       {/* 탐지 경로 그래프는 화면 폭을 다 쓴다. 객체가 10개를 넘으면
@@ -616,7 +546,7 @@ export default function FindingDetail({
                     className={pathView === item.key ? 'active' : ''}
                     onClick={() => {
                       setPathView(item.key)
-                      setSelectedElementId(null)
+                      clearSelection()
                     }}
                   >
                     {item.label}
@@ -625,56 +555,73 @@ export default function FindingDetail({
               </div>
 
               <div className="fd-graph-legend">
-                {/* 그림에 있는 선만 적는다 */}
-                {([
-                  ['observed', '관측된 경로'],
-                  ['possible', '가능한 경로'],
-                  ['relation', '관계'],
-                  ['identity', '동일인 연결'],
-                ] as const).filter(([kind]) => layout.edges.some(edge => edge.kind === kind)).map(([kind, label]) => (
+                {/* 그림에 있는 선만 적는다. 위협 판정 V2 경로는 파생 접근(빨간 점선)이다 */}
+                {(layout.variant === 'v2'
+                  ? ([['possible', '파생 접근']] as const)
+                  : ([
+                      ['observed', '관측된 경로'],
+                      ['possible', '가능한 경로'],
+                      ['relation', '관계'],
+                      ['identity', '동일인 연결'],
+                    ] as const)
+                ).filter(([kind]) => layout.edges.some(edge => edge.kind === kind)).map(([kind, label]) => (
                   <span key={kind}><i className={`tpg-key-${kind}`} /> {label}</span>
                 ))}
               </div>
             </div>
 
-            <div className={cuts.length || finding.ruleId === 'threat-v2' ? 'fd-graph-split' : undefined}>
+            <div className="fd-graph-split">
               {layout.nodes.length ? (
-                <ThreatPathGraph
-                  layout={layout}
-                  selectedId={selectedElementId}
-                  onSelect={setSelectedElementId}
-                  onClearSelection={() => {
-                    setSelectedElementId(null)
-                    setHotCut(null)
-                  }}
-                  cutMarks={cutMarks}
-                  nodeCutMarks={nodeCutMarks}
-                  hotCut={hotCut}
-                />
+                <div className="fd-graph-stage" ref={graphStageRef}>
+                  <ThreatPathGraph
+                    layout={layout}
+                    marks={cutMarks}
+                    selectedId={selectedElementId}
+                    onSelect={selectElement}
+                    onSelectNode={selectNode}
+                    onClearSelection={clearSelection}
+                  />
+                  {cardKey && (
+                    <ThreatObjectCard
+                      graph={graph}
+                      objectKey={cardKey}
+                      stageRef={graphStageRef}
+                      onClose={clearSelection}
+                      onOpenInGraph={onSelectObjectInGraph ? () => onSelectObjectInGraph(cardKey) : undefined}
+                    />
+                  )}
+                </div>
               ) : (
                 <p className="tpg-empty">{pathView === 'observed' ? '관측된 경로 없음' : '경로 없음'}</p>
               )}
-              {(cuts.length > 0 || finding.ruleId === 'threat-v2') && (
-                <aside className={`fd-cut-side ${cutFlash ? 'is-flash' : ''}`} aria-label="차단 지점">
-                  <CutTable cuts={cuts} hotCut={hotCut} setHotCut={setHotCut} />
+              {/* 추적성 상실은 감사 기록에 남는 이름과 실행 가능 인원(2026-12-02 결정) */}
+              {finding.primaryType === '추적성 상실' && finding.threatTrace && (
+                <aside className="fd-trace-side" aria-label="실행 가능 인원 및 실제 감사 기록">
+                  <TraceTable trace={finding.threatTrace} />
                 </aside>
               )}
             </div>
 
-            {selectedNodeDetail && (
+            {selectedNodeDetail && !cardKey && (
               <div className="fd-selected-inspector">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <strong>{selectedNodeDetail.title}</strong>
                     <span style={{ fontSize: '11px', color: '#0f172a', marginLeft: '6px' }}>({selectedNodeDetail.subtitle})</span>
                   </div>
-                  <button type="button" onClick={() => setSelectedElementId(null)} style={{ background: 'none', border: 0, cursor: 'pointer' }}>×</button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {selectedNodeDetail.link && <OpenInSaasButton link={selectedNodeDetail.link} />}
+                    <button type="button" onClick={clearSelection} style={{ background: 'none', border: 0, cursor: 'pointer' }}>×</button>
+                  </div>
                 </div>
                 <pre className="fd-ev-json fd-selected-json">
                   {JSON.stringify(selectedNodeDetail.properties, null, 2)}
                 </pre>
               </div>
             )}
+
+            {/* AI 조치. 옛 조치 지점 표 자리(그래프 아래, 2026-12-05 시안 1) */}
+            {aiSlot}
       </section>
 
       {/* 위협마다 Access Gap 벤(엔진 accessGap). 벤이 없는 위협은 칸이 없다 */}
@@ -682,57 +629,16 @@ export default function FindingDetail({
         <ThreatAccessGapPanel finding={finding} graph={graph} embedded />
       ) : null}
 
-      {/* 무엇이 왜 일어났나(판정 근거, Effective Access, 증적). 전체 폭을 쓴다 */}
+      {/* 무엇이 왜 일어났나(Effective Access, 증적). 전체 폭을 쓴다 */}
       <div className="finding-detail-grid is-single">
         <div className="fd-left-column">
           {/* Detailed Narrative Sections */}
           <section className="fd-narrative-panel">
-            {/* 판정 근거 — 규칙이 무엇을 확인했는가 */}
-            <section className="fd-rail-panel" aria-label="판정 근거">
-              <div className="fd-panel-head">
-                <h3>판정 근거</h3>
-              </div>
-
-              {/* 규칙이 따진 조건을 행으로 나눈 표: 권한을 얻는 경로, 얻는 권한 수준, 미수집, 추정. 빈 행은 그리지 않는다 */}
-              {checkGroups.length > 0 && (
-                <table className="fd-check-table">
-                  <tbody>
-                    {checkGroups.map(g => (
-                      <tr key={g.title}>
-                        <th scope="row">{g.title}</th>
-                        <td>
-                          <ul className="fd-check-list">
-                            {g.list.map(check => (
-                              <li key={check.id} className={`fd-check-row ${check.state}`}>
-                                <span className="fd-check-mark" aria-hidden="true">
-                                  {check.state === 'confirmed' ? <Check size={12} strokeWidth={3} /> : check.state === 'inferred' ? '≈' : '?'}
-                                </span>
-                                <span className="fd-check-label">{check.label}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              {/* 규칙에 딸린 산문 설명. 위의 조건 목록과 같은 이야기라 접어
-                  두고, 보고서에 옮겨 적을 때만 펴 보게 한다. */}
-              {/* 보고서에 그대로 붙이는 한 줄: 심각도, 분류, 제목, 근거, 권장 조치, 수집 시각 */}
-              <details className="fd-rail-note">
-                <summary>보고서용 문장</summary>
-                <p className="fd-report-text">{reportSentence(finding, evidenceStore, collectedAt)}</p>
-                <CopyTextButton text={reportSentence(finding, evidenceStore, collectedAt)} title="보고서용 문장 복사" />
-              </details>
-            </section>
-
-            {/* Effective Access — 판정 근거(룰이 확인한 조건)와 다른 것: 룰이 물은 접근 질문의 결론. 요약만 두고 누르면 상세 화면. 결론이 없으면 그리지 않는다 */}
+            {/* Effective Access — 룰이 물은 접근 질문의 결론. 요약만 두고 누르면 상세 화면. 결론이 없으면 그리지 않는다 */}
             <EffectiveAccessPanel finding={finding} graph={graph} effectiveAccess={effectiveAccess} onOpenDetail={setEaDetailId} />
 
             {/* 증적. 예전 「증적 요약」의 건수는 머리에 두고, 같은 종류 기록은 한 묶음으로 모아 공통 값은 한 번만 쓴다 */}
-            <EvidenceSection observations={observations} relations={relationRecords} graph={graph} />
+            <EvidenceSection observations={observations} />
           </section>
 
 
@@ -752,9 +658,7 @@ export default function FindingDetail({
                   className="fd-similar-btn"
                   onClick={() => onSelectFinding?.(item.id)}
                 >
-                  <span className={`fn-severity-badge ${severityClass(item.severity)}`}>
-                    {severityLabel(item.severity)}
-                  </span>
+                  <span className={`scenario-tag-badge ${tagClass(findingTagKey(item))}`}>{scenarioTag(findingTagKey(item)).label}</span>
                   <span className="fd-similar-title">{item.title}</span>
                 </button>
               </li>
@@ -767,71 +671,14 @@ export default function FindingDetail({
 }
 
 /**
- * 판정에 쓴 관계의 증적. 원본 로그가 아니라 수집한 설정(권한, 소유, 멤버십)이라 어두운 원본 카드 대신
- * 한 줄씩 적는다. 관계, 수집한 API, 실측 여부, 수집 시각이다. 많으면 처음 12건만 보이고 나머지는 펼친다.
- */
-function RelationRecordList({ relations, graph }: { relations: ResolvedRelation[]; graph: GraphStoreV2 }) {
-  const [all, setAll] = useState(false)
-  const shown = all ? relations : relations.slice(0, 12)
-  return (
-    <div className="fd-relation-records">
-      <h4>관계 증적 {relations.length}건</h4>
-      <ul>
-        {shown.map(relation => (
-          <li key={relation.relationKey}>
-            <b>
-              {objectLabel(relation.sourceKey, graph)} → {relationLabel(relation.relationType)}
-              {relation.roleName ? ` (${relation.roleName})` : relation.roleKey ? ` (${objectLabel(relation.roleKey, graph)})` : ''} → {objectLabel(relation.targetKey, graph)}
-            </b>
-            <small>
-              <code>{relation.source.api}</code>, {relation.source.record === 'measured' ? '실측' : '합성'}
-              {relation.source.collected_at && `, 수집 ${formatKst(relation.source.collected_at)}`}
-            </small>
-          </li>
-        ))}
-      </ul>
-      {relations.length > 12 && (
-        <button type="button" className="fd-relation-more" onClick={() => setAll(v => !v)}>
-          {all ? '처음 12건만 보기' : `나머지 ${relations.length - 12}건 보기`}
-        </button>
-      )}
-    </div>
-  )
-}
-
-/** 흰 바탕 글을 그대로 복사하는 단추. 누르면 잠깐 「복사됨」으로 바뀐다 */
-function CopyTextButton({ text, title }: { text: string; title: string }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1600)
-    return () => window.clearTimeout(timer)
-  }, [copied])
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      // 클립보드를 막아 둔 브라우저는 아무 일도 없던 것처럼 둔다
-    }
-  }
-  return (
-    <button type="button" className={`fd-note-copy ${copied ? 'done' : ''}`} title={title} onClick={copy}>
-      {copied ? <Check size={12} strokeWidth={3} /> : <Copy size={12} strokeWidth={2} />}
-      {copied ? '복사됨' : '복사'}
-    </button>
-  )
-}
-
-/**
  * 증적 칸. 머리에 활동, 관계, 실측, 합성 건수를 두고(예전 「증적 요약」), 아래에 같은 종류 기록을 묶어 보인다.
  * 묶음 안에서 값이 같은 칸은 한 번만, 달라지는 칸은 줄마다 쓴다. 줄을 누르면 그 아래에 수집 원문이 펼쳐진다.
  * 예전에는 거의 같은 원문 카드를 건마다 그대로 쌓아, 무엇이 다른지 찾으려면 JSON을 한 줄씩 비교해야 했다.
  */
-function EvidenceSection({ observations, relations, graph }: { observations: EvidenceObservation[]; relations: ResolvedRelation[]; graph: GraphStoreV2 }) {
+function EvidenceSection({ observations }: { observations: EvidenceObservation[] }) {
   const groups = useMemo(() => groupEvidence(observations), [observations])
-  const measured = observations.filter(obs => obs.provenance.record === 'measured').length + relations.filter(r => r.source.record === 'measured').length
-  const total = observations.length + relations.length
+  const measured = observations.filter(obs => obs.provenance.record === 'measured').length
+  const total = observations.length
   return (
     <section className="fd-rail-panel fd-evidence-panel" aria-label="증적">
       <div className="fd-panel-head">
@@ -839,7 +686,6 @@ function EvidenceSection({ observations, relations, graph }: { observations: Evi
         {total > 0 && (
           <div className="fd-evidence-facts">
             <span><b>{observations.length}</b>활동</span>
-            <span><b>{relations.length}</b>관계</span>
             <span><b>{measured}</b>실측</span>
             <span><b>{total - measured}</b>합성</span>
           </div>
@@ -847,7 +693,6 @@ function EvidenceSection({ observations, relations, graph }: { observations: Evi
       </div>
       {total === 0 && <p className="fd-evidence-none">이 탐지에 연결된 증적 없음</p>}
       {groups.map(group => <EvidenceGroupBlock key={group.key} group={group} />)}
-      {relations.length > 0 && <RelationRecordList relations={relations} graph={graph} />}
     </section>
   )
 }
@@ -974,75 +819,50 @@ function EvidenceRaw({ observation }: { observation: EvidenceObservation }) {
 }
 
 /**
- * 차단 지점 표. 머리에 전원 차단, 일부 차단 건수를 두고, 줄마다 번호, 조치, 조치할 곳, 범위, 차단 인원을 칸으로 나눈다.
- * 예전에는 「X의 Y 권한 축소」 한 문장에 긴 계정 이름이 섞여 세 칸 격자에서 줄이 들쭉날쭉했고, 일부 차단은 접혀 있었다.
- * 번호는 그래프의 「차단 N」과 같다. 줄을 누르면 그 차단 지점만 그래프에 빨갛게 남는다.
+ * 추적성 상실 실행 가능 인원 표. 머리에 감사 기록에 남는 이름(고정 실행 신원)을 두고,
+ * 줄마다 그 이름으로 실행할 수 있는 사람, 실행 근거, 부르는 자동화를 적는다
  */
-function CutTable({ cuts, hotCut, setHotCut }: { cuts: ThreatCutView[]; hotCut: number | null; setHotCut: (f: (prev: number | null) => number | null) => void }) {
-  const full = cuts.filter(c => c.verified).length
-  const toggle = (no: number) => setHotCut(prev => (prev === no ? null : no))
+/** 실행 가능 인원 한 줄 높이와 모이는 선 칸 너비(2026-12-07 시안 C) */
+const TRACE_ROW = 44
+const TRACE_LINES = 90
+
+function TraceTable({ trace }: { trace: NonNullable<FindingV2['threatTrace']> }) {
+  const logo = (provider: string) => (provider === 'external' ? null : <ProviderLogo provider={providerLogoId(provider)} className="fd-trace-logo" />)
+  const rows = trace.people.length
+  const height = rows * TRACE_ROW
   return (
     <>
-      <div className="fd-cut-head">
-        <h4>차단 지점</h4>
-        <span><b>{full}</b>전원 차단</span>
-        <span><b>{cuts.length - full}</b>일부 차단</span>
+      <div className="fd-trace-head">
+        <h3>실행 가능 인원 및 실제 감사 기록</h3>
+        <b>{trace.count}</b>
       </div>
-      {cuts.length === 0 ? (
-        <p className="fd-cut-none">차단 가능 지점 없음</p>
-      ) : (
-        <table className="fd-cut-table">
-          <thead>
-            <tr>
-              <th>번호</th>
-              <th>조치</th>
-              <th>조치할 곳</th>
-              <th>범위</th>
-              <th>차단 인원</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cuts.map((c, i) => {
-              const no = i + 1
-              return (
-                <tr
-                  key={no}
-                  className={hotCut === no ? 'is-hot' : ''}
-                  onClick={() => toggle(no)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      toggle(no)
-                    }
-                  }}
-                  tabIndex={0}
-                  aria-pressed={hotCut === no}
-                  aria-label={`차단 ${no}, ${c.title}${cutOutcome(c) ? `, ${cutOutcome(c)}` : ''}`}
-                >
-                  <td><i className="tpg-cut-no">차단 {no}</i></td>
-                  <td><b>{c.action ?? c.title}</b></td>
-                  <td>
-                    <span className="fd-cut-name" title={c.target}>{c.target ?? ''}</span>
-                    {c.withTitles?.map(t => <small key={t} className="fd-cut-sub">+ {t}</small>)}
-                    {cutVia(c) && <small className="fd-cut-sub">{cutVia(c)}</small>}
-                  </td>
-                  <td><span className="fd-cut-name" title={c.scope}>{c.scope ?? ''}</span></td>
-                  <td className="fd-cut-count">
-                    {c.closes === undefined ? (
-                      '-'
-                    ) : (
-                      <>
-                        <span className="fd-cut-bar" aria-hidden="true"><span style={{ width: `${c.of ? (c.closes / c.of) * 100 : 0}%` }} /></span>
-                        <b>{c.closedText ?? c.closes}</b> / {c.ofText ?? `${c.of}명`}
-                      </>
-                    )}
-                  </td>
-                </tr>
-              )
+      <div className="fd-trace-flow">
+        <div className="fd-trace-cols" role="row">
+          <span>사람</span><span>실행 근거</span><span>자동화</span><span /><span>감사 기록에 남는 이름</span>
+        </div>
+        {/* 사람 줄, 선, 기록 이름 상자를 한 줄에 두고 세로 가운데를 맞춘다. 기록 이름 상자가 사람 줄보다 길어도 줄이 같이 늘어 머리 줄을 덮지 않는다 */}
+        <div className="fd-trace-body">
+          <div className="fd-trace-people" style={{ gridAutoRows: `${TRACE_ROW}px` }}>
+            {trace.people.map(p => (
+              <div key={p.key} className="fd-trace-row">
+                <span className="fd-trace-name" title={p.label}>{logo(p.provider)}<b>{p.label}</b></span>
+                <span title={p.via}>{p.via}</span>
+                <span title={p.automation}>{p.automation}</span>
+              </div>
+            ))}
+          </div>
+          {/* 사람마다 선이 감사 기록 이름 하나로 모인다. 기록에는 이 사람들이 아니라 그 이름만 남는다 */}
+          <svg className="fd-trace-lines" width={TRACE_LINES} height={height} viewBox={`0 0 ${TRACE_LINES} ${height}`} aria-hidden="true">
+            {trace.people.map((p, i) => {
+              const y = i * TRACE_ROW + TRACE_ROW / 2
+              return <path key={p.key} d={`M 6 ${y} C 50 ${y}, 40 ${height / 2}, ${TRACE_LINES - 4} ${height / 2}`} />
             })}
-          </tbody>
-        </table>
-      )}
+          </svg>
+          <div className="fd-trace-record">
+            {trace.runAs.map(r => <b key={r.key}>{logo(r.provider)}{r.label}</b>)}
+          </div>
+        </div>
+      </div>
     </>
   )
 }

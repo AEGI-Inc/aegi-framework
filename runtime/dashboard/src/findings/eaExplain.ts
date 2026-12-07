@@ -10,7 +10,7 @@ import type { Provider } from '../model/object'
  * Finding 상세의 EA 요약 · 상세 화면이 같이 쓴다.
  *
  * - 누가(source) 무엇에(target) 닿는가 · 판정(성립 / 판정 보류)
- * - 어떻게: 경로 그림(칸과 이음). SaaS 가 바뀌는 자리, 연동, 저장되지 않은 구간, 확인하지 못한 곳, 차단 지점을 그 자리에 붙인다
+ * - 어떻게: 경로 그림(칸과 이음). SaaS 가 바뀌는 자리, 연동, 저장되지 않은 구간, 확인하지 못한 곳, 조치 지점을 그 자리에 붙인다
  */
 
 type Graph = GraphStore | GraphStoreV2

@@ -22,6 +22,10 @@ export class TenantMismatchError extends Error {
   name = 'TenantMismatchError'
 }
 
+export class SkipCallError extends Error {
+  name = 'SkipCallError'
+}
+
 export class CallError extends Error {
   constructor(public kind: ErrorKind, public status: number, public code: string, message: string) {
     super(message)
@@ -46,6 +50,8 @@ export interface RuleOverrides {
 }
 
 export interface GetOptions {
+  /** 429 를 다시 보내는 횟수. 없으면 HttpLayer 기본값 */
+  maxRetry429?: number
   url: string
   auth: Auth | null
   /** 원본 봉투의 request_params (예: 어느 저장소의 목록인지) */
@@ -72,6 +78,8 @@ export type Paginate =
   | { kind: 'd1' }
   /** Salesforce SOQL: 본문의 nextRecordsUrl(상대 경로) */
   | { kind: 'salesforce' }
+  /** Jira 이슈 검색(/rest/api/3/search/jql): 본문의 nextPageToken 을 같은 이름 인자로. isLast 가 참이거나 토큰이 없으면 끝 */
+  | { kind: 'jira-token' }
   /** Jira: startAt/maxResults (또는 offset/limit). 배열 본문은 꽉 찬 쪽이면 다음, 객체 본문은 isLast·total 로 */
   | { kind: 'offset'; pageSize: number; offsetParam?: string; limitParam?: string }
   /**
@@ -87,7 +95,7 @@ export type Paginate =
    * v2 API 는 next 에 커서 값만 준다. 그때는 지금 주소에 cursor 로 붙인다
    */
   | { kind: 'atlassian-admin' }
-  | { kind: 'aws'; style: 'iam' | 'ec2' | 'rds' | 'lambda' }
+  | { kind: 'aws'; style: 'iam' | 'ec2' | 'rds' | 'lambda' | 's3' }
   | { kind: 'graph' }
   | { kind: 'o365-mgmt' }
 
@@ -118,6 +126,12 @@ export interface CallApi {
   note(text: string): void
   cursor(stream: string): CursorState | undefined
   setCursor(stream: string, state: Omit<CursorState, 'last_success_at'>): void
+  /**
+   * 호출 도중 "여기까지는 다 받았다"를 남긴다 (예: 감사 로그의 하루 창 하나가 끝났을 때).
+   * checkpointCursors 실행이면 바로 cursors.json 에 쓴다. 호출이 뒤에서 실패하거나 실행이 죽어도 남고, 다음 실행이 여기서 이어 받는다.
+   * 아니면 setCursor 와 같다(호출이 성공하고 실행이 끝나야 저장).
+   */
+  checkpoint(stream: string, state: Omit<CursorState, 'last_success_at'>): void
   /** 이번 실행에서 앞서 끝난 호출이 저장한 페이지 (정리된 payload). 수집 API 목록 호출의 fanout 이 부모 ID 를 여기서 읽는다 */
   collected(provider: Provider, callId: string): CollectedPage[]
 }
@@ -158,6 +172,11 @@ export interface RunnerOptions {
   period: { since: string; until: string }
   /** true 면 로그 스트림 커서를 무시하고 since 부터 다시 받는다 (최종 전체 수집, T-41). 새 커서는 저장한다 */
   ignoreCursors?: boolean
+  /**
+   * true 면 api.checkpoint 가 실행이 끝나기 전에 커서를 저장한다 (--checkpoint).
+   * 이어 받은 실행에는 그 지점 뒤의 사건만 있다. 앞 실행(끝나지 않았거나 그 호출이 failed 인 것 포함)의 쪽을 함께 읽는 쪽에서만 켠다
+   */
+  checkpointCursors?: boolean
   now?: () => Date
   log?: (line: string) => void
 }
@@ -167,6 +186,7 @@ export class Runner {
   private pendingCursors: Record<string, CursorState> = {}
   /** 중단한 범위 → 중단시킨 호출. 테넌트 불일치는 provider 전체, 인증 실패는 그 provider 의 그 자격증명만 */
   private aborted = new Map<string, string>()
+  private abortedCredCode = new Map<string, { code: string; reason: string }>()
   /** 이번 실행에서 오류 없이 끝난 호출이 있는 provider 와 자격증명. 이미 받은 자격증명의 401 은 그 호출 탓이라 중단하지 않는다 */
   private authOk = new Set<string>()
   /** 자격증명마다 마지막으로 성공한 GET 요청. 한 호출 안에서 401 이 이어질 때 토큰이 아직 살아 있는지 이 요청을 다시 보내 본다 */
@@ -177,7 +197,7 @@ export class Runner {
   labels: LabelEntry[] = []
 
   constructor(private opts: RunnerOptions) {
-    this.cursors = opts.ignoreCursors ? {} : opts.store.readCursors()
+    this.cursors = opts.ignoreCursors ? {} : opts.store.readCursors(msg => opts.log?.(msg))
   }
 
   private now(): string {
@@ -195,6 +215,8 @@ export class Runner {
     }
     // 받은 쪽을 실행 끝까지 메모리에 두면 큰 tenant 에서 힙이 넘친다(Slack 감사 로그 4GB). 뒤 호출이 읽는 부모 호출 쪽만 둔다
     this.keepPagesOf = new Set(calls.map(c => c.fanoutFrom).filter((id): id is string => !!id))
+    // 첫 호출 도중 죽어도 실행 기록이 남아야 그 실행이 쓴 쪽을 찾을 수 있다
+    this.opts.store.writeRun(run)
     for (const call of calls) {
       const rec = await this.runOne(call)
       run.calls.push(rec)
@@ -203,7 +225,7 @@ export class Runner {
     }
     run.finished_at = this.now()
     this.opts.store.writeRun(run)
-    this.opts.store.writeCursors({ ...this.opts.store.readCursors(), ...this.pendingCursors })
+    this.opts.store.writeCursors({ ...this.opts.store.readCursors(msg => this.opts.log?.(msg)), ...this.pendingCursors })
     this.opts.store.appendLabels(this.labels)
     return run
   }
@@ -222,6 +244,14 @@ export class Runner {
       notes: [],
     }
     const credKey = `${call.provider}\0${call.credential}`
+    const abortedCode = this.abortedCredCode.get(credKey)
+    if (abortedCode) {
+      rec.completeness = 'failed'
+      rec.error_code = abortedCode.code
+      rec.reasons.push(abortedCode.reason)
+      rec.finished_at = this.now()
+      return rec
+    }
     const abortedBy = this.aborted.get(call.provider) ?? this.aborted.get(credKey)
     // 한 사용자·한 객체의 401 이나 토큰 교환 실패로 그 SaaS 의 남은 호출(정책, 감사 로그)을 다 버리지 않는다.
     // 같은 자격증명으로 아직 받은 것이 없을 때만 자격증명 자체가 틀렸다고 보고 그 자격증명의 남은 호출을 건너뛴다
@@ -248,8 +278,22 @@ export class Runner {
       if (err instanceof CallError) {
         rec.http_status = err.status
         rec.error_code = err.code
+        if (err.code === 'credential_expired' || err.code === 'clock_skew' || err.code === 'credential_invalid') {
+          const reason = err.code === 'clock_skew' ? 'clock_skew:PC 시계를 맞추세요' : err.code
+          rec.reasons.push(reason)
+          this.aborted.set(credKey, call.id)
+          this.abortedCredCode.set(credKey, { code: err.code, reason })
+        } else if (err.kind === 'forbidden' && /(^|_)feature_not_enabled$/.test(err.code)) {
+          // tenant 에 없는 기능(Slack feature_not_enabled, Okta E0000015)은 받을 것이 없을 뿐 오류가 아니다
+          rec.completeness = 'skipped'
+          rec.reasons.push(`feature_not_enabled:${err.message}`)
+        } else {
+          rec.reasons.push(err.message)
+          if (err.kind === 'auth') abortCredential()
+        }
+      } else if (err instanceof SkipCallError) {
+        rec.completeness = 'skipped'
         rec.reasons.push(err.message)
-        if (err.kind === 'auth') abortCredential()
       } else if (err instanceof TenantMismatchError) {
         rec.error_code = 'tenant_mismatch'
         rec.reasons.push(`tenant_mismatch:${err.message}`)
@@ -301,6 +345,7 @@ export class Runner {
         body: opts.body,
         headers: opts.headers,
         readOnlyPost: opts.method === 'POST' ? (opts.readOnlyPost ?? 'graphql') : undefined,
+        maxRetry429: opts.maxRetry429,
         onResponse: (req, res) =>
           collectApiWarnings(
             call.provider,
@@ -326,6 +371,13 @@ export class Runner {
         }
         throw new CallError(verdict.kind, res.status, verdict.code, `${verdict.code} ${where}: ${shortError(res)}`)
       }
+      if (typeof res.body === 'string') {
+        const head = res.body.trimStart().toLowerCase()
+        if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+          const where = `${opts.method ?? 'GET'} ${stripQuery(opts.url)}`
+          throw new CallError('api', res.status, 'html_response', `html_response ${where}: 프록시나 SSO 로그인 화면이 요청을 가로챘을 수 있습니다`)
+        }
+      }
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
@@ -343,6 +395,7 @@ export class Runner {
     async function eachPage(opts: ListOptions, onItems: (items: any[]) => void, keep: boolean): Promise<void> {
       let url: string | undefined = opts.url
       let pages = 0
+      const seenUrls = new Set<string>([opts.url])
       while (url) {
         const r = await fetchPage({ ...opts, url }, keep)
         if (!r) {
@@ -350,12 +403,21 @@ export class Runner {
           if (pages > 0) markPartial('next_page_unavailable')
           break
         }
-        const items = opts.items(r.payload) ?? []
+        const rawItems = opts.items(r.payload) ?? []
+        const items = Array.isArray(rawItems) ? rawItems : []
+        if (!Array.isArray(rawItems)) markPartial('items_not_array')
         onItems(items)
         rec.record_count += items.length
         pages++
         const next = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
         rec.next_cursor = next ?? null
+        if (next) {
+          if (seenUrls.has(next)) {
+            markPartial('page_token_repeated')
+            break
+          }
+          seenUrls.add(next)
+        }
         if (next && opts.maxPages && pages >= opts.maxPages) {
           markPartial(`max_pages:${opts.maxPages}`)
           break
@@ -397,7 +459,7 @@ export class Runner {
         if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
         self.pagesByCall.get(key)!.push({ url: p.endpoint, request_params: p.params ?? {}, payload })
       }
-      self.labels.push(...sanitizer.labels.map((l: LabelHit) => ({ ...l, run_id: self.opts.store.runId, provider: call.provider, call_id: call.id, file })))
+      for (const l of sanitizer.labels) self.labels.push({ ...l, run_id: self.opts.store.runId, provider: call.provider, call_id: call.id, file })
       return payload
     }
 
@@ -442,6 +504,9 @@ export class Runner {
             rec.notes.push(err.message)
             return null
           }
+          if (err instanceof CallError && (err.code === 'credential_expired' || err.code === 'clock_skew' || err.code === 'credential_invalid')) {
+            throw err
+          }
           // 이미 같은 자격증명으로 받은 것이 있는데 한 항목(사용자, 클라이언트)만 401 이면 그 항목만 뺀다(고객 PoC Okta OK-09)
           if (err instanceof CallError && err.kind === 'auth' && self.authOk.has(credKey)) {
             itemAuthStreak++
@@ -469,6 +534,11 @@ export class Runner {
       setCursor(stream, state) {
         cursorUpdates[stream] = { ...state, last_success_at: self.now() }
       },
+      checkpoint(stream, state) {
+        const saved = { ...state, last_success_at: self.now() }
+        cursorUpdates[stream] = saved
+        if (self.opts.checkpointCursors) self.opts.store.writeCursors({ ...self.opts.store.readCursors(msg => self.opts.log?.(msg)), [stream]: saved })
+      },
       collected(provider, callId) {
         return [...(self.pagesByCall.get(`${provider}/${callId}`) ?? [])]
       },
@@ -480,8 +550,11 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
   switch (p.kind) {
     case 'none':
       return undefined
-    case 'link':
-      return parseNextLink(res.headers['link'])
+    case 'link': {
+      // Link 의 다음 쪽 주소가 경로만일 수 있다(Snowflake REST: </api/v2/results/...?page=1>). 지금 주소를 기준으로 푼다
+      const next = parseNextLink(res.headers['link'])
+      return next ? new URL(next, current).toString() : undefined
+    }
     case 'slack': {
       const cursor = (res.body as any)?.response_metadata?.next_cursor
       return cursor ? withParam(current, p.param ?? 'cursor', cursor) : undefined
@@ -507,6 +580,11 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
       const more = Array.isArray(body) ? count >= p.pageSize
         : body?.isLast === false || (body?.isLast === undefined && typeof body?.total === 'number' && startAt + count < body.total)
       return more && count > 0 ? withParam(withParam(current, offsetKey, String(startAt + count)), limitKey, String(p.pageSize)) : undefined
+    }
+    case 'jira-token': {
+      const body = res.body as any
+      const token = body?.nextPageToken
+      return body?.isLast !== true && typeof token === 'string' && token ? withParam(current, 'nextPageToken', token) : undefined
     }
     case 'confluence': {
       const next = (res.body as any)?._links?.next
@@ -550,6 +628,10 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
         case 'lambda': {
           const marker = (res.body as any)?.NextMarker ?? pld?.NextMarker
           return typeof marker === 'string' && marker ? withParam(current, 'Marker', marker) : undefined
+        }
+        case 's3': {
+          const token = pld?.ContinuationToken ?? pld?.ListAllMyBucketsResult?.ContinuationToken
+          return typeof token === 'string' && token ? withParam(current, 'continuation-token', token) : undefined
         }
       }
       return undefined

@@ -7,8 +7,8 @@ import { EVERYONE } from '../v2/engine/relationEffects'
 import { ADMIN, SUBMIT_ONLY, WRITE, buildVocabulary, type VocabEdge } from './vocabulary'
 import type { JudgeEdge, JudgeGraph, JudgeNode, Level } from './judge'
 import type { HopRef } from './contract'
-import { addVendorEdges } from './vendorEdges'
-import { isCompletePersonTable, linkPairGrade, principalKind } from '../v2/identity'
+import { addCallerLogs, addVendorEdges } from './vendorEdges'
+import { linkPairGrade, principalKind } from '../v2/identity'
 import { automationActionReaches, automationHasScope, automationScopeReaches } from '../v2/engine/accessModel'
 import { edgeTenantReach, objectClass } from '../v2/engine/directAccess'
 import { needOf, underCeiling } from '../v2/engine/semantic/ceiling'
@@ -17,6 +17,8 @@ import type { Edge } from '../v2/engine/types'
 export interface ThreatInputs {
   /** 조직 밖 계정(게스트 등) */
   outside?: Set<string>
+  /** 퇴사 표시 계정(IdP 비활성 계정과 그 뒤 남은 활성 계정, 인사 자료 퇴사자의 활성 계정. boundary.ts isLeftReason). 그 사람은 다른 계정이 조직 안이어도 조직 밖이다 */
+  left?: Set<string>
   /** 조직 안 밖을 모르는 계정 */
   unknown?: Set<string>
   /** 승인 목록에 있는 조직 밖 계정과 출처 */
@@ -40,9 +42,15 @@ function nodeOf(ix: EdgeIndex, key: string, inputs: ThreatInputs): JudgeNode {
   if (ix.isPerson(key)) {
     const org = inputs.outside?.has(key) ? 'out' : inputs.unknown?.has(key) ? 'unknown' : 'in'
     const approved = inputs.approved?.get(key)
-    return { kind: 'person', org, ...(approved ? { approved } : {}) }
+    return { kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(key) ? { left: true as const } : {}) }
   }
-  if (ix.isGroupLike(key)) return { kind: 'group' }
+  if (ix.isGroupLike(key)) {
+    // GWS 그룹 가입 설정(Groups Settings API whoCanJoin). 담당 판별이 믿을 수 있는 소속인지 본다(judge.ts 담당)
+    const o = ix.obj(key)
+    const w = o ? judgedValue(o, 'whoCanJoin') : undefined
+    const join = w === 'INVITED_CAN_JOIN' || w === 'CAN_REQUEST_TO_JOIN' ? 'invited' as const : w === 'ANYONE_CAN_JOIN' || w === 'ALL_IN_DOMAIN_CAN_JOIN' ? 'open' as const : undefined
+    return { kind: 'group', ...(join ? { join } : {}) }
+  }
   if (ix.has(key, 'Automation')) return { kind: 'auto' }
   if (ix.has(key, 'Credential')) {
     const o = ix.obj(key)
@@ -51,7 +59,8 @@ function nodeOf(ix: EdgeIndex, key: string, inputs: ThreatInputs): JudgeNode {
   }
   if (ix.has(key, 'Principal')) return { kind: 'identity' }
   if (ix.has(key, 'Resource')) return { kind: 'res', cls: 'content', ...(inputs.publicByDesign?.has(key) ? { public_by_design: true } : {}) }
-  if (CONTROL.some(i => ix.has(key, i))) return { kind: 'res', cls: 'control' }
+  // 요청을 받는 주소만 있는 연동 지점(Slack 명령 등)은 처리 코드가 수집 밖 서버에 있다. 호출되면 auto 로 바뀌고 조치 규칙이 이벤트 자동화와 구분한다(cuts.ts)
+  if (CONTROL.some(i => ix.has(key, i))) return { kind: 'res', cls: 'control', ...(ix.has(key, 'Endpoint') && !ix.has(key, 'Automation') ? { outsideLogic: true as const } : {}) }
   return { kind: 'identity' }
 }
 
@@ -180,12 +189,14 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
     }
     // 자원 안에 든 자격증명의 범위 간선은 담은 관계를 회수하면(자격증명을 빼면) 끊긴다. 관계가 벤더가 적어 준 부여일 때만
     const held = e.name === '범위' && ix.has(e.from, 'Credential') && e.refs.some(r => r.type === 'relation' && statedRevocable(ix.graph.relationsByKey.get(r.id)))
+    // 구성원 관계로 받은 권한(채널 구성원 등)은 조치가 권한 줄이기가 아니라 구성원에서 빼기다(cuts.ts)
+    const member = e.name === '권한' && e.refs.some(r => r.type === 'relation' && ix.graph.relationsByKey.get(r.id)?.relationType === 'member_of')
     add({ kind: e.name, from: e.from, to: e.to, id: e.id, ...(level ? { level } : {}), ...(e.appliesTo ? { appliesTo: e.appliesTo } : {}),
-      ...(e.allowedCallers === 'unknown' ? { uncertain: e.reasons } : {}), ...(relRefs(e).length ? { refs: relRefs(e) } : {}), ...(e.revocable || held ? { revocable: true } : {}),
+      ...(e.allowedCallers === 'unknown' ? { uncertain: e.reasons } : {}), ...(relRefs(e).length ? { refs: relRefs(e) } : {}), ...(e.revocable || held ? { revocable: true } : {}), ...(member ? { member: true as const } : {}),
       ...(e.name === '권한' ? grantFields(ix, ix.edges.get(e.id)!) : {}), ...(e.name === '데이터 흐름' && ix.edges.get(e.id)?.observed ? { observed: true as const } : {}) })
   }
   // 묻는 능력(의미 층 켬 여부는 환경 변수)은 판정 그래프를 만들 때 한 번 정한다. 권한 간선과 대상마다 부르는 훅이라
-  // 환경 변수를 매번 읽으면 다시 판정이 많은 차단 지점 확인에서 느리다(Windows 에서 process.env 읽기가 비싸다)
+  // 환경 변수를 매번 읽으면 다시 판정이 많은 조치 지점 확인에서 느리다(Windows 에서 process.env 읽기가 비싸다)
   const need = { read: needOf('read'), write: needOf('write'), admin: needOf('admin') }
   g.direct = {
     grantAt: (je, x, lv, limit) => {
@@ -200,8 +211,8 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
   // 벤더 표가 이미 있는 흐름을 알아보도록 표 앞에서 한 번, 표가 더한 간선에 한 번 더
   const promote = () => {
     for (const e of g.edges) {
-      if (e.kind === '실행 신원' && g.nodes[e.from].kind === 'res') g.nodes[e.from] = { ...g.nodes[e.from], kind: 'auto', cls: undefined }
-      if (e.kind === '호출' && g.nodes[e.to].kind === 'res') g.nodes[e.to] = { ...g.nodes[e.to], kind: 'auto', cls: undefined }
+      if (e.kind === '실행 신원' && g.nodes[e.from]?.kind === 'res') g.nodes[e.from] = { ...g.nodes[e.from], kind: 'auto', cls: undefined }
+      if (e.kind === '호출' && g.nodes[e.to]?.kind === 'res') g.nodes[e.to] = { ...g.nodes[e.to], kind: 'auto', cls: undefined }
     }
   }
   promote()
@@ -215,6 +226,7 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
     g.edges.push({ kind: '실행 신원', from: k, to: k })
   }
   addRuleScopes(ix, g)
+  addCallerLogs(ix.graph, ix.evidence.observationsById.values(), g)
   addSamePerson(ix, g, inputs)
   return g
 }
@@ -259,7 +271,8 @@ function addSamePerson(ix: EdgeIndex, g: JudgeGraph, inputs: ThreatInputs): void
       if (obj?.fixture_meta?.demo_role === 'measurement_principal' || principalKind(obj) === 'service') continue
       if (!people.some(q => linkPairGrade(link, k, q) !== null)) continue
       const org = inputs.outside?.has(k) ? 'out' : inputs.unknown?.has(k) ? 'unknown' : 'in'
-      g.nodes[k] = { ...g.nodes[k], kind: 'person', org }
+      const approved = inputs.approved?.get(k)
+      g.nodes[k] = { ...g.nodes[k], kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(k) ? { left: true as const } : {}) }
     }
     const keys = members.filter(k => g.nodes[k]?.kind === 'person')
     for (const a of keys) for (const b of keys) {
@@ -281,11 +294,5 @@ function addSamePerson(ix: EdgeIndex, g: JudgeGraph, inputs: ThreatInputs): void
     const w = [...v].filter(x => !same.get(k)?.has(x)).sort()
     if (w.length) g.nodes[k] = { ...g.nodes[k], weak: w }
   }
-  // 사람 표가 완결(사람이 쓴 표, 합성)이 아니면 연결이 없는 것은 「다른 사람」이 아니라 「모름」이다. 판정이 미확정으로 가르게 표시한다.
-  // 같은 SaaS 의 다른 계정이 연결됐으면(matched) 맞추기는 되는데 이 계정만 안 맞은 것이고, 아무도 연결 안 됐으면(open) 맞출 길이 없던 것이다
-  if (isCompletePersonTable(ix.graph)) return
-  const matched = new Set(Object.values(g.nodes).filter(n => n.kind === 'person' && (n.same || n.weak)).map(n => n.provider))
-  for (const [k, n] of Object.entries(g.nodes)) {
-    if (n.kind === 'person' && !n.multi && !n.same && !n.weak) g.nodes[k] = { ...n, nolink: matched.has(n.provider) ? 'matched' : 'open' }
-  }
+  // 같은 사람 연결이 없는 계정은 그래프대로 다른 사람이다(2026-11-30 결정). 판정은 그래프에 연결을 덧붙이지 않는다
 }

@@ -21,6 +21,8 @@ class RunAllTest(unittest.TestCase):
         )
 
     def test_okta_only_run_skips_other_saas_and_writes_bundle(self):
+        if not os.path.isdir(OKTA_FIXTURE):
+            self.skipTest("내부 Okta 실측 fixture 없음")
         with tempfile.TemporaryDirectory() as work:
             raw = os.path.join(work, "raw", "okta-only")
             dataset = os.path.join(work, "dataset")

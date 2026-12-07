@@ -38,7 +38,7 @@ policies = {x["id"]: x for rp, x in load("OK-10") if not rp.get("policy") and "i
 rules = {}
 for rp, x in load("OK-10"):
     if rp.get("policy") and "id" in x: rules.setdefault(rp["policy"], []).append(x)
-for v in rules.values(): v.sort(key=lambda r: r.get("priority", 99))
+for v in rules.values(): v.sort(key=lambda r: r.get("priority") if r.get("priority") is not None else 9999)
 zones = [x for _, x in load("OK-22", "zones")]
 apps = [x for _, x in load("OK-07") if x.get("label")]
 threat = next((x for _, x in load("OK-90", probe="ThreatInsightConfiguration")), None)

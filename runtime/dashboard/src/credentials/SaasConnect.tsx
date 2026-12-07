@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleHelp, Eye, EyeOff, FileText, ShieldCheck, Upload } from 'lucide-react'
 import { CREDENTIAL_GUIDES, OAUTH_REGISTRATION_GUIDES, PROVIDER_REQUIRED_ACCOUNTS } from './credentialGuides'
+import { AWS_SCOPE_BUNDLES, defaultAwsServices } from '../../../engine/scripts/collect/providers/awsScope'
+
+const AWS_BUNDLE_DESCRIPTIONS: Record<string, string> = {
+  identity: 'STS 계정 확인 및 IAM 사용자·역할·그룹·정책·SAML/OIDC 공급자',
+  network: 'VPC, 서브넷, 보안 그룹, EC2 인스턴스 및 인스턴스 프로파일',
+  database: 'RDS DB 인스턴스',
+  storage: 'S3 버킷 목록, 리전, 퍼블릭 액세스 차단 및 버킷 정책',
+  serverless: 'Lambda 함수 및 함수 URL 설정',
+  identity_center: 'IAM Identity Center(SSO) 인스턴스, 권한 세트, 사용자·그룹 배정',
+  secrets_kms: 'KMS 키·별칭 및 Secrets Manager 비밀 메타데이터(값 미수집)',
+  chatbot: 'AWS Chatbot Slack·Microsoft Teams 채널 설정',
+  appflow: 'Amazon AppFlow 커넥터 프로파일 및 플로우',
+  eventbridge: 'EventBridge 이벤트 소스·버스·연결·API 대상',
+  sns: 'Amazon SNS 주제 및 구독',
+  codebuild: 'AWS CodeBuild 프로젝트 및 소스 연결',
+}
 
 const ENABLED = import.meta.env.VITE_AEGI_COLLECTOR_STATUS !== 'off'
 const ENDPOINT = '/__aegi/local-token'
@@ -149,7 +165,7 @@ const OAUTH_SPECS: Record<'okta' | 'salesforce' | 'gws' | 'slack' | 'github' | '
     clientSecretOptional: true,
     refreshTokenEnv: 'SALESFORCE_COLLECTOR_REFRESH_TOKEN',
     scopes: [
-      { scope: 'api', label: 'REST / Tooling API SOQL 읽기 조회 (SF-01~10, SFS-01, SF-90)', defaultChecked: true },
+      { scope: 'api', label: 'REST / Tooling API SOQL 읽기 조회 (SF-01~12, SFS-01, SF-90)', defaultChecked: true },
       { scope: 'refresh_token', label: '오프라인 갱신 토큰 발급 (refresh_token)', defaultChecked: true },
     ],
   },
@@ -272,7 +288,7 @@ const OAUTH_SPECS: Record<'okta' | 'salesforce' | 'gws' | 'slack' | 'github' | '
     clientSecretOptional: false,
     refreshTokenEnv: 'GCP_COLLECTOR_REFRESH_TOKEN',
     scopes: [
-      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~06, 수집기는 GET만 전송)', defaultChecked: true },
+      { scope: 'https://www.googleapis.com/auth/cloud-platform', label: 'GCP IAM · Cloud Asset · Discovery Engine(Gemini Enterprise) 읽기 조회 (GCP-01~07, 수집기는 읽기 호출만 전송)', defaultChecked: true },
     ],
   },
 }
@@ -376,11 +392,9 @@ const GROUPS: Record<string, GroupSpec[]> = {
   gcp: [
     {
       id: 'CRED-GCP-01',
-      label: 'GCP / Gemini Enterprise OAuth (자체 OAuth 클라이언트 필요 · IAM 역할 7종 + listUserLicenses 맞춤 역할 + 7개 API 활성화)',
+      label: 'Gemini Enterprise 서비스 계정 키 (기본 · 프로젝트/조직 읽기 전용 역할 부여)',
       fields: [
-        { env: 'GCP_COLLECTOR_CLIENT_ID', label: 'OAuth Client ID', placeholder: '1234567890-abc.apps.googleusercontent.com' },
-        { env: 'GCP_COLLECTOR_CLIENT_SECRET', label: 'OAuth Client Secret (선택)', placeholder: 'GOCSPX-...', secret: true, optional: true },
-        { env: 'GCP_COLLECTOR_REFRESH_TOKEN', label: 'OAuth Refresh Token', placeholder: '1//...', secret: true },
+        { env: 'GCP_COLLECTOR_SA_KEY', label: '서비스 계정 JSON 키 (기본)', placeholder: '{"type":"service_account",...}', secret: true, multiline: true },
         { env: 'GCP_PROJECTS', label: '대상 GCP 프로젝트 ID (쉼표 구분, 비우면 자동 탐색)', placeholder: 'my-gcp-project-id', optional: true },
         { env: 'GCP_DISCOVERY_LOCATIONS', label: 'Discovery Engine 위치 (선택, 기본 global)', placeholder: 'global, us', optional: true },
         { env: 'GCP_REGIONS', label: 'Agent Platform 리전 (선택)', placeholder: 'us-central1', optional: true },
@@ -408,7 +422,7 @@ const GROUPS: Record<string, GroupSpec[]> = {
   microsoft: [
     {
       id: 'CRED-M365-01',
-      label: 'Microsoft Entra ID 앱 등록 (Client Credentials · Graph 애플리케이션 권한 27종, Office 365 Management API 권한 3종 관리자 동의 · 로그인 기록은 Entra ID P1 이상)',
+      label: 'Microsoft Entra ID 앱 등록 (Client Credentials · Graph 애플리케이션 권한 29종, Office 365 Management API 권한 1종 관리자 동의 · 로그인 기록은 Entra ID P1 이상)',
       fields: [
         { env: 'M365_TENANT_ID', label: 'Directory (Tenant) ID', placeholder: '00000000-0000-0000-0000-000000000000' },
         { env: 'M365_CLIENT_ID', label: 'Application (Client) ID', placeholder: '00000000-0000-0000-0000-000000000000' },
@@ -431,12 +445,15 @@ const GROUPS: Record<string, GroupSpec[]> = {
   aws: [
     {
       id: 'CRED-AWS-01',
-      label: 'AWS 수집 전용 IAM 사용자 Access Key (최소 정책 17종 또는 ReadOnlyAccess)',
+      label: 'AWS 읽기 전용 수집 자격증명 (1순위: 전용 IAM 역할 + External ID 위임 / 2순위: 전용 IAM 사용자 키)',
       fields: [
         { env: 'AWS_ACCESS_KEY_ID', label: 'AWS Access Key ID', placeholder: 'AKIA...' },
         { env: 'AWS_SECRET_ACCESS_KEY', label: 'AWS Secret Access Key', placeholder: '...', secret: true },
+        { env: 'AWS_ROLE_ARN', label: '위임할 역할 ARN (선택 — 1순위 위임 연결 시 입력)', placeholder: 'arn:aws:iam::111122223333:role/aegi-collector-readonly', optional: true },
+        { env: 'AWS_EXTERNAL_ID', label: 'External ID (선택 — 역할 위임 시 권장)', placeholder: 'example', secret: true, optional: true },
         { env: 'AWS_REGION', label: '기본 리전 (선택, 기본 ap-northeast-2)', placeholder: 'ap-northeast-2', optional: true },
-        { env: 'AWS_ACCOUNT_ID', label: 'AWS 계정 ID (선택 — STS 자동 감지)', placeholder: '123456789012', optional: true },
+        { env: 'AWS_REGIONS', label: '수집 리전 목록 (선택, 쉼표 구분, 비우면 켜진 리전 전체)', placeholder: 'ap-northeast-2, us-east-1', optional: true },
+        { env: 'AWS_ACCOUNT_ID', label: 'AWS 계정 ID (선택 — STS 자동 감지)', placeholder: '111122223333', optional: true },
       ],
     },
   ],
@@ -735,7 +752,6 @@ const GWS_DWD_EXTRA_SCOPES: Array<{ scope: string; label: string }> = [
   { scope: 'https://www.googleapis.com/auth/apps.alerts', label: 'Alert Center 보안 알림 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.appdetails.readonly', label: 'Chrome 앱 상세 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.profiles.readonly', label: 'Chrome 프로필 조회' },
-  { scope: 'https://www.googleapis.com/auth/chrome.management.reports.readonly', label: 'Chrome 관리 리포트 조회' },
   { scope: 'https://www.googleapis.com/auth/chrome.management.telemetry.readonly', label: 'Chrome 텔레메트리 조회' },
   { scope: 'https://www.googleapis.com/auth/cloud-identity.devices.readonly', label: 'Cloud Identity 기기 조회' },
   { scope: 'https://www.googleapis.com/auth/drive.labels.readonly', label: 'Drive 라벨 조회' },
@@ -780,7 +796,6 @@ const GWS_DWD_SCOPES = [
   'https://www.googleapis.com/auth/apps.alerts',
   'https://www.googleapis.com/auth/chrome.management.appdetails.readonly',
   'https://www.googleapis.com/auth/chrome.management.profiles.readonly',
-  'https://www.googleapis.com/auth/chrome.management.reports.readonly',
   'https://www.googleapis.com/auth/chrome.management.telemetry.readonly',
   'https://www.googleapis.com/auth/cloud-identity.devices.readonly',
   'https://www.googleapis.com/auth/drive.labels.readonly',
@@ -823,7 +838,7 @@ export default function SaasConnect({
     : null
   const builtinApp = BUILTIN_OAUTH_DEFAULTS[provider] ?? null
 
-  const [tab, setTab] = useState<'oauth' | 'manual'>(provider === 'okta' || provider === 'gws' || provider === 'github' || provider === 'atlassian' || !oauthSpec ? 'manual' : 'oauth')
+  const [tab, setTab] = useState<'oauth' | 'manual'>(provider === 'okta' || provider === 'gws' || provider === 'gcp' || provider === 'github' || provider === 'atlassian' || !oauthSpec ? 'manual' : 'oauth')
   const [status, setStatus] = useState<StatusMap>({})
   const configured = status
   const [hints, setHints] = useState<HintMap>({})
@@ -869,6 +884,39 @@ export default function SaasConnect({
   const [loadingGithubOrgs, setLoadingGithubOrgs] = useState(false)
   const lastFetchedPatRef = useRef<string>('')
   const [atlassianSites, setAtlassianSites] = useState<Array<{ url: string; name?: string }>>([])
+  const [awsServices, setAwsServices] = useState<string[]>(() => defaultAwsServices())
+  const [awsCallerPrincipal, setAwsCallerPrincipal] = useState('')
+  const [awsPolicyJson, setAwsPolicyJson] = useState<{ permissionPolicy: unknown; trustPolicy: unknown; callerPolicy: unknown } | null>(null)
+  const [copiedAwsPolicy, setCopiedAwsPolicy] = useState<'permission' | 'trust' | 'caller' | null>(null)
+
+  useEffect(() => {
+    if (!open || provider !== 'aws' || !ENABLED) return
+    const qs = new URLSearchParams()
+    qs.set('services', awsServices.join(','))
+    const roleArn = (values.AWS_ROLE_ARN || hints.AWS_ROLE_ARN || '').trim()
+    const principal = awsCallerPrincipal.trim()
+    const extId = (values.AWS_EXTERNAL_ID || '').trim()
+    if (roleArn) qs.set('roleArn', roleArn)
+    if (roleArn && principal) qs.set('principal', principal)
+    if (extId) qs.set('externalId', extId)
+    let cancelled = false
+    void fetch(`/__aegi/aws/policy?${qs.toString()}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { permissionPolicy?: unknown; trustPolicy?: unknown; callerPolicy?: unknown } | null) => {
+        if (cancelled) return
+        if (d?.permissionPolicy) {
+          setAwsPolicyJson({
+            permissionPolicy: d.permissionPolicy,
+            trustPolicy: d.trustPolicy ?? null,
+            callerPolicy: d.callerPolicy ?? null,
+          })
+        } else if (roleArn) {
+          setAwsPolicyJson(prev => (prev ? { ...prev, trustPolicy: null, callerPolicy: null } : null))
+        }
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [open, provider, awsServices, values.AWS_ROLE_ARN, hints.AWS_ROLE_ARN, values.AWS_EXTERNAL_ID, awsCallerPrincipal])
 
   const focusField = useCallback((envKey: string, msg?: string) => {
     if (msg) setError(msg)
@@ -1003,6 +1051,13 @@ export default function SaasConnect({
           }
           return next
         })
+        if (provider === 'aws' && data.hints.AWS_SERVICES) {
+          const parsed = data.hints.AWS_SERVICES
+            .split(/[\s,]+/)
+            .map(s => s.trim())
+            .filter(Boolean)
+          if (parsed.length > 0) setAwsServices(parsed)
+        }
         if (provider === 'atlassian') {
           const rawUrls = (data.hints.ATLASSIAN_SITE_URLS || data.hints.ATLASSIAN_SITE_URL || '').trim()
           if (rawUrls) {
@@ -1241,7 +1296,7 @@ export default function SaasConnect({
     }
   }, [open, collecting, name, load])
 
-  const handleKeyFile = (file: File) => {
+  const handleKeyFile = (file: File, targetKey: 'GWS_COLLECTOR_SA_KEY' | 'GCP_COLLECTOR_SA_KEY' = 'GWS_COLLECTOR_SA_KEY') => {
     setError(null)
     const reader = new FileReader()
     reader.onload = e => {
@@ -1252,12 +1307,12 @@ export default function SaasConnect({
           setSaKeyInfo(json.client_email)
           setValues(prev => ({
             ...prev,
-            GWS_COLLECTOR_SA_KEY: text,
-            ...(json.admin_subject && !prev.GWS_ADMIN_SUBJECT ? { GWS_ADMIN_SUBJECT: json.admin_subject } : {}),
+            [targetKey]: text,
+            ...(targetKey === 'GWS_COLLECTOR_SA_KEY' && json.admin_subject && !prev.GWS_ADMIN_SUBJECT ? { GWS_ADMIN_SUBJECT: json.admin_subject } : {}),
           }))
           setOauthNotice({
             ok: true,
-            text: json.admin_subject
+            text: targetKey === 'GWS_COLLECTOR_SA_KEY' && json.admin_subject
               ? `서비스 계정 키 파일(${json.client_email})과 관리자 이메일(${json.admin_subject})이 자동으로 입력되었습니다.`
               : `서비스 계정 키 파일(${json.client_email})이 성공적으로 입력되었습니다.`,
           })
@@ -1315,6 +1370,9 @@ export default function SaasConnect({
     }
     if (provider === 'gws') {
       keysToWipe.GWS_COLLECTOR_SA_KEY = ''
+    }
+    if (provider === 'gcp') {
+      keysToWipe.GCP_COLLECTOR_SA_KEY = ''
     }
     if (provider === 'slack') {
       keysToWipe.SLACK_COLLECTOR_BOT_TOKEN = ''
@@ -1550,11 +1608,25 @@ export default function SaasConnect({
         updates[scopeEnv] = chosen.join(provider === 'gws' ? ' ' : ',')
       }
     }
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
+    }
     await saveCredentialUpdates(updates)
   }
 
   /** 입력한 환경변수 맵을 로컬 서버(/__aegi/credentials)에 저장하고 UI 상태를 갱신한다. */
   const saveCredentialUpdates = async (updates: Record<string, string>) => {
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
+    }
     if (Object.keys(updates).length === 0) {
       setError('입력한 항목이 없습니다.')
       return
@@ -1694,6 +1766,13 @@ export default function SaasConnect({
           updates[scopeEnv] = nextScopes
         }
       }
+    }
+    if (provider === 'aws') {
+      if (awsServices.length === 0) {
+        setError('묶음을 하나 이상 고르세요')
+        return
+      }
+      updates.AWS_SERVICES = awsServices.join(',')
     }
     if (Object.keys(updates).length === 0) {
       setError('이 단계에서 새로 입력한 항목이 없습니다.')
@@ -2084,6 +2163,8 @@ export default function SaasConnect({
     ? (oauthReady ? 'GitHub App 설치됨' : manualReady ? (status.GITHUB_OWNER_TOKEN ? 'PAT 설정됨' : '키 설정됨') : '연결 안 됨')
     : provider === 'gws'
     ? (manualReady ? '서비스 계정(DWD) 설정됨' : oauthReady ? 'OAuth 연결됨' : '연결 안 됨')
+    : provider === 'gcp'
+    ? (manualReady ? '서비스 계정 키 설정됨' : oauthReady ? 'OAuth 연결됨' : '연결 안 됨')
     : provider === 'onepassword'
     ? (manualReady ? (serverMeta.opCli?.installed === false ? '토큰 설정됨 · op CLI 없음' : '토큰 설정됨') : (serverMeta.opCli?.installed === false ? 'op CLI 미설치' : '연결 안 됨'))
     : provider === 'snowflake'
@@ -2122,7 +2203,9 @@ export default function SaasConnect({
                     ? (status.OKTA_API_TOKEN ? `Okta SSWS API 토큰 등록됨 (${hints.OKTA_ORG_URL || ''})` : `Okta OAuth 연결됨 (${hints.OKTA_ORG_URL || ''})`)
                     : provider === 'gws'
                       ? (status.GWS_COLLECTOR_SA_KEY ? `서비스 계정 DWD 등록됨 (${hints.GWS_ADMIN_SUBJECT || '관리자 위임'})` : 'Google Workspace OAuth 연결됨')
-                      : `${name} 연동 자격증명이 등록되어 있습니다.`
+                      : provider === 'gcp'
+                        ? (status.GCP_COLLECTOR_SA_KEY ? 'GCP 서비스 계정 키 등록됨' : 'GCP OAuth 연결됨')
+                        : `${name} 연동 자격증명이 등록되어 있습니다.`
               ) : (
                 provider === 'onepassword' && serverMeta.opCli?.installed === false
                   ? '로컬 PC에 1Password CLI(op)가 설치되어 있지 않습니다. 수집 전 op CLI를 설치해 주세요 (Windows: winget install AgileBits.1Password.CLI / macOS: brew install 1password-cli).'
@@ -2305,6 +2388,27 @@ export default function SaasConnect({
                   onClick={() => { setTab('oauth'); setError(null) }}
                 >
                   OAuth
+                </button>
+              </>
+            ) : provider === 'gcp' ? (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'manual'}
+                  className={`sc-tab ${tab === 'manual' ? 'is-active' : ''}`}
+                  onClick={() => { setTab('manual'); setError(null) }}
+                >
+                  서비스 계정 키 (권장)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'oauth'}
+                  className={`sc-tab ${tab === 'oauth' ? 'is-active' : ''}`}
+                  onClick={() => { setTab('oauth'); setError(null) }}
+                >
+                  OAuth (키 생성 불가 조직)
                 </button>
               </>
             ) : provider === 'atlassian' ? (
@@ -2627,10 +2731,10 @@ export default function SaasConnect({
             ) : (
               <div className="sc-redirect-box">
                 <div>
-                  <strong>{provider === 'gcp' ? '자체 GCP OAuth 클라이언트로 연결 (1순위)' : `${name} 계정으로 바로 연결`}</strong>
+                  <strong>{provider === 'gcp' ? '키를 만들 수 없는 조직용 대안: 자체 GCP OAuth 클라이언트로 연결' : `${name} 계정으로 바로 연결`}</strong>
                   {provider === 'gcp' && (
                     <div className="sc-subtext" style={{ marginTop: '4px' }}>
-                      내장 GCP OAuth 앱이 없습니다. 아래 [커스텀 OAuth 앱 설정]에서 직접 만든 GCP OAuth 2.0 Client ID(데스크톱 앱)와 <strong>Client Secret</strong>을 입력한 뒤 [계정 연결]을 누르세요. (Desktop 클라이언트는 토큰 교환에 Secret이 필수입니다. 만든 직후 화면에서 복사하고, 창을 닫아 놓쳤다면 클라이언트에서 새 보안 비밀번호를 추가하세요.)
+                      조직 정책(<code>iam.disableServiceAccountKeyCreation</code> 등)으로 서비스 계정 키를 만들 수 없는 조직만 사용하세요. Google Cloud 재인증 정책이 켜진 조직은 갱신 토큰이 주기마다 <code>invalid_rapt</code>로 거절될 수 있습니다. 아래 [커스텀 OAuth 앱 설정]에서 직접 만든 GCP OAuth 2.0 Client ID(데스크톱 앱)와 <strong>Client Secret</strong>을 입력한 뒤 [계정 연결]을 누르세요.
                     </div>
                   )}
                 </div>
@@ -3171,6 +3275,69 @@ export default function SaasConnect({
                 </div>
               </div>
             )}
+            {provider === 'gcp' && (() => {
+              let parsedClientEmail = ''
+              const rawSa = (values.GCP_COLLECTOR_SA_KEY || '').trim()
+              if (rawSa) {
+                try {
+                  const parsed = JSON.parse(rawSa) as { client_email?: string }
+                  if (typeof parsed.client_email === 'string') parsedClientEmail = parsed.client_email.trim()
+                } catch {
+                  // ignore partial JSON while typing
+                }
+              }
+              return (
+                <div className="sc-guide-card" style={{ marginBottom: '12px' }}>
+                  <div className="sc-guide-card-head">
+                    <strong className="sc-guide-card-title">
+                      GCP 서비스 계정 JSON 키 등록 (기본 방법)
+                    </strong>
+                    <span className={`sc-guide-card-badge ${configured.GCP_COLLECTOR_SA_KEY || parsedClientEmail ? 'is-green' : ''}`}>
+                      {configured.GCP_COLLECTOR_SA_KEY ? '등록됨 ✓' : parsedClientEmail ? 'JSON 선택됨 ✓' : '필수'}
+                    </span>
+                  </div>
+                  <div className="sc-guide-step-desc" style={{ marginTop: '4px' }}>
+                    서비스 계정에 읽기 전용 역할을 부여하고 JSON 키를 내려받아 아래에 끌어다 놓거나 붙여넣으세요. 갱신 토큰과 달리 재인증 정책(<code>invalid_rapt</code>)에 걸리지 않습니다. 키 생성이 조직 정책으로 막힌 조직만 위 [OAuth (키 생성 불가 조직)] 탭을 쓰세요.
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={e => {
+                      const f = e.target.files?.[0]
+                      if (f) handleKeyFile(f, 'GCP_COLLECTOR_SA_KEY')
+                    }}
+                  />
+                  <div
+                    className={`sc-dropzone ${isDragging ? 'is-dragover' : ''}`}
+                    style={{ marginTop: '8px' }}
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={e => {
+                      e.preventDefault()
+                      setIsDragging(true)
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={e => {
+                      e.preventDefault()
+                      setIsDragging(false)
+                      const f = e.dataTransfer.files?.[0]
+                      if (f) handleKeyFile(f, 'GCP_COLLECTOR_SA_KEY')
+                    }}
+                  >
+                    <FileText size={20} />
+                    <div className="sc-dropzone-text">
+                      <strong>서비스 계정 JSON 키 파일을 여기로 끌어다 놓거나 클릭해서 선택하세요</strong>
+                    </div>
+                    {(saKeyInfo || parsedClientEmail) && (
+                      <div className="sc-dropzone-file">
+                        선택된 서비스 계정: <strong>{saKeyInfo || parsedClientEmail}</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
             {provider === 'gws' && (() => {
               let parsedClientId = ''
               const rawSa = (values.GWS_COLLECTOR_SA_KEY || '').trim()
@@ -3330,6 +3497,176 @@ export default function SaasConnect({
                 </div>
               )
             })()}
+            {provider === 'aws' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                <div className="sc-guide-card" style={{ marginBottom: 0 }}>
+                  <div className="sc-guide-card-head">
+                    <strong className="sc-guide-card-title">
+                      AWS 최소 권한 연결 및 수집 묶음 선택
+                    </strong>
+                    <span className="sc-guide-card-badge">
+                      {awsServices.length}개 묶음 선택됨
+                    </span>
+                  </div>
+                  <div className="sc-guide-step-desc" style={{ marginTop: '4px' }}>
+                    <strong>1순위</strong>: 전용 읽기 전용 IAM 역할 + <code>External ID</code> 위임(AssumeRole) · <strong>2순위</strong>: 전용 IAM 사용자 액세스 키.{' '}
+                    <strong>루트 계정 액세스 키와 AdministratorAccess 등 관리자 키는 절대 사용하지 마세요.</strong>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '6px', marginTop: '10px' }}>
+                    {AWS_SCOPE_BUNDLES.map(bundle => {
+                      const checkedBundle = awsServices.includes(bundle.id)
+                      return (
+                        <label
+                          key={bundle.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '6px',
+                            padding: '6px 8px',
+                            border: '1px solid var(--border-subtle, #e2e8f0)',
+                            borderRadius: '6px',
+                            fontSize: 'var(--font-size-xs)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checkedBundle}
+                            onChange={e => {
+                              const next = e.target.checked
+                                ? [...awsServices, bundle.id]
+                                : awsServices.filter(id => id !== bundle.id)
+                              setAwsServices(next)
+                              if (next.length === 0) {
+                                setError('묶음을 하나 이상 고르세요')
+                              } else if (error === '묶음을 하나 이상 고르세요') {
+                                setError(null)
+                              }
+                            }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 600 }}>
+                              <code>{bundle.id}</code> ({bundle.actions.length}개 action{bundle.defaultEnabled ? ' · 기본' : ''})
+                            </div>
+                            <div style={{ color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
+                              {AWS_BUNDLE_DESCRIPTIONS[bundle.id] ?? bundle.calls.join(', ')}
+                            </div>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                  {Boolean((values.AWS_ROLE_ARN || hints.AWS_ROLE_ARN || '').trim()) && (
+                    <div style={{ marginTop: '10px' }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--font-size-xs)' }}>
+                        <span style={{ fontWeight: 600 }}>호출 주체 ARN(선택, 비우면 같은 계정)</span>
+                        <input
+                          type="text"
+                          value={awsCallerPrincipal}
+                          onChange={e => setAwsCallerPrincipal(e.target.value)}
+                          placeholder="arn:aws:iam::111122223333:user/aegi-caller"
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-subtle, #cbd5e1)',
+                            fontSize: 'var(--font-size-xs)',
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="ex-btn primary"
+                        onClick={() => {
+                          if (!awsPolicyJson?.permissionPolicy) return
+                          void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.permissionPolicy, null, 2))
+                          setCopiedAwsPolicy('permission')
+                          setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                        }}
+                      >
+                        {copiedAwsPolicy === 'permission' ? '최소 권한 정책 복사됨 ✓' : '최소 권한 정책 복사'}
+                      </button>
+                      <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                        역할에 붙임
+                      </span>
+                    </div>
+                    {awsPolicyJson?.trustPolicy && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="ex-btn"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.trustPolicy, null, 2))
+                            setCopiedAwsPolicy('trust')
+                            setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                          }}
+                        >
+                          {copiedAwsPolicy === 'trust' ? '신뢰 정책 복사됨 ✓' : '신뢰 정책 복사'}
+                        </button>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                          역할의 신뢰 관계
+                        </span>
+                      </div>
+                    )}
+                    {awsPolicyJson?.callerPolicy && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="ex-btn"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(JSON.stringify(awsPolicyJson.callerPolicy, null, 2))
+                            setCopiedAwsPolicy('caller')
+                            setTimeout(() => setCopiedAwsPolicy(null), 2500)
+                          }}
+                        >
+                          {copiedAwsPolicy === 'caller' ? '호출 주체 정책 복사됨 ✓' : '호출 주체 정책 복사'}
+                        </button>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-muted, #64748b)' }}>
+                          액세스 키를 가진 IAM 사용자에 붙임
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                    <a
+                      href="https://console.aws.amazon.com/iam/home#/policies"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ex-btn sc-guide-link"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      IAM 정책 콘솔 열기 ↗
+                    </a>
+                    <a
+                      href="https://console.aws.amazon.com/iam/home#/roles"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ex-btn sc-guide-link"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      IAM 역할 콘솔 열기 ↗
+                    </a>
+                  </div>
+                  {awsPolicyJson?.trustPolicy && (
+                    <pre
+                      style={{
+                        marginTop: '8px',
+                        padding: '8px',
+                        fontSize: '11px',
+                        borderRadius: '6px',
+                        background: 'var(--bg-subtle, #f8fafc)',
+                        overflowX: 'auto',
+                      }}
+                    >
+                      {JSON.stringify(awsPolicyJson.trustPolicy, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            )}
             {(provider === 'github' || provider === 'slack') && renderScopeSelector()}
             {(provider === 'github' && tab === 'manual'
               ? groups.filter(g => g.id === 'CRED-GH-02') // PAT 탭에서는 GitHub App 및 수동 테넌트 숨기고 오직 PAT만 노출!

@@ -7,11 +7,11 @@
 ```text
 framework/connection-rules/
 ├── rules/
-│   ├── <saasA>-<saasB>.yaml   # SaaS 쌍별 연결 확인 규칙 (총 21개 쌍, 260개 방법)
+│   ├── <saasA>-<saasB>.yaml   # SaaS 쌍별 연결 확인 규칙 (총 21개 쌍, 265개 방법)
 │   └── legend.yaml            # 규칙 YAML의 모든 필드(tier, identify, activity 등) 정의
 └── docs/
     ├── how-to-read.md         # 이 문서 (규칙 읽는 법)
-    ├── methods.md             # 260개 연결 방법 전체 요약표
+    ├── methods.md             # 265개 연결 방법 전체 요약표
     ├── connection-map.html    # 브라우저로 여는 인터랙티브 연결 지도
     └── process.md             # 초기 규칙 작성 과정 기록 (2026-10)
 ```
@@ -51,6 +51,6 @@ points_to:
 
 ## 관련 문서
 
-- 전체 260개 연결 방법 요약표: [methods.md](methods.md)
+- 전체 265개 연결 방법 요약표: [methods.md](methods.md)
 - 인터랙티브 연결 지도(브라우저로 열기): [connection-map.html](connection-map.html)
 - 초기 규칙 작성 과정 기록: [process.md](process.md)

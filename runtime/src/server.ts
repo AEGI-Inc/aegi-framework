@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { AUTH_KEY, handleMeasured, issueSession, pbkdf2, SESSION_COOKIE, SESSION_TTL_S, type KvLike, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import type { Transport } from '../engine/scripts/collect/lib/http.ts'
+import { AWS_SCOPE_BUNDLES, awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from '../engine/scripts/collect/providers/awsScope.ts'
 import { processOne } from '../engine/scripts/compliance/worker.ts'
 import type { LocalDb } from './db.ts'
 import { accessPassword, assistantEnv, localTokenStatus, reloadEnvFromDisk, saveEnvValues, type AiTestRecord } from './env.ts'
@@ -18,7 +19,7 @@ import { fetchAiModels, runAiTest } from './aiTest.ts'
 import { WORKSPACE_ID, createLogServices, type LogServices } from './logs.ts'
 import { handleOAuthCallback, issueGithubSetupState, listGitHubOrganizations, renderCallbackHtml, revokeAndDisconnectProvider, startOAuth, testCredentialConnection, type OAuthProvider } from './oauth.ts'
 import { ENGINE_DIR, WEB_DIR } from './paths.ts'
-import { collectAndPublish, publishSample } from './pipeline.ts'
+import { CollectionCancelledError, collectAndPublish, publishSample } from './pipeline.ts'
 import { findPython } from './standards.ts'
 import { collectorStatus } from './status.ts'
 import { checkSplunk, ensureSplunkSourcesFile } from './splunk.ts'
@@ -27,6 +28,21 @@ import type { Wire } from '../engine/scripts/stream/splunk/transport.ts'
 import type { Relay } from '../dashboard/server/splunkRelay.ts'
 
 export const DEFAULT_PORT = 5199
+
+/** 역할 위임 시 액세스 키를 가진 호출 주체(IAM 사용자 등)에 붙일 최소 sts:AssumeRole 정책을 만든다. */
+function awsCallerPolicyFor(roleArn: string): object {
+  return {
+    Version: '2012-10-17',
+    Statement: [
+      {
+        Sid: 'AegiAssumeCollectorRole',
+        Effect: 'Allow',
+        Action: 'sts:AssumeRole',
+        Resource: roleArn,
+      },
+    ],
+  }
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -64,7 +80,7 @@ export interface ServerOptions {
   /** 테스트 주입용 OAuth/자격증명 점검 HTTP 전송 계층 */
   oauthTransport?: Transport
   /** 테스트 주입용 수집 실행기 */
-  collectRunner?: (provider?: string, log?: (line: string) => void) => Promise<unknown>
+  collectRunner?: (provider?: string, log?: (line: string) => void, signal?: AbortSignal) => Promise<unknown>
   /** 테스트 주입용 Splunk wire */
   splunkWire?: Wire
   /** 테스트 주입용 AI fetch */
@@ -111,7 +127,10 @@ export function maskSecrets(line: string): string {
 }
 
 export interface CollectStatus {
-  state: 'idle' | 'running' | 'done' | 'failed'
+  state: 'idle' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
+  phase: 'collecting' | 'normalizing' | 'publishing' | null
+  stage: 'config' | 'log' | null
+  phase1PublishedAt: string | null
   jobId: string | null
   provider: string | null
   startedAt: string | null
@@ -203,9 +222,13 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
   }
 
   let collecting = false
+  let collectAbortController: AbortController | null = null
   let lastAiTest: AiTestRecord | null = null
   const collectStatus: CollectStatus = {
     state: 'idle',
+    phase: null,
+    stage: null,
+    phase1PublishedAt: null,
     jobId: null,
     provider: null,
     startedAt: null,
@@ -364,6 +387,43 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
       }
 
       
+      if (url.pathname === '/__aegi/aws/policy') {
+        if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
+        if (req.method !== 'GET') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)
+        const rawServices = url.searchParams.get('services')
+        let services: string[]
+        if (rawServices === null) {
+          services = defaultAwsServices()
+        } else {
+          const requested = rawServices.split(',').map(s => s.trim()).filter(Boolean)
+          const validIds = new Set<string>(AWS_SCOPE_BUNDLES.map(b => b.id))
+          const invalid = requested.filter(s => !validIds.has(s))
+          if (invalid.length) {
+            return send(res, 400, JSON.stringify({ error: 'unknown_aws_services', invalid }), TYPES['.json']!)
+          }
+          services = requested
+        }
+        const roleArn = (url.searchParams.get('roleArn') ?? '').trim()
+        const rawPrincipal = (url.searchParams.get('principal') ?? '').trim()
+        const externalId = (url.searchParams.get('externalId') ?? '').trim() || undefined
+        const roleMatch = roleArn ? /^arn:aws:iam::(\d{12}):role\/[\w+=,.@\-/]+$/.exec(roleArn) : null
+        if (roleArn && !roleMatch) {
+          return send(res, 400, JSON.stringify({ error: 'invalid_role_arn' }), TYPES['.json']!)
+        }
+        if (rawPrincipal && !/^arn:aws:iam::\d{12}:(root|user\/[\w+=,.@\-/]+|role\/[\w+=,.@\-/]+)$/.test(rawPrincipal)) {
+          return send(res, 400, JSON.stringify({ error: 'invalid_principal' }), TYPES['.json']!)
+        }
+        const permissionPolicy = awsPolicyFor(services)
+        let trustPolicy: object | null = null
+        let callerPolicy: object | null = null
+        if (roleMatch) {
+          const effectivePrincipal = rawPrincipal || `arn:aws:iam::${roleMatch[1]}:root`
+          trustPolicy = awsTrustPolicyFor(effectivePrincipal, externalId)
+          callerPolicy = awsCallerPolicyFor(roleArn)
+        }
+        return send(res, 200, JSON.stringify({ services, permissionPolicy, trustPolicy, callerPolicy }), TYPES['.json']!)
+      }
+
       if (url.pathname === '/__aegi/github/orgs') {
         if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
         if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)
@@ -480,8 +540,13 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
         const body = await readJsonBody(req)
         const provider = typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim() : undefined
         const jobId = randomBytes(8).toString('hex')
+        const abortController = new AbortController()
+        collectAbortController = abortController
         collecting = true
         collectStatus.state = 'running'
+        collectStatus.phase = 'collecting'
+        collectStatus.stage = 'config'
+        collectStatus.phase1PublishedAt = null
         collectStatus.jobId = jobId
         collectStatus.provider = provider ?? null
         collectStatus.startedAt = new Date().toISOString()
@@ -497,32 +562,79 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             const masked = maskSecrets(p)
             collectStatus.lines.push(masked)
             if (collectStatus.lines.length > 200) collectStatus.lines.shift()
+            if (masked.includes('게시 완료 (')) {
+              collectStatus.phase1PublishedAt = new Date().toISOString()
+            }
             if (/^\s*\d+\/\d+/.test(masked)) {
-              collectStatus.step = masked.trim()
+              const step = masked.trim()
+              collectStatus.step = step
+              if (step.includes('로그 수집')) collectStatus.stage = 'log'
+              else if (step.includes('설정 수집')) collectStatus.stage = 'config'
+              if (step.includes('판정과 게시')) collectStatus.phase = 'publishing'
+              else if (step.includes('정규화')) collectStatus.phase = 'normalizing'
+              else if (step.includes('수집')) collectStatus.phase = 'collecting'
             }
           }
         }
 
-        const runFn = o.collectRunner ?? (async (only?: string, log?: (line: string) => void) => collectAndPublish(o.local, o.env, log ?? (() => undefined), { only }))
+        const runFn = o.collectRunner ?? (async (only?: string, log?: (line: string) => void, signal?: AbortSignal) => collectAndPublish(o.local, o.env, log ?? (() => undefined), { only, signal }))
 
         void Promise.resolve()
-          .then(() => runFn(provider, onLog))
+          .then(() => runFn(provider, onLog, abortController.signal))
           .then(result => {
+            if (abortController.signal.aborted) {
+              collectStatus.state = 'cancelled'
+              collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
+              collectStatus.result = null
+              collectStatus.error = null
+              return
+            }
             collectStatus.state = 'done'
             collectStatus.finishedAt = new Date().toISOString()
             collectStatus.result = result ?? null
           })
           .catch(err => {
+            if (abortController.signal.aborted || err instanceof CollectionCancelledError) {
+              collectStatus.state = 'cancelled'
+              collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
+              collectStatus.result = null
+              collectStatus.error = null
+              return
+            }
             collectStatus.state = 'failed'
             collectStatus.finishedAt = new Date().toISOString()
             collectStatus.error = err instanceof Error ? err.message : String(err)
           })
           .finally(() => {
+            if (collectAbortController === abortController) collectAbortController = null
+            collectStatus.phase = null
             reloadEnvFromDisk(o.env)
             collecting = false
           })
 
         return send(res, 202, JSON.stringify({ ok: true, jobId }), TYPES['.json']!)
+      }
+
+      if (url.pathname === '/__aegi/collect-cancel') {
+        if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
+        if (req.method !== 'POST') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)
+        if (!isAllowedOrigin(req)) return send(res, 403, '{"error":"bad_origin"}', TYPES['.json']!)
+        if (!collecting || !collectAbortController) {
+          return send(res, 409, JSON.stringify({ error: 'not_running', detail: '실행 중인 수집이 없습니다.' }), TYPES['.json']!)
+        }
+        if (collectStatus.phase === 'publishing') {
+          return send(res, 409, JSON.stringify({ error: 'publishing', detail: '게시 중이라 중지할 수 없습니다.' }), TYPES['.json']!)
+        }
+        collectAbortController.abort()
+        collectStatus.state = 'cancelling'
+        collectStatus.error = null
+        if (collectStatus.phase === 'normalizing') {
+          collectStatus.lines.push('정규화가 끝난 뒤 게시하지 않고 중지합니다.')
+        } else {
+          collectStatus.lines.push('사용자가 수집 중지를 요청했습니다.')
+        }
+        if (collectStatus.lines.length > 200) collectStatus.lines.shift()
+        return send(res, 200, JSON.stringify({ ok: true, state: collectStatus.state, jobId: collectStatus.jobId }), TYPES['.json']!)
       }
 
       if (url.pathname.startsWith('/api/')) return send(res, 404, '{"error":"not_found"}', TYPES['.json']!)

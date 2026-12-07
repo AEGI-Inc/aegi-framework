@@ -268,7 +268,6 @@
 .agl-row.agl-cols-threat { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 80px 72px 72px 120px 120px 16px; }
 .agl-head.agl-cols-threat span:nth-child(3) { text-align: left; }
 .agl-head.agl-cols-threat span:nth-child(n + 4) { text-align: right; }
-.agp-meta dd .severity-dot { display: inline-block; vertical-align: middle; }
 
 /* Access Gap 벤(AccessGapVenn). 두 원 색은 위 두 타원 그림과 같다 */
 .gap-venn { display: block; width: 100%; max-width: 1000px; min-width: 720px; margin: 0 auto; height: auto; font-family: var(--font-family-base); }

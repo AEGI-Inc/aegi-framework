@@ -343,7 +343,7 @@ input[type="radio"] {
 }
 
 /* ---- 상세 화면 제목 줄(src/ui/DetailBar.tsx) ----
-   왼쪽 「목록 › 상세 이름」, 오른쪽 흰 단추를 이어 붙인 묶음. 묶음 안은 세로선으로 나눈다 */
+   왼쪽 「목록 › 상세 이름」, 오른쪽 이전, 다음 이동과 흰 작업 단추 */
 .page-title-bar .dh-crumb {
   padding: 0;
   border: 0;
@@ -363,22 +363,44 @@ input[type="radio"] {
   font-size: var(--font-size-md);
 }
 
+/* 위협 상세 경로 가운데의 목록 묶음 이름(2026-12-07). 「Threat」와 같은 글씨와 밑줄 링크, 누르면 목록에서 그 묶음.
+   단추와 한 줄에 두려고 줄을 바꾸지 않고 넘치면 말줄임. 전체 이름은 툴팁 */
+.page-title-bar .dh-crumb-group {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--color-chrome-text);
+}
+/* 목록 이름, 「위협 상세」, ID 는 줄이지 않는다 */
+.page-title-bar .dh-crumb,
+.page-title-bar .dh-crumb-sep,
+.page-title-bar .dh-crumb-group ~ h1,
+.page-title-bar .dh-crumb-group ~ .page-head-meta { flex-shrink: 0; white-space: nowrap; }
+.page-title-bar .dh-crumb.dh-crumb-group { flex-shrink: 1; }
+
+/* 상세 화면은 이름 칸이 남는 폭을 쓰고 단추는 줄지 않는다. 이름 칸이 320px 보다 좁아질 때만 단추가 다음 줄로 간다 */
+.page-title-bar:has(> .page-title-bar-name .dh-crumb) > .page-title-bar-name { flex: 1 1 320px; }
+.page-title-bar:has(> .page-title-bar-name .dh-crumb) > .page-head-actions { flex: none; }
+
+/* 작업 단추는 하나씩 떨어진 흰 단추(2026-12-07 시안 B) */
 .page-title-bar .dh-group {
   display: inline-flex;
   align-items: stretch;
-  height: 34px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-surface);
+  gap: 6px;
+  height: 32px;
 }
-
-.page-title-bar .dh-group > * + * { border-left: 1px solid var(--color-card-line); }
 
 .page-title-bar .dh-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 100%;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 0;
   border-radius: 0;
   background: var(--color-surface);
@@ -395,15 +417,23 @@ input[type="radio"] {
 .page-title-bar .dh-btn:focus-visible { outline: 2px solid var(--color-chrome-bg); outline-offset: -3px; }
 /* 쓸 수 없는 단추는 아이콘만 흐린다(글자는 흐리지 않는다) */
 .page-title-bar .dh-btn:disabled { cursor: default; color: var(--color-icon); }
-.page-title-bar .dh-ic { width: 36px; padding: 0; justify-content: center; }
+.page-title-bar .dh-ic { width: 32px; padding: 0; justify-content: center; }
 .page-title-bar .dh-btn em { font-style: normal; font-weight: var(--font-weight-bold, 700); }
+
+/* 이전, 다음 이동은 상자 없이 띠 위 흰 글자(2026-12-07 시안 C) */
+.page-title-bar .dh-pager { gap: 0; }
+.page-title-bar .dh-pager .dh-btn { width: 28px; background: transparent; color: var(--color-chrome-text); }
+.page-title-bar .dh-pager .dh-btn:hover:not(:disabled) { background: var(--color-chrome-hover); }
+.page-title-bar .dh-pager .dh-btn:focus-visible { outline-color: var(--color-chrome-text); }
+.page-title-bar .dh-pager .dh-btn:disabled { color: var(--color-chrome-line); }
 
 .page-title-bar .dh-count {
   display: inline-flex;
   align-items: center;
-  padding: 0 12px;
-  background: var(--color-surface);
-  color: var(--color-text-primary);
+  padding: 0 4px;
+  color: var(--color-chrome-text);
   font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold, 700);
   white-space: nowrap;
 }
+

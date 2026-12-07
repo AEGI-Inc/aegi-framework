@@ -1,0 +1,45 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: sns
+object_type: SNSSubscription
+interfaces: [Endpoint]
+identity:
+  primary:
+    - {name: id, expr: SubscriptionArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-SNS-SUB-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-14
+        request: {kind: sns_subscriptions}
+        items: (array_or:Subscriptions)
+    id_expr: SubscriptionArn
+    properties:
+      arn: SubscriptionArn
+      protocol: Protocol
+      endpoint: Endpoint
+      slack_team_id: SlackTeamId
+      url_host: {op: url_host, of: Endpoint}
+      topic_arn: TopicArn
+      owner: Owner
+      account_id: AccountId
+      region: Region
+    display: "{SubscriptionArn}"
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: Account, id: AccountId}
+        basis: stated
+        require: [target]
+      - type: receives_into
+        source: $self
+        target: {type: SNSTopic, id: TopicArn}
+        basis: stated
+        require: [target]

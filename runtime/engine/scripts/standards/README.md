@@ -107,7 +107,7 @@ SaaS 설정 점검(`standard_results.json` 의 `findings`)과 `catalog-mapping` 
 
 ## 설정 점검 조치
 
-컴플라이언스 범위 안 점검 435개에 대한 권장 조치 데이터는 `scripts/standards/defs/remediations_all.json` 에 정의한다.
+컴플라이언스 범위 안 점검 429개에 대한 권장 조치 데이터는 `scripts/standards/defs/remediations_all.json` 에 정의한다.
 
 - 형식: 배열에 `finding_id`, `summary`(조치 요약), `where`(관리 콘솔 경로), `api`(수집 호출), `change`(`setting`, `recommended`), `steps`(단계 목록), `impact`(영향), `verify`(확인 방법), `references`(`source`, `item`, `url`), `review`(검토 상태)를 싣는다.
 - 규칙: `recommended` 는 점검 문턱값(threshold)과 일치해야 한다. 공식 문서에서 설정 위치가 명확하지 않거나 사람이 수행하는 절차는 `where` 를 빈 문자열로, `steps` 를 `["공식 문서에서 이 설정 위치 확인 필요"]` 로 두고 `review` 를 `"근거 부족"` 으로 남긴다. 위치와 단계가 명확한 항목은 `review` 를 `"검토 전"` 으로 둔다. 「검토 전」은 공식 문서를 근거로 쓴 AI 초안이고 사람이 아직 확인하지 않았다는 뜻이다. CIS 원문 문장은 옮기지 않고 요약과 항목 번호만 쓴다. 문장에는 가운뎃점을 쓰지 않고 명사형이나 간결한 문장으로 끝맺는다.

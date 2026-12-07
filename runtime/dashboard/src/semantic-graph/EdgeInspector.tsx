@@ -6,7 +6,7 @@ import { EaBrief, groupEa } from '../findings/EaPath'
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FindingV2 } from '../model/findingV2'
 import type { SemanticEdge, SemanticLevel, SemanticNode } from './types'
-import SeverityDot from '../findings/SeverityDot'
+import { sortThreats } from '../findings/threatOrder'
 import ProviderLogo from '../ProviderLogo'
 import type { ProviderId } from '../providerOverviewData'
 import { explainEdge, type ObjectRef, type RelationExplanation } from './edgeExplain'
@@ -32,7 +32,6 @@ interface EdgeInspectorProps {
   onAskSelection?: () => void
 }
 
-const SEVERITY_ORDER: FindingV2['severity'][] = ['critical', 'high', 'medium', 'low', 'info']
 /** 로고가 있는 SaaS만 이름 앞에 로고를 붙인다 */
 const LOGO_IDS = PROVIDERS_WITH_LOGO
 const toLogo = (p: string): ProviderId => (p === 'gws' ? 'google-workspace' : (p as ProviderId))
@@ -171,10 +170,9 @@ export default function EdgeInspector({ edge, sourceNode, targetNode, activeGrap
             <span className="sz-edge-count">{edgeFindings.length}</span>
           </header>
           <ul className="sz-edge-findings">
-            {[...edgeFindings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)).map(f => (
+            {sortThreats(edgeFindings).map(f => (
               <li key={f.id}>
                 <button type="button" className="sz-edge-finding" title={f.id} onClick={() => onOpenThreat?.(f.id)}>
-                  <SeverityDot severity={f.severity} />
                   <span className="sz-edge-finding-title">{f.title}</span>
                   <ChevronRight size={14} aria-hidden="true" />
                 </button>

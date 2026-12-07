@@ -20,6 +20,7 @@ runtime_rules:
       client_id: credentials.oauthClient.client_id
       githubOrg: settings.app.githubOrg
       githubEnterprise: settings.app.githubEnterprise
+      identityProviderArn: settings.app.identityProviderArn
       slackDomain:
         if:
           path: name

@@ -19,12 +19,26 @@ import { accessPassword, assistantEnv, loadEnv } from '../src/env.ts'
 import { createLogServices } from '../src/logs.ts'
 import { checkSplunk, tlsLabel } from '../src/splunk.ts'
 import { DATA_DIR, DB_FILE, ENV_FILE, HOME, WEB_DIR } from '../src/paths.ts'
-import { collectAndPublish, importCollection, publishEmpty, publishSample } from '../src/pipeline.ts'
+import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample } from '../src/pipeline.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
 import { collectorStatus } from '../src/status.ts'
 import { findPython } from '../src/standards.ts'
 
 const args = process.argv.slice(2)
+const USAGE = `AEGI 로컬 설치판
+
+  aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 명령을 안 쓰면 start
+  aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시
+  aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
+  aegi doctor                                                 Node, Python, .env, AI 키, 수집 자격증명, 데이터, Splunk 연결 점검
+  aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
+  aegi sample                                                 내장 샘플을 다시 올리고 current 로
+  aegi reset --yes                                            data/ 를 지운다(수집 원본, 데이터셋, SQLite)
+  aegi help                                                   이 목록`
+if (args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
 const command = args[0] && !args[0].startsWith('--') ? args[0] : 'start'
 const option = (name: string) => { const i = args.indexOf(name); const v = i >= 0 ? args[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined }
 const log = (line: string) => console.log(`  ${line}`)
@@ -92,7 +106,14 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
     const filled = c.keys.filter(k => k.set).length
     if (!filled) { console.log(`  · ${c.id}: 없음`); continue }
     const callable = c.calls.filter(x => !x.unavailable).length
-    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (호출 ${callable}/${c.calls.length} 가능)` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
+    const afterPrev = c.calls.filter(x => x.unavailable?.startsWith('depends_on:')).length
+    const blocked = c.calls.length - callable - afterPrev
+    const detail = blocked > 0
+      ? `즉시 호출 ${callable}/${c.calls.length}, 선행 호출 뒤 ${afterPrev}개, 제한 ${blocked}개`
+      : afterPrev > 0
+        ? `바로 부를 수 있는 호출 ${callable}/${c.calls.length}, 나머지는 앞 호출 결과로 부름`
+        : `호출 ${callable}/${c.calls.length} 가능`
+    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (${detail})` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
   }
   for (const m of missingIdentifiers(env)) console.log(`  ✗ 식별값 없음: ${m}`)
   if (status.callsProblem) console.log(`  ✗ ${status.callsProblem}`)
@@ -142,6 +163,14 @@ async function main() {
     if (command === 'doctor') { await doctor(local, env); return }
     if (command === 'splunk') { if (!(await splunk(local, env))) process.exitCode = 1; return }
     if (command === 'sample') { console.log('샘플 게시'); await publishSample(local, log); return }
+    if (command === 'normalize-publish') {
+      const raw = option('--raw')
+      const run = option('--run')
+      if (!raw || !run) throw new Error('aegi normalize-publish --raw <dir> --run <id>')
+      const r = await normalizeAndPublishInProcess(local, path.resolve(raw), run, line => console.log(line), Number(option('--step') ?? '2'), args.includes('--no-prune'))
+      console.log(`__AEGI_RESULT__:${JSON.stringify(r)}`)
+      return
+    }
     if (command === 'collect') {
       console.log('수집과 게시')
       const r = await collectAndPublish(local, env, log, { only: option('--only') })
@@ -167,7 +196,7 @@ async function main() {
       serving = true
       return
     }
-    throw new Error(`모르는 명령 ${command}. start | collect | import | doctor | splunk | sample | reset`)
+    throw new Error(`모르는 명령 ${command}. start | collect | import | doctor | splunk | sample | reset (aegi help 로 목록)`)
   } finally {
     if (!serving) local.close()
   }

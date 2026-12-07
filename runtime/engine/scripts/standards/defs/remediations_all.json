@@ -446,7 +446,7 @@
     "api": "(공식 API 미확인)",
     "change": {
       "setting": "조직 외부 계정의 쓰기 이상 권한",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "Atlassian Administration > Directory > Users 에서 조직 도메인 외부 이메일 계정의 제품 역할과 그룹 소속을 점검한다",
@@ -1885,7 +1885,7 @@
     "api": "GET /orgs/{org}/outside_collaborators",
     "change": {
       "setting": "Outside collaborators permissions",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "GitHub 조직 > People > Outside collaborators 로 이동하여 외부 계정이 접근 중인 저장소 목록을 확인한다",
@@ -3954,7 +3954,7 @@
   },
   {
     "finding_id": "gws-099",
-    "summary": "조직 밖(허용 목록 외 포함) 파일 공유 경고 활성화",
+    "summary": "조직 외부(허용 목록 외 포함) 파일 공유 경고 활성화",
     "where": "Google 관리 콘솔 > 앱 > Google Workspace > Drive 및 Docs > 공유 설정",
     "api": "추정: Cloud Identity Policy API drive_and_docs 공유 설정 종류(미수집)",
     "change": {
@@ -7444,7 +7444,7 @@
     "api": "Drive API / Calendar API / Directory API",
     "change": {
       "setting": "External accounts write permissions",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "Google 관리 콘솔 > 앱 > Google Workspace > Drive 및 Docs > 공유 설정에서 외부 공유를 허용 도메인으로 제한한다",
@@ -8708,7 +8708,7 @@
     "api": "(공식 API 미확인)",
     "change": {
       "setting": "외부 도메인 계정의 쓰기 이상 권한",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "Okta Admin Console > Directory > People 에서 조직 도메인 외부 이메일을 사용하는 계정을 필터링해 확인한다",
@@ -10373,7 +10373,7 @@
     "api": "(공식 API 미확인)",
     "change": {
       "setting": "외부 계정의 쓰기 이상 권한",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "Setup > Users > Users 에서 외부 포털 및 커뮤니티 사용자 또는 조직 도메인 밖 이메일 계정을 확인한다",
@@ -10878,7 +10878,7 @@
     "api": "(공식 API 미확인)",
     "change": {
       "setting": "Guest & Slack Connect external permissions",
-      "recommended": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
+      "recommended": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조"
     },
     "steps": [
       "Slack 관리 콘솔에서 외부 게스트 계정 목록을 점검해 불필요한 다중 채널 및 단일 채널 게스트의 채널 접근 권한을 제거한다",

@@ -1,0 +1,57 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: identitystore
+object_type: IdentityCenterGroup
+interfaces: [Principal]
+identity:
+  primary:
+    - {name: id, expr: GroupId, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-SSO-GROUP-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-09
+        request: {kind: sso_groups}
+        items: Groups
+    id_expr: GroupId
+    properties:
+      principal_kind: {const: group}
+      group_id: GroupId
+      identity_store_id: IdentityStoreId
+      display_name: DisplayName
+      description: Description
+      external_ids: ExternalIds
+    display:
+      any:
+        - DisplayName
+        - GroupId
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]
+  - id: account_assignments
+    kind: relation
+    sources:
+      - call: AWS-09
+        request: {kind: sso_account_assignments}
+        items: AccountAssignments
+        where: {path: PrincipalType, eq: GROUP}
+    relations:
+      - type: has_role_on
+        source: {type: IdentityCenterGroup, id: PrincipalId}
+        target: {type: Account, id: AccountId}
+        role:
+          name: PermissionSetName
+        basis: stated
+        properties:
+          permission_set_arn: PermissionSetArn
+        require: [source, target]

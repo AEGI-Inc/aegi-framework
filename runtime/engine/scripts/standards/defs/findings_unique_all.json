@@ -2961,7 +2961,7 @@
  },
  {
   "finding_id": "gws-099",
-  "finding": "조직 밖(허용 목록 외 포함) 파일 공유 경고 비활성",
+  "finding": "조직 외부(허용 목록 외 포함) 파일 공유 경고 비활성",
   "target": "조직 설정",
   "target_object": "Drive 공유 설정",
   "judgment": "고정 문턱값",
@@ -3791,7 +3791,7 @@
  },
  {
   "finding_id": "gws-141",
-  "finding": "외부 파일 수신 불허 상태에서 조직 사용자의 조직 밖 양식 응답 제출 허용",
+  "finding": "외부 파일 수신 불허 상태에서 조직 사용자의 조직 외부 양식 응답 제출 허용",
   "target": "조직 설정",
   "target_object": "Google Forms",
   "judgment": "고정 문턱값",
@@ -12857,12 +12857,12 @@
  },
  {
   "finding_id": "atlassian-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -13049,12 +13049,12 @@
  },
  {
   "finding_id": "github-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -13241,12 +13241,12 @@
  },
  {
   "finding_id": "gws-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -13433,12 +13433,12 @@
  },
  {
   "finding_id": "okta-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -13625,12 +13625,12 @@
  },
  {
   "finding_id": "salesforce-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -13817,12 +13817,12 @@
  },
  {
   "finding_id": "slack-954",
-  "finding": "조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐",
+  "finding": "조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐",
   "target": "권한 부여",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
+  "threshold": "조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [
@@ -14441,12 +14441,12 @@
  },
  {
   "finding_id": "gws-981",
-  "finding": "드라이브 파일의 조직 밖 계정 공유 또는 링크 공개",
+  "finding": "드라이브 파일의 조직 외부 계정 공유 또는 링크 공개",
   "target": "공유·외부 접근",
   "target_object": "정규화 그래프 객체",
   "judgment": "조직 기준값",
   "judgment_note": "",
-  "threshold": "드라이브 파일의 조직 밖 계정 공유 또는 링크 공개",
+  "threshold": "드라이브 파일의 조직 외부 계정 공유 또는 링크 공개",
   "threshold_conflict": "",
   "best_tier": 3,
   "sources": [

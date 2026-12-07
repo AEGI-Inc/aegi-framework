@@ -14,6 +14,8 @@ import { datasetEffectiveAccess } from '../accessRules/production.ts'
 import { LINEAGE_FILE, lineageForDir, sourceDigest } from '../lineage/run.ts'
 import { validateLineageEvents } from '../lineage/validate.ts'
 import { OPTIONAL_FILES, readDatasetFiles, REQUIRED_FILES } from './engine.ts'
+// @ts-expect-error json-stream.mjs has no .d.ts
+import { jsonSha256, writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { bundleFromSnapshot, getHead, getSnapshot } from './snapshot.ts'
 import type { SqlExecutor } from './sql.ts'
 
@@ -58,8 +60,8 @@ export async function exportCurrentDataset(exec: SqlExecutor, dir?: string): Pro
 export function refreshEffectiveAccess(dir: string, ontology?: string): { before: number | null; after: number; changed: boolean } {
   const files = readDatasetFiles(dir)
   const ea = datasetEffectiveAccess(files, { ontology })
-  const changed = !files.effective_access || JSON.stringify(files.effective_access) !== JSON.stringify(ea)
-  fs.writeFileSync(path.join(dir, 'effective_access.json'), JSON.stringify(ea, null, 1) + '\n')
+  const changed = !files.effective_access || jsonSha256(files.effective_access) !== jsonSha256(ea)
+  writeJson(path.join(dir, 'effective_access.json'), ea)
   return { before: files.effective_access?.rows.length ?? null, after: ea.rows.length, changed }
 }
 
@@ -106,7 +108,7 @@ export function refreshExported(exported: ExportedDataset, ontology?: string): R
 /** 담아 둔 EA 파일(stored)이 없거나 다시 계산한 EA 와 다르면 그 까닭, 같으면 null. --dataset 게시 전 확인과 engine:verify 가 쓴다 */
 export function effectiveAccessFileDrift(stored: EffectiveAccessFile | undefined, ea: EffectiveAccessFile): string | null {
   if (!stored) return `데이터셋에 effective_access.json 이 없다(지금 코드로는 ${ea.rows.length}행)`
-  if (JSON.stringify(stored) !== JSON.stringify(ea)) return `데이터셋의 effective_access.json 이 지금 코드 결과와 다르다(파일 ${stored.rows.length}행, 지금 코드 ${ea.rows.length}행)`
+  if (jsonSha256(stored) !== jsonSha256(ea)) return `데이터셋의 effective_access.json 이 지금 코드 결과와 다르다(파일 ${stored.rows.length}행, 지금 코드 ${ea.rows.length}행)`
   return null
 }
 

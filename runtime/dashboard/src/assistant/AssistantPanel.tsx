@@ -23,6 +23,7 @@ import { selectorCandidates } from './extendedQuery'
 import { relationLabel } from '../semantic-graph/edgeExplain'
 import { HISTORY_LIMIT, QUESTION_LIMIT, type AssistantFocus, type AssistantPlan } from './plan'
 import { ChatFailure, runKgConversation } from './chatClient'
+import { ASSISTANT_ERRORS } from './errors'
 import type { AssistantResult } from './types'
 import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
 import { ASSET_ACCESS_QUESTION, DASHBOARD_GUIDES, emptySelection, hasGuide, type AssistantNavigation, type AssistantSeed, type AssistantSelection, type WorkspaceContext } from './workspace'
@@ -31,15 +32,7 @@ import { getConversation, openConversation, setActiveTurnId, startNewConversatio
 import { showPlatformDefaults } from '../model/platformDefaults'
 import './assistant.css'
 
-const ERRORS: Record<string, string> = {
-  login_required: '로그인이 만료되었습니다. 다시 로그인한 뒤 질문해 주세요.',
-  not_configured: '질문 해석 모델이 설정되지 않았습니다. 기존 검색과 탐색을 사용할 수 있습니다.',
-  bad_question: '질문 요청을 처리할 수 없습니다. 다시 질문해 주세요.',
-  rate_limited: '요청이 많습니다. 잠시 후 다시 질문해 주세요.',
-  model_timeout: '질문 해석 시간이 초과되었습니다. 다시 질문해 주세요.',
-  invalid_plan: '질문 해석 결과를 확인할 수 없습니다. 다시 질문해 주세요.',
-  model_unavailable: '질문 해석 모델에 연결할 수 없습니다. 다시 질문해 주세요.',
-}
+const ERRORS = ASSISTANT_ERRORS
 
 export interface AssistantContext {
   collection?: CollectionContext
@@ -305,7 +298,8 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     if (snapshot.targetKey && !graph.objectsByKey.has(snapshot.targetKey)) delete snapshot.targetKey
     if (snapshot.findingId && !scopedFindings.some(f => f.id === snapshot.findingId)) delete snapshot.findingId
     const history = turns.filter(t => t.id <= activeTurn && t.answer && !t.error).slice(-HISTORY_LIMIT).map(t => ({ question: t.question, answer: t.answer!.slice(0, 4000) }))
-    const id = ++turnId.current
+    // 위협 상세 AI 조치 칸도 같은 대화에 질문을 더한다. 번호가 겹치지 않게 저장된 대화의 마지막 번호 다음을 쓴다
+    const id = turnId.current = Math.max(turnId.current, ...getConversation().turns.map(t => t.id)) + 1
     setActiveTurn(id); setActiveFocus(snapshot)
     setBusy(true); setCopyNotice(undefined); setPlan(null); setChatResult(null); setPathPlan(undefined); setToolProgress([]); setCitedId(''); setCitedFromGraph(false); setSelectedKey(undefined); setTargetKey(undefined); setCredentialKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
     setQuestion(''); saveDraft(''); setImages([]); setAttachmentError('')
@@ -396,6 +390,16 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     if (last) reopenTurn(last)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // 위협 상세 AI 조치 칸이 답을 더하거나 그 답에서 이어서 묻기를 누르면 창도 그 답을 연다. 이전 대화의 답이면 그 대화로 바뀐다
+  const seenConversation = useRef(conversation.id)
+  useEffect(() => {
+    const switched = seenConversation.current !== conversation.id
+    seenConversation.current = conversation.id
+    if (busy || (!switched && conversation.activeTurn === activeTurn)) return
+    const turn = conversation.turns.find(t => t.id === conversation.activeTurn)
+    if (turn) reopenTurn(turn)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation.id, conversation.activeTurn])
   useEffect(() => {
     if (!historyOpen) return
     const away = (event: PointerEvent) => { if (!historyArea.current?.contains(event.target as Node)) setHistoryOpen(false) }
@@ -407,7 +411,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   // 예시 질문. 지금 보고 있는 화면에 맞는 질문을 앞에 두고, 어느 화면에서나 쓰는 질문을 뒤에 붙인다. 최대 다섯 개.
   const findingId = context.currentFinding?.id || scopedFindings[0]?.id
   const pageSamples: Partial<Record<string, { label: string; text: string }[]>> = {
-    Home: [{ label: '우선 위협', text: '지금 가장 먼저 확인해야 할 위협이 뭐야? 심각도와 근거를 같이 알려줘.' }],
+    Home: [{ label: '우선 위협', text: '지금 가장 먼저 확인해야 할 위협이 뭐야? 근거를 같이 알려줘.' }],
     Threat: findingId ? [{ label: `${findingId} 탐지 근거`, text: `${findingId}은 왜 탐지됐어?` }, { label: `${findingId} 조치 방법`, text: `${findingId}의 조치 추천해줘` }, { label: '담당자와 처리 이력', text: `${findingId}의 담당자, 조치 진행과 검증, 예외 사유와 만료를 조회해줘.` }] : [{ label: '재검토 필요 예외', text: '재검토가 필요한 예외가 있어? 사유와 만료를 같이 알려줘.' }],
     Gaps: [{ label: '비인가 접근 인원', text: '권한 없이 연동을 통해 실제로 접근할 수 있는 사람이 누구야? 경로와 근거를 같이 알려줘.' }],
 

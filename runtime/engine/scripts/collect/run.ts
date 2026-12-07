@@ -5,6 +5,8 @@
  *   npm run collect -- --only github,worker      일부 SaaS 만
  *   npm run collect -- --calls GH-13,GH-17       일부 호출만 (선행 호출이 필요하면 skipped 로 남는다)
  *   npm run collect -- --full                    커서 무시, since 부터 다시 (최종 수집 T-41)
+ *   npm run collect -- --checkpoint              감사 로그(SL-11)의 하루 창이 끝날 때마다 커서 저장. 끊기면 다음 실행이 이어 받는다.
+ *                                                이어 받은 실행에는 뒤쪽 사건만 있으므로, 앞 실행의 쪽을 함께 읽는 쪽에서만 쓴다
  *   npm run collect -- --list                    호출 목록과 자격증명 준비 상태만 보여 준다 (네트워크 없음)
  *   npm run collect -- --no-api-list             수집 API 목록 호출(RG-…) 없이 손코드 호출만
  *
@@ -68,10 +70,11 @@ async function main(): Promise<void> {
     http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000 }),
     period: { since: config.since, until: now.toISOString() },
     ignoreCursors: args.includes('--full'),
+    checkpointCursors: args.includes('--checkpoint'),
     log: line => console.log(line),
   })
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)
-  const run = await runner.runAll(calls, { only: only ?? null, calls: callIds ?? null, full: args.includes('--full'), registry: apiList })
+  const run = await runner.runAll(calls, { only: only ?? null, calls: callIds ?? null, full: args.includes('--full'), checkpoint: args.includes('--checkpoint'), registry: apiList })
 
   const count = (c: string) => run.calls.filter(r => r.completeness === c).length
   const pages = run.calls.reduce((n, r) => n + r.pages, 0)

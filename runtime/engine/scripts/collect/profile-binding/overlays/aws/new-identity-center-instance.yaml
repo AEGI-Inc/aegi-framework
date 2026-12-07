@@ -1,0 +1,39 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: sso-admin
+object_type: IdentityCenterInstance
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: InstanceArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-SSO-INSTANCE-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-09
+        request: {kind: sso_instances}
+        items: Instances
+    id_expr: InstanceArn
+    properties:
+      arn: InstanceArn
+      identity_store_id: IdentityStoreId
+      name: Name
+      status: Status
+      created_date: CreatedDate
+    display:
+      any:
+        - Name
+        - InstanceArn
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]

@@ -279,20 +279,20 @@ export interface PersonAccess {
   direct: AccessLevel | null
   /** 파생 접근 수준 */
   derived: AccessLevel | null
-  /** 새로 생긴 권한이 미확정이면 그 이유 */
+  /** 신규 권한이 미확정이면 그 이유 */
   reasons: string[]
   /** 그 수준을 준 연동 지점 */
   point?: string
   /** 연동 지점이나 그 사람의 계정이 이 경로의 노드인가 */
   onPath: boolean
-  /** 새로 생긴 권한이 조직 밖 직접 공유로 섰다(접근 표 gained share) */
+  /** 신규 권한이 조직 외부 직접 공유로 섰다(접근 표 gained share) */
   share?: true
 }
 
 export interface PeopleAnswer {
   need: Need
   people: PersonAccess[]
-  /** 누구나에게 새로 생긴 권한이 있다 */
+  /** 누구나에게 신규 권한이 있다 */
   everyone: boolean
   /** 접근 표가 없는 데이터셋(derived 없음). 사람 판정을 보이지 않는다 */
   missing: boolean
@@ -300,7 +300,7 @@ export interface PeopleAnswer {
 
 /**
  * 끝 노드의 사람별 직접 권한과 파생 접근. 엔진이 게시한 접근 표(derived.access_table)를 읽기만 한다.
- * 차집합은 표의 새로 생긴 권한(gained, 위협 판정과 같은 셈), 교집합은 파생 접근이 닿지만 직접 권한으로도 되는 사람
+ * 차집합은 표의 신규 권한(gained, 위협 판정과 같은 셈), 교집합은 파생 접근이 닿지만 직접 권한으로도 되는 사람
  */
 export function peopleAt(sg: ScenarioGraph, path: PathStep[], need: Need): PeopleAnswer {
   const x = path[path.length - 1].key

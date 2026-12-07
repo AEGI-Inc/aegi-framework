@@ -44,8 +44,8 @@ async function verify(target: ReturnType<typeof parseTarget>, exec: Awaited<Retu
   const head = await getHead(exec)
   if (!head) throw new Error('current 스냅샷이 없다. npm run publish 먼저')
   const snap = await getSnapshot(exec, head.snapshot_id)
-  // 게시(publish.ts)와 같은 입력으로 다시 계산한다: 승인 목록, 차단 지점 확인
-  const computed = computeSnapshot(target.datasetDir, { approvals: await readApprovals(exec), verifyCuts: true })
+  // 게시(publish.ts)와 같은 입력으로 다시 계산한다: 승인 목록, 조치 지점 확인
+  const computed = computeSnapshot(target.datasetDir, { approvals: await readApprovals(exec), verifyCuts: true, verdicts: 'integration' })
   if (exported) computed.datasetSha256 = exported.datasetSha256
   console.log(`\ncurrent: ${head.snapshot_id} (${snap?.status}, 적재 ${snap?.loaded_at ?? '-'})`)
 

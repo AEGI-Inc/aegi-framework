@@ -8,8 +8,6 @@ import type { SemanticNode, SemanticEdge, SemanticLevel } from './types'
 import { SEMANTIC_LEVEL_LABELS } from './types'
 import type { FindingV2 } from '../model/findingV2'
 import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
-import { SEVERITY_RANK } from '../findings/severity'
-import SeverityDot from '../findings/SeverityDot'
 import { ArrowRight, Box, Building2, ChevronDown, ChevronRight, Compass, FolderDown, History, KeyRound, Link2, Plug, Share2, Shield, ShieldCheck, User, Webhook, Workflow, X, Zap, type LucideIcon } from 'lucide-react'
 import { useRelatedEventCount } from '../timeline/relatedEvents'
 import EdgeInspector from './EdgeInspector'
@@ -24,6 +22,8 @@ import BlastSummary from '../blast-radius/BlastSummary'
 import { relationLabel } from './edgeExplain'
 import { shownKind, typeNoun } from '../utils/objectPhrase'
 import { formatKst, utcTitle } from '../utils/time'
+import { openInSaasLink } from '../links/openInSaas'
+import OpenInSaasButton from '../links/OpenInSaasButton'
 import { COLLECTION_STATE_LABEL, daysAgoText, type ProviderCollection } from '../model/collectionFreshness'
 import {
   INTERFACE_COPY, providerProfile, SCOPE_KIND_LABEL,
@@ -172,13 +172,6 @@ function EaObjectSection({ notes, eaRows, activeGraph, v2Findings, onOpenThreat,
   )
 }
 
-/** 심각도별 Finding 수(높은 것부터) */
-function severityCounts(findings: FindingV2[]): Array<[FindingV2['severity'], number]> {
-  const counts = new Map<FindingV2['severity'], number>()
-  for (const f of findings) counts.set(f.severity, (counts.get(f.severity) ?? 0) + 1)
-  return [...counts].sort((a, b) => SEVERITY_RANK[b[0]] - SEVERITY_RANK[a[0]])
-}
-
 /* 구성 유형마다 그림. 위험에 가까운 유형부터 늘어놓는다(자격증명, 연동, 자동화가 먼저) */
 const IFACE_ORDER = ['Credential', 'Integration', 'Automation', 'Endpoint', 'Policy', 'Principal', 'Resource', 'Assignment', 'Tenant']
 const IFACE_ICON: Record<string, LucideIcon> = {
@@ -236,10 +229,6 @@ function SecurityBlock({ summary, findings, single, outside, collection, onOpenE
             {findings.length ? (
               <button type="button" className="szi-stat-link" onClick={onShowFindings} title={findings.map(f => f.title).join('\n')}>
                 <b>{findings.length}</b>건
-                {/* 심각도가 한 가지면 점만, 여러 가지면 심각도별 수 */}
-                <span className="szi-stat-sev">
-                  {severityCounts(findings).map(([severity, count], _i, all) => <SeverityDot key={severity} severity={severity} count={all.length > 1 ? count : undefined} />)}
-                </span>
               </button>
             ) : <span className="is-zero"><b>0</b>건</span>}
           </dd>
@@ -308,13 +297,12 @@ function FindingList({ findings, onOpenThreat, single }: { findings: FindingV2[]
   )
 }
 
-/** 처음에는 심각도와 제목만 보이고, 누르면 요약과 상세 보기 단추가 펼쳐진다 */
+/** 처음에는 제목만 보이고, 누르면 요약과 상세 보기 단추가 펼쳐진다 */
 function FindingRow({ f, onOpenThreat }: { f: FindingV2; onOpenThreat?: (findingId: string) => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className={`szi-finding ${open ? 'is-open' : ''}`}>
       <button type="button" className="szi-finding-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-        <SeverityDot severity={f.severity} />
         <span className="szi-finding-title">{f.title}</span>
         <ChevronDown size={14} aria-hidden="true" className="szi-finding-chevron" />
       </button>
@@ -474,6 +462,7 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
   /* 설명이 「AppUser (배정)」처럼 SaaS 용어와 유형을 되풀이할 뿐인지 */
   const term = rawObj?.catalog_ref?.provider_term ?? node.objectType
   const repeatsType = !!description && node.interfaces.some(i => description.summary === `${term} (${INTERFACE_COPY[i]?.label ?? i})`)
+  const saasLink = useMemo(() => rawObj ? openInSaasLink(rawObj, activeGraph.objectsByKey) : null, [rawObj, activeGraph])
 
   return (
     <>
@@ -488,6 +477,7 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
             {node.interfaces.map(i => (
               <span key={i} className="szi-interface-chip" title={INTERFACE_COPY[i]?.meaning}><IfaceIcon iface={i} />{INTERFACE_COPY[i]?.label ?? i}</span>
             ))}
+            {saasLink && <OpenInSaasButton link={saasLink} />}
           </div>
           {description && (description.facts.length > 0 || !repeatsType) && (
             <Block title="설명">
@@ -645,13 +635,10 @@ function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, secur
   const saas = providerLabel(node.provider)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   /* 개요 막대와 구성 탭은 같은 유형 체계, 같은 순서(위험에 가까운 것부터)를 쓴다 */
-  /* 항목마다 걸린 위협의 가장 높은 심각도 */
+  /* 항목마다 걸린 위협 수 */
   const riskByKey = useMemo(() => {
-    const out = new Map<string, FindingV2['severity']>()
-    for (const f of findings) for (const k of f.involvedObjectKeys) {
-      const prev = out.get(k)
-      if (!prev || SEVERITY_RANK[f.severity] > SEVERITY_RANK[prev]) out.set(k, f.severity)
-    }
+    const out = new Map<string, number>()
+    for (const f of findings) for (const k of new Set(f.involvedObjectKeys)) out.set(k, (out.get(k) ?? 0) + 1)
     return out
   }, [findings])
   const composeGroups = useMemo(() => {
@@ -663,7 +650,7 @@ function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, secur
     return [...byIface.entries()]
       .sort((a, b) => ifaceRank(a[0]) - ifaceRank(b[0]))
       .map(([iface, list]) => {
-        const sorted = [...list].sort((a, b) => (riskByKey.has(b) ? SEVERITY_RANK[riskByKey.get(b)!] + 1 : 0) - (riskByKey.has(a) ? SEVERITY_RANK[riskByKey.get(a)!] + 1 : 0))
+        const sorted = [...list].sort((a, b) => (riskByKey.get(b) ?? 0) - (riskByKey.get(a) ?? 0))
         return { iface, keys: sorted, risky: list.filter(k => riskByKey.has(k)).length }
       })
   }, [keys, activeGraph, riskByKey])
@@ -729,7 +716,7 @@ function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, secur
       {activeTab === 'data' && (
         <div className="sz-tab-content sz-tab-data szi-compose-list">
           {/* 내부 타입 이름(AppUser 등) 대신 개요와 같은 유형으로 묶고, 위험에 가까운 유형부터 둔다.
-              위협에 걸린 항목은 심각도 점을 달고 유형 안에서 위로 올린다 */}
+              위협에 걸린 항목은 빨간 점을 달고 걸린 위협이 많은 것부터 유형 안에서 위로 올린다 */}
           {composeGroups.map(group => {
             const open = expandedGroups.has(group.iface)
             const shown = open ? group.keys : group.keys.slice(0, COMPOSE_PREVIEW)
@@ -740,14 +727,14 @@ function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, secur
                 <ul className="szi-comp-list">
                   {shown.map(k => {
                     const obj = activeGraph.objectsByKey.get(k)
-                    const severity = riskByKey.get(k)
+                    const threats = riskByKey.get(k) ?? 0
                     const name = plainName(String(obj?.fixture_meta?.display_name ?? obj?.canonical.properties?.name ?? k))
                     return (
                       <li key={k}>
                         <button type="button" className="szi-comp-item" onClick={() => onDrillToEvidence?.(k)} title={`${name}
 ${k}`}>
-                          {/* 심각도는 늘 맨 앞. 위협이 없는 줄도 자리를 비워 이름 줄을 맞춘다 */}
-                          <span className="szi-comp-sev">{severity && <SeverityDot severity={severity} />}</span>
+                          {/* 위협 점은 늘 맨 앞. 위협이 없는 줄도 자리를 비워 이름 줄을 맞춘다 */}
+                          <span className="szi-comp-sev">{threats > 0 && <i className="threat-dot" role="img" aria-label={`위협 ${threats}건`} title={`위협 ${threats}건`} />}</span>
                           <span className="szi-comp-name">{name}</span>
                           {types.size > 1 && <small>{shownKind(obj) || obj?.catalog_ref?.provider_term}</small>}
                           <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />

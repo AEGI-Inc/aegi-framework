@@ -18,10 +18,11 @@ import { complianceFrameworks, type Framework } from './frameworks'
 
 type HubView = 'frameworks' | 'checks' | 'exceptions'
 
-function selectedFramework(): Framework | null {
+/** 주소의 기준. 없거나 모르는 값이면 첫 기준(ISMS-P) */
+function selectedFramework(): Framework {
   const frameworks = complianceFrameworks()
   const id = new URLSearchParams(window.location.hash.split('?')[1]).get('framework')
-  return frameworks.some(f => f.id === id) ? id as Framework : null
+  return frameworks.find(f => f.id === id)?.id ?? frameworks[0].id
 }
 function viewInHash(): HubView {
   const v = new URLSearchParams(window.location.hash.split('?')[1]).get('view')
@@ -34,7 +35,7 @@ const legacyInHash = () => /[?&]standard=/.test(window.location.hash)
 
 export default function ComplianceHub(props: {graph: GraphStoreV2; snapshotId?: string; localData: boolean; dataset: ExceptionDataset; backend: TeamBackend; onOpenObject: (key: string) => void}) {
   const frameworks = complianceFrameworks()
-  const [selected, setSelected] = useState<Framework | null>(selectedFramework)
+  const [selected, setSelected] = useState<Framework>(selectedFramework)
   const [view, setView] = useState<HubView>(viewInHash)
   const [legacy, setLegacy] = useState(legacyInHash)
   const results = useStandardResults()
@@ -53,21 +54,16 @@ export default function ComplianceHub(props: {graph: GraphStoreV2; snapshotId?: 
     const h1 = document.querySelector<HTMLElement>(legacy ? '.compliance-heading h1' : '.comp-hub h1')
     if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }) }
   }, [legacy])
-  const choose = (id: Framework | null) => {
+  const choose = (id: Framework) => {
     setSelected(id)
     setView('frameworks')
-    window.location.hash = id ? `#compliance?framework=${id}` : '#compliance'
+    window.location.hash = `#compliance?framework=${id}`
   }
   const chooseView = (next: HubView) => {
     setView(next)
-    if (next === 'checks' || next === 'exceptions') {
-      window.location.hash = selected ? `#compliance?framework=${selected}&view=${next}` : `#compliance?view=${next}`
-    } else {
-      window.location.hash = selected ? `#compliance?framework=${selected}` : '#compliance'
-    }
+    window.location.hash = next === 'frameworks' ? `#compliance?framework=${selected}` : `#compliance?framework=${selected}&view=${next}`
   }
   if (legacy) return <CompliancePage {...props} onBack={() => backOr(h => /^#compliance\?framework=pipa/i.test(h), () => choose('pipa'))} />
-  const current = frameworks.find(f => f.id === selected)
   return <main className="page lst-page cfg-page comp-hub">
     <header className="page-title-bar page-title-bar-inset"><h1>Compliance</h1></header>
     <section className="comp-intro"><h2>컴플라이언스 선택</h2><p>확인할 기준을 선택하세요.</p></section>
@@ -84,6 +80,6 @@ export default function ComplianceHub(props: {graph: GraphStoreV2; snapshotId?: 
       <button type="button" className={view === 'exceptions' ? 'is-active' : ''} aria-pressed={view === 'exceptions'} onClick={() => chooseView('exceptions')}>예외 {activeExceptionCount}</button>
     </nav>
     {exceptionsApi.notice && <p role="status" className="comp-notice">{exceptionsApi.notice.text}</p>}
-    {view === 'checks' ? <CheckCatalog results={results} /> : view === 'exceptions' ? <ComplianceExceptions api={exceptionsApi} results={results} /> : current && (selected === 'isms-p' ? <IsmsOverview results={results} graph={props.graph} snapshotId={props.snapshotId} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} /> : selected === 'iso27001' ? <IsoOverview results={results} graph={props.graph} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} /> : <PipaOverview results={results} graph={props.graph} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} />)}
+    {view === 'checks' ? <CheckCatalog results={results} /> : view === 'exceptions' ? <ComplianceExceptions api={exceptionsApi} results={results} /> : selected === 'isms-p' ? <IsmsOverview results={results} graph={props.graph} snapshotId={props.snapshotId} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} /> : selected === 'iso27001' ? <IsoOverview results={results} graph={props.graph} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} /> : <PipaOverview results={results} graph={props.graph} onOpenObject={props.onOpenObject} exceptions={exceptionsApi} />}
   </main>
 }

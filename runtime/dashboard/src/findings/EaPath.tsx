@@ -4,13 +4,13 @@ import { EA_AFFECTS_LABEL, type EaExplanation, type EaObj, type EaPathItem } fro
 /**
  * Effective Access 경로 그림. 그래프의 선 상세, Finding 상세, Effective Access 상세 화면이 같이 쓴다.
  * 칸(항목)과 이음(관계 · 동일인 연결)을 세로로 늘어놓고, SaaS 가 바뀌는 자리, 저장되지 않은 구간(점선),
- * 확인하지 못한 곳(⚠), 차단 지점(✂)을 그 자리에 붙인다.
+ * 확인하지 못한 곳(⚠), 조치 지점(✂)을 그 자리에 붙인다.
  */
 export default function EaPath({ path, onFocus, detailed = false }: {
   path: EaPathItem[]
   /** 칸 이름을 누르면 그래프에서 그 항목 중심으로 본다 */
   onFocus?: (key: string) => void
-  /** 확인하지 못한 곳마다 누가 풀 수 있는지도 적는다. 차단 지점은 표시만 하고 풀이는 아래 목록에 둔다 */
+  /** 확인하지 못한 곳마다 누가 풀 수 있는지도 적는다. 조치 지점은 표시만 하고 풀이는 아래 목록에 둔다 */
   detailed?: boolean
 }) {
   return (
@@ -49,8 +49,8 @@ export default function EaPath({ path, onFocus, detailed = false }: {
                 <span className="ea-path-cut">
                   <Scissors size={13} strokeWidth={2.2} aria-hidden="true" />
                   {detailed
-                    ? <span>차단 지점</span>
-                    : <span>차단 지점: {item.cut.note} <em>{EA_AFFECTS_LABEL[item.cut.affects]}</em></span>}
+                    ? <span>조치 지점</span>
+                    : <span>조치 지점: {item.cut.note} <em>{EA_AFFECTS_LABEL[item.cut.affects]}</em></span>}
                 </span>
               )}
             </span>

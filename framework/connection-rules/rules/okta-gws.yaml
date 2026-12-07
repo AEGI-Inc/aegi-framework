@@ -79,10 +79,10 @@ methods:
   - "https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login (login_success: login_type saml·google_password 등)"
 - id: provisioning_push
   type: identity
-  what: Okta가 GWS 계정, 그룹을 만들고 맞춤
+  what: Okta가 GWS 계정, 그룹을 만들고 맞춤. Deactivate Users(features 의 PUSH_USER_DEACTIVATION)가 켜져 있으면 Okta 사용자를 비활성화하거나 앱 배정을 해제할 때 GWS 계정도 정지된다(삭제하지 않음). 배정의 Deactivation 옵션 「Do not suspend user」를 고르면 정지하지 않는다
   identify:
     api: okta GET /api/v1/apps
-    when: Google 앱 features 에 PUSH_NEW_USERS 또는 PUSH_PROFILE_UPDATES (Application.features 열거값. https://raw.githubusercontent.com/okta/okta-management-openapi-spec/master/dist/current/management-minimal.yaml)
+    when: Google 앱 features 에 PUSH_NEW_USERS, PUSH_PROFILE_UPDATES 또는 PUSH_USER_DEACTIVATION (Application.features 열거값. https://raw.githubusercontent.com/okta/okta-management-openapi-spec/master/dist/current/management-minimal.yaml)
   points_to:
   - tier: config_id
     a: okta 배정 externalId
@@ -112,6 +112,7 @@ methods:
   sources:
   - https://help.okta.com/en-us/content/topics/provisioning/google/google-provisioning.htm [Exa]
   - https://developer.okta.com/docs/api/openapi/okta-management/management/tag/ApplicationFeatures/ [Exa]
+  - https://help.okta.com/en-us/content/topics/provisioning/google/managing-g-suite-users.htm [Exa] (Deactivate Users, 옵션을 안 고르면 Google 계정 suspended, Do not suspend user)
   - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token
   - https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens (clientId, displayText)
   - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-user-settings (CREATE_USER)

@@ -181,7 +181,7 @@
 }
 
 /* =========================================================================
-   판정 근거 — 규칙이 확인한 조건
+   판정 근거 표시 — 그래프 오른쪽 패널 위협 요약(FindingSummary)
    ========================================================================= */
 
 .fd-check-mark {
@@ -195,56 +195,6 @@
   color: #16a34a;
   font-size: 11px;
   font-weight: 700;
-}
-
-/* =========================================================================
-   판정 근거 — 규칙이 따진 조건을 행으로 나눈 표
-   ========================================================================= */
-
-.fd-check-table {
-  width: 100%;
-  border-collapse: collapse;
-  border-top: 1px solid var(--color-border);
-}
-
-.fd-check-table th {
-  width: 160px;
-  padding: 10px 12px;
-  text-align: left;
-  vertical-align: top;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-primary);
-  background: var(--color-bg-app);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.fd-check-table td {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.fd-check-table .fd-check-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.fd-check-table .fd-check-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 0;
-}
-
-.fd-check-table .fd-check-mark {
-  flex: 0 0 22px;
-}
-
-.fd-check-label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
 }
 
 /* 그래프 오른쪽 패널 위협 요약(FindingSummary)의 판정 근거 목록 */
@@ -310,64 +260,6 @@
   font-weight: 600;
   vertical-align: 1px;
 }
-
-/* 규칙에 딸린 산문 설명. 기본은 접어 둔다. */
-.fd-rail-note {
-  margin-top: 12px;
-  border-top: 1px solid var(--color-border-subtle, #f1f5f9);
-  padding-top: 10px;
-}
-
-.fd-rail-note > summary {
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--font-size-xs, 11px);
-  font-weight: var(--font-weight-medium, 600);
-  color: #0f172a;
-}
-
-.fd-rail-note > summary::-webkit-details-marker {
-  display: none;
-}
-
-.fd-rail-note > summary::before {
-  content: '▸';
-  display: inline-block;
-  margin-right: 5px;
-  transition: transform 0.15s ease;
-}
-
-.fd-rail-note[open] > summary::before {
-  transform: rotate(90deg);
-}
-
-.fd-note-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-  padding: 3px 8px;
-  border: 1px solid var(--color-card-line);
-  border-radius: 0;
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-}
-.fd-note-copy:hover { border-color: var(--color-select); }
-.fd-note-copy:focus-visible { outline: 2px solid var(--color-select); outline-offset: 1px; }
-.fd-note-copy.done { border-color: var(--color-success-text); color: var(--color-success-text); }
-
-.fd-rail-note p {
-  margin: 8px 0 0;
-  font-size: var(--font-size-xs, 11px);
-  line-height: 1.65;
-  color: var(--color-text-primary, #0f172a);
-  word-break: keep-all;
-}
-
 
 /* =========================================================================
    Effective Access (계산된 결론), docs/spec/AEGI_EFFECTIVE_ACCESS_DASHBOARD_PLAN_V1.md §6
@@ -644,45 +536,6 @@
   border-color: var(--color-select);
 }
 
-/* 요약 줄: 1순위 조치, 근거, 수집 */
-.fd-summary-line {
-  display: flex;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-gap);
-  background: var(--color-surface);
-  border: 1px solid var(--color-card-line);
-}
-
-.fd-summary-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 16px;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
-}
-
-.fd-summary-cell + .fd-summary-cell { border-left: 1px solid var(--color-card-line); }
-.fd-summary-cell > span { font-weight: var(--font-weight-bold); white-space: nowrap; }
-.fd-summary-cell > b { font-weight: var(--font-weight-medium); }
-.fd-summary-main { flex: 1 1 360px; }
-.fd-summary-main > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.fd-summary-btn {
-  margin-left: auto;
-  padding: 5px 12px;
-  font: inherit;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  color: #fff;
-  background: var(--color-select-fill);
-  border: 1px solid var(--color-select-fill);
-  border-radius: 0;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
 .fd-record-badge {
   display: inline-flex;
   align-items: center;
@@ -696,15 +549,7 @@
   white-space: nowrap;
 }
 
-.fd-record-badge.measured { background: var(--color-success-text); }
 .fd-record-badge.synthetic { background: var(--color-caution); }
-
-/* 보고서용 문장: 줄바꿈 없이 한 문단으로 읽히게 */
-.fd-report-text {
-  font-size: var(--font-size-md);
-  line-height: 1.6;
-  color: var(--color-text-primary);
-}
 
 .fd-record-badge.inferred {
   display: inline-block;
@@ -805,146 +650,245 @@
 }
 
 
-/* 위협 판정 V2 차단 지점: 탐지 경로 그래프 아래 표. 칸이 다섯이라 화면 폭과 상관없이 그래프 아래 전체 폭에 둔다 */
+/* 탐지 경로 그래프 칸. 추적성 상실 실행 가능 인원 표는 그래프 아래 전체 폭에 둔다 */
 .fd-graph-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 
-.fd-cut-side {
-  padding: 12px 14px;
-  border-top: 1px solid var(--color-border);
+/* 실행 가능 인원 및 실제 감사 기록(2026-12-07 시안 C). 탐지 경로 그래프와 같은 회색 제목 띠, 사람마다 선이 감사 기록 이름 하나로 모인다 */
+.fd-trace-side {
+  border-top: 1px solid var(--color-card-line);
 }
 
-/* 「차단 지점 보기」로 왔을 때 표를 잠깐 두른다 */
-.fd-cut-side.is-flash {
-  outline: 3px solid var(--color-danger);
-  outline-offset: -3px;
-}
-
-.fd-cut-head {
+.fd-trace-head,
+.fd-ai-fix-head {
   display: flex;
-  align-items: baseline;
-  gap: 16px;
-  margin-bottom: 8px;
-  font-size: var(--font-size-sm);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 20px;
+  background: var(--color-card-head-bg);
+  border-bottom: 1px solid var(--color-card-line);
   color: var(--color-text-primary);
 }
 
-.fd-cut-head h4 {
+.fd-trace-head h3,
+.fd-ai-fix-head h3 {
   margin: 0;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-bold);
 }
 
-.fd-cut-head b {
-  margin-right: 4px;
+.fd-trace-head b {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-bold);
 }
 
-.fd-cut-table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
+/* AI 조치(2026-12-05). 탐지 경로 그래프 아래 전체 폭. 조치 표가 없는 답은 AI 창과 같은 그림(assistant.css) */
+.fd-ai-fix {
+  padding-bottom: 4px;
+  border-top: 1px solid var(--color-card-line);
 }
 
-.fd-cut-table th {
-  padding: 7px 10px;
-  font-weight: var(--font-weight-bold);
-  text-align: left;
+.fd-ai-fix-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 왼쪽 이름 칸, 오른쪽 내용(2026-12-07 시안 A). 구조 개선 권고 줄과 AI 조치 추천 줄 */
+.fd-ai-fix-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
   border-bottom: 1px solid var(--color-border);
 }
 
-.fd-cut-table th:nth-child(1) {
-  width: 72px;
+.fd-ai-fix-row:last-child {
+  border-bottom: 0;
 }
 
-.fd-cut-table th:nth-child(2) {
-  width: 160px;
+.fd-ai-fix-label {
+  padding: 14px 20px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
 }
 
-.fd-cut-table th:nth-child(4) {
-  width: 22%;
+.fd-ai-fix-cell {
+  min-width: 0;
+  padding: 12px 20px 12px 0;
+  color: var(--color-text-primary);
 }
 
-.fd-cut-table th:nth-child(5) {
-  width: 170px;
-  text-align: right;
+.fd-ai-fix-cell .fd-ai-fix-ask,
+.fd-ai-fix-cell .fd-ai-fix-message,
+.fd-ai-fix-cell .fd-ai-fix-answer,
+.fd-ai-fix-cell .fd-ai-fix-body {
+  padding-left: 0;
+  padding-right: 0;
 }
 
-.fd-cut-table td {
-  padding: 8px 10px;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--color-border-subtle);
+.fd-ai-fix-cell .fd-ai-fix-ask {
+  padding-top: 0;
 }
 
-.fd-cut-table tbody tr {
+.fd-ai-fix-ask {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  padding: 12px 18px 0;
+}
+
+.fd-ai-fix-ask textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  resize: vertical;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-line);
+  border-radius: 0;
+}
+
+.fd-ai-fix-run {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 112px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: #fff;
+  background: var(--color-select-fill);
+  border: 1px solid var(--color-select-fill);
+  border-radius: 0;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.fd-cut-table tbody tr:hover,
-.fd-cut-table tbody tr.is-hot {
-  background: var(--color-bg-app);
+.fd-ai-fix-message {
+  margin: 0;
+  padding: 12px 18px 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
 }
 
-.fd-cut-table tbody tr:focus-visible {
-  outline: 2px solid var(--color-select);
-  outline-offset: -2px;
+.fd-ai-fix-answer {
+  padding: 12px 18px 4px;
+  color: var(--color-text-primary);
 }
 
-/* 고른 줄은 번호 배지가 빨갛게. 그래프에서도 그 차단 지점만 빨갛게 남는다 */
-.fd-cut-table tr.is-hot .tpg-cut-no {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
+.fd-ai-fix-more {
+  padding: 5px 12px;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-line);
+  border-radius: 0;
+  cursor: pointer;
 }
 
-.fd-cut-table td b {
+.fd-ai-fix-more:hover {
+  border-color: var(--color-text-primary);
+}
+
+/* 조치 표(2026-12-06 시안 A). 번호는 탐지 경로 그래프의 「조치 n」과 같다 */
+.fd-ai-fix-body {
+  padding: 10px 18px 0;
+  color: var(--color-text-primary);
+}
+
+.fd-ai-fix-body .assistant-markdown p {
+  margin: 0;
+}
+
+.fd-ai-fix-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  background: var(--color-text-primary);
+  color: var(--color-surface);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
 }
 
-/* 긴 계정 이름은 한 줄에 두고 넘치면 말줄임. 전체 이름은 커서를 올려 본다 */
-.fd-cut-name {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fd-cut-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-primary);
-}
-
-.fd-cut-count {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.fd-cut-bar {
-  display: inline-block;
-  width: 60px;
-  height: 8px;
-  margin-right: 8px;
-  vertical-align: middle;
-  background: var(--color-border);
-}
-
-.fd-cut-bar > span {
-  display: block;
-  height: 100%;
-  background: var(--color-text-primary);
-}
-
-.fd-cut-none {
-  margin: 4px 0 8px;
+.fd-ai-fix-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
   font-size: var(--font-size-sm);
-  color: var(--color-text-primary);
+}
+
+.fd-ai-fix-table th {
+  padding: 6px 10px;
+  border-top: 1px solid var(--color-card-line);
+  border-bottom: 1px solid var(--color-card-line);
+  font-weight: var(--font-weight-bold);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.fd-ai-fix-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.fd-ai-fix-table th:first-child,
+.fd-ai-fix-table td:first-child {
+  width: 1%;
+  padding-left: 0;
+}
+
+.fd-ai-fix-table td.is-action {
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.fd-ai-fix-table td.is-count {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.fd-ai-fix-notes {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 12px 0 0;
+  font-size: var(--font-size-sm);
+}
+
+.fd-ai-fix-notes dt {
+  font-weight: var(--font-weight-bold);
+}
+
+.fd-ai-fix-notes dd {
+  margin: 0;
+}
+
+.fd-ai-fix-structure strong {
+  display: block;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.fd-ai-fix-structure p {
+  margin: 4px 0 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
+.fd-ai-fix-rest {
+  margin-top: 10px;
+  font-size: var(--font-size-sm);
 }
 
 /* 새 위협 요약 문장. 사람 수, 경유, 대상은 굵게, 유형은 배지 */
@@ -960,7 +904,7 @@
 
 .fd-headline em {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 2px;
   padding: 1px 8px;
   font-size: var(--font-size-sm);
   font-style: normal;
@@ -984,4 +928,107 @@
 
 .fd-evidence-rawbtn:hover {
   border-color: var(--color-text-primary);
+}
+
+/* 실행 가능 인원 줄과 모이는 선 */
+.fd-trace-logo {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.fd-trace-flow {
+  padding: 0 20px 12px;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+/* 머리 줄과 몸통은 같은 다섯 칸(사람, 실행 근거, 자동화, 선, 감사 기록 이름). 사람 줄은 앞 세 칸을 subgrid 로 나눠 머리와 맞춘다 */
+.fd-trace-cols,
+.fd-trace-body {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 1.2fr) minmax(0, 1.5fr) 90px minmax(200px, 0.9fr);
+  column-gap: 12px;
+}
+
+.fd-trace-cols {
+  padding: 8px 0;
+  font-weight: var(--font-weight-bold);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* 사람 줄 묶음은 앞 세 칸. 몸통은 한 줄이라 사람 줄, 선, 기록 이름 상자 중 가장 긴 것에 맞춰 늘고 셋 다 세로 가운데에 선다 */
+.fd-trace-people {
+  grid-column: 1 / 4;
+  align-self: center;
+  display: grid;
+  grid-template-columns: subgrid;
+}
+
+.fd-trace-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.fd-trace-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fd-trace-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-trace-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--font-weight-bold);
+}
+
+.fd-trace-lines {
+  grid-column: 4;
+  align-self: center;
+}
+
+.fd-trace-lines path {
+  fill: none;
+  stroke: var(--color-danger-text);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.fd-trace-record {
+  grid-column: 5;
+  align-self: center;
+  margin: 8px 0;
+  justify-self: start;
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--color-danger-text);
+  background: var(--color-surface);
+}
+
+.fd-trace-record b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 위협 유형 배지 옆 Threat 목록 묶음 이름(2026-12-07 시안 A) */
+.fd-tags-row .fd-group-name {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
 }

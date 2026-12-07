@@ -3,11 +3,8 @@ import type { FindingV2 } from '../model/findingV2'
 import type { Provider } from '../model/object'
 import AccessGapVenn, { accessProviders, byPersonOrder, directText, isGapPerson, type VennPerson } from './AccessGapVenn'
 import { keyName, realKey } from './accessGapNames'
-import SeverityDot from './SeverityDot'
-import type { Severity } from './severity'
 import { PROVIDERS_WITH_LOGO, providerLogoId } from './providers'
 import ProviderLogo from '../ProviderLogo'
-import type { ProviderId } from '../providerOverviewData'
 
 export function vennPeople(f: FindingV2, graph: GraphStoreV2): VennPerson[] {
   const providerOf = (k: string) => graph.objectsByKey.get(k)?.canonical.provider
@@ -24,7 +21,7 @@ function PeopleTable({ people, point }: { people: VennPerson[]; point: string })
             <th>사람</th>
             <th>직접 권한</th>
             <th>파생 접근</th>
-            <th>새로 생긴 권한</th>
+            <th>신규 권한</th>
             <th>연동 지점</th>
             <th>확실성</th>
             <th>제외</th>
@@ -56,7 +53,7 @@ function EveryoneLine({ finding }: { finding: FindingV2 }) {
   const s = finding.threatSubjects?.find(x => x.person === '@everyone')
   if (!s) return null
   // 한 글 조각으로 그려야 영어 보기의 화면 글자 바꾸기가 통째로 찾는다
-  return <p className="agp-everyone">{`누구나: ${s.levels?.length ? `${s.levels.join(', ')}를 새로 얻음, ` : ''}${s.certainty}`}</p>
+  return <p className="agp-everyone">{`${finding.threatEveryone ?? '누구나'}: ${s.levels?.length ? `${s.levels.join(', ')}를 새로 얻음, ` : ''}${s.certainty}`}</p>
 }
 
 /**
@@ -68,8 +65,8 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
   const path = finding.threatPath
   if (!gap || !path) return null
   const people = vennPeople(finding, graph)
-  const targets = finding.threatTargets ?? []
-  const target = targets.length > 1 ? `${keyName(path.target, graph)} 아래 ${targets.length}개` : keyName(path.target, graph)
+  // 위협 제목과 같은 대상 글(Salesforce 조직 "AEGI Inc."). 대상이 연동 지점 자신이면 그 이름
+  const target = finding.threatTargetLabel ?? keyName(path.target, graph)
   const realTarget = realKey(path.target)
   const provider = realTarget ? (graph.objectsByKey.get(realTarget)?.canonical.provider as Provider | undefined) : undefined
   return (
@@ -79,7 +76,7 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
           <h2 className="agp-name">
             <span className="agp-name-end">
               {provider && PROVIDERS_WITH_LOGO.has(provider) && (
-                <span className="agp-name-logo"><ProviderLogo provider={provider === 'gws' ? 'google-workspace' : (provider as ProviderId)} /></span>
+                <span className="agp-name-logo"><ProviderLogo provider={providerLogoId(provider)} /></span>
               )}
               {target}
             </span>
@@ -87,7 +84,6 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
           <dl className="agp-meta">
             <div><dt>연동 지점</dt><dd>{keyName(path.point, graph)}</dd></div>
             <div><dt>유형</dt><dd>{finding.primaryType}</dd></div>
-            <div><dt>심각도</dt><dd><SeverityDot severity={finding.severity as Severity} /></dd></div>
           </dl>
         </div>
         <p className="agp-equation">
@@ -101,7 +97,7 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
         <span><i className="lg-integration" /> 파생 접근</span>
         <span><i className="lg-gap" /> 권한 없는 접근자, 권한 초과 접근자</span>
         <span><i className="lg-approx" /> 미확정</span>
-        <span><i className="lg-excluded" /> 관리자, 승인됨</span>
+        <span><i className="lg-excluded" /> 관리자, 승인됨, 공개 접수, 담당</span>
       </div>
       <PeopleTable people={people} point={keyName(path.point, graph)} />
       <EveryoneLine finding={finding} />

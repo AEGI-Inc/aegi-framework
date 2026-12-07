@@ -9,11 +9,11 @@ import { providerLogoId, providerName, sortProviders, SUPPORTED_PROVIDERS } from
 import { withPathProviders } from './findings/findingPath'
 import type { FindingV2 } from './model/findingV2'
 import ProviderLogo from './ProviderLogo'
-import ThreatIndex, { chooseThreatList } from './findings/ThreatIndex'
+import ThreatIndex, { chooseThreatList, focusThreatGroupOf } from './findings/ThreatIndex'
 import AccessGapsPage from './findings/AccessGapsPage'
 import ExceptionDialog from './exceptions/ExceptionDialog'
 import type { ProviderId } from './providerOverviewData'
-import { House, Waypoints, ShieldAlert, Plug, BookOpen, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap } from 'lucide-react'
+import { House, Waypoints, ShieldAlert, Plug, BookOpen, KeyRound, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap, Route } from 'lucide-react'
 import LiveCollectionModal from './credentials/LiveCollectionModal'
 import AiLogo from './assistant/AiLogo'
 import AiLauncher, { focusAiLauncher } from './assistant/AiLauncher'
@@ -26,12 +26,18 @@ import { formatKst } from './utils/time'
 import { tenantKindLabel } from './semantic-graph/circleLevels'
 import { COLLECTION_STATE_LABEL, collectionState, latestCollectedByProvider, type ProviderCollection } from './model/collectionFreshness'
 import HandlingEditor from './handling/HandlingEditor'
+import { showPlatformDefaults } from './model/platformDefaults'
+import RiskPanels from './risk/RiskPanels'
+import { useObjectSensitivity, useThreatRisk } from './risk/useRiskStores'
+import { findingSensitivityKinds, sensitivityTargets } from './risk/sensitivityTargets'
+import { riskRank } from './model/threatRisk'
 import NotFound from './ui/NotFound'
 import { blastRadii, seedBlastRadii } from './blast-radius/useBlastRadii'
 import HomeDashboard from './home/HomeDashboard'
 import { activeDataset, measuredImAvailable, measuredV2Source, switchDataset, logoutMeasured, type DatasetKind } from './data/datasetBootstrap'
 import {
   PAGE_HASH,
+  credentialDetailHash,
   getInitialGraphTarget,
   getInitialFindingId,
   getInitialPage,
@@ -53,7 +59,7 @@ import { saveActor } from './exceptions/store'
 import Toast, { type ToastMessage } from './exceptions/Toast'
 import { useCredentials } from './credentials/useCredentials'
 import type { ThreatException } from './model/exception'
-import { sortBySeverity } from './findings/severity'
+import { sortThreats } from './findings/threatOrder'
 import { backOr, isListHash, trackInAppHistory } from './ui/backNav'
 import { readGraphSession } from './semantic-graph/graphSession'
 import type { SemanticLevel } from './semantic-graph/types'
@@ -82,14 +88,17 @@ const PAGE_LOADERS = {
   eventBoard: () => import('./event-board/EventBoardPage'),
   compliance: () => import('./compliance/ComplianceHub'),
   assistant: () => import('./assistant/AssistantPanel'),
+  aiRemediation: () => import('./findings/AiRemediation'),
   configDetail: () => import('./config-findings/ConfigFindingDetail'),
   scenarios: () => import('./scenario-builder/ScenarioBuilderPage'),
+  playground: () => import('./playground/PlaygroundPage'),
 }
 const UnifiedFullGraph = lazy(PAGE_LOADERS.graph)
 const FindingDetail = lazy(PAGE_LOADERS.finding)
 const CredentialRiskPage = lazy(PAGE_LOADERS.credentialRisk)
 const ConfigFindingDetail = lazy(PAGE_LOADERS.configDetail)
 const ScenarioBuilderPage = lazy(PAGE_LOADERS.scenarios)
+const PlaygroundPage = lazy(PAGE_LOADERS.playground)
 const ManualPage = lazy(PAGE_LOADERS.manual)
 const ExceptionsPage = lazy(PAGE_LOADERS.exceptions)
 const CredentialsPage = lazy(PAGE_LOADERS.credentials)
@@ -97,6 +106,7 @@ const CredentialsPage = lazy(PAGE_LOADERS.credentials)
 const EventBoardPage = lazy(PAGE_LOADERS.eventBoard)
 const CompliancePage = lazy(PAGE_LOADERS.compliance)
 const AssistantPanel = lazy(PAGE_LOADERS.assistant)
+const AiRemediation = lazy(PAGE_LOADERS.aiRemediation)
 // 공개 데모 빌드에서만 내려받는다. 운영과 기업 데모 화면에는 없다
 const DemoTutorial = lazy(() => import('./tutorial/PublicDemoTutorial'))
 const OrbsDemoPage = lazy(() => import('./demo/OrbsDemoPage'))
@@ -146,7 +156,7 @@ const snapshotId = measuredV2Source === 'remote' ? derived?.snapshotId : undefin
 if (derived) seedBlastRadii(aegiData.graph, derived.blast)
 /** 위협의 SaaS 는 탐지 경로 그림의 SaaS 와 같게 맞춘다 */
 const evaluatedFindings = withPathProviders(detectedFindings, aegiData.graph, aegiData.evidenceStore)
-/* 위협 판정 V2 위협이 닿는 조직 밖 목적지. 예외 처리 창의 「목적지 전체」가 위협마다 꺼내 쓰므로 한 번만 모은다 */
+/* 위협 판정 V2 위협이 닿는 조직 외부 목적지. 예외 처리 창의 「목적지 전체」가 위협마다 꺼내 쓰므로 한 번만 모은다 */
 const destinationsOfFinding = destinationsByFinding(outsideDestinations(evaluatedFindings.filter(f => f.threatPath), aegiData.graph))
 
 /* 운영에서 닫은 Access Gaps 의 주소(#access-gaps?gap=<위협 번호>)를 위협 상세 주소로 바꾼다. 그 위협이 없으면 위협 목록이다.
@@ -185,6 +195,8 @@ const EXCEPTION_BACKEND =
   measuredV2Source === 'remote'
     ? 'remote'
     : 'local'
+/** 위험도와 개인정보 표시. 공개 데모는 방문자끼리 섞이지 않게 이 브라우저에만 둔다(처리 상태는 데모 D1 그대로) */
+const RISK_BACKEND = isPublicDemo() ? 'local' : EXCEPTION_BACKEND
 
 /**
  * 수집 자격증명 대장을 어디에 두나. 배포본은 늘 팀 공용 D1(server/credentials.ts, 팀 비밀번호 세션 필요) — 데이터셋과 상관없이
@@ -402,13 +414,36 @@ export default function App() {
   useEffect(() => {
     if (progressNotice) setToast({ id: progressNotice.id, text: progressNotice.text })
   }, [progressNotice])
+  /* 위협 위험도와 경로 객체 개인정보 표시. 처리 상태와 같은 저장소에 둔다 */
+  const riskApi = useThreatRisk(activeDataset, RISK_BACKEND)
+  const riskNotice = riskApi.notice
+  useEffect(() => {
+    if (riskNotice) setToast({ id: riskNotice.id, text: riskNotice.text })
+  }, [riskNotice])
+  const sensitivityApi = useObjectSensitivity(activeDataset, RISK_BACKEND)
+  const sensitivityNotice = sensitivityApi.notice
+  useEffect(() => {
+    if (sensitivityNotice) setToast({ id: sensitivityNotice.id, text: sensitivityNotice.text })
+  }, [sensitivityNotice])
+  /* 위협마다 개인정보를 표시할 경로 객체(대상과 데이터를 담는 경유 자원). 그래프가 바뀌지 않아 한 번만 만든다 */
+  const sensitivityTargetsById = useMemo(
+    () => new Map(evaluatedFindings.map(f => [f.id, sensitivityTargets(f, aegiData.graph)])),
+    [],
+  )
+  const piiOf = useCallback(
+    (finding: FindingV2) => findingSensitivityKinds(sensitivityTargetsById.get(finding.id) ?? [], sensitivityApi.byKey),
+    [sensitivityTargetsById, sensitivityApi.byKey],
+  )
+  const riskRankOf = useCallback(
+    (finding: FindingV2) => riskRank(riskApi.byKey.get(fingerprintOf(finding))?.level),
+    [riskApi.byKey],
+  )
   /* 처리하던 위협 중 이번 수집에서 사라진 것. 다음 수집에서 사라지면 해결됨으로 본다 */
   const goneHandling = useMemo(() => {
     const current = new Set(evaluatedFindings.map(fingerprintOf))
     return handlingApi.items.filter(h => h.state !== 'new' && !current.has(h.fingerprint))
   }, [handlingApi.items])
   const threatCount = visibleFindings.length
-  const highThreats = visibleFindings.filter(f => f.severity === 'high' || f.severity === 'critical').length
   const providerStats = useMemo(() => buildProviderStats(visibleFindings), [visibleFindings])
   /* SaaS별 마지막 수집과 상태. 날이 바뀌면 오래됨이 되므로 now 를 따른다 */
   const collection = useMemo(() => {
@@ -617,7 +652,7 @@ export default function App() {
       tab={tab}
       threatCount={visibleFindings.length}
       configCount={threatConfigRows?.length ?? 0}
-      exceptionCount={exceptionResult.summary.active}
+      exceptionCount={exceptionResult.summary.current}
       exceptionReview={exceptionResult.summary.review}
       onChange={next => {
         if (next === tab) return
@@ -708,14 +743,20 @@ export default function App() {
               <span className="nav-label">Explorer</span>
             </button>
           )}
+          {!isDemoMode() && (
+            <button onClick={() => goPage('Playground')} className={page === 'Playground' ? 'active' : ''} title="시나리오 매트릭스" aria-label="시나리오 매트릭스">
+              <span className="nav-icon"><Route size={18} strokeWidth={1.75} /></span>
+              <span className="nav-label">시나리오 매트릭스</span>
+            </button>
+          )}
 
-          <button onClick={() => goThreatFinding()} className={page === 'Threat' ? 'active' : ''} title="Threat" aria-label={threatCount > 0 ? (highThreats > 0 ? `Threat, 위협 ${threatCount}건, HIGH 이상 ${highThreats}건` : `Threat, 위협 ${threatCount}건`) : 'Threat'}>
+          <button onClick={() => goThreatFinding()} className={page === 'Threat' ? 'active' : ''} title="Threat" aria-label={threatCount > 0 ? `Threat, 위협 ${threatCount}건` : 'Threat'}>
             <span className="nav-icon">
               <ShieldAlert size={18} strokeWidth={1.75} />
-              {threatCount > 0 && <i className={`nav-alert-dot${highThreats > 0 ? ' is-high' : ''}`} aria-hidden="true" />}
+              {threatCount > 0 && <i className="nav-alert-dot is-high" aria-hidden="true" />}
             </span>
             <span className="nav-label">Threat</span>
-            {threatCount > 0 && <span className={`nav-label nav-count${highThreats > 0 ? ' is-high' : ''}`} title={highThreats > 0 ? `위협 ${threatCount}건, HIGH 이상 ${highThreats}건` : `위협 ${threatCount}건`}>{threatCount}</span>}
+            {threatCount > 0 && <span className="nav-label nav-count is-high" title={`위협 ${threatCount}건`}>{threatCount}</span>}
           </button>
           <button onClick={() => goPage('EventBoard')} className={page === 'EventBoard' ? 'active' : ''} title="Event Board" aria-label="Event Board">
             <span className="nav-icon"><NotebookPen size={18} strokeWidth={1.75} /></span>
@@ -726,6 +767,12 @@ export default function App() {
             <span className="nav-icon"><ShieldCheck size={18} strokeWidth={1.75} /></span>
             <span className="nav-label">Compliance</span>
           </button>
+          {!isDemoMode() && (
+            <button onClick={() => goPage('Credentials')} className={page === 'Credentials' ? 'active' : ''} title="Credentials" aria-label="Credentials">
+              <span className="nav-icon"><KeyRound size={18} strokeWidth={1.75} /></span>
+              <span className="nav-label">Credentials</span>
+            </button>
+          )}
           {!hidesAdapters() && (
             <button onClick={() => goPage('Adapters')} className={page === 'Adapters' ? 'active' : ''} title="Adapters" aria-label="Adapters">
               <span className="nav-icon"><Plug size={18} strokeWidth={1.75} /></span>
@@ -797,6 +844,10 @@ export default function App() {
             exceptedFindingCount={exceptionResult.summary.exceptedFindings}
             platformDefaultsHidden={aegiData.platformDefaultsHidden}
             effectiveAccess={aegiData.effectiveAccess}
+            onOpenBlastRadius={credentialKey => {
+              window.location.hash = credentialDetailHash(credentialKey)
+              setPage('Credentials')
+            }}
             initialFocusObjectKey={freshGraphEntry ? graphEntry.objectKey : undefined}
             initialSelectedFindingIds={freshGraphEntry ? graphEntry.findingIds : undefined}
             initialProviderFilter={freshGraphEntry ? graphEntry.provider : undefined}
@@ -866,10 +917,9 @@ export default function App() {
             key={`${currentConfigFinding.provider}:${currentConfigFinding.id}`}
             finding={currentConfigFinding}
             graph={aegiData.graph}
-            severity={threatConfigRows?.find(r => r.config?.provider === currentConfigFinding.provider && r.config.findingId === currentConfigFinding.id)?.severity}
             generatedAt={standardResults?.generated_at}
             pager={(() => {
-              // 설정 위반끼리 차례로 넘긴다. 순서는 위협 목록 설정 행과 같은 심각도순이다
+              // 설정 위반끼리 차례로 넘긴다. 순서는 위협 목록 설정 행과 같다
               const order = sortThreatRows(threatConfigRows ?? []).flatMap(r => (r.config ? [r.config] : []))
               const at = order.findIndex(c => c.provider === currentConfigFinding.provider && c.findingId === currentConfigFinding.id)
               if (at < 0) return undefined
@@ -907,14 +957,14 @@ export default function App() {
         {page === 'Threat' && !findingMissing && !configDetailOpen && (!threatDetailOpen || !currentFinding) && threatView !== 'exceptions' && (
           <ThreatIndex
             findings={visibleFindings}
-            graph={aegiData.graph}
-            evidenceStore={aegiData.evidenceStore}
             views={exceptionResult.views}
             exceptedCount={exceptionResult.summary.exceptedFindings}
             onOpenFinding={id => goThreatFinding(id)}
             onException={findingId => setExceptionTarget({ findingId })}
             onOpenExceptions={() => goThreatExceptions()}
             handling={handlingApi.byFingerprint}
+            risk={riskApi.byKey}
+            piiOf={piiOf}
             fpHints={fpHints}
             syntheticOf={finding => finding.evidenceObservationIds.filter(id => aegiData.evidenceStore.observationsById.get(id)?.provenance.record === 'synthetic').length}
             viewSwitch={list => threatViewSwitch(list.config ? 'config' : 'threats', list.onList)}
@@ -928,6 +978,8 @@ export default function App() {
               },
               collectedAt,
               configCollectedAt: standardResults?.generated_at,
+              risk: riskApi.byKey,
+              piiOf,
             }))}
             gone={goneHandling}
           />
@@ -984,14 +1036,25 @@ export default function App() {
                 setThreatDetailOpen(false)
               })
             }}
+            onOpenGroup={() => {
+              /* 묶음 이름: Threat 목록에서 이 위협의 묶음을 펼친다. 목록에서 왔으면 뒤로 가기로 돌아간다 */
+              focusThreatGroupOf(currentFinding.id)
+              if (threatEntry === 'graph') {
+                goThreatFinding()
+                return
+              }
+              backOr(isListHash(PAGE_HASH.Threat, 'finding'), () => {
+                window.location.hash = PAGE_HASH.Threat
+                setThreatDetailOpen(false)
+              })
+            }}
             onSelectObjectInGraph={objectKey => openGraph({ objectKey, findingIds: [currentFinding.id], evidenceOnly: true })}
             onOpenThreatSpread={(originKey: string, spreadKeys: string[]) => openGraph({ objectKey: originKey, spreadKeys, level: 'object' })}
             onSelectFinding={id => goThreatFinding(id)}
             allFindings={visibleFindings}
-            collectedAt={collectedAt}
             pager={(() => {
-              /* 위협 목록과 같은 순서(심각도 순). 예외로 가린 위협을 열었으면 그 위협만 */
-              const order = sortBySeverity(visibleFindings).map(f => f.id)
+              /* 위협 목록과 같은 순서(탐지 경로 묶음). 예외로 가린 위협을 열었으면 그 위협만 */
+              const order = sortThreats(visibleFindings, riskRankOf).map(f => f.id)
               const at = order.indexOf(currentFinding.id)
               if (at < 0) return undefined
               const go = (id: string) => {
@@ -1007,13 +1070,43 @@ export default function App() {
               }
             })()}
             handlingSlot={
-              <HandlingEditor
-                fingerprint={fingerprintOf(currentFinding)}
-                findingId={currentFinding.id}
-                title={currentFinding.title}
-                record={handlingApi.byFingerprint.get(fingerprintOf(currentFinding))}
-                onSave={handlingApi.save}
-              />
+              <>
+                {/* 위험도와 경로 객체 개인정보 표시는 처리 칸 위에 나란히 둔다(2026-12-04 시안 B) */}
+                <RiskPanels
+                  key={currentFinding.id}
+                  fingerprint={fingerprintOf(currentFinding)}
+                  findingId={currentFinding.id}
+                  title={currentFinding.title}
+                  risk={riskApi.byKey.get(fingerprintOf(currentFinding))}
+                  onSaveRisk={riskApi.save}
+                  targets={sensitivityTargetsById.get(currentFinding.id) ?? []}
+                  objects={aegiData.graph.objectsByKey}
+                  sensitivity={sensitivityApi.byKey}
+                  onSaveSensitivity={sensitivityApi.save}
+                />
+                <HandlingEditor
+                  fingerprint={fingerprintOf(currentFinding)}
+                  findingId={currentFinding.id}
+                  title={currentFinding.title}
+                  record={handlingApi.byFingerprint.get(fingerprintOf(currentFinding))}
+                  onSave={handlingApi.save}
+                />
+              </>
+            }
+            aiSlot={
+              /* AI 조치(2026-12-05). AI 창과 같은 조회 범위와 대화 저장소를 쓴다. 이어서 묻기는 이 위협을 고른 AI 창을 연다 */
+              <Suspense fallback={null}>
+                <AiRemediation
+                  finding={currentFinding}
+                  context={{ evidence: aegiData.evidenceStore, graph: aegiData.graph, eaRows: aegiData.effectiveAccess?.rows, hiddenDefaults: aegiData.hiddenDefaults,
+                    findings: visibleFindings.some(f => f.id === currentFinding.id) ? visibleFindings : [...visibleFindings, currentFinding],
+                    collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
+                    investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
+                    exceptionCounts: { exceptedFindings: exceptionResult.summary.exceptedFindings, review: exceptionResult.summary.review } }}
+                  remote={snapshotId ? { snapshotId, visibleFindings: visibleFindings.length, hideDefaults: !showPlatformDefaults() } : undefined}
+                  onContinue={() => askAssistant({ ...emptySelection(), findingIds: [currentFinding.id] }, '')}
+                />
+              </Suspense>
             }
           />
         )}
@@ -1033,6 +1126,10 @@ export default function App() {
 
         {page === 'Orbs' && <OrbsDemoPage />}
 
+        {page === 'Playground' && (
+          <PlaygroundPage graph={aegiData.graph} findings={visibleFindings} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} credentials={blastRadii(aegiData.graph, aegiData.effectiveAccess?.rows)} handling={handlingApi.byFingerprint} onSelectObject={objectKey => openGraph({ objectKey })} />
+        )}
+
         {page === 'Explorer' && (
           <ScenarioBuilderPage graph={aegiData.graph} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} onSelectObject={(objectKey, path) => openGraph(path ? { path: path.steps.length ? path : undefined, spreadKeys: path.objects, links: path.links, evidenceOnly: true, fit: true, level: 'object' } : { objectKey })} />
         )}
@@ -1050,7 +1147,7 @@ export default function App() {
         <AssistantPanel graph={aegiData.graph} findings={visibleFindings} isOpen={assistantOpen} snapshotId={snapshotId} onClose={() => { setAssistantOpen(false); focusAiLauncher() }} onOpenThreat={findingId => goThreatFinding(findingId)}
           context={{ evidenceStore: aegiData.evidenceStore, effectiveAccess: aegiData.effectiveAccess?.rows, hiddenDefaults: aegiData.hiddenDefaults,
             collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
-            investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions },
+            investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
             exceptionCounts: { exceptedFindings: exceptionResult.summary.exceptedFindings, review: exceptionResult.summary.review },
             workspace: { page, selection: emptySelection() }, seed: assistantSeed,
             currentFinding: exceptionResult.viewsById.get(assistantSeed?.selection.findingIds[0] ?? '')?.finding,

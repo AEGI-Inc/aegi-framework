@@ -1,0 +1,45 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: events
+object_type: EventBridgePartnerSource
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: Arn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-PARTNER-SOURCE-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-13
+        request: {kind: eventbridge_partner_sources}
+        items: EventSources
+    id_expr: Arn
+    properties:
+      arn: Arn
+      name: Name
+      partner_domain: PartnerDomain
+      partner_tenant: PartnerTenant
+      state: State
+      created_by: CreatedBy
+    display:
+      any:
+        - Name
+        - Arn
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]
+      - type: contained_in
+        source: $self
+        target: {type: EventBus, lookup: name, value: Name}
+        basis: stated
+        require: [target]

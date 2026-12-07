@@ -2,8 +2,8 @@
  * Threat Analysis 제목 줄의 보기 바꾸기: 위협 목록, 설정 점검 목록, 예외 목록.
  * 설정 점검은 위협 목록 화면 안의 목록 종류다.
  *
- * 예외는 메뉴 없이 이 보기로만 연다. 조치 목록(옛 #remediation)은 없앴다. 위협 판정 V2 의 권장 조치는
- * 위협 상세의 차단 지점이라 조치 목록이 늘 비었다.
+ * 예외는 메뉴 없이 이 보기로만 연다. 조치 목록(옛 #remediation)은 없앴다. 위협 판정 V2 위협은 정해진 조치가 없어
+ * 조치 목록이 늘 비었다. 조치는 위협 상세의 AI 조치에서 추천받는다(2026-12-05).
  * 주소는 #threat, #threat?view=exceptions 다.
  */
 export type ThreatView = 'threats' | 'exceptions'

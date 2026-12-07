@@ -4,6 +4,7 @@
  * 시험은 임시 폴더의 데이터만 쓴다.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -113,7 +114,6 @@ test('수집 설정: .env 식별값으로 만든다', () => {
     'calendar.readonly',
     'chrome.management.appdetails.readonly',
     'chrome.management.profiles.readonly',
-    'chrome.management.reports.readonly',
     'chrome.management.telemetry.readonly',
     'cloud-identity.devices.readonly',
     'drive.labels.readonly',
@@ -756,6 +756,136 @@ test('비동기 수집: 202 즉시 반환, 진행 상태 API, 중복 실행 차�
     const doneStatus = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string; error: string | null }
     assert.equal(doneStatus.state, 'done')
     assert.equal(doneStatus.error, null)
+  } finally {
+    server.close()
+    local.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('POST /__aegi/collect-cancel 로 실행 중인 수집을 중지하고 state 가 cancelled 로 바뀐다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-collect-cancel-'))
+  const local = openDb(path.join(dir, 'local.sqlite'))
+  await migrate(local)
+
+  let aborted = false
+  let releaseRunner!: () => void
+  const server = await startServer({
+    host: '127.0.0.1',
+    port: 0,
+    env: {},
+    local,
+    logs: null,
+    collectRunner: async (_provider, log, signal) => {
+      log?.('1/4 수집 시작')
+      await new Promise<void>(resolve => {
+        releaseRunner = resolve
+        signal?.addEventListener('abort', () => {
+          aborted = true
+          resolve()
+        }, { once: true })
+      })
+    },
+  })
+
+  try {
+    const addr = server.address() as { port: number }
+    const base = `http://127.0.0.1:${addr.port}`
+
+    // 대기 중 중지 요청은 409
+    const idleCancel = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(idleCancel.status, 409)
+
+    // 수집 시작
+    const startRes = await fetch(`${base}/__aegi/collect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'slack' }),
+    })
+    assert.equal(startRes.status, 202)
+
+    // 중지 요청 -> 200 ok + AbortSignal 전달 + state: cancelled
+    const cancelRes = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(cancelRes.status, 200)
+    assert.equal(aborted, true)
+
+    // finally 정리 대기 후 상태 확인 및 재수집 가능 확인
+    await new Promise(r => setTimeout(r, 30))
+    const st = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string; error: string | null }
+    assert.equal(st.state, 'cancelled')
+    assert.equal(st.error, null)
+
+    const restartRes = await fetch(`${base}/__aegi/collect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'github' }),
+    })
+    assert.equal(restartRes.status, 202)
+    releaseRunner?.()
+  } finally {
+    server.close()
+    local.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('정규화(normalizing) 중 중지는 cancelling → cancelled, 게시(publishing) 중 중지는 409', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-collect-cancel-phase-'))
+  const local = openDb(path.join(dir, 'local.sqlite'))
+  await migrate(local)
+
+  let phaseGate!: () => void
+  let runnerLog!: (line: string) => void
+  let runnerSignal!: AbortSignal
+  const server = await startServer({
+    host: '127.0.0.1',
+    port: 0,
+    env: {},
+    local,
+    logs: null,
+    collectRunner: async (_provider, log, signal) => {
+      runnerLog = log!
+      runnerSignal = signal!
+      await new Promise<void>(resolve => { phaseGate = resolve })
+      if (signal?.aborted) {
+        const { CollectionCancelledError } = await import('../src/pipeline.ts')
+        throw new CollectionCancelledError()
+      }
+      return { snapshotId: 'snap-ok', findings: 1 }
+    },
+  })
+
+  try {
+    const addr = server.address() as { port: number }
+    const base = `http://127.0.0.1:${addr.port}`
+
+    // 1. 정규화 단계 중지 -> 200 state: cancelling -> 종료 후 cancelled
+    const s1 = await fetch(`${base}/__aegi/collect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    assert.equal(s1.status, 202)
+    runnerLog('2/3 정규화 (run r1)')
+    const c1 = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(c1.status, 200)
+    const c1Body = await c1.json() as { ok: boolean; state: string }
+    assert.equal(c1Body.state, 'cancelling')
+    assert.equal(runnerSignal.aborted, true)
+    phaseGate()
+    await new Promise(r => setTimeout(r, 30))
+    const st1 = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string }
+    assert.equal(st1.state, 'cancelled')
+
+    // 2. 게시 단계 중지 -> 409 publishing, 이후 정상 done
+    const s2 = await fetch(`${base}/__aegi/collect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    assert.equal(s2.status, 202)
+    runnerLog('3/3 판정과 게시')
+    const c2 = await fetch(`${base}/__aegi/collect-cancel`, { method: 'POST' })
+    assert.equal(c2.status, 409)
+    const c2Body = await c2.json() as { error: string }
+    assert.equal(c2Body.error, 'publishing')
+    assert.equal(runnerSignal.aborted, false)
+    phaseGate()
+    await new Promise(r => setTimeout(r, 30))
+    const st2 = await (await fetch(`${base}/__aegi/collect-status`)).json() as { state: string }
+    assert.equal(st2.state, 'done')
   } finally {
     server.close()
     local.close()
@@ -1557,7 +1687,7 @@ test('testCredentialConnection(CRED-GW-01 DWD): 21개 DWD 스코프를 점검해
       return { status: 200, headers: {}, body: {} }
     })
     assert.equal(resFull.ok, true)
-    assert.match(resFull.detail, /40개 DWD 스코프 반영/)
+    assert.match(resFull.detail, /39개 DWD 스코프 반영/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /script\.deployments\.readonly/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /gmail\.settings\.basic/)
     assert.match(envFull.GWS_GRANTED_SCOPES, /forms\.body\.readonly/)
@@ -1584,7 +1714,7 @@ test('testCredentialConnection(CRED-GW-01 DWD): 21개 DWD 스코프를 점검해
       return { status: 200, headers: {}, body: {} }
     })
     assert.equal(resPartial.ok, true)
-    assert.match(resPartial.detail, /39개 DWD 스코프 반영/)
+    assert.match(resPartial.detail, /38개 DWD 스코프 반영/)
     assert.match(resPartial.detail, /DWD 미위임: gmail\.settings\.basic/)
     assert.doesNotMatch(envPartial.GWS_GRANTED_SCOPES, /gmail\.settings\.basic/)
     assert.match(envPartial.GWS_GRANTED_SCOPES, /script\.deployments\.readonly/)
@@ -1829,7 +1959,7 @@ test('rateLimitWaitSeconds: Retry-After 우선, 없으면 x-rate-limit-reset, �
   )
 })
 
-test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를 Enterprise id 로 채우지 않으며 resolveSlackTeamId 로 재조회한다', async () => {
+test('Slack OAuth: team 이 비고 워크스페이스 조회 실패 시 SLACK_TEAM_ID 를 Enterprise id 로 채우지 않으며 resolveSlackTeamId 로 재조회한다', async () => {
   const { startOAuth, handleOAuthCallback, resolveSlackTeamId } = await import('../src/oauth.ts')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-slack-team-'))
   try {
@@ -1846,7 +1976,7 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
     )
     const state = new URL(started.authorizeUrl).searchParams.get('state')!
 
-    // team 비어 있고 enterprise 만 있으며 admin.teams.list / auth.test 모두 실패하는 콜백
+    // team 비어 있고 enterprise 만 있으며 auth.teams.list / auth.test 모두 실패하는 콜백
     const outcome = await handleOAuthCallback(
       new URLSearchParams({ code: 'slack-code', state }),
       {
@@ -1866,7 +1996,7 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
               },
             }
           }
-          if (req.url.includes('admin.teams.list')) {
+          if (req.url.includes('auth.teams.list')) {
             return { status: 200, headers: {}, body: { ok: false, error: 'missing_scope' } }
           }
           if (req.url.includes('auth.test')) {
@@ -1892,9 +2022,9 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
     assert.match(failed.reason ?? '', /워크스페이스 id 없음/)
     assert.equal(env.SLACK_TEAM_ID, undefined)
 
-    // 수집 직전 resolveSlackTeamId: admin.teams.list 성공 시 T... 저장
+    // 수집 직전 resolveSlackTeamId: auth.teams.list 성공 시 T... 저장
     const resolved = await resolveSlackTeamId(env, envFile, async req => {
-      if (req.url.includes('admin.teams.list')) {
+      if (req.url.includes('auth.teams.list')) {
         return { status: 200, headers: {}, body: { ok: true, teams: [{ id: 'T0EXAMPLE03' }] } }
       }
       return { status: 404, headers: {}, body: {} }
@@ -2201,4 +2331,98 @@ test('GCP: 프로젝트 ID 를 비우면 자동 탐색한다 (화면 안내 「�
   assert.equal(saKeyFile.gcp?.discoverProjects, true)
 
   assert.equal(collectorConfig({}).gcp, undefined)
+})
+
+test('CRED-GCP-01: 서비스 계정 키(GCP_COLLECTOR_SA_KEY)만 있어도 준비됨(ready)으로 판정되고 연결 확인이 동작한다', async () => {
+  const { generateKeyPairSync } = await import('node:crypto')
+  const { localTokenStatus, saveEnvValues } = await import('../src/env.ts')
+  const { collectorStatus } = await import('../engine/scripts/collect/credentialStatus.ts')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-gcp-sa-'))
+  try {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const saKeyObj = {
+      type: 'service_account',
+      project_id: 'synthetic-proj',
+      private_key_id: 'key-1',
+      private_key: pem,
+      client_email: 'collector@synthetic-proj.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    }
+    const envPath = path.join(tmpDir, '.env.collector')
+    const memEnv: Record<string, string> = {}
+    saveEnvValues({ GCP_COLLECTOR_SA_KEY: JSON.stringify(saKeyObj, null, 2) }, memEnv, envPath)
+    assert.ok(!memEnv.GCP_COLLECTOR_SA_KEY.includes('\n'), '서비스 계정 JSON 키는 한 줄로 저장된다')
+
+    const tokenState = localTokenStatus(memEnv)
+    assert.equal(tokenState.configured.GCP_COLLECTOR_SA_KEY, true)
+    assert.equal(tokenState.hints.GCP_COLLECTOR_SA_KEY, undefined, '비밀 키 원문은 hints 에 노출되지 않는다')
+
+    fs.mkdirSync(path.join(tmpDir, 'scripts', 'collect'), { recursive: true })
+    fs.writeFileSync(path.join(tmpDir, 'scripts', 'collect', 'collector.config.json'), JSON.stringify({ since: '2026-09-17T00:00:00Z' }))
+    const status = collectorStatus(tmpDir)
+    const gcpCred = status.credentials.find(c => c.id === 'CRED-GCP-01')
+    assert.ok(gcpCred, 'CRED-GCP-01 항목이 존재한다')
+    assert.equal(gcpCred.ready, true, 'GCP_COLLECTOR_SA_KEY 만 있어도 ready=true')
+    assert.deepEqual(gcpCred.keys.map(k => k.name), ['GCP_COLLECTOR_SA_KEY'])
+
+    const seenUrls: string[] = []
+    const res = await testCredentialConnection(
+      'CRED-GCP-01',
+      {},
+      memEnv,
+      envPath,
+      async req => {
+        seenUrls.push(req.url)
+        if (req.url === 'https://oauth2.googleapis.com/token') {
+          return { status: 200, headers: {}, body: { access_token: 'ya29.synthetic', expires_in: 3600 } }
+        }
+        if (req.url.startsWith('https://cloudresourcemanager.googleapis.com/v3/projects:search')) {
+          assert.equal(req.headers?.Authorization, 'Bearer ya29.synthetic')
+          return { status: 200, headers: {}, body: { projects: [{ projectId: 'synthetic-proj' }] } }
+        }
+        return { status: 404, headers: {}, body: {} }
+      },
+    )
+    assert.equal(res.ok, true, res.detail)
+    assert.match(res.detail, /GCP Resource Manager 200 OK/)
+    assert.equal(seenUrls.length, 2)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('CRED-GCP-01: 갱신 토큰 교환이 invalid_rapt 또는 invalid_grant(reauth)로 실패하면 서비스 계정 키 안내가 붙는다', async () => {
+  for (const errBody of [
+    { error: 'invalid_rapt', error_description: 'reauth related error (invalid_rapt)' },
+    { error: 'invalid_grant', error_description: 'Token has been expired or revoked (reauth required)' },
+  ]) {
+    const res = await testCredentialConnection(
+      'CRED-GCP-01',
+      {},
+      {
+        GCP_COLLECTOR_CLIENT_ID: 'synthetic.apps.googleusercontent.com',
+        GCP_COLLECTOR_REFRESH_TOKEN: '1//synthetic-refresh',
+      },
+      undefined,
+      async () => ({ status: 400, headers: {}, body: errBody }),
+    )
+    assert.equal(res.ok, false)
+    assert.match(res.detail, /조직의 Google Cloud 재인증 정책에 걸림\. 서비스 계정 키\(GCP_COLLECTOR_SA_KEY\)로 바꾸면 재동의가 필요 없음/)
+  }
+})
+
+test('aegi --help, -h, help 는 서버를 켜지 않고 명령 목록을 보여 주고 끝난다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-help-'))
+  for (const arg of ['--help', '-h', 'help']) {
+    const r = spawnSync(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, '..', 'bin', 'aegi.ts'), arg], {
+      cwd: path.join(import.meta.dirname, '..'),
+      env: { ...process.env, AEGI_DATA_DIR: dir, AEGI_ENV_FILE: path.join(dir, '.env') },
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(r.status, 0, `${arg}: ${r.stderr}`)
+    for (const c of ['start', 'collect', 'import', 'doctor', 'splunk', 'sample', 'reset']) assert.match(r.stdout, new RegExp(`aegi ${c}`), `${arg} 출력에 aegi ${c}`)
+    assert.equal(fs.existsSync(path.join(dir, 'aegi.sqlite')), false, `${arg} 는 DB 를 만들지 않는다`)
+  }
 })

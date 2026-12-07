@@ -1,7 +1,7 @@
 import { hidesAccessGaps, hidesAdapters, isDemoMode } from './demoMode'
 import type { ThreatView } from './findings/ThreatViewSwitch'
 
-export type Page = 'Home' | 'Explorer' | 'Compliance' | 'Threat' | 'Gaps' | 'Credentials' | 'Graph' | 'Adapters' | 'Remediation' | 'Manual' | 'Orbs' | 'Timeline' | 'EventBoard' | 'ConfigFindings'
+export type Page = 'Home' | 'Explorer' | 'Compliance' | 'Threat' | 'Gaps' | 'Credentials' | 'Graph' | 'Adapters' | 'Remediation' | 'Manual' | 'Orbs' | 'Timeline' | 'EventBoard' | 'ConfigFindings' | 'Playground'
 
 /* 화면과 주소를 짝지어 둔다. getInitialPage가 읽는 접두사와 같아야 한다. */
 export const PAGE_HASH: Record<Page, string> = {
@@ -19,6 +19,7 @@ export const PAGE_HASH: Record<Page, string> = {
   Manual: '#manual',
   Orbs: '#orbs',
   ConfigFindings: '#config-findings',
+  Playground: '#scenario-matrix',
 }
 
 /**
@@ -26,6 +27,7 @@ export const PAGE_HASH: Record<Page, string> = {
  * #credentials 는 이제 그래프 자격증명의 피해범위 화면이다. 대장 상세(?id=CRED-… / ACCT-…)만 Adapters 로 보낸다.
  * 제거한 개발용 비교 화면의 옛 주소는 Overview로 보낸다.
  * Scenario Builder(#scenarios)는 Explorer 자리로 옮겼으므로 운영에서는 #explorer 로 보낸다.
+ * 시나리오 매트릭스는 #scenario-matrix. PoC 때 주소 #playground 는 그리로 보낸다.
  * Access Gaps 와 Config Findings 는 없앤 화면이라 운영에서도 Threat 로 보낸다. 공개 데모만 Access Gaps 를 연다(hidesAccessGaps, 메뉴에는 없음).
  * Exceptions 화면은 없앴다. #exceptions(?id=) 와 옛 승인 보기(view=approvals)는 Threat 의 예외 보기로 보낸다.
  * 조치 보기(#remediation)는 없앴다. 위협이 있으면(?finding=) 그 위협 상세로, 없으면 위협 목록으로 보낸다.
@@ -40,6 +42,8 @@ export function legacyHash(hash: string): string | null {
   if (lower.startsWith('#integrations')) return PAGE_HASH.Adapters
   if (lower.startsWith('#credentials') && /[?&]id=(cred|acct)-/.test(lower)) return PAGE_HASH.Adapters + hash.slice('#credentials'.length)
   if (!isDemoMode() && /^#scenarios(?:\?|$)/.test(lower)) return PAGE_HASH.Explorer + hash.slice('#scenarios'.length)
+  /* 시나리오 매트릭스의 옛 주소(PoC 이름 playground) */
+  if (/^#playground(?:\?|$)/.test(lower)) return PAGE_HASH.Playground + hash.slice('#playground'.length)
   /* Access Gaps 상세(?gap=<위협 번호>)는 App 의 redirectGapHash 가 그 위협 상세로 바꾼다. 여기서 목록으로 먼저 보내지 않는다 */
   if (hidesAccessGaps() && /^#access-gaps(?:\?|$)/.test(lower) && !/[?&]gap=/.test(lower)) return PAGE_HASH.Threat
   /* Config Findings 는 없앤 화면이다. SaaS 와 finding 이 있으면 Threat 의 설정 위반 상세로,
@@ -59,7 +63,7 @@ export function legacyHash(hash: string): string | null {
     return query.startsWith('?') ? `${PAGE_HASH.Threat}?view=exceptions&${query.slice(1)}` : `${PAGE_HASH.Threat}?view=exceptions`
   }
   if (/^#threat\?(?:.*&)?view=approvals(?:&|$)/.test(lower)) return `${PAGE_HASH.Threat}?view=exceptions`
-  /* 조치 보기와 조치 상세는 없앴다. 위협 판정 V2 의 권장 조치는 위협 상세의 차단 지점이다 */
+  /* 조치 보기와 조치 상세는 없앴다. 조치는 위협 상세의 AI 조치에서 추천받는다(2026-12-05) */
   if (/^#remediation(?:\?|$)/.test(lower)) {
     const finding = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '').get('finding')
     return finding ? `${PAGE_HASH.Threat}?finding=${encodeURIComponent(finding)}` : PAGE_HASH.Threat
@@ -123,6 +127,7 @@ export function getInitialPage(rawHash?: string): Page {
   if (hash.startsWith('#timeline')) return 'EventBoard'
   if (hash.startsWith('#event-board')) return 'EventBoard'
   if (hash.startsWith('#explorer')) return 'Explorer'
+  if (!isDemoMode() && hash.startsWith('#scenario-matrix')) return 'Playground'
   if (hash.startsWith('#adapters')) return 'Adapters'
   if (hash.startsWith('#credentials')) return 'Credentials'
   if (hash.startsWith('#manual')) return 'Manual'
@@ -225,6 +230,7 @@ export const PAGE_TITLE: Record<Page, string> = {
   Manual: 'Manual',
   Orbs: 'Orbs',
   ConfigFindings: 'Config Findings',
+  Playground: '시나리오 매트릭스',
 }
 
 /** Credentials 상세 주소. 화면(CredentialRiskPage)도 이 함수를 쓴다 */

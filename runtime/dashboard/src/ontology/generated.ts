@@ -1382,7 +1382,7 @@ export const ACTIVITY_SNAPSHOT_GAPS: Record<string, Record<string, string>> = {
 export const THREAT_TYPES = [
   { id: 'unauthorized_access', name: '비인가 접근', meaning: '대상에 읽기, 쓰기, 관리가 모두 없던 사람이 접근을 얻음' },
   { id: 'privilege_escalation', name: '권한 상승', meaning: '대상에 접근이 이미 있던 사람이 더 높은 수준을 얻음' },
-  { id: 'data_exfiltration', name: '데이터 반출', meaning: '조직 안 데이터가 조직 밖 목적지로 실제로 흐름' },
+  { id: 'data_exfiltration', name: '데이터 반출', meaning: '조직 안 데이터가 조직 외부 목적지로 흐르거나, 조직 외부로 확인된 사람이 조직 안 객체에 비인가 접근을 얻음' },
   { id: 'accountability_loss', name: '추적성 상실', meaning: '고정 실행 신원이 주인이 아닌 사람의 호출을 대신해 대상 감사 로그에 호출자가 남지 않음' },
 ] as const
 export type ThreatTypeId = typeof THREAT_TYPES[number]['id']

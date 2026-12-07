@@ -27,7 +27,7 @@ AEGI Framework는 기업의 보안 성숙도와 인프라 여건에 따라 1단�
 ## 2단계 실제 SaaS 테넌트 파일럿
 
 지원 SaaS 중 자사가 쓰는 SaaS만 골라 읽기 전용으로 수집하세요.
-- **수집, 정규화, 판정 지원 9개**: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Google Cloud / Gemini Enterprise, 1Password
+- **수집, 정규화, 판정 지원 10개**: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Microsoft 365(Entra ID), Gemini Enterprise, 1Password, AWS
 
 1. **최소 읽기 권한 확인과 발급**
    - [SaaS 수집 가이드](../../runtime/docs/saas-collection-guide.md)
@@ -62,7 +62,7 @@ AEGI Framework는 기업의 보안 성숙도와 인프라 여건에 따라 1단�
 
 ### 3. 사내 보안 체계와 SIEM, SOAR 통합
 - **온톨로지 활용**: `framework/schema/ontology/*.yaml`을 사내 자산 관리(CMDB)나 SIEM 정규화 어휘로 직접 참조하세요.
-- **연결 규칙 활용**: `framework/connection-rules/rules/*.yaml`의 260개 연결 검증 방법을 사내 보안 점검 체크리스트나 탐지 규칙으로 옮기세요.
+- **연결 규칙 활용**: `framework/connection-rules/rules/*.yaml`의 265개 연결 검증 방법을 사내 보안 점검 체크리스트나 탐지 규칙으로 옮기세요.
 - **위협 매핑과 컴플라이언스 활용**: `framework/threat-mapping/`과 `framework/compliance/`를 사내 리스크 평가와 ISMS-P, ISO 27001 증적 기준선으로 쓰세요.
 
 ### 4. 자사 SaaS 신규 추가

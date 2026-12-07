@@ -55,6 +55,7 @@ runtime_rules:
       accountEnabled: accountEnabled
       signInAudience: signInAudience
       homepage: homepage
+      loginUrl: loginUrl
       replyUrls: replyUrls
       servicePrincipalNames: servicePrincipalNames
       appRoles: appRoles

@@ -2,7 +2,7 @@ import type { FindingV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore, FindingEvidenceLink } from '../model/evidence'
 import type { Provider } from '../model/object'
-import { buildThreatPath, buildThreatV2Path, type PathMode, type ThreatPathLayout } from './threatPathModel'
+import { buildThreatPath, buildThreatV2Path, buildTracePath, type PathMode, type ThreatPathLayout } from './threatPathModel'
 
 /** 위협의 증거 링크. 위협은 증거 링크 id 를 직접 들고 온다 */
 export function findingEvidenceLinks(finding: FindingV2, evidenceStore: EvidenceStore): FindingEvidenceLink[] {
@@ -17,10 +17,15 @@ export function findingPathLayout(
   evidenceStore: EvidenceStore,
   evidenceLinks: FindingEvidenceLink[] = findingEvidenceLinks(finding, evidenceStore)
 ): ThreatPathLayout {
-  // 위협 판정 V2 위협의 잠재 경로는 엔진이 준 경로(path.hops)와 사람(subjects)으로 그린다. 경로가 빈 추적성 상실은 아래 그대로
+  // 위협 판정 V2 위협의 잠재 경로는 엔진이 준 경로(path.hops)와 사람(subjects)으로 그린다
   if (view === 'possible' && finding.threatPath?.hops.length) {
     const v2 = buildThreatV2Path(finding, graph)
     if (v2.nodes.length) return v2
+  }
+  // 경로가 빈 추적성 상실은 자동화와 그 관계(실행 신원, 요청 전달)로 그린다
+  if (view === 'possible' && finding.threatTrace) {
+    const trace = buildTracePath(finding, graph)
+    if (trace.nodes.length) return trace
   }
   return buildThreatPath(view, finding, graph, evidenceLinks, evidenceStore.observationsById)
 }

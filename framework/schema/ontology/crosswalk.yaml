@@ -44,7 +44,7 @@ sources:
   email_match: >-
     Relation 주담당 2026-11-03 결정(decided.email_same_person). 공용 주소 앞부분은 RFC 2142(역할 메일함 이름 — postmaster, abuse, security,
     webmaster, info, sales, support 등)와 흔한 역할 주소에서 골랐다. 자리표시 값과 가린 값의 모양은 join.py, 엔진 join.ts 의 email_address 에 같이 있다. domain_alias(2026-11-08)는 Atlassian 조직 도메인(실측 값 claim_status verified, claim_type dns)과
-    Google Workspace 도메인(admin#directory#domain, verified)에서 읽는다. 실측 dataset-prod3-relineage-20261108 에서 Atlassian 조직 하나가 example.com 과
+    Google Workspace 도메인(admin#directory#domain, verified)에서 읽는다. 실측에서 Atlassian 조직 하나가 example.com 과
     example.org 를 둘 다 DNS 로 확인했고, Okta login 은 example.com, GitHub 조직 확인 도메인 메일은 example.org 라 같은 주소 줄로는 안 이어졌다
   kinds: >-
     키 종류 · 단계 — docs/Link_Schema_v3.md 「맞추는 방법」(M1–M4) · 「허브 구조」. 관계와 Link 의 경계 — docs/Relation_Schema_v3.md
@@ -139,6 +139,23 @@ kinds:
     now_in: [cross.ts:runs_as]
     note: 비밀 값은 원문 대신 sha256 지문으로 비교한다(D-21). 코드가 아니라 스크립트 속성에 둔 값은 API 로 못 읽어 a 쪽이 빈다
 
+  secret_reference:
+    meaning: 자동화 정의가 비밀 보관소의 항목을 비밀 참조(금고 · 항목 이름이나 ID)로 글자 그대로 적어 두고 그 항목이 있으면, 그 자동화는 그 항목의 비밀로 행동한다
+    a: [Automation]
+    b: [Credential]
+    same: casefold
+    evidence: stated
+    tier: config_name
+    makes: {relation: runs_as, from: a, to: b}
+    target_missing: report
+    note: >-
+      두 값 모두 벤더 설정이다 — GitHub Actions 워크플로 파일에 글자로 적힌 1Password 비밀 참조 op://<금고>/<항목>/[<섹션>/]<필드>
+      (수집기 GH-10 요약 workflow_definition.op_refs, 앞 두 조각만 남긴다)와 1Password 항목 목록(OP-02 items)의 금고 · 항목 이름과 ID.
+      참조는 대소문자를 가리지 않고 이름이나 ID 로 쓴다(https://developer.1password.com/docs/cli/secret-reference-syntax/).
+      변수($APP_ENV, ${{ }})로 조립한 참조와 이름 · ID 를 섞어 쓴 참조는 잇지 않는다. 같은 금고 · 항목 이름이 둘이면 잇지 않는다(unique_match).
+      비밀 값은 파일에도 수집에도 없다. 워크플로가 쓰는 서비스 계정 토큰은 저장소 시크릿이라 어느 서비스 계정인지 설정에서 모르므로, 비밀 이름이나
+      Action 이름(1password/load-secrets-action)으로는 잇지 않는다. 효과는 secret_fingerprint 와 같은 runs_as Automation>Credential 이다
+
   tenant_pointer:
     meaning: 연동 앱 설정이 다른 SaaS 의 테넌트를 이름(조직 이름 · 도메인)으로 가리키고 그 이름의 테넌트가 있으면, 그 앱은 그 테넌트에 붙어 있다
     a: [Integration]
@@ -228,7 +245,11 @@ kinds:
       (WorkflowConnectorEndpoint, 워크플로에 contained_in), 입력에 글자로 넣은 저장소 · 프로젝트 키 · 스프레드시트 id 가 상대 자원이다(SL-17
       admin.workflows.search 의 steps[].inputs). 단계는 커넥터 토큰(credential_source END_USER · BUILDER)으로 부르고 그 토큰이 어느 계정 것인지는
       Slack 이 주지 않는다. Jira 프로젝트 키는 사이트마다 따로라 같은 키가 둘이면 잇지 않는다(unique_match). groundtruth github-slack
-      slack_workflow_connector_github, slack-atlassian slack_workflow_connector_jira, gws-slack slack_workflow_google
+      slack_workflow_connector_github, slack-atlassian slack_workflow_connector_jira, gws-slack slack_workflow_google.
+      Salesforce Flow 가 부르는 Apex 본문에 글자로 적힌 Jira 프로젝트 키 · Confluence 스페이스 키도 같은 칸으로 잇는다 — 키마다 통로
+      (ApexCalloutEndpoint, Apex 클래스에 contained_in). Apex 는 본문의 callout:<이름> Named Credential 로 부른다(ApexClass runs_as NamedCredential).
+      키는 Tooling API ApexClass Body 의 Map 글자('project' => new Map<String, Object>{ 'key' => 'SEC' })나 REST 경로 · JSON 본문에서 읽고, 본문은 남기지 않는다.
+      groundtruth atlassian-salesforce named_credential_atlassian_token 을 사이트가 아니라 프로젝트 · 스페이스까지 좁힌 것이다(SC-ATL-01~06 의 JiraSecIssue → SEC, OppToConfluenceWiki → SALESWIKI)
 
   vendor_app_pair:
     meaning: >-
@@ -251,21 +272,151 @@ kinds:
 
   credential_endpoint:
     meaning: >-
-      자격증명이 부르는 주소의 호스트가 다른 SaaS 테넌트의 주소 호스트면, 그 자격증명은 그 테넌트에 권한이 있다
+      자격증명이 부르는 주소의 호스트가 다른 SaaS 테넌트 또는 AWS 자원(Lambda Function URL · S3 버킷)의 주소 호스트면, 그 자격증명은 그 대상에 권한이 있다
       (세기는 자격증명에 넣은 계정의 권한이라 설정에서는 모른다)
     a: [Credential]
-    b: [Tenant]
+    b: [Tenant, Resource]
     same: casefold
     evidence: stated
     tier: config_name
     makes: {relation: has_role_on, from: a, to: b}
     target_missing: report
     note: >-
-      두 값 모두 벤더 설정이다 — Salesforce Named Credential 의 Endpoint(SOQL NamedCredential), Atlassian 사이트의 baseUrl(serverInfo).
+      두 값 모두 벤더 설정이다 — Salesforce Named Credential 의 Endpoint(SOQL NamedCredential), Atlassian 사이트의 baseUrl(serverInfo) 및 AWS LambdaFunction.function_url_host · S3Bucket.bucket_name.
       groundtruth atlassian-salesforce named_credential_atlassian_token: Named Credential 이 Atlassian 사이트 주소를 가리키고 External
       Credential 에 Atlassian 계정 이메일과 API 토큰을 넣어 Jira · Confluence REST 를 부른다. 역할(세기)은 관계 행에 없어 효과의 G 는
       세기 모름(role_rank_unknown)이다. 범위를 정한 토큰(api.atlassian.com/ex/jira/<cloudId>)과, Endpoint 가 빈 새 꼴(주소가 설정 감사 기록에만
       남는다)은 이 칸 표시로 못 잇는다. 옛 대시보드에 없던 규칙이라 now_in 이 없다
+
+  workload_federation:
+    meaning: >-
+      클라우드 · SaaS 의 워크로드 신원(Snowflake SERVICE 사용자 · Entra FederatedIdentityCredential · AWS IAMRole)이 OIDC subject 로
+      외부 저장소(GitHub Repository) 또는 외부 테넌트(GitHub Enterprise 감사 로그 스트림)를 신뢰하면, 그 주체가 이 신원으로 인증할 수 있다
+    a: [Principal, Credential]
+    b: [Resource, Tenant]
+    same: casefold
+    evidence: stated
+    tier: config_name
+    makes: {link: [{level: disclosed_relation}], link_kind: workload_federation}
+    target_missing: report
+    note: >-
+      두 값 모두 벤더 설정이다 — Snowflake User.workload_identity.subject · Entra FederatedIdentityCredential.subject 의
+      GitHub Actions OIDC subject("repo:<owner>/<repo>:...")와 GitHub 저장소의 full_name.
+      Relation_Schema_v3 17종 관계에는 Principal · Credential ↔ Resource 워크로드 신뢰 관계가 없어
+      Link(disclosed_relation, link_kind workload_federation)로 남긴다.
+      판정 시 CrosswalkEdgeProjector 와 addM365VendorEdges 가 이 규칙을 읽어 Repository → 대상 신원 실행 신원 간선으로 투영한다
+      (SC-SNOW-04·29, SC-M365-23·24)
+
+  aws_role_assumption:
+    meaning: 외부 SaaS 연동이 AWS IAM 역할 ARN 을 설정으로 적어 두고 그 역할이 있으면, 그 연동은 그 역할로 동작한다
+    a: [Integration]
+    b: [Principal]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: acts_as, from: a, to: b}
+    target_missing: report
+    note: Snowflake StorageIntegration.storage_aws_role_arn 과 AWS IAMRole.arn 을 잇는다
+
+  storage_location:
+    meaning: 외부 SaaS 연동이 허용 경로(s3://버킷/...)로 AWS S3 버킷을 가리키고 그 버킷이 있으면, 그 연동은 그 버킷에 접근 권한이 있다
+    a: [Integration]
+    b: [Resource]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: has_role_on, from: a, to: b}
+    target_missing: report
+    note: Snowflake StorageIntegration.storage_allowed_locations 의 s3://<버킷>/... 와 AWS S3Bucket.bucket_name 을 잇는다
+
+  channel_access:
+    meaning: 외부 연동(AWS Chatbot 채널 설정 · Snowflake 알림 통합)이 대상 SaaS 의 대화·채널 ID 또는 AWS SNS 주제 ARN 을 설정으로 적어 두고 그 대상이 있으면, 그 연동은 해당 채널에 접근 권한이 있다
+    a: [Integration]
+    b: [Resource]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: has_role_on, from: a, to: b}
+    target_missing: report
+    note: AWS Chatbot Slack/Teams 채널 설정(slack_channel_id · channel_id)과 Slack conversation · Microsoft Teams Channel, 그리고 Snowflake NotificationIntegration.aws_sns_topic_arn 과 AWS SNSTopic.arn 을 잇는다
+
+  encryption_key_use:
+    meaning: 외부 SaaS 연동이 암호화 키(KMS 키 ARN 또는 키 ID)를 설정으로 적어 두고 그 키가 있으면, 그 연동은 그 키를 사용한다
+    a: [Integration]
+    b: [Resource]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: has_role_on, from: a, to: b}
+    target_missing: report
+    note: Snowflake ExternalVolume.storage_locations[].encryption.kms_key_id 와 AWS KMSKey(arn 또는 key_id)를 잇는다
+
+  automation_trigger_source:
+    meaning: 자동화가 트리거·원천(SNS 주제 ARN · GitHub 저장소)을 설정으로 적어 두고 그 자원이 있으면, 그 자동화는 그 자원에서 시작된다
+    a: [Automation]
+    b: [Resource]
+    same: casefold
+    evidence: stated
+    tier: config_id
+    makes: {relation: triggered_by, from: a, to: b}
+    target_missing: report
+    note: Snowflake Pipe.aws_sns_topic → AWS SNSTopic.arn, AWS CodeBuildProject.source.location → GitHub Repository.full_name 을 잇는다
+
+  automation_runs_as:
+    meaning: 자동화가 실행 시 사용하는 IAM 역할 ARN 을 설정으로 적어 두고 그 역할이 있으면, 그 자동화는 그 역할로 동작한다
+    a: [Automation]
+    b: [Principal]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: runs_as, from: a, to: b}
+    target_missing: report
+    note: AWS CodeBuild 프로젝트의 serviceRole ARN 과 AWS IAMRole.arn 을 잇는다
+
+  identity_center_federation:
+    meaning: IdP 앱(Entra ServicePrincipal)의 로그인 주소가 AWS Identity Center 의 IdentityStoreId 를 가리키고 그 인스턴스가 있으면, 그 앱은 그 인스턴스에 연동된다
+    a: [Integration]
+    b: [Integration]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {relation: has_role_on, from: a, to: b}
+    target_missing: report
+    note: AWS IdentityCenterInstance 의 interface 가 Tenant 가 아니라 Integration 이므로 tenant_pointer 대신 has_role_on(Integration→Integration)을 사용한다
+
+  aws_role_reference:
+    meaning: 저장소의 워크플로·Actions 변수 정의에 AWS IAM 역할 ARN 이 적혀 있고 그 역할이 있으면, 그 저장소는 그 역할을 참조한다
+    a: [Resource]
+    b: [Principal]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {link: [{level: disclosed_relation}], link_kind: aws_role_reference}
+    target_missing: report
+    note: GitHub Repository 의 워크플로 정의(workflow_definition.aws_role_refs) 및 Actions 변수(actions_variables[].variable.aws_role_refs)의 IAM 역할 ARN 과 AWS IAMRole.arn 을 잇는다
+
+  credential_tenant:
+    meaning: 자격증명(비밀 보관소 항목)의 로그인 주소가 다른 클라우드 테넌트(AWS 계정 번호 로그인 주소)를 가리키고 그 테넌트가 있으면, 그 항목은 그 테넌트의 자격증명이다
+    a: [Credential]
+    b: [Tenant]
+    same: exact
+    evidence: stated
+    tier: config_id
+    makes: {link: [{level: disclosed_relation}], link_kind: credential_tenant}
+    target_missing: report
+    note: 1Password 항목(op item list urls[].href)의 https://<12자리 계정>.signin.aws.amazon.com 주소에서 12자리 계정 번호를 뽑아 AWS Account.account_id 와 잇는다. 계정 별칭 주소(<별칭>.signin.aws.amazon.com)는 잇지 않는다
+
+  saml_role_assignment:
+    meaning: IdP(Okta) AWS 앱 배정·그룹 규칙이 가리키는 AWS IAM 역할과 실제 AWS IAM 역할이 같으면, 그 주체는 이 역할로 이어진다
+    method: M2
+    a: [Principal]
+    b: [Principal]
+    same: casefold
+    evidence: stated
+    tier: config_name
+    makes: {link: [{level: disclosed_relation}], link_kind: saml_role_assignment}
+    target_missing: report
+    note: Okta AWS Account Federation 앱의 사용자·그룹 배정 samlRoles[]/role 과 그룹 이름 규칙(aws#<라벨>#<역할>#<계정>, Okta 기본 Group Filter aws_<계정>_<역할>)을 AWS IAMRole 과 잇는다
 
   vendor_foreign_key:
     meaning: IdP 가 대상 앱의 계정 id 를 적어 줬으면(프로비저닝), 두 계정은 벤더가 가리킨 같은 사람이다
@@ -394,9 +545,16 @@ kinds:
 #   pointer                 이 값이 상대를 가리킨다 — 상대가 없으면 키 종류의 target_missing 을 따른다
 #   transform               same 으로 맞추기 전에 값을 고친다 — {strip_suffix: 글자} · {require_suffix: 글자} (끝이 그 글자면 떼고,
 #                           아니면 빈 값 — 그 칸이 이 종류의 값이 아니다) · {map: {값: 짝 이름}} (표에 있는 값만 짝 이름으로, 없으면 빈 값) ·
-#                           email_domain (@ 뒤) ·
+#                           {const: 글자} (값이 비지 않은 객체를 고정 키 이름으로 투영 — 전역 API 호스트 · 커넥터 데이터 소스 대조용) ·
+#                           email_domain (@ 뒤) · oidc_github_repo (repo:ORG/REPO:... → ORG/REPO) ·
 #                           {path_segment_after: 글자} (주소 경로를 / 로 나눠 그 글자인 첫 조각의 바로 다음 조각. 없으면 빈 값) ·
-#                           url_host (절대 주소의 호스트 이름, 소문자, 포트 뺌. 스킴이 없으면 빈 값)
+#                           url_host (절대 주소의 호스트 이름, 소문자, 포트 뺌. 스킴이 없으면 빈 값) ·
+#                           arn_account (ARN arn:<partition>:<service>:<region>:<account>:... 의 다섯 번째 조각, 12자리 숫자가 아니면 빈 값) ·
+#                           s3_bucket (s3:// 뒤 첫 조각인 버킷 이름, s3:// 가 아니면 빈 값) ·
+#                           okta_aws_group_role (aws#<라벨>#<역할>#<계정> 또는 Okta 기본 Group Filter aws_<계정>_<역할> → <계정>:<역할>) ·
+#                           salesforce_org_15 (Salesforce 15/18자리 조직 ID 앞 15자리) ·
+#                           lambda_url_host (*.lambda-url.<region>.on.aws 호스트만 통과) ·
+#                           s3_bucket_host (<bucket>.s3(.<region>)?.amazonaws.com → <bucket>)
 #   where                   값을 가진 객체에 더 맞아야 하는 것 (ontology/match.py 식. 자리 self · parent — parent 는 references.parent)
 #   records                 만든 연결에 남기는 칸 {이름: path}
 #   link_material           이 객체는 Object 가 아니라 Link 재료다(오브젝트 모델 v1 의 link_only) — 투영된 묶음에 없을 수 있어
@@ -413,6 +571,12 @@ fields:
 - {kind: secret_fingerprint, side: a, provider: gws, object_type: Project, path: properties.webhook_url_sha256, pointer: true}
 - {kind: secret_fingerprint, side: a, provider: atlassian, object_type: AutomationRule, path: properties.request_secret_fingerprints, where: {self: {property: {state: ENABLED}}}, to: {provider: slack, object_type: incoming-webhook}, pointer: true, unique_match: true}
 - {kind: secret_fingerprint, side: b, provider: slack, object_type: incoming-webhook, path: properties.webhook_url_sha256}
+# Snowflake 알림 통합(TYPE=WEBHOOK)의 Slack 웹훅 주소. 수집기가 주소를 지문으로만 남긴다(SNOW-02 notification_hook.webhook_url)
+- {kind: secret_fingerprint, side: a, provider: snowflake, object_type: NotificationIntegration, path: properties.webhook_url_sha256, where: {self: {property: {enabled: true}}}, to: {provider: slack, object_type: incoming-webhook}, pointer: true, unique_match: true}
+# 비밀 참조 — GitHub 워크플로 파일의 op://<금고>/<항목>/... 를 1Password 항목에 잇는다. 항목 쪽은 Profile 이 같은 꼴로 만든 두 칸(이름 · ID)
+- {kind: secret_reference, side: a, provider: github, object_type: Workflow, path: "properties.definition.op_refs[].ref", to: {provider: onepassword, object_type: Item}, pointer: true, unique_match: true}
+- {kind: secret_reference, side: b, provider: onepassword, object_type: Item, path: properties.secret_ref_by_name}
+- {kind: secret_reference, side: b, provider: onepassword, object_type: Item, path: properties.secret_ref_by_id}
 # 테넌트 가리킴 — Okta 앱 설정이 가리키는 GitHub 조직 · 엔터프라이즈, Slack 워크스페이스 · 엔터프라이즈, GWS 도메인
 - {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.githubOrg, to: {provider: github, object_type: Organization}, pointer: true}
 - {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.githubEnterprise, to: {provider: github, object_type: Enterprise}, pointer: true}
@@ -428,13 +592,44 @@ fields:
 - {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.instance_uri, transform: [url_host, {require_suffix: .atlassian.net}], where: {self: {property: {dataSource: confluence}}}, to: {provider: atlassian, object_type: site}, pointer: true, unique_match: true}
 - {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.instance_uri, transform: [url_host], where: {self: {property: {dataSource: salesforce}}}, to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
 - {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.action_owner_login, where: {self: {property: {dataSource: github}}}, to: {provider: github, object_type: Organization}, pointer: true, unique_match: true}
+# Gemini DataConnector / DataStore 의 data_source · dataSource 이름으로 상대 SaaS 테넌트를 가리키는 경우 (SC-GEM-08·09·28)
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {jira: atlassian, confluence: atlassian, atlassian: atlassian}}], to: {provider: atlassian, object_type: [site, Site]}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {salesforce: salesforce, sfdc: salesforce}}], to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {github: github}}], to: {provider: github, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {sharepoint: microsoft, onedrive: microsoft, teams: microsoft, outlook: microsoft, microsoft: microsoft}}], to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {slack: slack}}], to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: DataConnector, path: properties.data_source, transform: [{map: {google_drive: gws, gdrive: gws, drive: gws, gws: gws}}], to: {provider: gws, object_type: Customer}, pointer: true, unique_match: true}
+# Atlassian RovoConnector 가 가리키는 M365 테넌트 (SC-M365-32·33·34)
+- {kind: tenant_pointer, side: a, provider: atlassian, object_type: RovoConnector, path: properties.connector_type, transform: [{map: {sharepoint: microsoft, onedrive: microsoft, teams: microsoft, outlook: microsoft, microsoft: microsoft, entra: microsoft}}], to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
+# data_source · connector_type 리터럴 provider 이름에 대응하는 테넌트 side: b (unique_match 로 단일 테넌트만 확정)
+- {kind: tenant_pointer, side: b, provider: atlassian, object_type: site, path: identifiers.id, transform: [{const: atlassian}]}
+- {kind: tenant_pointer, side: b, provider: atlassian, object_type: Site, path: identifiers.id, transform: [{const: atlassian}]}
+- {kind: tenant_pointer, side: b, provider: salesforce, object_type: Organization, path: identifiers.id, transform: [{const: salesforce}]}
+- {kind: tenant_pointer, side: b, provider: github, object_type: Organization, path: identifiers.id, transform: [{const: github}]}
+- {kind: tenant_pointer, side: b, provider: microsoft, object_type: Tenant, path: identifiers.id, transform: [{const: microsoft}]}
+- {kind: tenant_pointer, side: b, provider: slack, object_type: workspace, path: identifiers.id, transform: [{const: slack}]}
+- {kind: tenant_pointer, side: b, provider: slack, object_type: '200.team', path: identifiers.id, transform: [{const: slack}]}
+- {kind: tenant_pointer, side: b, provider: gws, object_type: Customer, path: identifiers.id, transform: [{const: gws}]}
 - {kind: tenant_pointer, side: b, provider: atlassian, object_type: site, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
 - {kind: tenant_pointer, side: b, provider: github, object_type: Organization, path: properties.login}
 - {kind: tenant_pointer, side: b, provider: github, object_type: Enterprise, path: properties.slug}
 - {kind: tenant_pointer, side: b, provider: slack, object_type: workspace, path: properties.domain}
 - {kind: tenant_pointer, side: b, provider: slack, object_type: enterprise, path: properties.domain}
 - {kind: tenant_pointer, side: b, provider: gws, object_type: Customer, path: properties.customerDomain}
+# Okta SAML 앱의 settings.signOn.ssoAcsUrl 은 그 앱이 로그인시키는 서비스의 ACS 주소다. Snowflake 의 ACS 는 https://<계정 주소>/fed/login 이라
+# (CREATE SECURITY INTEGRATION SAML2 의 SAML2_SNOWFLAKE_ACS_URL) 그 호스트를 Snowflake Account 의 host 와 맞춘다(2026-11-20 체험 계정 실측)
+- {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.settings.signOn.ssoAcsUrl, transform: [url_host, {require_suffix: .snowflakecomputing.com}], where: {self: {property: {signOnMode: SAML_2_0}}}, to: {provider: snowflake, object_type: Account}, pointer: true}
+- {kind: tenant_pointer, side: b, provider: snowflake, object_type: Account, path: properties.host, transform: [url_host, {require_suffix: .snowflakecomputing.com}]}
 - {kind: tenant_pointer, side: b, provider: gws, object_type: User, path: properties.primaryEmail, transform: [email_domain], end: references.tenant}
+# Okta Atlassian Cloud 앱(OIN 키 이름 atlassian)의 settings.app.jiraUrl · confluenceUrl 은 그 앱이 로그인 · 프로비저닝하는 Atlassian 사이트 주소다.
+# 실측 수집본의 사이트 객체는 Jira serverInfo(ServerInformation, baseUrl)라 그 호스트와 맞춘다 (2026-12-02 4회차 실측: example.atlassian.net)
+- {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.settings.app.jiraUrl, transform: [url_host, {require_suffix: .atlassian.net}], where: {self: {property: {name: atlassian}}}, to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.settings.app.confluenceUrl, transform: [url_host, {require_suffix: .atlassian.net}], where: {self: {property: {name: atlassian}}}, to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: atlassian, object_type: ServerInformation, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
+# Okta OIDC 앱의 redirect URI(settings.oauthClient.redirect_uris)가 <계정>.1password.com 이면 그 1Password 계정의 SSO 로그인 앱이다
+# (1Password Unlock with SSO 의 Okta 설정: redirect URI https://<계정>.1password.com/sso/oidc/redirect/). 2026-12-02 4회차 실측: example.1password.com
+- {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: "properties.settings.oauthClient.redirect_uris[]", transform: [url_host, {require_suffix: .1password.com}], where: {self: {property: {signOnMode: OPENID_CONNECT}}}, to: {provider: onepassword, object_type: Account}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: onepassword, object_type: Account, path: properties.url, transform: [url_host, {require_suffix: .1password.com}]}
 # Okta 외부 IdP(OK-18, type MICROSOFT 등 OIDC)의 클라이언트 id 는 그 IdP 가 쓰는 Entra 앱 등록의 appId 다. 맞는 Entra 앱이 든 테넌트에 붙어 있다.
 # 2026-11-20 4회차 실측: Okta IdP 「Microsoft Entra (AEGI M365)」의 client_id 가 Entra 단일 테넌트 앱 「AEGI Okta Sign-in」의 appId 와 같다
 - {kind: tenant_pointer, side: a, provider: okta, object_type: IdentityProvider, path: properties.client_id, to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
@@ -442,6 +637,121 @@ fields:
 # Entra 엔터프라이즈 앱(Salesforce 갤러리 SAML)의 앱 등록 식별자(identifierUris, SAML Entity ID)가 Salesforce 조직 주소면 그 조직에 붙어 있다
 - {kind: tenant_pointer, side: a, provider: microsoft, object_type: Application, path: properties.identifierUris, transform: [url_host, {require_suffix: .my.salesforce.com}], to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
 - {kind: tenant_pointer, side: b, provider: salesforce, object_type: Organization, path: properties.api_instance_host, transform: [{require_suffix: .my.salesforce.com}]}
+# Okta AWS Account Federation 앱의 settings.app.identityProviderArn 에서 추출한 12자리 AWS 계정 ID가 AWS Account.account_id 와 맞으면 잇는다
+- {kind: tenant_pointer, side: a, provider: okta, object_type: Application, path: properties.identityProviderArn, transform: [arn_account], to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: aws, object_type: Account, path: properties.account_id}
+# AWS SAML 공급자 → IdP 테넌트 (Entra sts.windows.net/<tenantId>, Okta sso_url_host, Google accounts.google.com)
+- {kind: tenant_pointer, side: a, provider: aws, object_type: SAMLProvider, path: properties.entity_id, transform: [{path_segment_after: sts.windows.net}], to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: microsoft, object_type: Tenant, path: identifiers.id}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: SAMLProvider, path: properties.sso_url_host, transform: [{require_suffix: .okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: SAMLProvider, path: properties.sso_url_host, transform: [{require_suffix: .oktapreview.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: SAMLProvider, path: properties.sso_url_host, transform: [{require_suffix: .okta-emea.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: okta, object_type: org, path: properties.subdomain}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: SAMLProvider, path: properties.entity_id, transform: [url_host, {map: {'accounts.google.com': gws}}], to: {provider: gws, object_type: Customer}, pointer: true, unique_match: true}
+# Okta → AWS IAMRole (SAML 배정 samlRoles[]/role 및 Group Mapping 정규식 aws#<라벨>#<역할>#<계정>)
+- {kind: saml_role_assignment, side: a, provider: okta, object_type: ApplicationGroupAssignment, path: properties.saml_roles, end: references.grantee, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: a, provider: okta, object_type: ApplicationGroupAssignment, path: properties.role, end: references.grantee, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: a, provider: okta, object_type: AppUser, path: properties.saml_roles, end: references.grantee, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: a, provider: okta, object_type: AppUser, path: properties.role, end: references.grantee, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: b, provider: aws, object_type: IAMRole, path: properties.role_name}
+- {kind: saml_role_assignment, side: a, provider: okta, object_type: Group, path: properties.name, transform: [okta_aws_group_role], to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: b, provider: aws, object_type: IAMRole, path: properties.account_role_key}
+- {kind: saml_role_assignment, side: a, provider: microsoft, object_type: AppRoleAssignment, path: properties.app_role_value, transform: [aws_saml_role_arn], end: references.grantee, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: a, provider: gws, object_type: User, path: properties.aws_role_arns, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: saml_role_assignment, side: b, provider: aws, object_type: IAMRole, path: properties.arn}
+# Entra ServicePrincipal loginUrl(d-[a-z0-9]{10}) → AWS IdentityCenterInstance
+- {kind: identity_center_federation, side: a, provider: microsoft, object_type: ServicePrincipal, path: properties.loginUrl, transform: [aws_identity_store_id], to: {provider: aws, object_type: IdentityCenterInstance}, pointer: true, unique_match: true}
+- {kind: identity_center_federation, side: b, provider: aws, object_type: IdentityCenterInstance, path: properties.identity_store_id}
+# GitHub 워크플로·Actions 변수 안 IAM 역할 ARN → AWS IAMRole
+- {kind: aws_role_reference, side: a, provider: github, object_type: Repository, path: "properties.actions_variables[].variable.aws_role_refs[]", to: {provider: aws, object_type: IAMRole}, pointer: true}
+- {kind: aws_role_reference, side: a, provider: github, object_type: Repository, path: "properties.workflow_aws_role_refs[]", to: {provider: aws, object_type: IAMRole}, pointer: true}
+- {kind: aws_role_reference, side: b, provider: aws, object_type: IAMRole, path: properties.arn}
+# 1Password 항목 로그인 주소(https://<12자리>.signin.aws.amazon.com) → AWS Account
+- {kind: credential_tenant, side: a, provider: onepassword, object_type: Item, path: "properties.urls[]", transform: [aws_signin_account], to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
+- {kind: credential_tenant, side: b, provider: aws, object_type: Account, path: properties.account_id}
+# AWS Identity Center 사용자·그룹 ↔ IdP(Okta·Microsoft·GWS) 사용자·그룹
+- {kind: vendor_foreign_key, side: a, provider: okta, object_type: User, path: identifiers.id, to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: vendor_foreign_key, side: a, provider: microsoft, object_type: User, path: identifiers.id, to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: vendor_foreign_key, side: b, provider: aws, object_type: IdentityCenterUser, path: "properties.external_ids[].id"}
+- {kind: vendor_foreign_key, side: a, provider: okta, object_type: Group, path: identifiers.id, to: {provider: aws, object_type: IdentityCenterGroup}}
+- {kind: vendor_foreign_key, side: a, provider: microsoft, object_type: Group, path: identifiers.id, to: {provider: aws, object_type: IdentityCenterGroup}}
+- {kind: vendor_foreign_key, side: b, provider: aws, object_type: IdentityCenterGroup, path: "properties.external_ids[].id"}
+- {kind: federated_subject, side: a, provider: okta, object_type: User, path: properties.login, to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: federated_subject, side: a, provider: microsoft, object_type: User, path: properties.userPrincipalName, to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: federated_subject, side: b, provider: aws, object_type: IdentityCenterUser, path: properties.user_name}
+- {kind: natural_key, side: b, provider: aws, object_type: IdentityCenterUser, path: properties.emails, transform: [email_address]}
+- {kind: natural_key, side: a, provider: okta, object_type: User, path: properties.login, transform: [email_address], to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.primaryEmail, transform: [email_address], to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: natural_key, side: a, provider: microsoft, object_type: User, path: properties.userPrincipalName, transform: [email_address], where: {self: {property: {userType: {not: [Guest]}}}}, to: {provider: aws, object_type: IdentityCenterUser}}
+- {kind: natural_key, side: a, provider: microsoft, object_type: User, path: properties.mail, transform: [email_address], where: {self: {property: {userType: {not: [Guest]}}}}, to: {provider: aws, object_type: IdentityCenterUser}}
+# GitHub OIDC 조직 전체 신뢰(repo:<org>/*)
+- {kind: workload_federation, side: a, provider: aws, object_type: IAMRole, path: properties.trusted_oidc_github_orgs, to: {provider: github, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: workload_federation, side: b, provider: github, object_type: Organization, path: properties.login}
+# Snowflake ApiIntegration · NotificationIntegration · CatalogIntegration → AWS IAMRole · Account
+- {kind: aws_role_assumption, side: a, provider: snowflake, object_type: ApiIntegration, path: properties.api_aws_role_arn, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: aws_role_assumption, side: a, provider: snowflake, object_type: NotificationIntegration, path: properties.aws_sns_role_arn, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: aws_role_assumption, side: a, provider: snowflake, object_type: CatalogIntegration, path: properties.glue_aws_role_arn, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: snowflake, object_type: NotificationIntegration, path: properties.aws_sns_topic_arn, transform: [arn_account], to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
+- {kind: channel_access, side: a, provider: snowflake, object_type: NotificationIntegration, path: properties.aws_sns_topic_arn, to: {provider: aws, object_type: SNSTopic}, pointer: true}
+- {kind: channel_access, side: b, provider: aws, object_type: SNSTopic, path: properties.arn}
+- {kind: automation_trigger_source, side: a, provider: snowflake, object_type: Pipe, path: properties.aws_sns_topic, to: {provider: aws, object_type: SNSTopic}, pointer: true}
+- {kind: automation_trigger_source, side: b, provider: aws, object_type: SNSTopic, path: properties.arn}
+- {kind: storage_location, side: a, provider: snowflake, object_type: Stage, path: properties.url, transform: [s3_bucket], to: {provider: aws, object_type: S3Bucket}, pointer: true}
+- {kind: storage_location, side: a, provider: snowflake, object_type: ExternalVolume, path: "properties.storage_locations[].storage_base_url", transform: [s3_bucket], to: {provider: aws, object_type: S3Bucket}, pointer: true}
+- {kind: aws_role_assumption, side: a, provider: snowflake, object_type: ExternalVolume, path: "properties.storage_locations[].storage_aws_role_arn", to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: encryption_key_use, side: a, provider: snowflake, object_type: ExternalVolume, path: "properties.storage_locations[].encryption.kms_key_id", to: {provider: aws, object_type: KMSKey}, pointer: true}
+- {kind: encryption_key_use, side: b, provider: aws, object_type: KMSKey, path: properties.arn}
+- {kind: encryption_key_use, side: b, provider: aws, object_type: KMSKey, path: properties.key_id}
+# GCP BigQueryConnection aws.accessRole.iamRoleId → AWS IAMRole
+- {kind: aws_role_assumption, side: a, provider: gcp, object_type: BigQueryConnection, path: properties.aws.accessRole.iamRoleId, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+# AWS CodeBuild → GitHub Repository · AWS IAMRole
+- {kind: automation_trigger_source, side: a, provider: aws, object_type: CodeBuildProject, path: properties.source.location, transform: [github_repo_url], to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
+- {kind: automation_trigger_source, side: b, provider: github, object_type: Repository, path: properties.full_name}
+- {kind: automation_runs_as, side: a, provider: aws, object_type: CodeBuildProject, path: properties.service_role, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: automation_runs_as, side: b, provider: aws, object_type: IAMRole, path: properties.arn}
+# GCP WorkloadIdentityPoolProvider aws.accountId → AWS Account
+- {kind: tenant_pointer, side: a, provider: gcp, object_type: WorkloadIdentityPoolProvider, path: properties.aws_account_id, to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
+# AWS Chatbot ↔ Slack Workspace/Channel · Microsoft Teams Tenant/Channel
+- {kind: tenant_pointer, side: a, provider: aws, object_type: ChatbotSlackChannelConfiguration, path: properties.slack_team_id, to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: slack, object_type: workspace, path: identifiers.id}
+- {kind: tenant_pointer, side: b, provider: slack, object_type: '200.team', path: identifiers.id}
+- {kind: channel_access, side: a, provider: aws, object_type: ChatbotSlackChannelConfiguration, path: properties.slack_channel_id, to: {provider: slack, object_type: conversation}, pointer: true, unique_match: true}
+- {kind: channel_access, side: b, provider: slack, object_type: conversation, path: properties.id}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: ChatbotTeamsChannelConfiguration, path: properties.tenant_id, to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
+- {kind: channel_access, side: a, provider: aws, object_type: ChatbotTeamsChannelConfiguration, path: properties.channel_id, to: {provider: microsoft, object_type: Channel}, pointer: true, unique_match: true}
+- {kind: channel_access, side: b, provider: microsoft, object_type: Channel, path: identifiers.id}
+# AWS AppFlowConnectorProfile ↔ Salesforce · Slack · Atlassian · Snowflake · S3Bucket
+- {kind: tenant_pointer, side: a, provider: aws, object_type: AppFlowConnectorProfile, path: properties.instance_url, transform: [url_host, {require_suffix: .my.salesforce.com}], to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: AppFlowConnectorProfile, path: properties.instance_url, transform: [url_host, {require_suffix: .slack.com}], to: {provider: slack, object_type: workspace}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: AppFlowConnectorProfile, path: properties.instance_url, transform: [url_host, {require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: AppFlowConnectorProfile, path: properties.account_name, where: {self: {property: {connector_type: Snowflake}}}, to: {provider: snowflake, object_type: Account}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: snowflake, object_type: Account, path: properties.account}
+- {kind: storage_location, side: a, provider: aws, object_type: AppFlowConnectorProfile, path: properties.bucket_name, to: {provider: aws, object_type: S3Bucket}, pointer: true}
+# EventBridge 파트너 원천 ↔ Salesforce · Okta (Okta Log Streaming 형식: aws.partner/okta.com/<Okta subdomain>/<source_name>)
+- {kind: tenant_pointer, side: a, provider: aws, object_type: EventBridgePartnerSource, path: properties.partner_tenant, transform: [salesforce_org_15], where: {self: {property: {partner_domain: salesforce.com}}}, to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: tenant_pointer, side: b, provider: salesforce, object_type: Organization, path: identifiers.id, transform: [salesforce_org_15]}
+- {kind: tenant_pointer, side: a, provider: aws, object_type: EventBridgePartnerSource, path: properties.partner_tenant, where: {self: {property: {partner_domain: okta.com}}}, to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+# 웹훅·호출 주소 → AWS LambdaFunction URL · S3Bucket
+- {kind: request_resource, side: a, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_host, transform: [lambda_url_host], to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: slack, object_type: EventSubscriptionEndpoint, path: properties.url_host, transform: [lambda_url_host], to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: github, object_type: Webhook, path: properties.url_host, transform: [lambda_url_host], where: {self: {property: {active: true}}}, to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [lambda_url_host], to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: atlassian, object_type: AutomationRequestEndpoint, path: properties.url_host, transform: [lambda_url_host], where: {parent: {property: {state: ENABLED}}}, to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_host, transform: [s3_bucket_host], to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: slack, object_type: EventSubscriptionEndpoint, path: properties.url_host, transform: [s3_bucket_host], to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: github, object_type: Webhook, path: properties.url_host, transform: [s3_bucket_host], where: {self: {property: {active: true}}}, to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [s3_bucket_host], to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: request_resource, side: a, provider: atlassian, object_type: AutomationRequestEndpoint, path: properties.url_host, transform: [s3_bucket_host], where: {parent: {property: {state: ENABLED}}}, to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: request_resource, side: b, provider: aws, object_type: LambdaFunction, path: properties.function_url_host, transform: [lambda_url_host]}
+- {kind: request_resource, side: b, provider: aws, object_type: S3Bucket, path: properties.bucket_name}
+# Salesforce NamedCredential → AWS LambdaFunction URL · S3Bucket
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [lambda_url_host], to: {provider: aws, object_type: LambdaFunction}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [s3_bucket_host], to: {provider: aws, object_type: S3Bucket}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: b, provider: aws, object_type: LambdaFunction, path: properties.function_url_host, transform: [lambda_url_host]}
+- {kind: credential_endpoint, side: b, provider: aws, object_type: S3Bucket, path: properties.bucket_name}
+# Okta LogStream (type aws_eventbridge) → AWS Account
+- {kind: request_host, side: a, provider: okta, object_type: LogStream, path: properties.aws_account_id, where: {self: {property: {type: aws_eventbridge}}}, to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
+- {kind: request_host, side: b, provider: aws, object_type: Account, path: properties.account_id}
 # 요청 주소가 가리키는 배포 — Slack 슬래시 명령의 요청 주소가 Apps Script 웹앱이면 주소 경로의 배포 ID 가 배포 목록의 deploymentId 다
 - {kind: request_target, side: a, provider: gws, object_type: Project, path: "properties.deployments[].deploymentId"}
 - {kind: request_target, side: b, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_path, transform: [{path_segment_after: s}], where: {self: {property: {url_host: script.google.com}}}, to: {provider: gws, object_type: Project}, pointer: true}
@@ -453,6 +763,8 @@ fields:
 # The opaque URL namespace is not assumed to equal API cloudId; duplicate rule IDs across sites are rejected.
 - {kind: request_target, side: a, provider: atlassian, object_type: AutomationRule, path: properties.incoming_rule_key, where: {self: {property: {state: ENABLED}}}}
 - {kind: request_target, side: b, provider: github, object_type: Webhook, path: properties.target_automation_rule_key, where: {self: {property: {url_host: api-private.atlassian.com, active: true}}}, to: {provider: atlassian, object_type: AutomationRule}, pointer: true, unique_match: true}
+# Snowflake 알림 통합(TYPE=WEBHOOK)이 Jira 자동화 수신 웹훅으로 보낼 때. 규칙 키는 GitHub 웹훅과 같은 해석기(engine github.ts hookUrlRef)로 뽑는다
+- {kind: request_target, side: b, provider: snowflake, object_type: NotificationIntegration, path: properties.target_automation_rule_key, where: {self: {property: {url_host: api-private.atlassian.com, enabled: true}}}, to: {provider: atlassian, object_type: AutomationRule}, pointer: true, unique_match: true}
 # Worker ingress is extracted from the currently deployed script, not guessed from a host name or a log row.
 - {kind: request_target, side: a, provider: worker, object_type: WorkerScript, path: properties.ingress_post_sha256}
 - {kind: request_target, side: b, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_sha256, to: {provider: worker, object_type: WorkerScript}, pointer: true, unique_match: true}
@@ -462,14 +774,54 @@ fields:
 # workflows.okta.com 이 아닌 호스트는 값이 없다(require_suffix) — 다른 서버로 가는 명령을 「못 이은 이유」에 적지 않는다
 - {kind: request_host, side: a, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_host, transform: [{require_suffix: .workflows.okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
 - {kind: request_host, side: b, provider: okta, object_type: org, path: properties.subdomain}
+# GitHub 웹훅(조직 · 저장소, GH-15)의 받는 주소가 Okta Workflows API Endpoint 면 그 Okta 조직으로 들어간다. 켜진 웹훅만 잇는다
+- {kind: request_host, side: a, provider: github, object_type: Webhook, path: properties.url_host, transform: [{require_suffix: .workflows.okta.com}], where: {self: {property: {active: true}}}, to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
 # GitHub Actions 워크플로 파일에 글자로 적힌 호출 주소(GH-10 요약 url_refs 의 host)가 Okta 조직 · Atlassian 사이트 호스트면 그 테넌트로 들어간다
 - {kind: request_host, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [{require_suffix: .okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
 - {kind: request_host, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [{require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: site}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [{require_suffix: .1password.com}], to: {provider: onepassword, object_type: Account}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [{require_suffix: .snowflakecomputing.com}], to: {provider: snowflake, object_type: Account}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, transform: [{map: {'graph.microsoft.com': microsoft}}], to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
 - {kind: request_host, side: b, provider: atlassian, object_type: site, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
+- {kind: request_host, side: b, provider: onepassword, object_type: Account, path: properties.url, transform: [url_host, {require_suffix: .1password.com}]}
+- {kind: request_host, side: b, provider: snowflake, object_type: Account, path: properties.host, transform: [{require_suffix: .snowflakecomputing.com}]}
+- {kind: request_host, side: b, provider: snowflake, object_type: Account, path: properties.account}
+- {kind: request_host, side: b, provider: microsoft, object_type: Tenant, path: identifiers.id, transform: [{const: microsoft}]}
+- {kind: request_host, side: b, provider: atlassian, object_type: ServerInformation, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
+- {kind: request_host, side: b, provider: salesforce, object_type: Organization, path: properties.api_instance_host, transform: [{require_suffix: .my.salesforce.com}]}
+- {kind: request_host, side: b, provider: slack, object_type: '200.team', path: identifiers.id}
+- {kind: request_host, side: b, provider: slack, object_type: workspace, path: identifiers.id}
+# AWS SNS https 구독 · EventBridge API destination 주소 → SaaS 테넌트
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.endpoint, transform: [slack_webhook_team], to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.slack_team_id, to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.endpoint, transform: [url_host, {require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.endpoint, transform: [url_host, {require_suffix: .my.salesforce.com}], to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.endpoint, transform: [url_host, {require_suffix: .okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: SNSSubscription, path: properties.endpoint, transform: [url_host, {require_suffix: .workflows.okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.invocation_endpoint, transform: [slack_webhook_team], to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.slack_team_id, to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.invocation_endpoint, transform: [url_host, {require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.invocation_endpoint, transform: [url_host, {require_suffix: .my.salesforce.com}], to: {provider: salesforce, object_type: Organization}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.invocation_endpoint, transform: [url_host, {require_suffix: .okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
+- {kind: request_host, side: a, provider: aws, object_type: EventBridgeApiDestination, path: properties.invocation_endpoint, transform: [url_host, {require_suffix: .workflows.okta.com}], to: {provider: okta, object_type: org}, pointer: true, unique_match: true}
 # 요청 주소가 가리키는 자원 — Jira · Confluence 자동화의 Send web request 가 GitHub REST 주소면 그 저장소다(수집기가 저장소만 남긴다).
 # github.com 화면 주소(pull, issues, commit)는 연동이 아니라 잇지 않는다(url_github_kind api 만)
 - {kind: request_resource, side: a, provider: atlassian, object_type: AutomationRequestEndpoint, path: properties.url_github_repo, where: {self: {property: {url_github_kind: api}}}, to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
 - {kind: request_resource, side: b, provider: github, object_type: Repository, path: properties.full_name}
+# GitHub Actions OIDC 워크로드 페더레이션 — subject "repo:ORG/REPO:..." 가 GitHub 저장소의 full_name 과 맞는다 (SC-SNOW-04·29, SC-M365-23·24)
+- {kind: workload_federation, side: a, provider: snowflake, object_type: User, path: properties.workload_identity.subject, transform: [oidc_github_repo], to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
+- {kind: workload_federation, side: a, provider: microsoft, object_type: FederatedIdentityCredential, path: properties.subject, transform: [oidc_github_repo], to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
+- {kind: workload_federation, side: a, provider: aws, object_type: IAMRole, path: properties.trusted_oidc_repos, to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
+- {kind: workload_federation, side: b, provider: github, object_type: Repository, path: properties.full_name}
+# GitHub Enterprise 감사 로그 스트림 OIDC 페더레이션 — trusted_oidc_subjects[].sub "https://github.com/<slug>" 가 GitHub Enterprise.slug 와 맞는다
+- {kind: workload_federation, side: a, provider: aws, object_type: IAMRole, path: "properties.trusted_oidc_subjects[].sub", transform: [{path_segment_after: github.com}], to: {provider: github, object_type: Enterprise}, pointer: true, unique_match: true}
+- {kind: workload_federation, side: b, provider: github, object_type: Enterprise, path: properties.slug}
+# Snowflake StorageIntegration 이 맡는 AWS IAM 역할 ARN
+- {kind: aws_role_assumption, side: a, provider: snowflake, object_type: StorageIntegration, path: properties.storage_aws_role_arn, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
+- {kind: aws_role_assumption, side: b, provider: aws, object_type: IAMRole, path: properties.arn}
+# Snowflake StorageIntegration 이 허용하는 S3 버킷 위치
+- {kind: storage_location, side: a, provider: snowflake, object_type: StorageIntegration, path: properties.storage_allowed_locations, transform: [s3_bucket], to: {provider: aws, object_type: S3Bucket}, pointer: true}
+- {kind: storage_location, side: b, provider: aws, object_type: S3Bucket, path: properties.bucket_name}
 # 동작이 적은 자원 id — Salesforce Flow 의 Slack 동작(slackPostMessage)이 글자로 넣은 채널 id 가 Slack 대화의 id 다
 - {kind: action_resource, side: a, provider: salesforce, object_type: FlowSlackActionEndpoint, path: properties.slack_conversation_id, to: {provider: slack, object_type: conversation}, pointer: true, unique_match: true}
 - {kind: action_resource, side: b, provider: slack, object_type: conversation, path: properties.id}
@@ -478,8 +830,12 @@ fields:
 - {kind: action_resource, side: a, provider: slack, object_type: WorkflowConnectorEndpoint, path: properties.github_repo, to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
 - {kind: action_resource, side: a, provider: slack, object_type: WorkflowConnectorEndpoint, path: properties.jira_project_key, to: {provider: atlassian, object_type: Project}, pointer: true, unique_match: true}
 - {kind: action_resource, side: a, provider: slack, object_type: WorkflowConnectorEndpoint, path: properties.gws_file_id, to: {provider: gws, object_type: File}, pointer: true, unique_match: true}
+# Flow 가 부르는 Apex 본문에 글자로 적힌 Jira 프로젝트 키 · Confluence 스페이스 키(ApexCalloutEndpoint). 변수로 넣은 키는 엔진이 통로를 만들지 않는다
+- {kind: action_resource, side: a, provider: salesforce, object_type: ApexCalloutEndpoint, path: properties.jira_project_key, to: {provider: atlassian, object_type: Project}, pointer: true, unique_match: true}
+- {kind: action_resource, side: a, provider: salesforce, object_type: ApexCalloutEndpoint, path: properties.confluence_space_key, to: {provider: atlassian, object_type: Space}, pointer: true, unique_match: true}
 - {kind: action_resource, side: b, provider: github, object_type: Repository, path: properties.full_name}
 - {kind: action_resource, side: b, provider: atlassian, object_type: Project, path: properties.key}
+- {kind: action_resource, side: b, provider: atlassian, object_type: Space, path: properties.key}
 - {kind: action_resource, side: b, provider: gws, object_type: File, path: identifiers.id}
 # 벤더 공식 연동 앱의 짝 — 한 SaaS 에 설치된 상대 벤더의 공식 앱과 상대 SaaS 에 남은 그 연동의 앱. 앱 id(이름)를 연동 이름으로 바꿔 맞춘다
 # GitHub 조직의 Slack 앱 설치(GitHub App 7100, slug slack) ↔ Slack 의 GitHub 앱(A01BP7R4KNY)
@@ -506,13 +862,28 @@ fields:
 - {kind: vendor_app_pair, side: b, provider: microsoft, object_type: ServicePrincipal, path: properties.appId, transform: [{map: {74c10fbb-017f-4f00-ba68-9d3804d8ad09: slack-outlook-calendar}}], end: references.tenant}
 # 자격증명이 부르는 주소 — Salesforce Named Credential 의 Endpoint 호스트가 Atlassian Cloud 사이트(<사이트>.atlassian.net)면 그 사이트다.
 # 수집기(SF-10)는 Endpoint 를 호스트와 지문으로 가려 둔다(maskExternalConfigUrls). 다른 호스트로 가는 Named Credential 은 값이 없다(require_suffix)
-- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [{require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: site}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [{require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: [site, ServerInformation]}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [{map: {'slack.com': slack, 'api.slack.com': slack}}], to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [{require_suffix: .snowflakecomputing.com}], to: {provider: snowflake, object_type: Account}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, transform: [{map: {'graph.microsoft.com': microsoft}}], to: {provider: microsoft, object_type: Tenant}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: ExternalCredential, path: properties.endpoint, transform: [url_host, {map: {'slack.com': slack, 'api.slack.com': slack}}], to: {provider: slack, object_type: [workspace, '200.team']}, pointer: true, unique_match: true}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: ExternalCredential, path: properties.endpoint, transform: [url_host, {require_suffix: .snowflakecomputing.com}], to: {provider: snowflake, object_type: Account}, pointer: true, unique_match: true}
 - {kind: credential_endpoint, side: b, provider: atlassian, object_type: site, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
+# 실측 수집본의 Atlassian 사이트 객체는 Jira serverInfo(ServerInformation, baseUrl)다. site 만 받으면 실측에서 짝이 없다(2026-12-01 운영 스냅샷 확인)
+- {kind: credential_endpoint, side: b, provider: atlassian, object_type: ServerInformation, path: properties.baseUrl, transform: [url_host, {require_suffix: .atlassian.net}]}
+- {kind: credential_endpoint, side: b, provider: slack, object_type: workspace, path: identifiers.id, transform: [{const: slack}]}
+- {kind: credential_endpoint, side: b, provider: slack, object_type: '200.team', path: identifiers.id, transform: [{const: slack}]}
+- {kind: credential_endpoint, side: b, provider: snowflake, object_type: Account, path: properties.host, transform: [{require_suffix: .snowflakecomputing.com}]}
+- {kind: credential_endpoint, side: b, provider: snowflake, object_type: Account, path: properties.account}
+- {kind: credential_endpoint, side: b, provider: microsoft, object_type: Tenant, path: identifiers.id, transform: [{const: microsoft}]}
 # M1 — Okta 앱 배정의 externalId. 어느 SaaS 의 계정 id 인지는 배정이 걸린 앱이 정한다
 - {kind: vendor_foreign_key, side: a, provider: okta, object_type: AppUser, path: properties.externalId, end: references.grantee, where: {parent: {property: {name: google}}}, to: {provider: gws, object_type: User}, pointer: true}
 - {kind: vendor_foreign_key, side: a, provider: okta, object_type: AppUser, path: properties.externalId, end: references.grantee, where: {parent: {property: {name: slack}}}, to: {provider: slack, object_type: user}, pointer: true}
 - {kind: vendor_foreign_key, side: b, provider: gws, object_type: User, path: identifiers.id}
 - {kind: vendor_foreign_key, side: b, provider: slack, object_type: user, path: identifiers.id}
+# Okta 가 Google Workspace 앱에서 가져온 앱 그룹(APP_GROUP)의 profile.googleExternalId 는 그 GWS 그룹 id 다(Group Push · 그룹 가져오기, 2026-12-03 4회차 수집본 실측)
+- {kind: vendor_foreign_key, side: a, provider: okta, object_type: Group, path: properties.profile.googleExternalId, where: {self: {property: {type: APP_GROUP}}}, to: {provider: gws, object_type: Group}, pointer: true, unique_match: true}
+- {kind: vendor_foreign_key, side: b, provider: gws, object_type: Group, path: identifiers.id}
 # M2 — GitHub SAML 외부 신원의 nameId, Okta Google 앱 배정의 username
 - {kind: federated_subject, side: a, provider: okta, object_type: User, path: properties.login, to: {provider: github, object_type: User Account}}
 - {kind: federated_subject, side: b, provider: github, object_type: ExternalIdentity, path: properties.name_id, end: references.user, pointer: true, link_material: true}
@@ -593,7 +964,7 @@ fields:
 # M3 — 1Password 사용자(2026-11-21, engine #535 Profile overlays/onepassword new-user.yaml). 1Password 는 사람을 메일로 초대하고
 # op user list 가 그 메일(email)을 준다. Link_Schema_v3 「허브 구조」 표의 줄 모양 그대로 허브(Okta · GWS · Microsoft 365)의 사람 메일과 잇는다.
 # 손님(type GUEST)도 자기 메일로 초대받으므로 같은 메일이면 같은 사람이라 빼지 않는다. 서비스 계정은 사용자 목록에 없다(ServiceAccount Profile).
-# 4회차?? ?? 실측: 1Password 사용자 1명이 같은 메일의 Okta · GWS 사람 Link 에 든다(이 줄 없이는 Link 0)
+# 4회차(example.com) 실측: 1Password 사용자 1명이 같은 메일의 Okta · GWS 사람 Link 에 든다(이 줄 없이는 Link 0)
 - {kind: natural_key, side: b, provider: onepassword, object_type: User, path: properties.email, transform: [email_address]}
 - {kind: natural_key, side: a, provider: okta, object_type: User, path: properties.login, transform: [email_address], to: {provider: onepassword, object_type: User}}
 - {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.primaryEmail, transform: [email_address], to: {provider: onepassword, object_type: User}}
@@ -601,6 +972,14 @@ fields:
 - {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.nonEditableAliases, transform: [email_address], to: {provider: onepassword, object_type: User}}
 - {kind: natural_key, side: a, provider: microsoft, object_type: User, path: properties.userPrincipalName, transform: [email_address], where: {self: {property: {userType: {not: [Guest]}}}}, to: {provider: onepassword, object_type: User}}
 - {kind: natural_key, side: a, provider: microsoft, object_type: User, path: properties.mail, transform: [email_address], where: {self: {property: {userType: {not: [Guest]}}}}, to: {provider: onepassword, object_type: User}}
+# M3 — Snowflake 사용자(2026-11-20). 사람 사용자의 login_name 과 email 이 메일 주소다(Okta SCIM 이 만든 사용자는 login_name 이 메일, 체험 계정 실측).
+# 서비스 사용자(TYPE SERVICE · LEGACY_SERVICE · SERVICE_AGENT)는 사람이 아니라 잇지 않는다
+- {kind: natural_key, side: a, provider: okta, object_type: User, path: properties.login, transform: [email_address], to: {provider: snowflake, object_type: User}}
+- {kind: natural_key, side: b, provider: snowflake, object_type: User, path: properties.login_name, transform: [email_address], where: {self: {property: {type: {not: [SERVICE, LEGACY_SERVICE, SERVICE_AGENT]}}}}}
+- {kind: natural_key, side: b, provider: snowflake, object_type: User, path: properties.email, transform: [email_address], where: {self: {property: {type: {not: [SERVICE, LEGACY_SERVICE, SERVICE_AGENT]}}}}}
+- {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.primaryEmail, transform: [email_address], to: {provider: snowflake, object_type: User}}
+- {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.aliases, transform: [email_address], to: {provider: snowflake, object_type: User}}
+- {kind: natural_key, side: a, provider: gws, object_type: User, path: properties.nonEditableAliases, transform: [email_address], to: {provider: snowflake, object_type: User}}
 # 같은 Google 디렉터리 — Google Cloud IAM 명단의 그룹 · 도메인 주체(2026-11-20, kinds.directory_principal). 그룹은 GWS Group 메일, 도메인은 GWS 사용자 기본 메일의 도메인
 - {kind: directory_principal, side: a, provider: gcp, object_type: IamMember, path: properties.email, transform: [email_address], where: {self: {property: {member_type: group}}}, to: {provider: gws, object_type: Group}, pointer: true}
 - {kind: directory_principal, side: b, provider: gws, object_type: Group, path: properties.email, transform: [email_address]}

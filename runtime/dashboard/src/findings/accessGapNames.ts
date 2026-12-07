@@ -15,7 +15,7 @@ export function objectName(key: string, graph: GraphStoreV2): string {
   return String(o?.fixture_meta?.display_name ?? o?.canonical.properties.name ?? key)
 }
 
-/** 위협 판정의 가상 키를 화면 객체로. 메일 내용(mail:계정)은 그 계정, 조직 밖 주소(outside...)와 사용자 속성(attr:)은 객체가 없다 */
+/** 위협 판정의 가상 키를 화면 객체로. 메일 내용(mail:계정)은 그 계정, 조직 외부 주소(outside...)와 사용자 속성(attr:)은 객체가 없다 */
 export function realKey(key: string): string | undefined {
   if (key.startsWith('mail:')) return key.slice('mail:'.length)
   if (key.startsWith('outside') || key.startsWith('attr:')) return undefined
@@ -26,7 +26,7 @@ export function realKey(key: string): string | undefined {
 export function keyName(key: string, graph: GraphStoreV2): string {
   if (key === '@everyone') return '누구나'
   if (key.startsWith('mail:')) return `${objectName(key.slice('mail:'.length), graph)} 메일함`
-  if (key.startsWith('outside')) return '조직 밖 주소'
+  if (key.startsWith('outside')) return '조직 외부 주소'
   if (key.startsWith('attr:')) {
     const rest = key.slice('attr:'.length)
     const owner = rest.replace(/:[^:]*$/, '')

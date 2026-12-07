@@ -1,0 +1,39 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: sso-admin
+object_type: PermissionSet
+interfaces: [Policy]
+identity:
+  primary:
+    - {name: id, expr: PermissionSetArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-PERMISSION-SET-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-09
+        request: {kind: sso_permission_set}
+        items: (root)
+    id_expr: PermissionSetArn
+    properties:
+      arn: PermissionSetArn
+      name: Name
+      description: Description
+      session_duration: SessionDuration
+      created_date: CreatedDate
+    display:
+      any:
+        - Name
+        - PermissionSetArn
+    relations:
+      - type: contained_in
+        source: $self
+        target: {type: IdentityCenterInstance, id: $req.instance_arn}
+        basis: stated
+        require: [target]

@@ -76,6 +76,7 @@
 .tpg-lane[data-provider='gws'] { --tpg-lane: var(--color-provider-gws); }
 .tpg-lane[data-provider='atlassian'] { --tpg-lane: var(--color-provider-atlassian); }
 .tpg-lane[data-provider='salesforce'] { --tpg-lane: var(--color-provider-salesforce); }
+.tpg-lane[data-provider='microsoft'] { --tpg-lane: var(--color-provider-microsoft); }
 
 .tpg-lane-name {
   position: absolute;
@@ -194,10 +195,6 @@
   border-color: #dc2626;
 }
 
-.tpg-edge-label.is-selected {
-  outline: 2px solid var(--color-text-primary);
-  outline-offset: 1px;
-}
 
 .tpg-edge-label em {
   flex: none;
@@ -236,6 +233,88 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 위협 판정 V2 경로의 단계 표시(2026-12-06 시안 2). 테두리 상자 없이 선 위에 속 빈 번호 원, 이름은 원 위.
+   세로 선은 원이 선 위, 이름이 오른쪽. 번호 없는 이름은 흰 바탕만 둬 선을 끊는다 */
+.tpg-canvas.is-v2 .tpg-edge-label {
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translate(-50%, calc(-100% + 10px));
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label.is-side {
+  flex-direction: row;
+  gap: 5px;
+  transform: translate(-22px, -50%);
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label:not(:has(em)) {
+  padding: 1px 5px;
+  background: var(--color-surface);
+  transform: translate(-50%, -50%);
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label.is-side:not(:has(em)) {
+  transform: translate(calc(-50% - 12px), -50%);
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label em {
+  border: 1.6px solid var(--color-danger-text);
+  background: var(--color-surface);
+  color: var(--color-danger-text);
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label span {
+  padding: 1px 4px;
+  background: var(--color-surface);
+}
+
+.tpg-canvas.is-v2 .tpg-edge-label b {
+  font-weight: var(--font-weight-medium);
+}
+
+/* 누른 선(2026-12-07): 상자 테두리 대신 번호 원을 빨강으로 채운다. 번호 없는 이름은 글자를 빨강으로 */
+.tpg-canvas .tpg-edge-label.is-selected em {
+  border-color: var(--color-danger-text);
+  background: var(--color-danger-text);
+  color: var(--color-text-on-danger);
+}
+
+.tpg-canvas .tpg-edge-label.is-selected:not(:has(em)) b {
+  color: var(--color-danger-text);
+}
+
+/* AI 조치가 끊는 지점(2026-12-06). 선을 가로지르는 검은 막대와 조치 번호 */
+.tpg-cut {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: translate(-6px, -50%);
+  pointer-events: none;
+}
+
+.tpg-cut i {
+  flex: none;
+  width: 4px;
+  height: calc(22px * var(--tpg-text, 1));
+  background: var(--color-text-primary);
+  outline: 2px solid var(--color-surface);
+}
+
+.tpg-cut b {
+  padding: 2px 6px;
+  background: var(--color-text-primary);
+  color: var(--color-surface);
+  font-size: calc(var(--font-size-xs) * var(--tpg-text, 1));
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
 /* 노드 */
 .tpg-node {
   position: absolute;
@@ -258,6 +337,7 @@
 .tpg-node[data-provider='gws'] { --tpg-color: var(--color-provider-gws); --tpg-fill: var(--color-provider-gws-fill); }
 .tpg-node[data-provider='atlassian'] { --tpg-color: var(--color-provider-atlassian); --tpg-fill: var(--color-provider-atlassian-fill); }
 .tpg-node[data-provider='salesforce'] { --tpg-color: var(--color-provider-salesforce); --tpg-fill: var(--color-provider-salesforce-fill); }
+.tpg-node[data-provider='microsoft'] { --tpg-color: var(--color-provider-microsoft); --tpg-fill: var(--color-provider-microsoft-fill); }
 
 /* 점 기준 자리: 이름이 아래면 점 가운데가 (left, top), 옆이면 점이 줄 가운데 */
 .tpg-node.is-below {
@@ -287,6 +367,11 @@
   border-radius: 50%;
   background: var(--color-surface);
   color: var(--tpg-color);
+}
+
+/* 위협 인원: 빨간 고리 */
+.tpg-node.is-tone-threat .tpg-dot {
+  box-shadow: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-danger-text);
 }
 
 /* 관측된 경로 위의 노드: Cross-SaaS Graph 의 탐지 경로 노드처럼 빨간 고리 */
@@ -347,6 +432,20 @@
   font-weight: var(--font-weight-regular);
 }
 
+/* 이름 아래 칩. 위협 인원은 새로 얻는 수준(쓰기 획득). 흰 바탕 얇은 테두리 */
+.tpg-chip {
+  width: max-content;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-danger-text);
+  background: var(--color-surface);
+  color: var(--color-danger-text);
+  font-style: normal;
+  font-size: calc(var(--font-size-xs) * var(--tpg-text, 1));
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
 .tpg-target-badge {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -380,84 +479,11 @@
   color: var(--color-text-primary);
 }
 
-/* 범례: Cross-SaaS Graph 범례와 같은 꼴 */
+/* 범례: Cross-SaaS Graph 범례와 같은 꼴. 견본(i)이 글자 줄 안에서 크기를 가지도록 칸을 줄 맞춤 상자로 둔다 */
+.fd-graph-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.fd-graph-legend > span > i { display: inline-block; flex: none; }
 .fd-graph-legend i.tpg-key-observed { width: 18px; height: 3px; background: #dc2626; }
 .fd-graph-legend i.tpg-key-possible { width: 18px; height: 2px; background: repeating-linear-gradient(90deg, #dc2626 0 6px, transparent 6px 10px); } /* rules-ok: 범례의 선 모양 견본(가능한 경로는 점선) */
 .fd-graph-legend i.tpg-key-relation { width: 18px; height: 2px; background: #94a3b8; }
 .fd-graph-legend i.tpg-key-identity { width: 18px; height: 3px; background: radial-gradient(circle, #1e1b4b 1.4px, transparent 1.6px) 0 50% / 6px 3px repeat-x; } /* rules-ok: 범례의 선 모양 견본(동일인 연결은 Cross-SaaS Graph와 같은 점선) */
 
-
-/* 위협 판정 V2 차단 지점: 선 이름표의 번호 배지 */
-.tpg-edge.is-cut:not(.is-selected) path:first-child {
-  stroke-width: 2.6;
-}
-
-.tpg-edge-label.has-cut {
-  max-width: 260px;
-  border-color: var(--color-text-primary);
-}
-
-/* 노드에 다는 차단 번호. 위협 대상 배지와 같은 자리, 둘 다 있으면 그 위 */
-.tpg-node-cut {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  display: flex;
-  gap: 4px;
-  transform: translateX(-50%);
-}
-
-.tpg-node.is-target .tpg-node-cut {
-  bottom: calc(100% + 30px);
-}
-
-.tpg-node.is-left .tpg-node-cut {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-
-.tpg-node.is-right .tpg-node-cut {
-  left: 0;
-  transform: none;
-}
-
-.tpg-cut-no {
-  flex: none;
-  display: inline-block;
-  padding: 2px 6px;
-  font-size: calc(var(--font-size-xs) * var(--tpg-text, 1));
-  font-style: normal;
-  font-weight: var(--font-weight-bold);
-  line-height: 1.3;
-  white-space: nowrap;
-  background: var(--color-chrome-bg);
-  color: var(--color-chrome-text);
-  border-radius: 0;
-}
-
-/* 차단 지점 목록에서 고른 차단 지점. 그 선과 양 끝 노드만 빨갛게, 나머지는 흐리게 */
-.tpg-canvas.has-hot .tpg-edge:not(.is-hot),
-.tpg-canvas.has-hot .tpg-edge-label:not(.is-hot),
-.tpg-canvas.has-hot .tpg-node:not(.is-hot) {
-  opacity: 0.22;
-}
-
-.tpg-edge.is-hot path:first-child {
-  stroke: var(--color-danger);
-  stroke-width: 5;
-}
-
-.tpg-edge-label.is-hot {
-  border: 2px solid var(--color-danger);
-}
-
-.tpg-edge-label.is-hot .tpg-cut-no,
-.tpg-node.is-hot .tpg-cut-no {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-}
-
-.tpg-node.is-hot .tpg-dot {
-  box-shadow: 0 0 0 3px var(--color-danger);
-}

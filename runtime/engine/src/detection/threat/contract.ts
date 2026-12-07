@@ -1,11 +1,15 @@
 // 위협 판정 V2 위협 형식 (docs/spec/AEGI_THREAT_JUDGMENT_V2.md 8절)
-// 차단 지점은 cuts.ts
+// 조치 지점은 cuts.ts
 
-import type { ThreatLevel } from './judge'
+import type { Entry, Extent, ThreatLevel } from './judge'
 import type { ThreatTypeName } from '../../ontology/generated'
-export type { ThreatLevel }
+export type { Entry, Extent, ThreatLevel }
 
-export type ThreatSeverity = 'critical' | 'high' | 'medium' | 'low'
+/**
+ * 판정은 났지만 위협에서 뺀 이유. 같은 SaaS 관리자 신뢰, 승인 목록, 공개 접수 창구(2026-12-02 결정),
+ * 자동화 주인과 같은 팀(GWS 조직 단위, 믿을 수 있게 들어간 GWS 그룹)인 편집자의 담당(2026-12-04 결정)
+ */
+export type ExcludedReason = '관리자' | '승인됨' | '공개 접수' | '담당'
 
 /** 위협 유형 이름. 정본은 aegi-knowledge schema/ontology/threat_types.yaml(npm run ontology:sync) */
 export type ThreatType = ThreatTypeName
@@ -43,7 +47,7 @@ export interface ThreatGapPerson {
   direct: AccessLevel | null
   /** 이 연동 지점으로 닿는 수준. 조직 안은 파생 접근, 조직 밖은 직접 공유와 파생 접근. 직접 권한 원에만 있으면 null */
   derived: AccessLevel | null
-  /** Access Gap 기준선보다 높아진 수준(새로 생긴 권한). 기준선은 조직 안이 직접 권한, 조직 밖이 없음이나 승인 범위 */
+  /** Access Gap 기준선보다 높아진 수준(신규 권한). 기준선은 조직 안이 직접 권한, 조직 밖이 없음이나 승인 범위 */
   gained: AccessLevel[]
   /** 조직 밖 사람이 이 연동 지점(대상 자신)에서 직접 공유로 받은 수준. 기준선 밖이라 직접 권한 원에 넣지 않는다(2026-11-18 결정) */
   share?: AccessLevel
@@ -52,7 +56,7 @@ export interface ThreatGapPerson {
   /** certainty 가 확정이어도 미확정 판정 줄에서만 얻은 수준(gained 에도 들어 있음) */
   unconfirmedGained?: AccessLevel[]
   /** 비트는 올랐지만 Access Gap 수에서 뺀 이유 */
-  excluded?: '관리자' | '승인됨'
+  excluded?: ExcludedReason
   /** 직접 수준이 누구나 공유에서만 와서 직접 권한 원 밖. 벤에서 파생 접근 원에만 둔다 */
   publicOnly?: true
   /** 대상에 확정 직접 권한을 받은 이 사람의 계정 키(같은 사람 계정 가운데, 키 순). 직접 권한 원 사람만. 대시보드가 계정의 SaaS 로고를 단다(2026-11-20) */
@@ -63,7 +67,7 @@ export interface ThreatGapPerson {
 
 /**
  * Access Gap 벤(위협 하나에 하나). 비인가 접근, 권한 상승, 데이터 반출 위협만(조직 밖 직접 공유 포함, 2026-11-18 결정).
- * 권한 없는 접근자: 새로 생긴 권한이 있고 직접 권한(기준선 안)이 없는 사람. 권한 초과 접근자: 새로 생긴 권한이 있고 직접 권한이 있는 사람. 제외된 사람은 두 수에서 뺀다
+ * 권한 없는 접근자: 신규 권한이 있고 직접 권한(기준선 안)이 없는 사람. 권한 초과 접근자: 신규 권한이 있고 직접 권한이 있는 사람. 제외된 사람은 두 수에서 뺀다
  */
 export interface ThreatAccessGap {
   /** 직접 권한 원 인원(누구나 공유를 뺀 기준선 안 직접 권한, 전부 셈) */
@@ -83,6 +87,14 @@ export interface ThreatHop {
   to: string
   /** 이 간선의 근거(관계, 연결, 관측, 증거 키, 벤더 표가 읽은 속성). 상위 범위에 준 권한이면 가장 가까운 범위 간선의 근거, 묶인 대상이면 대상마다 합침. 맞는 그래프 간선이 없으면 없음 */
   refs?: HopRef[]
+  /** 실행 신원 간선만. caller 면 접속자 권한 차용: 자동화가 연 사람의 권한으로 대상에 닿는다 */
+  mode?: 'caller'
+  /** 접속자 권한 차용만. 자동화를 열어 위협이 얻은 수준을 빌려 주는 사람(자동화와 같은 SaaS 계정 키). 판정 줄마다 받는 사람을 빼고 묶인 판정 줄과 대상을 합침, 키 차례 */
+  lenders?: string[]
+  /** 접속자 권한 차용만. 빌려 주는 사람 모두 대상에 관리자 신뢰가 섬(관리자 신뢰 규칙과 같은 판정) */
+  lendersAdmin?: true
+  /** lead 의 권한 간선만. 출발 계정이 도착 자동화를 만든 계정(벤더 표의 작성자 칸) */
+  author?: true
 }
 
 /** 간선 근거 하나. 종류는 엔진 EdgeRef 와 같음(relation, link, observation, evidence, reference, model, override) */
@@ -115,44 +127,55 @@ export interface ThreatV2 {
   subjects: ThreatSubject[]
   /** 화면에 보이는 인원. 추적성 상실에는 없다 */
   headcount?: ThreatHeadcount
+  /** 추적성 상실만(2026-12-02 결정). 기록에 남는 이름과 그 이름으로 일할 수 있는 사람 */
+  trace?: ThreatTraceView
   /** Access Gap 벤. 비인가 접근, 권한 상승, 데이터 반출(조직 밖 직접 공유 포함) 위협에 위협 행이 있는 사람이 하나라도 있을 때만 */
   accessGap?: ThreatAccessGap
   /**
-   * 차단 지점(게시 때만 계산). 지웠을 때 다시 판정으로 이 위협의 사람이 닫히는, 설정으로 회수할 수 있는 간선(cuts.ts).
+   * 조치 지점(게시 때만 계산). 바꿨을 때 다시 판정으로 이 위협의 사람이 닫히는, 보안 담당자가 업무를 멈추지 않고 바꿀 설정(cuts.ts remedyOf).
    * 많이 닫는 것이 앞. 하나로 다 안 닫히면 맨 앞에 함께 끊을 조합(with)
    */
   cuts?: ThreatCutV2[]
-  /** OWASP Risk Rating 으로 정한 등급(assemble severityOf, 명세 「심각도」). 사람마다 매긴 등급 중 가장 높은 것. 확실성은 쓰지 않는다 */
-  severity: ThreatSeverity
-  severityFactors: {
-    /** 새로 접근하는 사람 수(공유 계정은 대표하는 사람 수). 등급에 쓰지 않고 같은 등급 안의 정렬에 씀. 추적성 상실은 0 */
-    people: number
-    /**
-     * 등급을 정한 사람(추적성 상실은 길)의 가능성 요소 점수(0~9)와 평균(score).
-     * size 규모, opportunity 기회, exploit 공격 쉬움, detection 침입 탐지. 신호가 없는 기술 수준, 동기, 발견 쉬움, 알려짐은 없다
-     */
-    likelihood: { size: number; opportunity: number; exploit: number; detection: number; score: number }
-    /**
-     * 같은 사람의 영향 요소 점수(0~9)와 평균(score). 해당하는 요소만 있다.
-     * confidentiality 기밀성(새 읽기), integrity 무결성(새 쓰기), availability 가용성(새 관리), accountability 책임 추적성(추적성 상실에만)
-     */
-    impact: { confidentiality?: number; integrity?: number; availability?: number; accountability?: number; score: number }
-  }
+  /**
+   * 들어오는 길의 사실값(명세 「맞춤 심각도 재료」, 2026-12-04 결정). AEGI 는 등급을 매기지 않고 기업이 세운 규칙이 이 값을 쓴다.
+   * 사람마다 판정 줄(추적성 상실은 길)에서 나온 것을 모두 싣고 값이 같은 길은 한 번만.
+   * spot: 들어오는 자리에 설 수 있는 사람. admin 관리자만, member 특정 채널이나 그룹 구성원, org 조직 전원, anyone 누구나.
+   * need: 그 자리에 필요한 수준. admin 관리, write 쓰기, read 읽기나 호출, none 계정 없이.
+   * effort: 길에서 가장 어려운 단계. usual 평소대로, extract 자원 안 자격증명 꺼내 쓰기, edit 자동화를 고침.
+   * recorded: 대상에 한 일이 감사 로그에 그 사람으로 남는다. outside: 조직 밖 사람. logged: AEGI 가 그 SaaS 감사 로그를 수집한다
+   */
+  entries: Entry[]
+  /**
+   * 손실 범위. some 대상 하나, mid 그릇 하나, wide 여러 대상, all SaaS 둘 이상이나 테넌트 전체.
+   * 판정 줄 가운데 가장 넓은 것이고 대상이 자격증명이면 그 피해 범위와 견줘 넓은 쪽
+   */
+  extent: Extent
 }
 
 /**
  * 화면에 보이는 인원(2026-11-20 결정). 누구나는 숫자에 넣지 않고 따로 붙인다(「8명과 누구나」).
  * people: 누구나를 뺀 서로 다른 사람 수. 공유 계정도 한 명. everyone: 누구나가 그 사람들 안에 있다.
- * severityFactors.people 은 정렬용 값이라 그대로 둔다
  */
 export interface ThreatHeadcount {
   people: number
   everyone: boolean
 }
 
+/**
+ * 추적성 상실 화면 자료. 기록에는 runAs 이름만 남고, 실제로 한 사람은 callers 중 누구인지 기록으로 가리지 못한다.
+ * callers: 신원 주인이 아닌데 그 이름으로 일할 수 있는 사람(사람 대표 키, 누구나는 EVERYONE 키).
+ *   via: 그렇게 하게 된 자리. mem 그 자리 소속, call 다른 자동화가 부름, level 그 자리 쓰기 수준, read 자격증명이 든 자원 읽기
+ */
+export interface ThreatTraceView {
+  runAs: string[]
+  automations: string[]
+  callers: { person: string; automation: string; via?: { from: string; how: 'mem' | 'call' | 'level' | 'read' } }[]
+  headcount: ThreatHeadcount
+}
+
 export interface ThreatCutV2 {
   at: ThreatHop
-  /** 간선 종류로 정한 조치 코드 */
+  /** 간선 종류와 양 끝 노드 종류로 정한 조치 코드(cuts.ts CutAction) */
   action: string
   /** 함께 끊어야 닫히는 다른 간선 */
   with?: { at: ThreatHop; action: string }[]
@@ -160,7 +183,7 @@ export interface ThreatCutV2 {
   closes: number
   /** 이 위협의 사람 수 */
   of: number
-  /** 닫힌 사람을 headcount 와 같은 셈으로. 추적성 상실의 차단 지점에는 없다 */
+  /** 닫힌 사람을 headcount 와 같은 셈으로. 추적성 상실의 조치 지점에는 없다 */
   closed?: ThreatHeadcount
   /** closes === of */
   verified: boolean
@@ -186,7 +209,7 @@ export interface AccessTableRow {
   gained?: Partial<Record<AccessLevel, AccessGain>>
 }
 
-/** 새로 생긴 권한 한 수준의 확실성. 미확정이면 이유(경로 모름 사유, 직접 수준 모름, 같은 사람 연결 약함, 같은 사람 연결 없음, 조직 경계 모름) */
+/** 신규 권한 한 수준의 확실성. 미확정이면 이유(경로 모름 사유, 직접 수준 모름, 같은 사람 연결 약함, 조직 경계 모름) */
 export interface AccessGain {
   certainty: '확정' | '미확정'
   reasons?: string[]

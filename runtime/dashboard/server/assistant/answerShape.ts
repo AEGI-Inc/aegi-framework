@@ -10,16 +10,19 @@
  */
 
 import { KG_TOOLS } from '../../src/assistant/chatProtocol'
+import { REASON_LABEL } from '../../src/assistant/remediationShape'
 
 const CITATION = /\s*\[[^\]\n]*T\d+-E\d+[^\]\n]*\]/g
 const CONCLUSION_LINE = /^\s*\*\*\s*결론\s*[:：]\s*\*\*\s*(.+?)\s*$|^\s*\*\*\s*결론\s*[:：]\s*(.+?)\s*\*\*(.*)$/
 const LEAD = /^\s*\*\*([^\n]+?)\*\*([^\n*]*)$/
 const META_OPENING = /^(이번에는|이번 답변|확인 결과|조회 결과|질문하신|요청하신)/
 const EARLIER_ANSWER = /(앞선|이전|지난|위의?) 답변/
-const UNVERIFIED_IN_BODY = /(확인|확정|조회)하지 (못했|않았)|(확인|조회)되지 않았/
-const LIMIT_LINE = /^\s*\*\*확인 못 함[:：]?\*\*|^\s*확인 못 함[:：]/
+// A label line needs its colon: 미확인 is also a common word in body text
+const LIMIT_LINE = /^\s*\*\*미확인(?:[:：]\*\*|\*\*\s*[:：])|^\s*미확인[:：]/
+/** Line labels are bold but are not emphasis */
+const LABEL = new RegExp(`^\\s*\\*\\*(조치|${REASON_LABEL})[:：]?\\*\\*`, 'gm')
 /** Tool names a reader should never see. Plain words such as access or identity are left out: Access Gap is a required term. */
-const TOOL_NAMES = KG_TOOLS.map(t => t.function.name).filter(name => name.includes('_') || name === 'remediation')
+const TOOL_NAMES = KG_TOOLS.map(t => t.function.name).filter(name => name.includes('_'))
 const TOOL_WORD = new RegExp(`(?<![\\w-])(${TOOL_NAMES.join('|')})(?![\\w-])`)
 
 const plain = (text: string) => text.replace(CITATION, '').replace(/\*\*/g, '').trim()
@@ -56,11 +59,11 @@ export function answerShapeProblems(answer: string): string[] {
     if (META_OPENING.test(plain(conclusion))) problems.push('the conclusion opens with a meta phrase; state the finding itself')
   }
   if (EARLIER_ANSWER.test(text)) problems.push('the answer refers to an earlier answer; state current facts with citations from this question instead')
-  const body = lines.slice(1).filter(line => !LIMIT_LINE.test(line))
-  const unverified = body.filter(line => UNVERIFIED_IN_BODY.test(line)).length
-  if (unverified) problems.push(`${unverified} body line(s) say something was not verified; move every such point into the single final **확인 못 함:** line`)
+  const body = lines.slice(1)
+  // No separate unverified line (2026-12-07): a collection gap that changes the answer is a short clause in the item it affects
+  if (body.some(line => LIMIT_LINE.test(line))) problems.push('the answer has a **미확인:** line; drop it, and write a collection gap only when it changes the answer, as one short clause at the end of the table row or list item it affects')
   // The prompt asks for at most four; a rewrite only when emphasis has clearly stopped standing out
-  const bold = body.join('\n').replace(/^\s*\*\*(조치|확인 못 함)[:：]?\*\*/gm, '').match(/\*\*[^*\n]+\*\*/g)?.length ?? 0
+  const bold = body.join('\n').replace(LABEL, '').match(/\*\*[^*\n]+\*\*/g)?.length ?? 0
   if (bold > 6) problems.push(`${bold} bold spans in the body; keep at most four key facts bold`)
   const tool = text.match(TOOL_WORD)
   if (tool) problems.push(`the answer names the internal tool ${tool[1]}; describe the screen or the information in Korean instead`)

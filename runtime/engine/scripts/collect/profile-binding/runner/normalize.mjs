@@ -15,7 +15,7 @@ import { verifyDataset } from './verify-output.mjs'
 import { runProfileRules } from './profile-runtime.mjs'
 import { applyReviewedReferenceRules } from './reviewed-reference-rules.mjs'
 import { enrichDataset } from './enrich-dataset.mjs'
-import { writeJson } from './json-stream.mjs'
+import { createJsonArrayWriter, writeJson } from './json-stream.mjs'
 import { dashProvider } from './provider-map.mjs'
 import YAML from 'yaml'
 
@@ -29,6 +29,9 @@ const { evalExpr, evalCond, getPath, present } = await tsImport('../../shared/ex
 const RUN_ID = options.run
 const OUT = options.out
 const cohortData = await loadCohort(COHORT, tsImport)
+if (cohortData.skippedPages?.length) {
+  console.warn(`[경고] 깨진 원본 쪽 ${cohortData.skippedPages.length}건을 건너뛰었습니다: ${cohortData.skippedPages.join(', ')}`)
+}
 const memlog = label => { if (!process.env.AEGI_NORMALIZE_MEMLOG) return; globalThis.gc?.(); console.error(`[mem] ${label} heap ${(process.memoryUsage().heapUsed / 1e9).toFixed(2)}GB at ${Math.round(process.uptime())}s, payload reads ${payloadStats.reads} (${(payloadStats.bytes / 1e9).toFixed(2)}GB)`) }
 memlog('loadCohort')
 const runtimeConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'runtime-config.json'), 'utf8'))
@@ -449,7 +452,8 @@ function emitRecord(P, rec, ctx, obs, use) {
     const meta = objects.get(key).fixture_meta.im_profile
     meta.legacy_keys = [...new Set([...(meta.legacy_keys ?? []),probeKey])]
   }
-  pending.push(item)
+  if (P.prof.references?.length || P.prof.relation_plans?.length) pending.push(item)
+  else if (P.prof.tenant_binding?.type) pending.push({ P, key })
   return item
 }
 
@@ -500,7 +504,7 @@ for (let pass = 0; pass < 2 && deferred.length; pass++) {
     if (!item && pass === 0 && st(d.P.file).rejected > before) { st(d.P.file).rejected--; report.records--; st(d.P.file).records--; report.rejected_identity.pop(); retry.push(d) }
   }
   deferred.length = 0
-  deferred.push(...retry)
+  for (const item of retry) deferred.push(item)
 }
 
 // ---------- 참조와 관계 ----------
@@ -784,6 +788,7 @@ const manifest = {
 }
 const write = (n, v) => writeJson(path.join(OUT, `${n}.json`), v)
 const perProfile = [...stats.entries()].map(([f, s]) => ({ profile: f, records: s.records, objects: s.objects.size, rejected: s.rejected, ...(s.reference_only ? { reference_only: s.reference_only } : {}), roles: s.roles })).sort((a, b) => b.objects - a.objects)
+const runtimeUsedPages = new Set(runtime.usedPages)
 const runnerReport = {
   mediated_service_paths: mediatedPaths,
   invoker_gates: invokerGates,
@@ -791,7 +796,7 @@ const runnerReport = {
   enrich_notes: enriched.notes,
   relation_rules: report.relation_rules,
   model_decisions: report.model_decisions,
-  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtime.usedPages.includes(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
+  input: { raw: path.relative(ENGINE_ROOT, COHORT.root), run: COHORT.run, pages: cohortData.pages.length, skipped_pages: cohortData.skippedPages?.length ?? 0, unused_pages: cohortData.pages.filter(e => !genericUsedPages.has(e.__file) && !runtimeUsedPages.has(e.__file)).map(e => ({ file: e.__file, call_id: e.call_id, provider: e.provider })) },
   reference_outcomes: report.reference_outcomes,
   relation_outcomes: report.relation_outcomes,
   rule_source_units: runtime.outcomes,
@@ -825,7 +830,15 @@ runnerReport.cut_actions_shadow = cutActionsShadow(files, products)
 if (runnerReport.cut_actions_shadow.status === 'error') console.warn('cut actions shadow failed: ' + runnerReport.cut_actions_shadow.error)
 // 사건 기록(Activity): 로그 사건을 사건 사전으로 한 모양으로. 보관만 한다(files 와 products 밖이라 판정에 들지 않는다)
 const { buildActivities } = await tsImport('../../shared/activities.ts', import.meta.url)
-const activities = buildActivities(cohortData.raw, objs, { selfClientIds: (process.env.AEGI_GWS_SELF_CLIENT_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean) })
+// 기록은 배열에 모으지 않고 activities.json 에 하나씩 흘려 쓴다(감사 로그가 많으면 기록 배열이 힙을 넘는다). check 면 쓰지 않는다
+if (!options.check) fs.mkdirSync(OUT, { recursive: true })
+const activityWriter = options.check ? null : createJsonArrayWriter(path.join(OUT, 'activities.json'))
+let activities
+try {
+  activities = buildActivities(cohortData.raw, objs, { selfClientIds: (process.env.AEGI_GWS_SELF_CLIENT_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean), onRecord: activityWriter ? a => activityWriter.push(a) : () => {} })
+} finally {
+  activityWriter?.close()
+}
 runnerReport.activities = activities.summary
 if (!options.check) {
   fs.mkdirSync(OUT, { recursive: true })
@@ -835,7 +848,6 @@ write('relations', rels)
 write('links', enriched.links)
 write('observations', enriched.observations)
 write('evidence_links', enriched.evidenceLinks)
-write('activities', activities.records)
 
   write('runner-report', runnerReport)
   write('verify', verification)

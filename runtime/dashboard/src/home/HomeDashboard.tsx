@@ -1,8 +1,7 @@
 import { useMemo } from 'react'
 import ProviderLogo from '../ProviderLogo'
 import { scenarioTag, findingTagKey, findingGroupKey, tagClass, tagOptions, type ThreatGroupKey } from '../findings/scenarioTags'
-import { sortBySeverity, type Severity } from '../findings/severity'
-import SeverityDot from '../findings/SeverityDot'
+import { sortThreats } from '../findings/threatOrder'
 import { includeUnconfirmedInList, openThreatListWith } from '../findings/ThreatIndex'
 import type { FindingV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'
@@ -37,7 +36,7 @@ type ProviderPair = {
   findingIds: string[]
 }
 
-/** 우선 위협 줄 수 */
+/** Overview 위협 줄 수 */
 const TOP_COUNT = 5
 
 const pairKey = (left: DashboardProvider, right: DashboardProvider) =>
@@ -128,12 +127,7 @@ export default function HomeDashboard({
   const okCount = PROVIDERS.filter(provider => collection.get(provider)?.state === 'ok').length
   const overall = collectionState(collectedAt, now)
 
-  /* 위협 수를 심각도별로. 큰 숫자 아래 배지로 단다 */
-  const severityCounts = useMemo(() => {
-    const order: Severity[] = ['critical', 'high', 'medium', 'low']
-    return order.map(level => ({ level, count: findings.filter(f => f.severity === level).length })).filter(x => x.count > 0)
-  }, [findings])
-  const topFindings = useMemo(() => sortBySeverity(findings).slice(0, TOP_COUNT), [findings])
+  const topFindings = useMemo(() => sortThreats(findings).slice(0, TOP_COUNT), [findings])
 
   /* 위협 전체 건수에서 목록을 열면 미확정 위협까지 보여 건수를 맞춘다 */
   const openAll = () => {
@@ -160,11 +154,6 @@ export default function HomeDashboard({
         <button type="button" className="hp-kpi" onClick={openAll}>
           <span className="hp-kpi-label">위협</span>
           <strong>{findings.length}<small>건</small></strong>
-          <span className="hp-kpi-badges">
-            {severityCounts.map(s => (
-              <SeverityDot key={s.level} severity={s.level} count={s.count} />
-            ))}
-          </span>
         </button>
         <button type="button" className="hp-kpi" onClick={onOpenAdapters} title={`수집된 SaaS ${syncedCount}곳`}>
           <span className="hp-kpi-label">마지막 수집</span>
@@ -179,7 +168,7 @@ export default function HomeDashboard({
         </button>
       </section>
 
-      {/* 왼쪽은 SaaS가 어떻게 이어져 있는지 보는 그림, 오른쪽은 우선 위협과 Cross-SaaS 영향 경로 */}
+      {/* 왼쪽은 SaaS가 어떻게 이어져 있는지 보는 그림, 오른쪽은 위협과 Cross-SaaS 영향 경로 */}
       <section className="hp-layout">
         <article className="home-v9-card hp-graph-card">
           <div className="home-v9-card-head">
@@ -194,7 +183,7 @@ export default function HomeDashboard({
         <div className="hp-side-stack">
           <article className="home-v9-card hp-top">
             <div className="home-v9-card-head">
-              <h2 className="hp-top-title">우선 위협</h2>
+              <h2 className="hp-top-title">위협</h2>
               <button type="button" className="home-v9-link" onClick={openAll}>모두 보기</button>
             </div>
             {/* 분류 단추는 머리 아래 띠에 둔다. 머리에 두면 단추가 두 줄이 될 때 머리 밖으로 넘치고 제목이 꺾였다 */}
@@ -215,7 +204,6 @@ export default function HomeDashboard({
                     <li key={finding.id}>
                       <button type="button" className="hp-row" onClick={() => onOpenFinding(finding.id)}>
                         <span className="hp-row-meta">
-                          <SeverityDot severity={finding.severity} />
                           <span className={`scenario-tag-badge ${tagClass(tagKey)}`}>{scenarioTag(tagKey).label}</span>
                           <span className="hp-row-saas" aria-label={finding.providerSet.map(providerName).join(', ')}>
                             {finding.providerSet.map((provider, index) => (

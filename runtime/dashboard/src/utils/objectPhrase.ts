@@ -2,7 +2,7 @@
  * 화면 문장에 객체를 넣을 때 쓰는 이름.
  *
  * 「Team Directory 로 #user-c-private 을(를)…」처럼 이름만 쓰면 무엇이 어느 SaaS 의
- * 무엇인지 읽는 사람이 알 수 없다. 문장 안에서는 「Google Workspace의 Team Directory 웹앱」,
+ * 무엇인지 읽는 사람이 알 수 없다. 문장 안에서는 「Google Workspace의 Team Directory Apps Script 웹앱」,
  * 「Slack의 #user-c-private 채널」처럼 SaaS, 이름, 종류를 함께 쓴다.
  * 종류 이름이 한글로 끝나므로 조사도 「을(를)」 없이 바로 붙일 수 있다.
  */
@@ -17,6 +17,8 @@ const TYPE_NOUN: Record<string, string> = {
   'gws|Group': '그룹',
   'gws|Form': '설문지',
   'gws|Permission': '공유 권한',
+  // Apps Script 프로젝트. 객체가 있으면 typeNoun 이 웹앱 배포를 보고 「Apps Script 웹앱」으로 가른다. 여기는 키만 있을 때
+  'gws|Project': 'Apps Script',
   'slack|conversation': '채널',
   'slack|user': '계정',
   'slack|bot': '봇',
@@ -54,6 +56,13 @@ const TYPE_NOUN: Record<string, string> = {
   'okta|ResourceSet': '리소스 세트',
   'okta|Policy': '정책',
   'okta|PolicyRule': '정책 규칙',
+  'atlassian|AutomationRule': '자동화',
+  // Jira 프로젝트. 낱말 맞추기(project)가 Apps Script 의 「스크립트」로 잘못 읽던 것을 막는다
+  'atlassian|Project': '프로젝트',
+  'jira|Project': '프로젝트',
+  // Atlassian 자동화 규칙 키는 제품 이름(jira, confluence)으로 시작한다
+  'jira|AutomationRule': '자동화',
+  'confluence|AutomationRule': '자동화',
 }
 
 /** 객체 종류의 한글 이름. 모르는 종류는 빈 문자열 */
@@ -62,8 +71,10 @@ export function typeNoun(obj: FixtureObject | undefined): string {
   const { provider, object_type: type, properties: p } = obj.canonical
   if (provider === 'gws' && type === 'Project') {
     const deployments = (p.deployments as Array<{ entryPointType?: string }> | undefined) ?? []
-    return deployments.some(d => d.entryPointType === 'WEB_APP') ? '웹앱' : '스크립트'
+    return deployments.some(d => d.entryPointType === 'WEB_APP') ? 'Apps Script 웹앱' : 'Apps Script'
   }
+  // Atlassian 앱 계정(accountType app). 「Automation for Jira」처럼 사람이 아니라 앱이 쓰는 계정이다
+  if (provider === 'atlassian' && type === 'User' && p.accountType === 'app') return '앱 계정'
   if (provider === 'gws' && type === 'File') {
     const mime = String(p.mimeType ?? '')
     if (mime.includes('spreadsheet')) return '시트'
@@ -136,7 +147,8 @@ export function kindNoun(obj: FixtureObject | undefined): string {
   const exact = typeNoun(obj)
   if (exact || !obj) return exact
   const { provider, object_type: type, interfaces } = obj.canonical
-  const lower = TYPE_NOUN_LOWER.get(`${provider}|${type}`.toLowerCase())
+  // 수집기 경로 종류는 낱말 맞추기 전에 본다. GitHub 조직 웹훅(org-hook)이 「조직」으로 나왔다(2026-12-07)
+  const lower = COLLECTOR_KIND[`${provider}|${type}`] ?? TYPE_NOUN_LOWER.get(`${provider}|${type}`.toLowerCase())
   if (lower) return lower
   for (const text of [type, obj.catalog_ref?.provider_term]) {
     if (!text) continue
@@ -159,11 +171,16 @@ const COLLECTOR_KIND: Record<string, string> = {
   'slack|200.team': '워크스페이스',
   'slack|200.team_2': '워크스페이스',
   'github|org-hook': '웹훅',
+  // Confluence 스페이스는 「spaces」라 낱말 맞추기에 걸리지 않아 「자원」이 된다. 위협 제목의 「Confluence 스페이스」와 맞춘다
+  'atlassian|spaces': '스페이스',
   'github|repository-ruleset': '룰셋',
   'github|credential-authorizations': '토큰 승인',
   'gws|GoogleAppsCloudidentityDevicesV1Device': '기기',
   'gws|GoogleAppsCloudidentityDevicesV1DeviceUser': '기기 사용자',
 }
+
+/** 수집기 경로 종류의 한글 이름. 표에 없으면 undefined */
+export const collectorKindNoun = (provider: string, type: string): string | undefined => COLLECTOR_KIND[`${provider}|${type}`]
 
 /**
  * 객체 상세와 관계 묶음 머리에 적을 종류 이름. 표에 있으면 표 이름(typeNoun)이고, 없으면 SaaS 용어를 그대로 쓴다.
@@ -219,10 +236,12 @@ export function objectName(graph: GraphStoreV2, key: string): string {
     if (name) return name
   }
   // 수집하지 못하고 id 만 아는 객체: 「(목록에 없음)」 대신 앞에 「미수집」
-  return String(o?.fixture_meta?.display_name ?? p.primaryEmail ?? p.login ?? p.email ?? p.name ?? p.title ?? key).replace(/^(.*) \(목록에 없음\)$/, '미수집 $1')
+  const name = String(o?.fixture_meta?.display_name ?? p.primaryEmail ?? p.login ?? p.email ?? p.name ?? p.title ?? key).replace(/^(.*) \(목록에 없음\)$/, '미수집 $1')
+  // GitHub 웹훅은 수집기가 받는 주소 앞에 「hook」을 붙인다. 종류(웹훅)와 겹쳐 뺀다(2026-12-07)
+  return o?.canonical.provider === 'github' && /hook/i.test(o.canonical.object_type) ? name.replace(/^hook /, '') : name
 }
 
-/** 「Google Workspace의 Team Directory 웹앱」. withSaas=false 면 「Team Directory 웹앱」 */
+/** 「Google Workspace의 Team Directory Apps Script 웹앱」. withSaas=false 면 「Team Directory Apps Script 웹앱」 */
 export function objectPhrase(graph: GraphStoreV2, key: string, withSaas = true): string {
   const o = graph.objectsByKey.get(key)
   const name = objectName(graph, key)

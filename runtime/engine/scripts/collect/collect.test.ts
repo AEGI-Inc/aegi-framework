@@ -1,0 +1,472 @@
+/**
+ * 수집기 테스트 — 가짜 SaaS 로 돌린다 (네트워크 없음).
+ * engine#637(Slack 감사 로그 하루 창, --checkpoint, 실행 기록 조기 저장) 이식 검증.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { atomicUpdateEnvFile, Credentials, parseEnvFile, type CollectorConfig } from './config'
+import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
+import { CollectStore, type Envelope } from './lib/store'
+import { CallError, Runner } from './lib/runner'
+import { slackCalls } from './providers/slack'
+import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
+import { mapLimit } from './lib/concurrency'
+import { gwsCalls } from './providers/gws'
+import * as crypto from 'node:crypto'
+import type { ProviderContext } from './providers/common'
+
+const FAKE_BOT = ['xoxb', '1234567890', 'abcdefghijklmnop'].join('-')
+
+const CONFIG: CollectorConfig = {
+  since: '2026-09-17T00:00:00Z',
+  github: { org: 'test-org', enterprise: 'test-ent', repos: ['repo-a'] },
+  okta: { scopes: ['okta.orgs.read', 'okta.users.read'], policyTypes: ['OKTA_SIGN_ON'] },
+  slack: { teamId: 'T1', enterpriseId: 'E1', extraChannels: ['C1'], appIds: [] },
+  gws: { adminSubject: 'admin@test', driveUsers: [], forms: [], scripts: [], reportApplications: [] },
+  worker: { baseUrl: 'https://worker.test', tables: ['slash-requests'] },
+}
+
+type Handler = (req: HttpRequest) => HttpResponse | undefined
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): HttpResponse => ({ status, headers, body })
+
+class FakeSaaS {
+  requests: HttpRequest[] = []
+  constructor(private handlers: Handler[]) {}
+  transport: Transport = async req => {
+    this.requests.push(req)
+    for (const h of this.handlers) {
+      const res = h(req)
+      if (res) return res
+    }
+    return json(404, { message: 'Not Found' })
+  }
+}
+
+const route = (method: string, pathPrefix: string, fn: (req: HttpRequest) => HttpResponse): Handler => req =>
+  req.method === method && new URL(req.url).pathname.startsWith(pathPrefix) ? fn(req) : undefined
+
+function harness(handlers: Handler[], env: Record<string, string>, store = new CollectStore(null, 'run-test')) {
+  const saas = new FakeSaaS(handlers)
+  const ctx: ProviderContext = { config: CONFIG, creds: new Credentials(env, '/'), transport: saas.transport }
+  const runner = (opts: { ignoreCursors?: boolean; checkpointCursors?: boolean } = {}) =>
+    new Runner({ store, http: new HttpLayer({ transport: saas.transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z'), ...opts })
+  return { saas, ctx, store, runner }
+}
+
+function rawFiles(store: CollectStore): Envelope[] {
+  return [...store.memory.entries()].filter(([k]) => k.startsWith('raw/')).map(([, v]) => JSON.parse(v) as Envelope)
+}
+
+test('SL-11: 감사 로그를 쪽당 1000건으로 받고, 여러 쪽에 걸친 마지막 시각과 사용자 그룹 id 를 잃지 않으며 쪽을 보관하지 않는다', async () => {
+  const user = ['xoxp', '1234567890', 'abcdefghijklmnop'].join('-')
+  const pages: Record<string, any> = {
+    '': { entries: [{ entity: { type: 'channel' }, date_create: 1790000000 }], response_metadata: { next_cursor: 'c2' } },
+    c2: { entries: [{ entity: { type: 'usergroup', usergroup: { id: 'S_IDP_PAGE2' } }, details: { idp_group_member_count: 3 }, date_create: 1790000100 }], response_metadata: { next_cursor: 'c3' } },
+    c3: { entries: [{ entity: { type: 'usergroup', usergroup: { id: 'S_PAGE3' } }, details: {}, date_create: 1790000200 }], response_metadata: { next_cursor: '' } },
+  }
+  const h = harness([
+    route('GET', '/audit/v1/actions', () => json(200, { actions: [] })),
+    // 세 건은 모두 같은 하루 창에 있다. 그 창만 세 쪽을 주고 나머지 창은 비어 있다
+    route('GET', '/audit/v1/logs', req => {
+      const q = new URL(req.url).searchParams
+      const inWindow = Number(q.get('oldest')) <= 1790000000 && 1790000200 <= Number(q.get('latest'))
+      return json(200, inWindow ? pages[q.get('cursor') ?? ''] : { entries: [], response_metadata: { next_cursor: '' } })
+    }),
+    route('GET', '/api/usergroups.users.list', () => json(200, { ok: true, users: [] })),
+    route('GET', '/api/admin.usergroups.listChannels', () => json(200, { ok: true, channels: [] })),
+  ], { SLACK_COLLECTOR_USER_TOKEN: user, SLACK_COLLECTOR_BOT_TOKEN: FAKE_BOT })
+  const result = await h.runner().runAll(slackCalls(h.ctx).filter(c => ['SL-11', 'SL-13', 'SL-15'].includes(c.id)), {})
+  const sl11 = result.calls.find(c => c.call_id === 'SL-11')!
+  assert.equal(sl11.completeness, 'full', sl11.reasons.join('; '))
+  assert.equal(sl11.record_count, 4, '감사 동작 목록(actions) 1건 + 감사 로그 3건')
+  const logReqs = h.saas.requests.filter(r => new URL(r.url).pathname === '/audit/v1/logs' && new URL(r.url).searchParams.get('oldest') === String(1789603200 + 4 * 86400))
+  assert.equal(logReqs.length, 3)
+  assert.ok(logReqs.every(r => new URL(r.url).searchParams.get('limit') === '1000'), '쪽당 1000건')
+  const cursors = JSON.parse(h.store.memory.get('cursors.json')!)
+  assert.equal(cursors['slack.audit'].last_event_at, new Date(1790000200 * 1000).toISOString())
+  const ids = (method: string, param: string) => h.saas.requests.filter(r => new URL(r.url).pathname === `/api/${method}`).map(r => new URL(r.url).searchParams.get(param)).sort()
+  assert.deepEqual(ids('admin.usergroups.listChannels', 'usergroup_id'), ['S_IDP_PAGE2'])
+  assert.deepEqual(ids('usergroups.users.list', 'usergroup'), ['S_IDP_PAGE2', 'S_PAGE3'])
+})
+
+/** SL-11 하루 창 테스트용 가짜 감사 로그: 날마다 한 건(id = d<일 번호>), 창(oldest~latest, 양끝 포함)에 든 것만 준다 */
+function slackAuditDays(opts: { failFrom?: number } = {}) {
+  const SINCE = 1789603200 // CONFIG.since 2026-09-17T00:00:00Z
+  const events = Array.from({ length: 10 }, (_, d) => ({ id: `d${d}`, entity: { type: 'channel' }, date_create: SINCE + d * 86400 + 3600 }))
+  const windows: Array<[number, number]> = []
+  /** 창 요청이 올 때마다 그 시점에 저장돼 있던 커서 */
+  const cursorAtRequest: Array<string | null> = []
+  const user = ['xoxp', '1234567890', 'abcdefghijklmnop'].join('-')
+  const make = (store: CollectStore) => harness([
+    route('GET', '/audit/v1/actions', () => json(200, { actions: [] })),
+    route('GET', '/audit/v1/logs', req => {
+      const q = new URL(req.url).searchParams
+      const [oldest, latest] = [Number(q.get('oldest')), Number(q.get('latest'))]
+      windows.push([oldest, latest])
+      cursorAtRequest.push(JSON.parse(store.memory.get('cursors.json') ?? '{}')['slack.audit']?.last_event_at ?? null)
+      if (opts.failFrom !== undefined && oldest >= SINCE + opts.failFrom * 86400) return json(500, { ok: false, error: 'internal_error' })
+      return json(200, { entries: events.filter(e => oldest <= e.date_create && e.date_create <= latest), response_metadata: { next_cursor: '' } })
+    }),
+  ], { SLACK_COLLECTOR_USER_TOKEN: user }, store)
+  const ids = (store: CollectStore) => rawFiles(store).filter(e => e.call_id === 'SL-11').flatMap(e => ((e.payload as any)?.entries ?? []).map((x: any) => x.id as string))
+  const iso = (d: number) => new Date((SINCE + d * 86400 + 3600) * 1000).toISOString()
+  return { SINCE, events, windows, cursorAtRequest, make, ids, iso }
+}
+const sl11Only = (ctx: ProviderContext) => slackCalls(ctx).filter(c => c.id === 'SL-11')
+
+test('SL-11: 감사 로그를 오래된 날부터 하루 창으로 나눠 받는다 (창은 겹치지 않고 기간 전체를 덮는다)', async () => {
+  const f = slackAuditDays()
+  const h = f.make(new CollectStore(null, 'run-a'))
+  const run = await h.runner().runAll(sl11Only(h.ctx), {})
+  assert.equal(run.calls[0].completeness, 'full', run.calls[0].reasons.join('; '))
+  assert.equal(f.windows[0][0], f.SINCE)
+  assert.equal(f.windows.at(-1)![1], Date.parse('2026-09-27T00:00:00Z') / 1000, '마지막 창은 until 에서 끝난다')
+  for (let i = 1; i < f.windows.length; i++) assert.equal(f.windows[i][0], f.windows[i - 1][1] + 1, '양끝 포함이라 다음 창은 앞 창 끝 + 1초')
+  assert.ok(f.windows.every(([a, b]) => b - a < 86400), '창 하나는 하루를 넘지 않는다')
+  assert.deepEqual(f.ids(h.store).sort(), f.events.map(e => e.id).sort())
+  assert.equal(JSON.parse(h.store.memory.get('cursors.json')!)['slack.audit'].last_event_at, f.iso(9))
+})
+
+test('SL-11: checkpointCursors 가 없으면 실행이 끝나기 전에는 커서를 쓰지 않는다 (지금까지의 동작)', async () => {
+  const f = slackAuditDays()
+  const h = f.make(new CollectStore(null, 'run-a'))
+  await h.runner().runAll(sl11Only(h.ctx), {})
+  assert.ok(f.cursorAtRequest.every(c => c === null))
+})
+
+test('SL-11: checkpointCursors 면 하루 창이 끝날 때마다 커서를 저장하고, 중간에 끊긴 뒤 다음 실행이 그 지점부터 이어 받는다', async () => {
+  // 첫 실행: 5일째 창부터 500. 0~4일째는 받았고 호출은 failed 로 끝난다
+  const first = slackAuditDays({ failFrom: 5 })
+  const a = first.make(new CollectStore(null, 'run-a'))
+  const runA = await a.runner({ checkpointCursors: true }).runAll(sl11Only(a.ctx), {})
+  assert.equal(runA.calls[0].completeness, 'failed')
+  assert.deepEqual(first.cursorAtRequest.slice(0, 6), [null, first.iso(0), first.iso(1), first.iso(2), first.iso(3), first.iso(4)], '창 k+1 을 부를 때 창 k 까지의 커서가 저장돼 있다')
+  assert.equal(JSON.parse(a.store.memory.get('cursors.json')!)['slack.audit'].last_event_at, first.iso(4), '실패한 호출도 끝난 창까지의 커서는 남는다')
+  assert.deepEqual(first.ids(a.store).sort(), ['d0', 'd1', 'd2', 'd3', 'd4'])
+
+  // 둘째 실행: 같은 저장소(커서)에서 이어 받는다
+  const second = slackAuditDays()
+  const storeB = new CollectStore(null, 'run-b')
+  storeB.memory.set('cursors.json', a.store.memory.get('cursors.json')!)
+  const b = second.make(storeB)
+  const runB = await b.runner({ checkpointCursors: true }).runAll(sl11Only(b.ctx), {})
+  assert.equal(runB.calls[0].completeness, 'full', runB.calls[0].reasons.join('; '))
+  assert.equal(second.windows[0][0], Date.parse(first.iso(4)) / 1000, '끝난 마지막 사건 시각부터')
+  // 두 실행에서 받은 사건을 id 로 합치면 한 번에 받은 것과 같다 (경계 사건 d4 는 두 번 온다)
+  assert.deepEqual([...new Set([...first.ids(a.store), ...second.ids(storeB)])].sort(), second.events.map(e => e.id).sort())
+  assert.ok(second.ids(storeB).length <= 6)
+})
+
+test('SL-11: --full(ignoreCursors) 은 저장된 커서가 있어도 since 부터 다시 받는다', async () => {
+  const f = slackAuditDays()
+  const store = new CollectStore(null, 'run-c')
+  store.memory.set('cursors.json', JSON.stringify({ 'slack.audit': { cursor: null, last_success_at: '2026-09-26T00:00:00Z', last_event_at: f.iso(7) } }))
+  const h = f.make(store)
+  await h.runner({ ignoreCursors: true, checkpointCursors: true }).runAll(sl11Only(h.ctx), {})
+  assert.equal(f.windows[0][0], f.SINCE)
+  assert.equal(f.ids(store).length, 10)
+})
+
+test('실행 기록은 첫 호출이 끝나기 전에도 있다 (중간에 죽은 실행의 쪽을 찾을 수 있게)', async () => {
+  const store = new CollectStore(null, 'run-d')
+  let seen: string | undefined
+  const { runner } = harness([], {}, store)
+  await runner().runAll([{ id: 'X-01', provider: 'okta', title: 'x', credential: 'CRED-X', run: async () => { seen = store.memory.get('runs/run-d.json') } }], {})
+  assert.ok(seen, '호출이 도는 동안 runs/<id>.json 이 있다')
+  assert.equal(JSON.parse(seen!).finished_at, undefined)
+})
+
+test('SaaS 에 꺼진 기능을 부른 호출은 실패가 아니라 건너뜀으로 남는다 (Slack feature_not_enabled, Okta E0000015)', async () => {
+  const user = ['xoxp', '1234567890', 'abcdefghijklmnop'].join('-')
+  const h = harness([
+    route('GET', '/api/admin.barriers.list', () => json(200, { ok: false, error: 'feature_not_enabled' })),
+  ], { SLACK_COLLECTOR_USER_TOKEN: user, SLACK_COLLECTOR_BOT_TOKEN: FAKE_BOT })
+  const run = await h.runner().runAll(slackCalls(h.ctx).filter(c => c.id === 'SL-18'), {})
+  const sl18 = run.calls.find(c => c.call_id === 'SL-18')!
+  assert.equal(sl18.completeness, 'skipped')
+  assert.match(sl18.reasons[0], /^feature_not_enabled:/)
+
+  const { runner } = harness([], {}, new CollectStore(null, 'run-f'))
+  const okta = await runner().runAll([{ id: 'OK-X', provider: 'okta', title: 'x', credential: 'CRED-OK-01', run: async () => { throw new CallError('forbidden', 401, 'feature_not_enabled', 'E0000015') } }], {})
+  assert.equal(okta.calls[0].completeness, 'skipped')
+  assert.match(okta.calls[0].reasons[0], /^feature_not_enabled:/)
+})
+
+test('1. 같은 다음 쪽이 반복되면 모든 paginate 방식에서 partial(page_token_repeated)로 멈춘다', async () => {
+  const cases: Array<{ name: string; paginate: any; res: () => HttpResponse }> = [
+    { name: 'slack', paginate: { kind: 'slack' }, res: () => json(200, { items: [{ id: 1 }], response_metadata: { next_cursor: 'same-cursor' } }) },
+    { name: 'google', paginate: { kind: 'google' }, res: () => json(200, { items: [{ id: 1 }], nextPageToken: 'same-token' }) },
+    { name: 'link', paginate: { kind: 'link' }, res: () => json(200, { items: [{ id: 1 }] }, { link: '<https://example.test/items?page=2>; rel="next"' }) },
+    { name: 'jira-token', paginate: { kind: 'jira-token' }, res: () => json(200, { items: [{ id: 1 }], nextPageToken: 'same-jira', isLast: false }) },
+    { name: 'confluence', paginate: { kind: 'confluence' }, res: () => json(200, { items: [{ id: 1 }], _links: { next: '/items?cursor=same-conf' } }) },
+    { name: 'salesforce', paginate: { kind: 'salesforce' }, res: () => json(200, { items: [{ id: 1 }], nextRecordsUrl: '/items?next=same-sf', done: false }) },
+  ]
+  for (const c of cases) {
+    let count = 0
+    const h = harness([
+      route('GET', '/items', () => {
+        count++
+        if (count > 5) throw new Error(`${c.name}: infinite pagination loop`)
+        return c.res()
+      }),
+    ], {})
+    const run = await h.runner().runAll([{
+      id: `PAG-${c.name}`, provider: 'slack', title: c.name, credential: 'CRED-X',
+      run: async api => {
+        await api.list({ url: 'https://example.test/items', auth: null, paginate: c.paginate, items: b => b.items })
+      },
+    }], {})
+    assert.ok(count <= 2, `${c.name}: 요청 수 ${count} <= 2`)
+    assert.equal(run.calls[0].completeness, 'partial', `${c.name}: partial`)
+    assert.ok(run.calls[0].reasons.includes('page_token_repeated'), `${c.name}: reasons=${run.calls[0].reasons}`)
+  }
+})
+
+test('2. 200 HTML 본문이면 html_response 오류로 실패하고, items 가 배열이 아니면 partial(items_not_array)로 0건 처리한다', async () => {
+  const hHtml = harness([
+    route('GET', '/html', () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '  <!DOCTYPE html><html><body>SSO Login</body></html>' })),
+  ], {})
+  const runHtml = await hHtml.runner().runAll([{
+    id: 'HTML-01', provider: 'slack', title: 'html', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/html', auth: null, paginate: { kind: 'none' }, items: b => b })
+    },
+  }], {})
+  assert.equal(runHtml.calls[0].completeness, 'failed')
+  assert.equal(runHtml.calls[0].error_code, 'html_response')
+  assert.equal(runHtml.calls[0].record_count, 0)
+  assert.equal(rawFiles(hHtml.store).length, 0)
+
+  const hObj = harness([
+    route('GET', '/obj', () => json(200, { unexpected: 'object' })),
+  ], {})
+  const runObj = await hObj.runner().runAll([{
+    id: 'OBJ-01', provider: 'slack', title: 'obj', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/obj', auth: null, paginate: { kind: 'none' }, items: b => b })
+    },
+  }], {})
+  assert.equal(runObj.calls[0].completeness, 'partial')
+  assert.ok(runObj.calls[0].reasons.includes('items_not_array'))
+  assert.equal(runObj.calls[0].record_count, 0)
+})
+
+test('3. Retry-After 는 숫자 상한(3700)과 HTTP 날짜 형식을 모두 처리한다', () => {
+  const nowMs = Date.UTC(2026, 9, 21, 7, 26, 0) // 2026-10-21T07:26:00Z
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': '86400' }, body: {} }, 1, nowMs), 3700)
+  const futureHttpDate = new Date(nowMs + 120_000).toUTCString() // 120초 뒤
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': futureHttpDate }, body: {} }, 1, nowMs), 121)
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': 'not-a-date' }, body: {} }, 1, nowMs), 1)
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'retry-after': '-5' }, body: {} }, 1, nowMs), 1)
+})
+
+test('4. 깨진 cursors.json 은 broken-* 로 옮기고 빈 커서로 수집을 계속하며 실행 로그에 남긴다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-cursor-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'cursors.json'), '{"slack.audit": {"last_event_at": ', 'utf8')
+    const store = new CollectStore(dir, 'run-broken-cursor')
+    const logs: string[] = []
+    const runner = new Runner({
+      store,
+      http: new HttpLayer({ transport: async () => json(200, {}), retryDelayMs: 0 }),
+      period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' },
+      log: line => logs.push(line),
+    })
+    const run = await runner.runAll([{ id: 'X-01', provider: 'slack', title: 'ok', credential: 'CRED-X', run: async () => {} }], {})
+    assert.equal(run.calls[0].completeness, 'full')
+    const files = fs.readdirSync(dir)
+    assert.ok(files.some(f => f.startsWith('cursors.json.broken-')), `broken 파일이 있어야 함: ${files.join(', ')}`)
+    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(dir, 'cursors.json'), 'utf8')))
+    assert.ok(logs.some(l => l.includes('cursors.json')), `로그에 cursors.json 경고가 있어야 함: ${logs.join(' | ')}`)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('6. GitHub 403 한도 초과는 대기 후 재시도하고, x-ratelimit-reset 숫자(epoch)도 기다리며, 일반 403 은 forbidden 으로 처리한다', async () => {
+  const nowMs = Date.UTC(2026, 9, 21, 7, 0, 0)
+  const resetEpoch = Math.floor(nowMs / 1000) + 30
+  // 429 + 숫자 x-ratelimit-reset
+  assert.equal(rateLimitWaitSeconds({ status: 429, headers: { 'x-ratelimit-reset': String(resetEpoch) }, body: {} }, 1, nowMs), 31)
+
+  // 403 + remaining 0 + reset(지금+30초) 다음 200
+  let n1 = 0
+  const http1 = new HttpLayer({
+    transport: async () => (++n1 === 1 ? json(403, { message: 'rate limit' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetEpoch) }) : json(200, { ok: true })),
+    retryDelayMs: 0,
+    now: () => nowMs,
+  })
+  const res1 = await http1.send('https://api.github.com/orgs/test', null)
+  assert.equal(res1.status, 200)
+  assert.equal(n1, 2)
+
+  // 403 + retry-after 5 다음 200
+  let n2 = 0
+  const http2 = new HttpLayer({
+    transport: async () => (++n2 === 1 ? json(403, { message: 'secondary' }, { 'retry-after': '5' }) : json(200, { ok: true })),
+    retryDelayMs: 0,
+    now: () => nowMs,
+  })
+  const res2 = await http2.send('https://api.github.com/orgs/test', null)
+  assert.equal(res2.status, 200)
+  assert.equal(n2, 2)
+
+  // 403 + 한도 헤더 없음 -> forbidden 그대로
+  const hForbid = harness([route('GET', '/forbid', () => json(403, { message: 'Forbidden' }))], {})
+  const runForbid = await hForbid.runner().runAll([{
+    id: 'GH-403', provider: 'github', title: 'forbid', credential: 'CRED-GH',
+    run: async api => { await api.get({ url: 'https://api.github.com/forbid', auth: null }) },
+  }], {})
+  assert.equal(runForbid.calls[0].completeness, 'failed')
+  assert.equal(runForbid.calls[0].error_code, 'http_403')
+  assert.equal(hForbid.saas.requests.length, 1)
+})
+
+test('8. parseEnvFile 과 atomicUpdateEnvFile 은 줄 앞 export KEY=값 을 허용하고 갱신 시 중복 없이 KEY=새값 으로 쓴다', () => {
+  assert.deepEqual(parseEnvFile('export A=1\nB=two#keep\n# export C=3\n'), { A: '1', B: 'two#keep' })
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-env-'))
+  try {
+    const envFile = path.join(dir, '.env')
+    fs.writeFileSync(envFile, 'export A=1\nB=2\n', 'utf8')
+    atomicUpdateEnvFile(envFile, { A: '2' })
+    const updated = fs.readFileSync(envFile, 'utf8')
+    assert.deepEqual(parseEnvFile(updated), { A: '2', B: '2' })
+    const aLines = updated.split(/\r?\n/).filter(l => l.includes('A='))
+    assert.deepEqual(aLines, ['A=2'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** 응답이 늦는 가짜 Okta. 그룹 n 개, 그룹마다 구성원 두 쪽. 동시에 떠 있는 요청 수의 최댓값을 잰다 */
+function slowOkta(n: number, delayMs: number, headers: (req: HttpRequest) => Record<string, string> = () => ({})) {
+  const groups = Array.from({ length: n }, (_, i) => ({ id: `g${i}` }))
+  let inFlight = 0
+  const seen = { max: 0, urls: [] as string[] }
+  const transport: Transport = async req => {
+    seen.urls.push(req.url)
+    inFlight++
+    seen.max = Math.max(seen.max, inFlight)
+    await new Promise(r => setTimeout(r, delayMs))
+    inFlight--
+    const u = new URL(req.url)
+    if (u.pathname === '/api/v1/groups') return json(200, groups, headers(req))
+    const m = /^\/api\/v1\/groups\/(g\d+)\/users$/.exec(u.pathname)
+    if (!m) return json(404, {})
+    if (u.searchParams.get('after')) return json(200, [{ id: `${m[1]}-u2` }], headers(req))
+    return json(200, [{ id: `${m[1]}-u1` }], { ...headers(req), link: `<${u.origin}${u.pathname}?limit=200&after=x>; rel="next"` })
+  }
+  const run = async (store: CollectStore, pacer?: OktaPacer) => {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials({ OKTA_ORG_URL: 'https://org.okta.test', OKTA_API_TOKEN: 'fake-token' }, '/'), transport }
+    const runner = new Runner({ store, http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    return runner.runAll(oktaCalls(ctx, pacer).filter(c => c.id === 'OK-03'), {})
+  }
+  return { seen, run }
+}
+
+test('OK-03: 그룹 구성원 조회를 OKTA_FANOUT_CONCURRENCY 개씩 보내고, 받는 요청과 쪽은 차례로 보낼 때와 같다', async () => {
+  const f = slowOkta(20, 5)
+  const store = new CollectStore(null, 'run-okta-fanout')
+  const run = await f.run(store)
+  const rec = run.calls[0]
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(f.seen.max, OKTA_FANOUT_CONCURRENCY)
+  // 그룹 목록 1 + 그룹 20개 × 구성원 2쪽
+  assert.equal(f.seen.urls.length, 41)
+  assert.equal(new Set(f.seen.urls).size, 41)
+  assert.equal(rec.pages, 41)
+  assert.equal(rec.record_count, 20 + 40)
+  const raw = rawFiles(store)
+  assert.equal(raw.length, 41)
+  // 쪽 순서는 섞여도 쪽마다 어느 그룹 것인지(request_params.group)는 남는다
+  const byGroup = new Map<string, string[]>()
+  for (const e of raw) if (e.request_params.group) byGroup.set(String(e.request_params.group), [...(byGroup.get(String(e.request_params.group)) ?? []), ...(e.payload as any[]).map(x => x.id)])
+  assert.equal(byGroup.size, 20)
+  for (const [g, ids] of byGroup) assert.deepEqual(ids.sort(), [`${g}-u1`, `${g}-u2`])
+})
+
+test('OK-03: 남은 한도가 절반 아래면 창이 풀릴 때까지 보내지 않고, 기다린 시간을 기록에 남긴다', async () => {
+  // 가짜 시계: 기다리면 그만큼 앞으로 간다. 한도 10, 창은 60초
+  let nowMs = 1_000_000_000_000
+  const waits: number[] = []
+  const pacer = new OktaPacer(() => nowMs, async ms => { waits.push(ms); nowMs += ms })
+  let windowStart = nowMs
+  let used = 0
+  const sentBelowHalf: number[] = []
+  const f = slowOkta(12, 0, () => {
+    if (nowMs >= windowStart + 60_000) { windowStart += 60_000 * Math.floor((nowMs - windowStart) / 60_000); used = 0 }
+    if (10 - used < 5) sentBelowHalf.push(used)
+    used++
+    return { 'x-rate-limit-limit': '10', 'x-rate-limit-remaining': String(10 - used), 'x-rate-limit-reset': String(Math.floor((windowStart + 60_000) / 1000)) }
+  })
+  const run = await f.run(new CollectStore(null, 'run-okta-pace'), pacer)
+  assert.equal(run.calls[0].completeness, 'full', run.calls[0].reasons.join('; '))
+  assert.equal(f.seen.urls.length, 25)
+  assert.ok(waits.length >= 2, '창을 여러 번 넘긴다')
+  // 절반 아래로 내려간 것을 본 뒤에는 이미 보낸 요청(최대 동시 실행 수)만 더 나간다
+  assert.ok(sentBelowHalf.every(u => u < 6 + OKTA_FANOUT_CONCURRENCY), `한 창에서 쓴 요청: ${sentBelowHalf.join(',')}`)
+  assert.ok(run.calls[0].notes.some(n => /^rate_headroom_wait:\d+s$/.test(n)), run.calls[0].notes.join('; '))
+})
+
+test('mapLimit: 하나가 실패하면 새 항목을 꺼내지 않고, 보낸 것이 끝난 뒤 첫 오류를 던진다', async () => {
+  const started: number[] = []
+  const finished: number[] = []
+  await assert.rejects(
+    mapLimit([0, 1, 2, 3, 4, 5, 6, 7], 3, async i => {
+      started.push(i)
+      await new Promise(r => setTimeout(r, i === 1 ? 1 : 10))
+      if (i === 1) throw new Error('boom')
+      finished.push(i)
+    }),
+    /boom/,
+  )
+  assert.deepEqual(started, [0, 1, 2])
+  assert.deepEqual(finished.sort(), [0, 2])
+})
+
+test('OktaPacer: 한 엔드포인트 묶음의 대기가 다른 묶음을 막지 않는다', async () => {
+  let nowMs = 1_000_000_000_000
+  const waits: number[] = []
+  const pacer = new OktaPacer(() => nowMs, async ms => { waits.push(ms); nowMs += ms })
+  const apps = oktaRateBucket('https://example.okta.com/api/v1/apps/0oa1b2c3d4e5f6g7h8i9/users?limit=200')
+  assert.equal(apps, '/api/v1/apps/{id}/users')
+  assert.equal(oktaRateBucket('/.well-known/app-authenticator-configuration'), '/.well-known/app-authenticator-configuration')
+  pacer.observe({ status: 200, headers: { 'x-rate-limit-limit': '10', 'x-rate-limit-remaining': '2', 'x-rate-limit-reset': String(Math.floor(nowMs / 1000) + 30) }, body: '' } as HttpResponse, apps)
+  await pacer.ready(oktaRateBucket('/api/v1/groups/00g1b2c3d4e5f6g7h8i9/roles'))
+  assert.deepEqual(waits, [])
+  await pacer.ready(apps)
+  assert.equal(waits.length, 1)
+})
+
+test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 버리지 않고 다시 보내 받는다. 끝내 안 풀리면 rate_limited 로 남긴다', async () => {
+  const limited = (reason: string) => json(403, { error: { code: 403, message: 'User Rate Limit Exceeded', errors: [{ domain: 'usageLimits', reason, message: 'User Rate Limit Exceeded' }] } })
+  const hits = new Map<string, number>()
+  let tokenPosts = 0
+  const { ctx, runner } = harness(
+    [
+      route('POST', '/token', () => { tokenPosts++; return json(200, { access_token: 'tok', expires_in: 3600 }) }),
+      route('GET', '/admin/directory/v1/users/', req => {
+        const id = new URL(req.url).pathname.split('/')[5]
+        const n = (hits.get(id) ?? 0) + 1
+        hits.set(id, n)
+        // 2번 사용자는 두 번 막혔다가 풀리고, 3번 사용자는 끝까지 막힌다
+        if (id === '2' && n <= 2) return limited('userRateLimitExceeded')
+        if (id === '3') return limited('rateLimitExceeded')
+        return json(200, { items: [{ clientId: 'c1', displayText: 'App', scopes: [] }] })
+      }),
+      route('GET', '/admin/directory/v1/users', () => json(200, { users: [{ id: '1', primaryEmail: 'root@test', isAdmin: true }, { id: '2', primaryEmail: 'u2@test' }, { id: '3', primaryEmail: 'u3@test' }] })),
+    ],
+    { GWS_COLLECTOR_SA_KEY: JSON.stringify({ client_email: 'sa@test.iam', private_key: crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }) },
+  )
+  const result = await runner().runAll(gwsCalls(ctx).filter(c => c.id === 'GW-03' || c.id === 'GW-05'), {})
+  const gw05 = result.calls.find(c => c.call_id === 'GW-05')!
+  assert.equal(hits.get('2'), 3)
+  assert.equal(gw05.record_count, 2)
+  assert.deepEqual(gw05.reasons, ['tokens:u3@test:rate_limited'])
+  // 토큰 교환은 범위마다 한 번(GW-03, GW-05). 동시에 도는 사용자 3명이 같은 관리자 토큰을 겹쳐 받지 않는다
+  assert.equal(tokenPosts, 2)
+})

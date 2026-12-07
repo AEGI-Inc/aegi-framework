@@ -2,10 +2,11 @@ import { createHash, createPrivateKey, createSign, randomBytes } from 'node:cryp
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { atomicUpdateEnvFile } from '../engine/scripts/collect/config.ts'
+import { atomicUpdateEnvFile, Credentials } from '../engine/scripts/collect/config.ts'
 import {
   atlassianBasicAuth,
   awsSigV4Auth,
+  createAwsRoleSession,
   bearerAuth,
   githubAppAuth,
   googleDwdAuthFactory,
@@ -16,8 +17,10 @@ import {
   oktaDpopAuth,
   oktaSswsAuth,
   salesforceClientCredentialsAuth,
+  type Auth,
   type GoogleKey,
 } from '../engine/scripts/collect/lib/auth.ts'
+import { gcpAuthFor } from '../engine/scripts/collect/providers/gcp.ts'
 import { fetchTransport, type Transport } from '../engine/scripts/collect/lib/http.ts'
 import { sha256Hex } from '../engine/scripts/collect/lib/sanitize.ts'
 import { DEFAULT_OKTA_SCOPES } from './collectorConfig.ts'
@@ -514,13 +517,12 @@ export function renderCallbackHtml(port: number, payload: { ok: boolean; provide
 </html>`
 }
 
-export function resolveGwsSaKey(env?: Record<string, string>): string {
-  const currentEnv = env ?? process.env
-  if (currentEnv.GWS_COLLECTOR_SA_KEY?.trim()) {
-    return currentEnv.GWS_COLLECTOR_SA_KEY.trim()
+function resolveSaKey(currentEnv: Record<string, string>, keyName: string, fileKeyName: string): string {
+  if (currentEnv[keyName]?.trim()) {
+    return currentEnv[keyName].trim()
   }
-  if (currentEnv.GWS_COLLECTOR_SA_KEY_FILE?.trim()) {
-    const rawPath = currentEnv.GWS_COLLECTOR_SA_KEY_FILE.trim()
+  if (currentEnv[fileKeyName]?.trim()) {
+    const rawPath = currentEnv[fileKeyName].trim()
     const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(HOME, rawPath)
     if (fs.existsSync(resolvedPath)) {
       try {
@@ -531,6 +533,10 @@ export function resolveGwsSaKey(env?: Record<string, string>): string {
     }
   }
   return ''
+}
+
+export function resolveGwsSaKey(env?: Record<string, string>): string {
+  return resolveSaKey(env ?? process.env, 'GWS_COLLECTOR_SA_KEY', 'GWS_COLLECTOR_SA_KEY_FILE')
 }
 
 function githubAppPemPath(): string {
@@ -584,19 +590,24 @@ function githubAppJwt(appId: string, privateKeyPem: string): string {
 
 export interface SlackTeamLookupResult {
   teamId?: string
-  source?: 'admin.teams.list' | 'auth.test'
+  source?: 'auth.teams.list' | 'auth.test'
   reason?: string
+  /** 앱이 추가된 워크스페이스가 여러 개라 고르지 못했을 때의 후보 */
+  candidates?: Array<{ id: string; name: string }>
 }
 
 /**
  * Slack 사용자/봇 토큰으로 워크스페이스 ID(T...)를 조회한다.
- * Enterprise Grid 는 admin.teams.list, 일반 워크스페이스는 auth.test 를 시도하며
- * E... 로 시작하는 Enterprise ID 는 워크스페이스 ID 로 채택하지 않는다.
+ * 조직 설치(Enterprise Grid)는 auth.teams.list 로 앱이 추가된 워크스페이스만 받는다
+ * (admin.teams.list 는 앱이 없는 곳까지 조직의 모든 워크스페이스를 주므로 고르는 데 쓰지 않는다).
+ * 이미 정한 값(preferred)이 그 목록에 있으면 그대로 두고, 여러 개면 고르지 않고 후보를 돌려준다.
+ * 일반 워크스페이스는 auth.test 의 team_id 를 쓴다. E... 로 시작하는 Enterprise ID 는 채택하지 않는다.
  */
 export async function lookupSlackWorkspaceTeamId(
   userToken: string,
   botToken: string,
   transport: Transport = fetchTransport,
+  preferred = '',
 ): Promise<SlackTeamLookupResult> {
   const failures: string[] = []
   const parseBody = (raw: unknown): Record<string, any> => {
@@ -607,21 +618,31 @@ export async function lookupSlackWorkspaceTeamId(
     return {}
   }
 
-  if (userToken) {
+  for (const [label, tok] of [['bot', botToken], ['user', userToken]] as const) {
+    if (!tok) continue
     try {
       const res = await transport({
         method: 'GET',
-        url: 'https://slack.com/api/admin.teams.list?limit=1',
-        headers: { Authorization: `Bearer ${userToken}`, Accept: 'application/json' },
+        url: 'https://slack.com/api/auth.teams.list?limit=1000',
+        headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
       })
       const json = parseBody(res.body)
-      const firstId = typeof json.teams?.[0]?.id === 'string' ? json.teams[0].id.trim() : ''
-      if (res.status === 200 && json.ok && firstId.startsWith('T')) {
-        return { teamId: firstId, source: 'admin.teams.list' }
+      const teams = (Array.isArray(json.teams) ? json.teams : [])
+        .map((t: any) => ({ id: String(t?.id ?? '').trim(), name: String(t?.name ?? '').trim() }))
+        .filter((t: { id: string }) => t.id.startsWith('T'))
+      if (res.status !== 200 || !json.ok || !teams.length) {
+        failures.push(`auth.teams.list(${label}) HTTP ${res.status}${json.error ? ` (${json.error})` : ' (empty teams)'}`)
+        continue
       }
-      failures.push(`admin.teams.list HTTP ${res.status}${json.error ? ` (${json.error})` : firstId ? ` (non-T id: ${firstId})` : ' (empty teams)'}`)
+      if (teams.some((t: { id: string }) => t.id === preferred)) return { teamId: preferred, source: 'auth.teams.list' }
+      if (teams.length === 1 && !json.response_metadata?.next_cursor) return { teamId: teams[0].id, source: 'auth.teams.list' }
+      const names = teams.slice(0, 20).map((t: { id: string; name: string }) => `${t.name || '이름 없음'}=${t.id}`).join(', ')
+      return {
+        candidates: teams,
+        reason: `앱이 추가된 워크스페이스가 여러 개입니다(${names}). 수집할 하나를 SLACK_TEAM_ID 에 지정해 주세요`,
+      }
     } catch (err: any) {
-      failures.push(`admin.teams.list 예외: ${err?.message || String(err)}`)
+      failures.push(`auth.teams.list(${label}) 예외: ${err?.message || String(err)}`)
     }
   }
 
@@ -959,13 +980,20 @@ export async function handleOAuthCallback(query: URLSearchParams, opts: HandleCa
     let teamId = rawTeamId.startsWith('T') ? rawTeamId : ''
     if (typeof enterpriseObj.id === 'string' && enterpriseObj.id) updates.SLACK_ENTERPRISE_ID = enterpriseObj.id
 
-    // Enterprise Grid 설치 시 body.team이 비어있을 수 있으므로, admin.teams.list / auth.test로 워크스페이스 ID(T...)를 자동 감지한다
+    // Enterprise Grid 설치 시 body.team이 비어있을 수 있으므로, auth.teams.list / auth.test로 워크스페이스 ID(T...)를 자동 감지한다.
+    // 이미 .env 에 정해 둔 값은 앱이 추가된 목록에 있거나 조회가 안 되면 그대로 둔다
     let teamLookupWarning = ''
+    const current = (opts.env.SLACK_TEAM_ID ?? '').trim()
     if (!teamId && (userToken || botToken)) {
-      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport)
+      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport, current)
       if (resolved.teamId) {
         teamId = resolved.teamId
-      } else if (resolved.reason) {
+      } else if (resolved.candidates) {
+        // 앱이 추가된 목록에 없는 예전 값은 비운다
+        if (current) updates.SLACK_TEAM_ID = ''
+        teamLookupWarning = resolved.reason ?? ''
+        console.warn(`[OAuth slack] ${teamLookupWarning}`)
+      } else if (resolved.reason && !current.startsWith('T')) {
         teamLookupWarning = resolved.reason
         console.warn(`[OAuth slack] 워크스페이스 ID(T...) 자동 감지 실패: ${resolved.reason}`)
       }
@@ -1421,7 +1449,6 @@ export async function testCredentialConnection(
               'https://www.googleapis.com/auth/calendar.readonly',
               'https://www.googleapis.com/auth/chrome.management.appdetails.readonly',
               'https://www.googleapis.com/auth/chrome.management.profiles.readonly',
-              'https://www.googleapis.com/auth/chrome.management.reports.readonly',
               'https://www.googleapis.com/auth/chrome.management.telemetry.readonly',
               'https://www.googleapis.com/auth/cloud-identity.devices.readonly',
               'https://www.googleapis.com/auth/drive.labels.readonly',
@@ -1450,7 +1477,6 @@ export async function testCredentialConnection(
               'https://www.googleapis.com/auth/calendar.readonly',
               'https://www.googleapis.com/auth/chrome.management.appdetails.readonly',
               'https://www.googleapis.com/auth/chrome.management.profiles.readonly',
-              'https://www.googleapis.com/auth/chrome.management.reports.readonly',
               'https://www.googleapis.com/auth/chrome.management.telemetry.readonly',
               'https://www.googleapis.com/auth/cloud-identity.devices.readonly',
               'https://www.googleapis.com/auth/drive.labels.readonly',
@@ -1898,20 +1924,35 @@ export async function testCredentialConnection(
     }
 
     if (credentialId === 'CRED-GCP-01') {
+      const saRaw = resolveSaKey(merged, 'GCP_COLLECTOR_SA_KEY', 'GCP_COLLECTOR_SA_KEY_FILE')
       const clientId = (merged.GCP_COLLECTOR_CLIENT_ID ?? '').trim()
       const refreshToken = (merged.GCP_COLLECTOR_REFRESH_TOKEN ?? '').trim()
-      if (!clientId || !refreshToken) {
-        return { ok: false, detail: 'GCP OAuth Client ID와 Refresh Token을 입력하거나 OAuth 연결을 먼저 진행해 주세요.' }
+      if (!saRaw && (!clientId || !refreshToken)) {
+        return { ok: false, detail: 'GCP 서비스 계정 JSON 키(GCP_COLLECTOR_SA_KEY)를 등록하거나, 키 생성이 막힌 조직이면 OAuth 연결을 먼저 진행해 주세요.' }
       }
-      const auth = oauthRefreshTokenAuth({
-        ref: 'CRED-GCP-01',
-        tokenUrl: merged.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token',
-        clientId,
-        clientSecret: merged.GCP_COLLECTOR_CLIENT_SECRET?.trim() || undefined,
-        refreshToken,
-        transport,
-        onRotate: ({ refreshToken: nextToken }) => saveEnvValues({ GCP_COLLECTOR_REFRESH_TOKEN: nextToken }, env, envFile),
-      })
+      let auth: Auth
+      if (saRaw) {
+        let parsed: GoogleKey
+        try {
+          parsed = JSON.parse(saRaw) as GoogleKey
+        } catch {
+          return { ok: false, detail: 'GCP 서비스 계정 JSON 키 형식이 올바르지 않습니다.' }
+        }
+        if (!parsed.client_email || !parsed.private_key) {
+          return { ok: false, detail: 'GCP 서비스 계정 JSON 키에 client_email 또는 private_key가 없습니다.' }
+        }
+        auth = gcpAuthFor({ config: { since: '' }, creds: new Credentials({ ...merged, GCP_COLLECTOR_SA_KEY: saRaw }, HOME), transport })
+      } else {
+        auth = oauthRefreshTokenAuth({
+          ref: 'CRED-GCP-01',
+          tokenUrl: merged.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token',
+          clientId,
+          clientSecret: merged.GCP_COLLECTOR_CLIENT_SECRET?.trim() || undefined,
+          refreshToken,
+          transport,
+          onRotate: ({ refreshToken: nextToken }) => saveEnvValues({ GCP_COLLECTOR_REFRESH_TOKEN: nextToken }, env, envFile),
+        })
+      }
       const url = 'https://cloudresourcemanager.googleapis.com/v3/projects:search?pageSize=5'
       const headers = await auth.headers('GET', url)
       const res = await transport({ method: 'GET', url, headers: { Accept: 'application/json', ...headers } })
@@ -2021,21 +2062,47 @@ export async function testCredentialConnection(
       }
       const region = (merged.AWS_REGION ?? '').trim() || 'ap-northeast-2'
       const sessionToken = (merged.AWS_SESSION_TOKEN ?? '').trim() || undefined
-      const auth = awsSigV4Auth({ ref: 'CRED-AWS-01', accessKeyId, secretAccessKey, sessionToken, region, service: 'sts' })
+      const roleArn = (merged.AWS_ROLE_ARN ?? '').trim() || undefined
+      const externalId = (merged.AWS_EXTERNAL_ID ?? '').trim() || undefined
+      const auth = roleArn
+        ? createAwsRoleSession({
+            ref: 'CRED-AWS-01',
+            accessKeyId,
+            secretAccessKey,
+            sessionToken,
+            roleArn,
+            externalId,
+            stsRegion: region,
+            transport,
+          }).forService(region, 'sts')
+        : awsSigV4Auth({ ref: 'CRED-AWS-01', accessKeyId, secretAccessKey, sessionToken, region, service: 'sts' })
       const url = `https://sts.${region}.amazonaws.com/?Action=GetCallerIdentity&Version=2011-06-15`
-      const headers = await auth.headers('GET', url)
+      let headers: Record<string, string>
+      try {
+        headers = await auth.headers('GET', url)
+      } catch (err) {
+        return { ok: false, detail: err instanceof Error ? err.message : String(err) }
+      }
       const res = await transport({ method: 'GET', url, headers: { Accept: 'application/json', ...headers } })
       const body = res.body as {
         GetCallerIdentityResponse?: { GetCallerIdentityResult?: { Account?: string; Arn?: string } }
         ErrorResponse?: { Error?: { Message?: string; Code?: string } }
-      } | undefined
+      } | string | undefined
       if (res.status !== 200) {
-        const errMsg = body?.ErrorResponse?.Error?.Message || body?.ErrorResponse?.Error?.Code || `HTTP ${res.status}`
+        const errMsg = typeof body === 'string'
+          ? (/<Message>([^<]+)<\/Message>/.exec(body)?.[1] || /<Code>([^<]+)<\/Code>/.exec(body)?.[1] || `HTTP ${res.status}`)
+          : (body?.ErrorResponse?.Error?.Message || body?.ErrorResponse?.Error?.Code || `HTTP ${res.status}`)
         return { ok: false, detail: `AWS STS GetCallerIdentity 실패: ${errMsg}` }
       }
-      const result = body?.GetCallerIdentityResponse?.GetCallerIdentityResult
-      const account = result?.Account ?? '확인됨'
-      const arn = result?.Arn ?? ''
+      const result = typeof body === 'string' ? undefined : body?.GetCallerIdentityResponse?.GetCallerIdentityResult
+      const account = result?.Account ?? (typeof body === 'string' ? /<Account>([^<]+)<\/Account>/.exec(body)?.[1] : undefined) ?? '확인됨'
+      const arn = result?.Arn ?? (typeof body === 'string' ? /<Arn>([^<]+)<\/Arn>/.exec(body)?.[1] : undefined) ?? ''
+      if (arn) {
+        const partition = arn.split(':')[1]
+        if (partition && partition !== 'aws') {
+          return { ok: false, detail: `지원하지 않는 AWS 파티션입니다 (${partition}). 상용 aws 파티션(arn:aws:...)만 지원합니다.` }
+        }
+      }
       return { ok: true, detail: `연결 확인 완료 (AWS 계정: ${account}${arn ? `, ${arn}` : ''}, 리전: ${region})` }
     }
 

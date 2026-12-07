@@ -421,7 +421,7 @@ assignments:
 - {provider: slack, object_type: workflow-collaborator, count: 0, unverified: 수집본에 이 이름 행이 없다. 워크플로 관리자는 has_role_on 역할 이름 collaborator 로 들어온다}
 # Google Cloud · Gemini Enterprise (2026-11-19, aegi-adapter-engine#499). 11-04 수집본에는 gcp 가 없어 count 0. UserLicense 는 3회차 실측(11-18) 10개
 - {provider: gcp, object_type: UserLicense, count: 0, skip: 권한을 더 주지 않는다 — 좌석 라이선스는 앱을 쓰는 필요조건이고 앱 권한은 IAM has_role_on 이 준다(conditions requires 후보). 받는 쪽은 메일 칸(userPrincipal)뿐이라 IamMember 로 풀리지 않는다. 3회차 실측 10개}
-- {provider: gcp, object_type: AgentIdentityAuthorization, count: 0, unverified: 명세에만 있다(Agent Identity v1 Discovery 문서). 사용자가 에이전트에 준 동의 기록 — holds · acts_as 후보}
+- {provider: gcp, object_type: AgentIdentityAuthorization, count: 0, unverified: '명세에만 있다(Agent Identity v1 Discovery 문서). 사용자가 에이전트에 준 동의 기록 — holds, acts_as 후보'}
 - {provider: gcp, object_type: RegistryBinding, count: 0, unverified: 명세에만 있다(Agent Registry v1 Discovery 문서). 대상과 인증 제공자를 잇고 scope 목록을 가진다 — ceiling 후보}
 
 # ---- 생성 부분: 별칭 표 (tools/gen_semantic_aliases.py 가 relation_semantics.yaml 에서 만든다. 손으로 고치지 않는다)

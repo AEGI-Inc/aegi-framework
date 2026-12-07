@@ -96,3 +96,10 @@ runtime_rules:
         op: map_each
         of: Groups
         value: GroupName
+    relations:
+      - each: Groups
+        type: member_of
+        source: $self
+        target: {type: IAMGroup, id: $item.GroupId}
+        basis: stated
+        require: [target]

@@ -18,6 +18,7 @@ github,Integration / Automation,GitHub App / OAuth App,integration; installation
 github,Integration / Automation,App Installation,installation,수집 중,GH-14,4
 github,Integration / Automation,Copilot 에이전트 / MCP,custom-agents,수집 중,RG-GH-copilot.get-copilot-custom-agents-source-for-enterprise,7
 github,Integration / Automation,GitHub Actions Workflow,workflow; actions-policy,수집 중,GH-10; RG-GH-actions.get-enterprise-actions-policies,6
+github,Integration / Automation,워크플로 파일에 적힌 호출 주소,WorkflowRequestEndpoint,수집 중,GH-10(workflow_definition url_refs),0
 github,Integration / Automation,Webhook (조직·저장소),org-hook; hook,수집 중,GH-15,4
 github,Integration / Automation,GitHub App 연동 커넥터,integration,수집 중,GH-14,1
 github,,Actions 워크플로 단계 / 재사용 워크플로,workflow,수집 중,GH-10,0

@@ -65,7 +65,6 @@ export type SubjectCard =
       source: ThreatSource
       refId: string
       title: string
-      severity?: string
       objectKeys: string[]
       relationKeys: string[]
       outsidePeople: string[]
@@ -202,7 +201,6 @@ export function migrateV2toV3(b: BoardV2): BoardV3 {
         source: c.source,
         refId: c.refId,
         title: c.title,
-        ...(c.severity ? { severity: c.severity } : {}),
         objectKeys: c.objectKeys,
         relationKeys: c.relationKeys,
         outsidePeople: c.outsidePeople,
@@ -350,7 +348,6 @@ function isValidSubject(s: unknown): s is SubjectCard {
   if (r.kind === 'threat') {
     if (!['finding', 'gap', 'config'].includes(r.source as string)) return false
     if (typeof r.refId !== 'string' || typeof r.title !== 'string') return false
-    if (r.severity !== undefined && typeof r.severity !== 'string') return false
     if (!Array.isArray(r.objectKeys) || !r.objectKeys.every(k => typeof k === 'string')) return false
     if (!Array.isArray(r.relationKeys) || !r.relationKeys.every(k => typeof k === 'string')) return false
     if (!Array.isArray(r.outsidePeople) || !r.outsidePeople.every(p => typeof p === 'string')) return false

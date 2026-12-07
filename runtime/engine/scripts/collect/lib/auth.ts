@@ -7,9 +7,15 @@ import type { Auth, HttpResponse, Transport } from './http'
 
 const b64url = (v: string | Buffer) => Buffer.from(v).toString('base64url')
 
-function signRs256(header: object, claims: object, privateKeyPem: string): string {
+function signRs256(ref: string, header: object, claims: object, privateKeyPem: string): string {
   const unsigned = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`
-  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(privateKeyPem)
+  let sig: Buffer
+  try {
+    sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(privateKeyPem)
+  } catch {
+    // OpenSSL 원문(error:1E08010C:DECODER routines::unsupported 등)은 고칠 방법을 알려 주지 않는다
+    throw new TokenError(`${ref}: 개인 키를 읽지 못함. -----BEGIN ... PRIVATE KEY----- 부터 END 줄까지 전체를 넣었는지, .env 한 줄로 저장했다면 줄바꿈이 \\n 으로 들어갔는지 확인 (JSON 키는 private_key 값)`)
+  }
   return `${unsigned}.${b64url(sig)}`
 }
 
@@ -37,7 +43,7 @@ export function githubAppAuth(opts: { ref: string; appId: string; installationId
   async function token(): Promise<string> {
     if (cached && cached.exp > now() + 5 * 60_000) return cached.token
     const iat = Math.floor(now() / 1000) - 60
-    const jwt = signRs256({ alg: 'RS256', typ: 'JWT' }, { iat, exp: iat + 540, iss: opts.appId }, opts.privateKeyPem)
+    const jwt = signRs256(opts.ref, { alg: 'RS256', typ: 'JWT' }, { iat, exp: iat + 540, iss: opts.appId }, opts.privateKeyPem)
     const res = await opts.transport({
       method: 'POST',
       url: `https://api.github.com/app/installations/${opts.installationId}/access_tokens`,
@@ -146,7 +152,7 @@ export interface OktaAppConfig {
 }
 
 export function normalizeOktaOrgUrl(url: string): string {
-  return url.replace(/\/$/, '').replace(/-admin\.okta(preview)?\.com$/, '.okta$1.com')
+  return url.trim().replace(/\/+$/, '').replace(/-admin\.okta(preview)?\.com$/, '.okta$1.com')
 }
 
 /** Okta SSWS API 토큰 (Security > API > Tokens). 발급한 관리자의 읽기 범위로 동작한다 */
@@ -175,7 +181,7 @@ export function oktaDpopAuth(cfg: OktaAppConfig): Auth & { grantedScopes(): Prom
     const tokenUrl = `${orgUrl}/oauth2/v1/token`
     for (let attempt = 0; attempt < 2; attempt++) {
       const now = Math.floor(Date.now() / 1000)
-      const assertion = signRs256({ alg: 'RS256', kid: cfg.keyId }, { iss: cfg.clientId, sub: cfg.clientId, aud: tokenUrl, iat: now, exp: now + 300, jti: crypto.randomUUID() }, cfg.privateKeyPem)
+      const assertion = signRs256(cfg.ref, { alg: 'RS256', kid: cfg.keyId }, { iss: cfg.clientId, sub: cfg.clientId, aud: tokenUrl, iat: now, exp: now + 300, jti: crypto.randomUUID() }, cfg.privateKeyPem)
       const res = await cfg.transport({
         method: 'POST',
         url: tokenUrl,
@@ -230,7 +236,8 @@ export interface GoogleKey {
 
 export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transport: Transport }): (subject: string, scopes: string[]) => Auth {
   const cache = new Map<string, { token: string; exp: number }>()
-  return (subject, scopes) => ({
+  const pending = new Map<string, Promise<Record<string, string>>>()
+  const exchange = (subject: string, scopes: string[]): Auth => ({
     ref: opts.ref,
     async headers() {
       const cacheKey = `${subject}|${scopes.join(' ')}`
@@ -238,6 +245,7 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
       if (hit && hit.exp > Date.now() + 60_000) return { Authorization: `Bearer ${hit.token}` }
       const now = Math.floor(Date.now() / 1000)
       const assertion = signRs256(
+        opts.ref,
         { alg: 'RS256', typ: 'JWT' },
         { iss: opts.key.client_email, sub: subject, scope: scopes.join(' '), aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 },
         opts.key.private_key,
@@ -262,6 +270,22 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
       return { Authorization: `Bearer ${body.access_token}` }
     },
   })
+  // 같은 대상·범위의 토큰 교환이 진행 중이면 그 결과를 같이 쓴다. 동시에 도는 호출이 토큰 요청을 겹쳐 보내지 않는다
+  return (subject, scopes) => {
+    const key = `${subject}|${scopes.join(' ')}`
+    const auth = exchange(subject, scopes)
+    return {
+      ref: auth.ref,
+      headers() {
+        let p = pending.get(key)
+        if (!p) {
+          p = auth.headers().finally(() => pending.delete(key))
+          pending.set(key, p)
+        }
+        return p
+      },
+    }
+  }
 }
 
 
@@ -287,7 +311,10 @@ export function oauthRefreshTokenAuth(cfg: OAuthRefreshConfig): Auth & { granted
   let currentRefresh = cfg.refreshToken
   let cached: { token: string; exp: number; scopes: string[] } | null = null
 
-  async function refresh(): Promise<{ token: string; scopes: string[] }> {
+  // 갱신이 진행 중이면 그 결과를 같이 쓴다. 동시에 도는 호출이 갱신 요청을 겹쳐 보내지 않는다
+  let pending: Promise<{ token: string; scopes: string[] }> | null = null
+  const refresh = (): Promise<{ token: string; scopes: string[] }> => (pending ??= doRefresh().finally(() => { pending = null }))
+  async function doRefresh(): Promise<{ token: string; scopes: string[] }> {
     if (cached && cached.exp > now() + 60_000) return cached
     const params: Record<string, string> = {
       grant_type: 'refresh_token',
@@ -304,7 +331,15 @@ export function oauthRefreshTokenAuth(cfg: OAuthRefreshConfig): Auth & { granted
     })
     const body = (res.body ?? {}) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string }
     if (res.status !== 200 || !body.access_token) {
-      throw new TokenError(`${cfg.ref} 토큰 갱신 실패 (${res.status} ${body.error ?? ''} ${body.error_description ?? ''})`.trim())
+      const base = `${cfg.ref} 토큰 갱신 실패 (${res.status} ${body.error ?? ''} ${body.error_description ?? ''})`.trim()
+      const isGcpReauth =
+        cfg.ref === 'CRED-GCP-01' &&
+        (body.error === 'invalid_rapt' || (body.error === 'invalid_grant' && /reauth/i.test(body.error_description ?? '')))
+      throw new TokenError(
+        isGcpReauth
+          ? `${base} — 조직의 Google Cloud 재인증 정책에 걸림. 서비스 계정 키(GCP_COLLECTOR_SA_KEY)로 바꾸면 재동의가 필요 없음`
+          : base,
+      )
     }
     if (typeof body.refresh_token === 'string' && body.refresh_token && body.refresh_token !== currentRefresh) {
       currentRefresh = body.refresh_token
@@ -355,7 +390,7 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
 
   return {
     ref: opts.ref,
-    async headers(method: string, url: string) {
+    async headers(method: string, url: string, body?: string, reqHeaders?: Record<string, string>) {
       const u = new URL(url)
       const service = opts.service ?? u.hostname.split('.')[0]
       const signingRegion =
@@ -368,16 +403,20 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
       const amzDate = iso
       const dateStamp = iso.slice(0, 8)
 
-      const payloadHash = sha256Hex('')
+      const payloadHash = sha256Hex(body ?? '')
 
       const rawPath = u.pathname || '/'
-      const canonicalUri = rawPath.split('/').map(seg => encodeRfc3986(decodeURIComponent(seg))).join('/') || '/'
+      const encodeSegment = (seg: string) => {
+        const once = encodeRfc3986(decodeURIComponent(seg))
+        return service === 's3' ? once : encodeRfc3986(once)
+      }
+      const canonicalUri = rawPath.split('/').map(encodeSegment).join('/') || '/'
 
       const queryEntries: [string, string][] = []
       u.searchParams.forEach((val, key) => {
         queryEntries.push([encodeRfc3986(key), encodeRfc3986(val)])
       })
-      queryEntries.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+      queryEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
       const canonicalQuery = queryEntries.map(([k, v]) => `${k}=${v}`).join('&')
 
       const headerMap: Record<string, string> = {
@@ -387,6 +426,14 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
       }
       if (opts.sessionToken) {
         headerMap['x-amz-security-token'] = opts.sessionToken
+      }
+      if (reqHeaders) {
+        for (const [k, v] of Object.entries(reqHeaders)) {
+          const lower = k.toLowerCase()
+          if (lower === 'content-type' || lower === 'x-amz-target') {
+            headerMap[lower] = v.trim()
+          }
+        }
       }
 
       const sortedHeaderKeys = Object.keys(headerMap).sort()
@@ -425,6 +472,119 @@ export function awsSigV4Auth(opts: AwsSigV4Options): Auth {
         ret['X-Amz-Security-Token'] = opts.sessionToken
       }
       return ret
+    },
+  }
+}
+
+export function isAwsExpiredTokenResponse(res: HttpResponse): boolean {
+  if (res.status !== 400 && res.status !== 401 && res.status !== 403) return false
+  const bodyStr = typeof res.body === 'string' ? res.body : JSON.stringify(res.body ?? {})
+  return /ExpiredToken|ExpiredTokenException|RequestExpired/i.test(bodyStr)
+}
+
+function xmlExtract(xml: string, tag: string): string | undefined {
+  const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(xml)
+  return m ? m[1].trim() : undefined
+}
+
+export function createAwsRoleSession(opts: {
+  ref: string
+  accessKeyId: string
+  secretAccessKey: string
+  sessionToken?: string
+  roleArn: string
+  externalId?: string
+  stsRegion?: string
+  transport: Transport
+  now?: () => number
+}): { forService: (region: string, service?: string) => Auth; invalidate: () => void } {
+  const nowMs = opts.now ?? (() => Date.now())
+  let cached: { accessKeyId: string; secretAccessKey: string; sessionToken: string; exp: number } | null = null
+
+  async function ensureCredentials() {
+    if (cached && cached.exp > nowMs() + 5 * 60_000) return cached
+    const region = opts.stsRegion ?? 'us-east-1'
+    const qs = new URLSearchParams({
+      Action: 'AssumeRole',
+      Version: '2011-06-15',
+      RoleArn: opts.roleArn,
+      RoleSessionName: 'aegi-collector',
+      DurationSeconds: '3600',
+    })
+    if (opts.externalId) qs.set('ExternalId', opts.externalId)
+    const url = `https://sts.${region}.amazonaws.com/?${qs.toString()}`
+    const baseAuth = awsSigV4Auth({
+      ref: opts.ref,
+      accessKeyId: opts.accessKeyId,
+      secretAccessKey: opts.secretAccessKey,
+      sessionToken: opts.sessionToken,
+      region,
+      service: 'sts',
+      now: () => new Date(nowMs()),
+    })
+    const headers = { Accept: 'application/json', ...(await baseAuth.headers('GET', url)) }
+    const res = await opts.transport({ method: 'GET', url, headers })
+    if (res.status !== 200) {
+      throw new TokenError(`AWS AssumeRole 실패 (${res.status})`)
+    }
+    let ak: string | undefined
+    let sk: string | undefined
+    let st: string | undefined
+    let expStr: string | undefined
+    if (typeof res.body === 'string') {
+      ak = xmlExtract(res.body, 'AccessKeyId')
+      sk = xmlExtract(res.body, 'SecretAccessKey')
+      st = xmlExtract(res.body, 'SessionToken')
+      expStr = xmlExtract(res.body, 'Expiration')
+    } else if (res.body && typeof res.body === 'object') {
+      const b = res.body as any
+      const creds = b?.AssumeRoleResponse?.AssumeRoleResult?.Credentials ?? b?.Credentials
+      ak = creds?.AccessKeyId
+      sk = creds?.SecretAccessKey
+      st = creds?.SessionToken
+      expStr = creds?.Expiration
+    }
+    if (!ak || !sk || !st) {
+      throw new TokenError('AWS AssumeRole 응답에 임시 자격증명이 없다')
+    }
+    const exp = expStr ? Date.parse(expStr) : nowMs() + 3600_000
+    cached = {
+      accessKeyId: ak,
+      secretAccessKey: sk,
+      sessionToken: st,
+      exp: Number.isFinite(exp) ? exp : nowMs() + 3600_000,
+    }
+    return cached
+  }
+
+  return {
+    invalidate() {
+      cached = null
+    },
+    forService(region: string, service?: string): Auth {
+      return {
+        ref: opts.ref,
+        async headers(method, url, body, reqHeaders) {
+          const creds = await ensureCredentials()
+          const signer = awsSigV4Auth({
+            ref: opts.ref,
+            accessKeyId: creds.accessKeyId,
+            secretAccessKey: creds.secretAccessKey,
+            sessionToken: creds.sessionToken,
+            region,
+            service,
+            now: () => new Date(nowMs()),
+          })
+          return signer.headers(method, url, body, reqHeaders)
+        },
+        retryAfterResponse(res) {
+          if (isAwsExpiredTokenResponse(res)) {
+            cached = null
+            return true
+          }
+          return false
+        },
+      }
     },
   }
 }

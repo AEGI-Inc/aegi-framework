@@ -1,6 +1,5 @@
 import type { FindingV2 } from '../model/findingV2'
 import { daysUntil, decisionKeyOf, EXPIRING_SOON_DAYS, REVIEW_EXPIRY_DAYS, type ThreatException } from '../model/exception'
-import { SEVERITY_RANK } from '../findings/severity'
 import { destinationKeysOf, exfilOnlyDestinationKeys } from '../findings/outsideDestinations'
 
 /**
@@ -46,6 +45,8 @@ export interface FindingView {
  */
 export interface ExceptionSummary {
   active: number
+  /** 만료나 취소가 아닌 결정 수. 지금 가리는 위협이 없는 「대상 없음」도 센다. 위협 화면 제목 줄 「예외」 탭과 예외 화면 「적용 중」 칸이 같이 쓴다(2026-12-01) */
+  current: number
   expiringSoon: number
   review: number
   unmatched: number
@@ -157,9 +158,6 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
       // 목적지 전체는 등록한 위협 하나와 견주지 않는다. 가리는 위협이 그때그때 다르다
       if (view && exc.scope !== 'destination') {
         const current = view.original
-        if (SEVERITY_RANK[current.severity] > SEVERITY_RANK[exc.snapshot.severity]) {
-          reviewReasons.push(`규칙 심각도가 ${exc.snapshot.severity.toUpperCase()}에서 ${current.severity.toUpperCase()}로 상승.`)
-        }
         const states = checkStates(current)
         const firmed = Object.entries(exc.snapshot.checkStates).filter(([id, was]) => was === 'inferred' && states[id] === 'confirmed')
         if (firmed.length > 0) {
@@ -173,6 +171,7 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
   }
 
   const activeKeys = new Set<string>()
+  const currentKeys = new Set<string>()
   const soon = new Set<string>()
   const review = new Set<string>()
   const unmatched = new Set<string>()
@@ -186,10 +185,12 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
       if (exc.expiresAt && daysUntil(exc.expiresAt, now) <= EXPIRING_SOON_DAYS) soon.add(key)
     }
     if (i.status === 'unmatched') unmatched.add(key)
+    if (i.status === 'active' || i.status === 'unmatched') currentKeys.add(key)
     if (i.reviewReasons.length > 0) review.add(key)
   }
   const summary: ExceptionSummary = {
     active: activeKeys.size,
+    current: currentKeys.size,
     expiringSoon: soon.size,
     review: review.size,
     unmatched: unmatched.size,

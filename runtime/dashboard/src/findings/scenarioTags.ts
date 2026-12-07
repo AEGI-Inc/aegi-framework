@@ -59,6 +59,12 @@ export function tagGroupKey(key: TagKey | ThreatGroupKey | undefined): ThreatGro
   return Object.prototype.hasOwnProperty.call(THREAT_GROUPS, key) ? key as ThreatGroupKey : undefined
 }
 
+/** 분류 순위. Threat 목록 묶음 순서(권한 상승, 비인가 접근, 데이터 반출, 추적성 상실, 설정 점검, 2026-12-07 결정). 분류 없음은 맨 뒤 */
+export function groupRank(key: ThreatGroupKey | 'other' | undefined): number {
+  const i = key ? (THREAT_GROUP_ORDER as string[]).indexOf(key) : -1
+  return i < 0 ? THREAT_GROUP_ORDER.length : i
+}
+
 /** 지금 목록에 있는 큰 분류만, 정해진 순서로 표시한다. */
 export function tagOptions(keys: Iterable<TagKey | ThreatGroupKey | undefined>): ThreatGroupKey[] {
   const present = new Set([...keys].map(tagGroupKey))

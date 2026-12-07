@@ -3,7 +3,7 @@
  *
  * - 데이터 호출은 GET 만. 예외는 GitHub GraphQL 조회(query) 하나이고 mutation 은 막는다.
  * - 토큰 교환(POST)은 auth/ 모듈이 전송 계층을 직접 부른다. 데이터를 바꾸는 호출이 아니다.
- * - 오류 처리 (7.2절): 429 는 Retry-After 만큼(없으면 x-rate-limit-reset 시각까지) 기다려 다시, 5xx 는 최대 3회 다시.
+ * - 오류 처리 (7.2절): 429 는 Retry-After·x-rate-limit-reset·x-ratelimit-reset(ISO) 만큼(없으면 30초 상한 지수 백오프로 최대 8회) 기다려 다시, 5xx 는 최대 3회 다시.
  *   401·403·404 의 판단은 호출 실행기(runner.ts)가 한다.
  */
 import { fetchTransport, parseNextLink, redact, sleep, type HttpRequest, type HttpResponse, type Transport } from '../../setup/core'
@@ -14,14 +14,15 @@ export { fetchTransport, parseNextLink, redact, type HttpRequest, type HttpRespo
 export interface Auth {
   /** 자격증명 ID (CRED-GH-01 등). 원본 봉투에 이것만 남긴다 */
   ref: string
-  headers(method: string, url: string): Promise<Record<string, string>>
+  headers(method: string, url: string, body?: string, reqHeaders?: Record<string, string>): Promise<Record<string, string>>
   /** 응답을 보고 한 번 더 보내야 하면 true (Okta DPoP nonce 갱신) */
   retryAfterResponse?(res: HttpResponse): boolean
 }
 
 export class ReadOnlyViolation extends Error {}
 
-export type ReadOnlyPostKind = 'graphql' | 'snowflake-log' | 'gcp-log'
+/** snowflake-log 는 감사 로그의 고정 SELECT 문, snowflake_sql 은 객체 수집(SNOW-04)의 SHOW · DESC 문 하나, aws 는 명시 목록의 List·Describe·Get POST */
+export type ReadOnlyPostKind = 'graphql' | 'snowflake-log' | 'gcp-log' | 'snowflake_sql' | 'aws'
 
 export interface SendOptions {
   method?: 'GET' | 'POST'
@@ -29,6 +30,8 @@ export interface SendOptions {
   headers?: Record<string, string>
   /** POST 를 허용하는 읽기 호출의 종류 */
   readOnlyPost?: ReadOnlyPostKind
+  /** 이 요청의 429 재시도 횟수. 없으면 HttpLayer 의 값 */
+  maxRetry429?: number
   /** 최종 응답을 받았을 때 호출되는 콜백 */
   onResponse?: (req: HttpRequest, res: HttpResponse) => void
 }
@@ -46,18 +49,31 @@ export interface HttpLayerOptions {
 
 /** x-rate-limit-reset 을 따라 기다리는 가장 긴 시간(초). Okta 한도 창은 1분이라, 시계가 어긋나도 이보다 오래 멈추지 않는다 */
 export const RATE_RESET_WAIT_MAX_SECONDS = 120
+/** x-ratelimit-reset(ISO 8601) 을 따라 기다리는 가장 긴 시간(초). Atlassian 한도는 매시 정각에 풀린다 */
+export const RATE_RESET_ISO_WAIT_MAX_SECONDS = 3700
+/** 헤더가 없는 429 지수 백오프의 상한(초) */
+export const RATE_BACKOFF_MAX_SECONDS = 30
 
 /**
  * 429 뒤 다시 보내기 전에 기다릴 초.
  * - Retry-After(초)가 있으면 그만큼. 값이 이상하면 1초.
  * - 없고 x-rate-limit-reset(한도가 풀리는 시각, epoch 초)이 있으면 그 시각 1초 뒤까지 (#436, Okta 는 Retry-After 를 주지 않는다).
- * - 둘 다 없으면(Atlassian Admin API 등) 1, 2, 4, 8, 16 배로 늘린다.
+ * - 없고 x-ratelimit-reset(ISO 8601 시각)이 있으면 그 시각 1초 뒤까지, 최대 3700초 (Atlassian 시간당 한도).
+ * - 모두 없으면 1, 2, 4, 8, 16, 30, 30, 30초로 늘린다(상한 30초).
  */
 export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: number): number {
   const retryAfter = res.headers['retry-after']
   if (retryAfter !== undefined) {
     const after = Number(retryAfter)
-    return Number.isFinite(after) && after > 0 ? after : 1
+    if (Number.isFinite(after)) {
+      return after > 0 ? Math.min(after, RATE_RESET_ISO_WAIT_MAX_SECONDS) : 1
+    }
+    const dateMs = Date.parse(retryAfter)
+    if (Number.isFinite(dateMs)) {
+      const wait = Math.ceil((dateMs - nowMs) / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
+    return 1
   }
   const resetHeader = res.headers['x-rate-limit-reset']
   const reset = resetHeader === undefined ? NaN : Number(resetHeader)
@@ -65,15 +81,41 @@ export function rateLimitWaitSeconds(res: HttpResponse, attempt: number, nowMs: 
     const wait = Math.ceil(reset - nowMs / 1000) + 1
     return Math.min(Math.max(wait, 1), RATE_RESET_WAIT_MAX_SECONDS)
   }
-  return 2 ** (attempt - 1)
+  const isoResetHeader = res.headers['x-ratelimit-reset']
+  if (isoResetHeader !== undefined) {
+    const epochReset = isoResetHeader.trim() === '' ? NaN : Number(isoResetHeader)
+    if (Number.isFinite(epochReset)) {
+      const wait = Math.ceil(epochReset - nowMs / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
+    const isoResetMs = Date.parse(isoResetHeader)
+    if (Number.isFinite(isoResetMs)) {
+      const wait = Math.ceil((isoResetMs - nowMs) / 1000) + 1
+      return Math.min(Math.max(wait, 1), RATE_RESET_ISO_WAIT_MAX_SECONDS)
+    }
+  }
+  return Math.min(2 ** (attempt - 1), RATE_BACKOFF_MAX_SECONDS)
 }
+
+/**
+ * Google API 는 호출 한도 초과를 429 말고 403 으로도 알린다. 권한 오류 403 과는 본문 error.errors[].reason 으로 가른다.
+ * userRateLimitExceeded·rateLimitExceeded: 사용자·프로젝트 요청 속도 한도, quotaExceeded: 동시 요청 한도. 하루 한도(dailyLimitExceeded)는 다시 보내도 같아서 뺀다.
+ * https://developers.google.com/workspace/admin/directory/v1/limits , https://developers.google.com/workspace/gmail/api/guides/handle-errors
+ */
+const GOOGLE_RATE_LIMIT_REASONS = new Set(['userRateLimitExceeded', 'rateLimitExceeded', 'quotaExceeded'])
+export function isGoogleRateLimitResponse(res: HttpResponse): boolean {
+  if (res.status !== 403 || !res.body || typeof res.body !== 'object') return false
+  const errors = (res.body as { error?: { errors?: unknown } }).error?.errors
+  return Array.isArray(errors) && errors.some(e => GOOGLE_RATE_LIMIT_REASONS.has(String((e as { reason?: unknown })?.reason)))
+}
+const isGoogleRequest = (req: HttpRequest): boolean => /^https:\/\/[^/]*\.googleapis\.com\//.test(req.url)
 
 export class HttpLayer {
   constructor(private opts: HttpLayerOptions) {}
 
   async send(url: string, auth: Auth | null, options: SendOptions = {}): Promise<HttpResponse> {
     const method = options.method ?? 'GET'
-    if (method !== 'GET' && !isAllowedReadOnlyPost(url, options.body, options.readOnlyPost)) {
+    if (method !== 'GET' && !isAllowedReadOnlyPost(url, options.body, options.readOnlyPost, options.headers)) {
       throw new ReadOnlyViolation(`수집기는 쓰기 요청을 보내지 않는다: ${method} ${url}`)
     }
     let serverRetries = 0
@@ -84,8 +126,11 @@ export class HttpLayer {
       let res: HttpResponse
       try {
         // 토큰 교환도 auth.headers() 안에서 일어난다. 그 연결 끊김도 같이 다시 시도한다
-        const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}), ...(auth ? await auth.headers(method, url) : {}) }
-        if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+        const baseHeaders: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
+        if (options.body !== undefined && !Object.keys(baseHeaders).some(k => k.toLowerCase() === 'content-type')) {
+          baseHeaders['Content-Type'] = 'application/json'
+        }
+        const headers: Record<string, string> = { ...baseHeaders, ...(auth ? await auth.headers(method, url, options.body, baseHeaders) : {}) }
         req = { method, url, headers, body: options.body }
         res = await this.opts.transport(req)
       } catch (err) {
@@ -96,12 +141,20 @@ export class HttpLayer {
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
       }
-      if (res.status === 429 && rateRetries < (this.opts.maxRetry429 ?? 5)) {
+      // Google 의 한도 403 은 429 처럼 기다렸다 다시 보낸다 (헤더가 없어 지수 백오프)
+      if (isGoogleRequest(req) && isGoogleRateLimitResponse(res) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
         await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue
       }
-      if (res.status >= 500 && serverRetries < 3) {
+      const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
+      const is403RateLimit = res.status === 403 && (res.headers['x-ratelimit-remaining'] === '0' || res.headers['retry-after'] !== undefined)
+      if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (options.maxRetry429 ?? this.opts.maxRetry429 ?? 8)) {
+        rateRetries++
+        await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
+        continue
+      }
+      if (res.status >= 500 && !awsThrottle && serverRetries < 3) {
         serverRetries++
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
@@ -115,6 +168,33 @@ export class HttpLayer {
       return res
     }
   }
+}
+
+const AWS_THROTTLE_CODES = /^(Throttling|ThrottlingException|ThrottledException|RequestLimitExceeded|TooManyRequestsException|SlowDown|RequestThrottled|RequestThrottledException|ProvisionedThroughputExceededException|BandwidthLimitExceeded|PriorRequestNotComplete|EC2ThrottledException|TransactionInProgressException)$/
+
+function isAwsRequest(req: HttpRequest, readOnlyPost?: ReadOnlyPostKind): boolean {
+  if (readOnlyPost === 'aws') return true
+  const authHeader = req.headers.Authorization ?? req.headers.authorization ?? ''
+  return authHeader.startsWith('AWS4-HMAC-SHA256 ')
+}
+
+function isAwsThrottleResponse(res: HttpResponse): boolean {
+  if (res.status !== 400 && res.status !== 503) return false
+  let code = ''
+  if (res.body && typeof res.body === 'object') {
+    const b = res.body as Record<string, unknown>
+    code = String(b.__type ?? b.Code ?? b.code ?? '')
+  } else if (typeof res.body === 'string') {
+    const m = /<Code>([^<]+)<\/Code>/.exec(res.body)
+    if (m) {
+      code = m[1]
+    } else {
+      const parsed = parseJsonObject(res.body)
+      if (parsed) code = String(parsed.__type ?? parsed.Code ?? parsed.code ?? '')
+    }
+  }
+  const normalized = code.includes('#') ? code.split('#').pop()! : code
+  return AWS_THROTTLE_CODES.test(normalized.trim())
 }
 
 /** 응답을 받지 못한 연결 오류인가 (Node fetch 는 TypeError('fetch failed') 에 cause.code 를 단다) */
@@ -155,10 +235,57 @@ export function isSnowflakeLogStatementRequest(url: string, body: string | undef
   return typeof obj.statement === 'string' && SNOWFLAKE_LOG_STATEMENTS.includes(obj.statement)
 }
 
-export function isAllowedReadOnlyPost(url: string, body: string | undefined, kind: ReadOnlyPostKind | undefined): boolean {
+export const AWS_READ_ONLY_TARGETS = new Set([
+  'SWBExternalService.ListInstances',
+  'SWBExternalService.ListPermissionSets',
+  'SWBExternalService.DescribePermissionSet',
+  'SWBExternalService.ListAccountsForProvisionedPermissionSet',
+  'SWBExternalService.ListAccountAssignments',
+  'AWSIdentityStore.ListUsers',
+  'AWSIdentityStore.ListGroups',
+  'AWSIdentityStore.ListGroupMemberships',
+  'TrentService.ListKeys',
+  'TrentService.DescribeKey',
+  'TrentService.ListAliases',
+  'secretsmanager.ListSecrets',
+  'AWSEvents.ListEventSources',
+  'AWSEvents.ListEventBuses',
+  'AWSEvents.ListApiDestinations',
+  'AWSEvents.ListConnections',
+  'CodeBuild_20161006.ListProjects',
+  'CodeBuild_20161006.BatchGetProjects',
+])
+
+const AWS_READ_ONLY_REST_PATHS: Record<string, Set<string>> = {
+  chatbot: new Set([
+    '/describe-slack-workspaces',
+    '/describe-slack-channel-configurations',
+    '/list-ms-teams-configured-teams',
+    '/list-ms-teams-channel-configurations',
+  ]),
+  appflow: new Set([
+    '/describe-connector-profiles',
+    '/list-flows',
+  ]),
+}
+
+export function isAwsReadOnlyPost(url: string, body: string | undefined, headers?: Record<string, string>): boolean {
+  let u: URL
+  try { u = new URL(url) } catch { return false }
+  if (u.protocol !== 'https:' || !u.hostname.endsWith('.amazonaws.com') || u.hostname.length <= '.amazonaws.com'.length) return false
+  if (body !== undefined && body !== '' && !parseJsonObject(body)) return false
+  const target = Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === 'x-amz-target')?.[1]?.trim()
+  if (target) return AWS_READ_ONLY_TARGETS.has(target)
+  const svc = u.hostname.split('.')[0]
+  return AWS_READ_ONLY_REST_PATHS[svc]?.has(u.pathname) ?? false
+}
+
+export function isAllowedReadOnlyPost(url: string, body: string | undefined, kind: ReadOnlyPostKind | undefined, headers?: Record<string, string>): boolean {
   if (kind === 'graphql') return isGraphqlQuery(body)
   if (kind === 'gcp-log') return isGcpLogListRequest(url, body)
   if (kind === 'snowflake-log') return isSnowflakeLogStatementRequest(url, body)
+  if (kind === 'snowflake_sql') return isSnowflakeReadStatement(body)
+  if (kind === 'aws') return isAwsReadOnlyPost(url, body, headers)
   return false
 }
 
@@ -170,6 +297,20 @@ export function isGraphqlQuery(body: string | undefined): boolean {
   if (typeof query !== 'string') return false
   const q = query.replace(/#[^\n]*/g, '').trim()
   return (q.startsWith('{') || /^query\b/.test(q)) && !/\b(mutation|subscription)\b/.test(q)
+}
+
+/**
+ * Snowflake SQL API(POST /api/v2/statements)는 읽기도 POST 다. SHOW · DESC(DESCRIBE) 문 하나만 읽기로 본다.
+ * 문을 잇는 세미콜론, 결과를 다음 문으로 넘기는 파이프(->>), 주석, $$ 블록은 막는다. 끝의 세미콜론 하나는 허용한다
+ */
+export function isSnowflakeReadStatement(body: string | undefined): boolean {
+  if (!body) return false
+  let statement: unknown
+  try { statement = (JSON.parse(body) as { statement?: unknown }).statement } catch { return false }
+  if (typeof statement !== 'string') return false
+  const s = statement.trim().replace(/;$/, '')
+  if (/;|->>|--|\/\*|\$\$/.test(s)) return false
+  return /^(SHOW|DESC|DESCRIBE)\s/i.test(s)
 }
 
 export function rateLimitRemaining(res: HttpResponse): number | null {

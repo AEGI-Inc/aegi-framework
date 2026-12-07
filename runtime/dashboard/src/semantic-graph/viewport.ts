@@ -137,9 +137,10 @@ export function computeFitToView(
   )))
   const minX = bounds.minX - worldPadding
   const minY = bounds.minY - worldPadding
+  // 가운데에 둔다. minZoom 때문에 칸보다 크면 그 축은 왼쪽, 위를 맞춰 나머지를 끌어서 보게 한다
   const pan = {
-    x: insets.left + (availableWidth - worldWidth * zoom) / 2 - minX * zoom,
-    y: insets.top + (availableHeight - worldHeight * zoom) / 2 - minY * zoom,
+    x: insets.left + Math.max(0, availableWidth - worldWidth * zoom) / 2 - minX * zoom,
+    y: insets.top + Math.max(0, availableHeight - worldHeight * zoom) / 2 - minY * zoom,
   }
   return { zoom, pan }
 }

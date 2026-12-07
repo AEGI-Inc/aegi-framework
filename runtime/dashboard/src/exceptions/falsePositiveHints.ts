@@ -1,6 +1,7 @@
 import type { FindingV2 } from '../model/findingV2'
 import { MAX_PATTERN_PERSONS, MAX_REASON_LENGTH, type FalsePositivePattern, type ThreatException } from '../model/exception'
 import { fingerprintOf, type FindingView } from './applyExceptions'
+import { IDENTITY_REASON_KEYS, reasonLabel } from '../findings/threatV2'
 
 /**
  * 오탐 판정 재사용 (docs/AEGI_THREAT_EXCEPTION_PLAN_V1.md 6.7).
@@ -33,8 +34,20 @@ export const MATCH_LEVEL_LABELS: Record<FalsePositiveMatchLevel, string> = {
   'same-pattern': '같은 판정 패턴',
 }
 
-/** 같은 사람 계정 연결 근거(findings/threatV2.ts REASON 의 label) */
-const IDENTITY_REASONS = new Set(['같은 사람 계정 연결이 약함', '같은 사람 계정 연결 없음'])
+/**
+ * 같은 사람 계정 연결 근거. 저장 값은 엔진 사유(findings/threatV2.ts IDENTITY_REASON_KEYS)이고,
+ * 2026-11-27 전에 화면 문구로 저장한 기록도 읽도록 그 문구도 함께 둔다
+ */
+const IDENTITY_REASONS = new Set<string>(IDENTITY_REASON_KEYS.flatMap(key => [key, reasonLabel(key)]))
+
+/** 저장하는 근거 값. 화면 문구가 바뀌어도 그대로인 엔진 사유를 쓰고, 사유가 없는 근거만 문구를 쓴다 */
+const checkKey = (c: { key?: string; label: string }) => c.key ?? c.label
+
+/** 저장 값을 화면 문구로. 미확정 유형과 수준은 threatV2.ts reasonChecks 의 「… 추정」 문구다 */
+function shown(value: string): string {
+  const unconfirmed = /^unconfirmed-(?:type|level):(.+)$/.exec(value)
+  return unconfirmed ? `${unconfirmed[1]} 추정` : reasonLabel(value)
+}
 
 export interface FalsePositiveMatch {
   exception: ThreatException
@@ -72,8 +85,8 @@ export function falsePositivePatternOf(finding: FindingV2): FalsePositivePattern
     target: path.target,
     primaryType: finding.primaryType,
     hopKinds: path.hops.map(h => h.kind),
-    reasons: checks.map(c => c.label),
-    uncertain: checks.filter(c => c.state !== 'confirmed').map(c => c.label),
+    reasons: checks.map(checkKey),
+    uncertain: checks.filter(c => c.state !== 'confirmed').map(checkKey),
     persons: (finding.threatSubjects ?? []).map(s => s.person).filter(p => p !== '@everyone').slice(0, MAX_PATTERN_PERSONS),
     occurrence: finding.occurrence ?? '발생 가능',
     certainty: finding.threatCertainty ?? '확정',
@@ -88,10 +101,13 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
 export function matchFalsePositive(pattern: FalsePositivePattern, finding: FindingV2): { level: FalsePositiveMatchLevel; because: string } | null {
   const now = falsePositivePatternOf(finding)
   if (!now) return null
+  // 옛 기록은 근거를 화면 문구로 저장했다. 지금 위협의 근거는 사유와 문구 둘 다로 대조한다
+  const nowUncertain = new Set(
+    (finding.checks ?? []).filter(c => c.state !== 'confirmed').flatMap(c => [checkKey(c), c.label]),
+  )
   if (now.primaryType !== pattern.primaryType) return null
   if (pattern.occurrence === '발생 가능' && now.occurrence === '발생') return null
   // 전제 검사: 원래 오탐이 기대던 모름, 추정 근거가 새 위협에도 모두 남아 있어야 한다
-  const nowUncertain = new Set(now.uncertain)
   if (!pattern.uncertain.every(r => nowUncertain.has(r))) return null
 
   const sameHops = sameList(now.hopKinds, pattern.hopKinds)
@@ -105,7 +121,7 @@ export function matchFalsePositive(pattern: FalsePositivePattern, finding: Findi
   if (identity.length > 0) {
     const persons = new Set(pattern.persons)
     if (now.persons.some(p => persons.has(p))) {
-      return { level: 'same-person', because: `같은 사람이 들어 있고 근거 「${identity.join(', ')}」가 같음` }
+      return { level: 'same-person', because: `같은 사람이 들어 있고 근거 「${identity.map(shown).join(', ')}」가 같음` }
     }
   }
   if (
@@ -114,7 +130,7 @@ export function matchFalsePositive(pattern: FalsePositivePattern, finding: Findi
     keyKind(now.point) === keyKind(pattern.point) &&
     keyKind(now.target) === keyKind(pattern.target)
   ) {
-    return { level: 'same-pattern', because: `연동 지점 종류, 경로, 대상 종류가 같고 근거 「${pattern.uncertain.join(', ')}」가 같음` }
+    return { level: 'same-pattern', because: `연동 지점 종류, 경로, 대상 종류가 같고 근거 「${pattern.uncertain.map(shown).join(', ')}」가 같음` }
   }
   return null
 }

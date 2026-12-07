@@ -12,7 +12,7 @@ import type { EaLevel, EffectiveAccessFile, EffectiveAccessRow } from '../detect
  * Finding 상세 「Effective Access」 (docs/spec/AEGI_EFFECTIVE_ACCESS_DASHBOARD_PLAN_V1.md §6).
  *
  * Finding 상세에는 결론마다 요약 한 칸(판정, 물은 질문, 경로 한 줄)만 두고, 누르면
- * 상세 화면(EffectiveAccessDetail)에서 경로 그림, 차단 지점을 보인다.
+ * 상세 화면(EffectiveAccessDetail)에서 경로 그림, 조치 지점을 보인다.
  * 그래프의 Effective Access 선 상세와 같은 틀(판정, 질문과 답, 경로 그림)을 쓴다.
  * 이 Finding 에 결론이 하나도 없으면 패널 자체를 그리지 않는다.
  * - 저장 관계(벤더가 준 사실)와 섞지 않는다. 판정 근거(룰이 확인한 조건)와도 다른 자리에 둔다
@@ -67,7 +67,7 @@ function SummaryButton({ x, onClick }: { x: EaExplanation; onClick: () => void }
       {(unknowns > 0 || cuts > 0) && (
         <span className="ea-summary-marks">
           {unknowns > 0 && <span className="is-warn"><TriangleAlert size={13} strokeWidth={2.2} aria-hidden="true" /> 확인하지 못한 곳 {unknowns}</span>}
-          {cuts > 0 && <span className="is-cut"><Scissors size={13} strokeWidth={2.2} aria-hidden="true" /> 차단 지점 {cuts}</span>}
+          {cuts > 0 && <span className="is-cut"><Scissors size={13} strokeWidth={2.2} aria-hidden="true" /> 조치 지점 {cuts}</span>}
         </span>
       )}
       <ChevronRight className="ea-summary-chev" size={16} aria-hidden="true" />
@@ -87,7 +87,7 @@ export default function EffectiveAccessPanel({ finding, graph, effectiveAccess, 
         <h3>Effective Access</h3>
         <span className="ea-counts">{rows.length}건</span>
       </div>
-      <p className="ea-lead">이 위협이 판정에 쓴 접근을 관계와 동일인 연결로 계산한 결과. 누르면 경로와 차단 지점 상세</p>
+      <p className="ea-lead">이 위협이 판정에 쓴 접근을 관계와 동일인 연결로 계산한 결과. 누르면 경로와 조치 지점 상세</p>
       <ul className="ea-summary-list">
         {explained.map(x => (
           <li key={x.row.id}><SummaryButton x={x} onClick={() => onOpenDetail(x.row.id)} /></li>
@@ -97,13 +97,13 @@ export default function EffectiveAccessPanel({ finding, graph, effectiveAccess, 
   )
 }
 
-/** 차단 지점 목록에 쓰는 이음 이름 (경로 그림의 ✂ 자리와 같은 이름) */
+/** 조치 지점 목록에 쓰는 이음 이름 (경로 그림의 ✂ 자리와 같은 이름) */
 function cutLabel(path: EaPathItem[], via: number): string {
   const link = path.find(item => item.kind === 'link' && item.via === via)
   return link && link.kind === 'link' ? link.label : `${via + 1}번째 단계`
 }
 
-/** 경로 하나의 상세: 경로 그림, 차단 지점, 계산 정보 */
+/** 경로 하나의 상세: 경로 그림, 조치 지점, 계산 정보 */
 function RowCard({ row, graph }: { row: EffectiveAccessRow; graph: GraphStoreV2 }) {
   const x = explainEaRow(graph, row)
 
@@ -115,7 +115,7 @@ function RowCard({ row, graph }: { row: EffectiveAccessRow; graph: GraphStoreV2 
       </div>
 
       <div className="ea-card-sec">
-        <b>차단 지점</b>
+        <b>조치 지점</b>
         {row.cut.length > 0 ? (
           <ul className="ea-cut-list">
             {row.cut.map(c => (
@@ -169,7 +169,7 @@ export function EffectiveAccessDetail({ finding, graph, effectiveAccess, rowId, 
             {x.verdict && <p className={`ea-card-verdict ${row.level}`}>{x.verdict}</p>}
             <p className="ea-card-a">이 접근을 판정한 위협: <b>{finding.title}</b></p>
           </header>
-          {siblings.length > 0 && <p className="ea-multi">같은 접근에 경로 {siblings.length + 1}개. 완전히 회수하려면 경로마다 차단 지점 하나씩 차단 필요</p>}
+          {siblings.length > 0 && <p className="ea-multi">같은 접근에 경로 {siblings.length + 1}개. 완전히 회수하려면 경로마다 조치 지점 하나씩 차단 필요</p>}
           {[row, ...siblings].map(r => <RowCard key={r.id} row={r} graph={graph} />)}
         </div>
         {others.length > 0 && (

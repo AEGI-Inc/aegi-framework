@@ -1,12 +1,14 @@
-import type { FindingV2, ThreatSubjectV2 } from '../model/findingV2'
+import type { FindingV2, ThreatHopV2, ThreatSubjectV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceObservation, FindingEvidenceLink } from '../model/evidence'
 import type { FixtureObject, Provider } from '../model/object'
+import type { ResolvedRelation } from '../model/relation'
 import { kindNoun, objectName } from '../utils/objectPhrase'
 import { relationLabel } from '../semantic-graph/edgeExplain'
+import { RANK, roleRelationCapability } from '../detection/v2/engine/accessModel'
 import { observationKindLabel } from './observationKind'
 import { sortProviders } from './providers'
-import { headcountText } from './headcount'
+import { driveRootLabel } from './threatV2'
 
 /*
  * 탐지 경로 그림의 뼈대.
@@ -24,7 +26,7 @@ import { headcountText } from './headcount'
 
 export type PathMode = 'observed' | 'possible'
 
-/** 칸. 0 시작, 1 경유, 2 대상, 3 새로 접근하는 사람 */
+/** 칸. 0 시작, 1 경유, 2 대상, 3 도착 */
 export type PathRole = 'actor' | 'source' | 'via' | 'as' | 'target' | 'affected' | 'reader' | 'external'
 
 export interface ThreatPathNode {
@@ -48,6 +50,10 @@ export interface ThreatPathNode {
   contents?: string
   /** 마우스를 올리면 보이는 글(사람 묶음의 이름 목록) */
   title?: string
+  /** 위협 인원(빨간 고리) */
+  tone?: 'threat'
+  /** 이름 아래 칩. 위협 인원은 새로 얻는 수준(쓰기 획득) */
+  chip?: string
   x: number
   y: number
 }
@@ -108,6 +114,8 @@ const LANE_GAP = 20
 const ROW_BELOW = 136
 /** 옆에 이름이 붙는 노드(사람 목록) 한 칸 */
 const ROW_SIDE = 60
+/** 옆에 이름과 칩이 붙는 노드 한 칸. 이름, 종류, 칩 세 줄 */
+const ROW_SIDE_CHIP = 76
 export const NODE_RADIUS = 20
 const MAX_PEOPLE = 8
 
@@ -159,6 +167,8 @@ interface Draft {
   isTarget: boolean
   contents: Map<string, number>
   title?: string
+  tone?: 'threat'
+  chip?: string
 }
 
 export function buildThreatPath(
@@ -293,14 +303,14 @@ export function buildThreatPath(
     return 2
   }
 
-  // 메일 자동 전달처럼 조직 밖으로 나가는 곳은 객체가 없다. 설정 값의 주소로 점을 하나 둔다
+  // 메일 자동 전달처럼 조직 외부로 나가는 곳은 객체가 없다. 설정 값의 주소로 점을 하나 둔다
   const externalEdges: Array<{ from: string; to: string; obs: EvidenceObservation }> = []
   for (const obs of observations) {
     const address = obs.attributes?.emailAddress
     if (typeof address !== 'string' || !address.includes('@')) continue
     const id = `external:${address}`
     if (drafts.has(id)) continue
-    drafts.set(id, { id, refId: obs.id, role: 'external', provider: 'external', label: address, sub: '조직 밖 주소', observed: true, isTarget: false, contents: new Map() })
+    drafts.set(id, { id, refId: obs.id, role: 'external', provider: 'external', label: address, sub: '조직 외부 주소', observed: true, isTarget: false, contents: new Map() })
     for (const key of obs.objectKeys) {
       const from = nodeIdOf.get(key)
       if (from) externalEdges.push({ from, to: id, obs })
@@ -478,18 +488,25 @@ export function buildThreatPath(
 }
 
 /**
- * 위협 판정 V2 위협의 잠재 경로.
+ * 위협 판정 V2 위협의 잠재 경로(2026-12-06 개편).
  *
- * 엔진이 준 경로(path.hops)를 그대로 그린다. 칸은 시작(위협 사람), 경유(point 와 실행 신원 같은 중간 객체),
- * 대상(target), 권한이 생기는 인원이다. 선 이름은 간선 종류(호출, 실행 신원, 권한, 데이터 흐름 등)이고,
- * 사람에서 point 로 가는 선은 그 사람의 entry 종류다. 마지막 칸은 새로 권한이 생기는 사람(subjects)과
- * 대상에 원래 직접 닿는 사람을 두 점으로 나눈다. 직접 접근 인원은 그래프의 소속, 역할 관계로 센다(directAccessPeople).
+ * 칸은 위협 인원, 경유, 위협 대상 셋이다. 위협 인원은 엔진 subjects 이고, 사람이 연동 지점(point)에 닿는 길은
+ * 엔진이 사람마다 준 lead 를 그대로 그린다(쓰기 권한으로 파일, 파일에 붙은 스크립트 호출). lead 의 중간 객체(파일, 저장소, 채널)는
+ * 경유 칸 point 위에 둔다. 여러 사람이 같은 객체를 거치면 노드 하나다. lead 가 없는 옛 게시 행은 사람에서 point 로 바로 잇고
+ * 이름은 entry 종류다. point 다음은 path.hops 그대로다.
+ *
+ * 선 이름은 간선 종류이고, 권한 간선은 역할의 수준을 붙인다(쓰기 권한). 단계 번호는 사람 쪽에서 1부터다.
+ * 위협 인원은 빨간 고리와 새로 얻는 수준(획득 칩)으로 나타낸다.
+ * 위협 대상에 원래 직접 권한이 있는 사람은 위협 경로가 아니라 그리지 않는다. Access Gap 칸의 직접 권한 원에 있다(2026-12-07 결정).
  */
 export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): ThreatPathLayout {
   const path = finding.threatPath
   if (!path || !path.hops.length) return { nodes: [], edges: [], lanes: [], columns: [], width: 0, height: 0 }
   const subjects = finding.threatSubjects ?? []
   const objectOf = (key: string) => graph.objectsByKey.get(key)
+  const targets = finding.threatTargets ?? []
+  // 드라이브 루트 폴더처럼 이름 없이 들어온 대상은 위협 문장과 같은 이름(「admin 내 드라이브」)으로 부른다
+  const nameOf = (key: string) => driveRootLabel(key, targets, graph) ?? objectName(graph, key)
 
   /* ---------- 노드 키 → 그림 노드. 가상 키(mail:, outside:, attr:, @everyone)는 보이는 객체로 바꾼다 ---------- */
   const drafts = new Map<string, Draft>()
@@ -502,15 +519,19 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
       // 메일 내용은 계정의 메일함으로 보인다
       return { ref: account, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? objectName(graph, account) : account, sub: '메일함', obj }
     }
-    if (key.startsWith('outside')) return { ref: key, provider: 'external', label: '조직 밖 주소', sub: '' }
+    // 조직 외부 주소(outside:주소)와 그 주소의 메일함(outside-box:주소)은 같은 주소라, 관측 경로처럼 주소를 이름으로 쓰고 종류로 나눈다
+    if (key.startsWith('outside-box:')) return { ref: key, provider: 'external', label: key.slice('outside-box:'.length), sub: '메일함' }
+    if (key.startsWith('outside:')) return { ref: key, provider: 'external', label: key.slice('outside:'.length), sub: '조직 외부 주소' }
+    if (key.startsWith('outside')) return { ref: key, provider: 'external', label: '조직 외부 주소', sub: '' }
     if (key.startsWith('attr:')) {
       const owner = key.slice('attr:'.length).replace(/:[^:]*$/, '')
       const obj = objectOf(owner)
       return { ref: owner, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? objectName(graph, owner) : '사용자 속성', sub: '사용자 속성' }
     }
-    if (key === '@everyone') return { ref: key, provider: 'external', label: '누구나', sub: '' }
+    // 누구나는 들어온 길의 이름(「링크가 있는 사용자」)만 적는다. 「누구나」를 아래에 또 적지 않는다
+    if (key === '@everyone') return { ref: key, provider: 'external', label: finding.threatEveryone ?? '누구나', sub: '' }
     const obj = objectOf(key)
-    return { ref: key, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? objectName(graph, key) : key, sub: kindNoun(obj), obj }
+    return { ref: key, provider: String(obj?.canonical.provider ?? 'external'), label: obj ? nameOf(key) : key, sub: kindNoun(obj), obj }
   }
   const addNode = (id: string, key: string, role: PathRole, at: number, order: number, isTarget = false) => {
     if (drafts.has(id)) return
@@ -532,161 +553,262 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     rank.set(id, order)
   }
 
-  // point 는 경유, target 은 대상, 그 사이 객체(실행 신원 등)는 경유 칸의 point 아래. point 가 곧 target 이면 대상 칸 하나
-  const target = path.target
-  addNode(target, target, 'target', 2, 0, true)
-  addNode(path.point, path.point, 'via', 1, 0)
-  for (const hop of path.hops) for (const key of [hop.from, hop.to]) addNode(key, key, 'as', 1, 5)
+  /* ---------- 위협 인원. 많으면 앞의 몇 명과 「외 N명」 ---------- */
+  const shown = subjects.slice(0, subjects.length > MAX_PEOPLE ? MAX_PEOPLE - 1 : MAX_PEOPLE)
+  const rest = subjects.slice(shown.length)
+  const leadOf = (subject: ThreatSubjectV2) => (subject.lead ?? []).filter(hop => hop.from !== hop.to)
+  // lead 를 시작하는 계정. 사람 대표 계정(person)과 실제로 권한을 가진 계정(Slack 멤버 등)이 다를 수 있어 lead 첫 계정을 쓴다.
+  // 데이터 흐름 lead 는 point 에서 사람 쪽으로 흘러 순서가 거꾸로라, 어느 간선의 도착도 아닌 point 밖의 키를 고른다
+  const actorKeyOf = (subject: ThreatSubjectV2) => {
+    const lead = leadOf(subject)
+    const arrivals = new Set(lead.map(hop => hop.to))
+    return lead.map(hop => hop.from).find(key => !arrivals.has(key) && key !== path.point) ?? subject.person
+  }
+  /** 엔진 키 → 사람 노드 id. 사람 대표 키와 lead 계정 모두 같은 사람 노드다 */
+  const actorNode = new Map<string, string>()
+  for (const subject of shown) {
+    const id = `person:${subject.person}`
+    addNode(id, actorKeyOf(subject), 'actor', 0, 0)
+    const draft = drafts.get(id)!
+    draft.tone = 'threat'
+    draft.chip = gainChip([subject])
+    actorNode.set(subject.person, id)
+    actorNode.set(actorKeyOf(subject), id)
+  }
+  const nodeOf = (key: string) => actorNode.get(key) ?? key
 
-  /* ---------- 선. 이름은 간선 종류 ---------- */
+  // 접속자 권한 차용(엔진 hop.mode caller): 자동화가 연 사람의 권한으로 대상에 닿는다. 권한을 빌려 주는 계정(lenders)을 앞 칸 「실행 계정」에 두고
+  // 실행 순서(여는 계정, 자동화, 대상)를 가로로 그린다. 위협 인원은 경유 칸 자동화 아래에서 자동화로 들어간다(2026-12-07 결정)
+  const callerHops = path.hops.filter(hop => hop.mode === 'caller')
+  const lenderKeys = [...new Set(callerHops.flatMap(hop => hop.lenders ?? []))].sort()
+  const lenderId = lenderKeys.length ? `lenders:${callerHops[0].from}` : undefined
+  if (lenderId) {
+    const first = virtual(lenderKeys[0])
+    // 여러 계정을 한 줄에 적어 메일 주소는 @ 앞만(위협 제목의 계정 이름과 같다)
+    const names = lenderKeys.map(key => virtual(key).label.replace(/^([^@\s]+)@\S+$/, '$1'))
+    const admin = callerHops.every(hop => !hop.lenders?.length || hop.lendersAdmin)
+    const more = names.length - 3
+    drafts.set(lenderId, {
+      id: lenderId, refId: lenderKeys[0], role: 'via', provider: first.provider,
+      label: names.length === 1 ? first.label : admin ? `관리자 ${names.length}명` : `계정 ${names.length}개`,
+      sub: names.length === 1 ? (admin ? '관리자' : first.sub) : `${names.slice(0, 3).join(', ')}${more > 0 ? ` 외 ${more}${admin ? '명' : '개'}` : ''}`,
+      title: names.join(', '), objectType: first.obj?.canonical.object_type, interfaces: first.obj?.canonical.interfaces,
+      observed: false, isTarget: false, contents: new Map(),
+    })
+    column.set(lenderId, 0)
+    rank.set(lenderId, 0)
+    shown.forEach((subject, index) => {
+      const id = `person:${subject.person}`
+      drafts.get(id)!.role = 'via'
+      column.set(id, 1)
+      rank.set(id, 3 + index)
+    })
+  }
+
+  // point 는 경유, 위협 대상은 대상 칸, 그 사이 객체(실행 신원 등)는 경유 칸의 point 아래. point 가 곧 target 이면 대상 칸 하나.
+  // 위협 대상은 경로 선이 실제로 닿는 곳이다. 엔진이 묶은 대상의 대표(공통 범위)는 선이 거기 닿을 때만 그리고,
+  // 아니면 선이 닿는 묶인 대상을 하나씩 그린다(사이트 아래 스페이스 셋, 2026-12-07)
+  const target = path.target
+  const hopKeys = new Set(path.hops.flatMap(hop => [hop.from, hop.to]))
+  const reached = targets.filter(key => key !== target && hopKeys.has(key))
+  const targetKeys = hopKeys.has(target) || !reached.length ? [target] : reached
+  targetKeys.forEach((key, index) => addNode(key, key, 'target', 2, index, true))
+  if (!actorNode.has(path.point)) addNode(path.point, path.point, 'via', 1, 0)
+  for (const hop of path.hops) for (const key of [hop.from, hop.to]) if (!actorNode.has(key)) addNode(key, key, 'as', 1, 5)
+  // lead 의 중간 객체(파일, 저장소, 채널)는 경유 칸 point 위
+  for (const subject of shown) for (const hop of leadOf(subject)) for (const key of [hop.from, hop.to]) if (!actorNode.has(key)) addNode(key, key, 'via', 1, -1)
+
+  /* ---------- 선. 이름은 간선 종류, 권한은 수준을 붙인다 ---------- */
   const edges = new Map<string, ThreatPathEdge>()
   const relationBetween = (a: string, b: string) =>
     (graph.outgoingRelationsByObject.get(a) ?? []).find(rel => rel.targetKey === b)?.relationKey
     ?? (graph.outgoingRelationsByObject.get(b) ?? []).find(rel => rel.targetKey === a)?.relationKey
-  const link = (from: string, to: string, kind: ThreatPathEdge['kind'], label: string | undefined, refId: string) => {
+  const hopLabel = (hop: Pick<ThreatHopV2, 'kind' | 'refs' | 'mode' | 'author'>) => {
+    if (hop.mode === 'caller') return '접속자 권한 실행'
+    // 자동화를 만든 계정에서 자동화로 가는 권한(엔진 author, 벤더 표의 작성자 칸)
+    if (hop.author) return '생성'
+    if (hop.kind !== '권한') return hop.kind
+    const levels = (hop.refs ?? []).flatMap(ref => {
+      const rel = ref.type === 'relation' ? graph.relationsByKey.get(ref.id) : undefined
+      return rel?.relationType === 'has_role_on' ? [roleLevel(graph, rel)] : []
+    })
+    const level = LEVEL_ORDER.find(l => levels.includes(l))
+    return level ? `${level} 권한` : '권한'
+  }
+  // 사람에서 같은 노드로 들어가는 같은 이름은 한 번만 단다. 사람이 많으면 「쓰기 권한」이 줄줄이 쌓인다.
+  // 사람이 아닌 객체에서 오는 선(조직에서 슬래시 명령 호출)은 단계가 달라 따로 단다
+  const labelled = new Set<string>()
+  const link = (from: string, to: string, kind: ThreatPathEdge['kind'], label: string | undefined, refId: string, step?: number) => {
+    if (from === to) return
     const id = `${from}|${to}`
+    const source = from.startsWith('person:') || from.startsWith('people-') ? 'people' : from
+    const shownLabel = label && !labelled.has(`${to}|${label}|${source}`) ? label : undefined
+    if (shownLabel) labelled.add(`${to}|${shownLabel}|${source}`)
     const existing = edges.get(id)
     if (existing) {
-      if (label && !(existing.label ?? '').split(', ').includes(label)) existing.label = existing.label ? `${existing.label}, ${label}` : label
+      if (shownLabel && !(existing.label ?? '').split(', ').includes(shownLabel)) existing.label = existing.label ? `${existing.label}, ${shownLabel}` : shownLabel
+      if (shownLabel && step !== undefined) existing.step = Math.min(existing.step ?? step, step)
       return
     }
-    edges.set(id, { id, from, to, kind, label, refIds: [refId] })
+    edges.set(id, { id, from, to, kind, label: shownLabel, step: shownLabel ? step : undefined, refIds: [refId] })
   }
-  for (const hop of path.hops) {
-    // 자기 자신으로 가는 간선(저장소가 자기 비밀값을 보관)은 점 하나라 선을 그리지 않는다
-    if (hop.from === hop.to) continue
-    link(hop.from, hop.to, 'possible', hop.kind, relationBetween(virtual(hop.from).ref, virtual(hop.to).ref) ?? virtual(hop.to).ref)
-  }
+  const refOf = (hop: { from: string; to: string; refs?: { type: string; id: string }[] }) =>
+    hop.refs?.find(ref => ref.type === 'relation' && graph.relationsByKey.has(ref.id))?.id
+    ?? relationBetween(virtual(hop.from).ref, virtual(hop.to).ref)
+    ?? virtual(hop.to).ref
 
-  /* ---------- 시작 칸: 위협 사람. 많으면 앞의 몇 명과 「외 N명」 ---------- */
-  const shown = subjects.slice(0, subjects.length > MAX_PEOPLE ? MAX_PEOPLE - 1 : MAX_PEOPLE)
-  const rest = subjects.slice(shown.length)
-  const labelled = new Set<string>()
-  // 같은 종류 이름은 한 번만 단다. 사람이 많으면 「호출」이 줄줄이 쌓인다
-  const entryLabel = (entry: string | undefined) => {
-    if (!entry || labelled.has(entry)) return undefined
-    labelled.add(entry)
-    return entry
-  }
+  // 사람 쪽 길. lead 가 없으면 사람에서 point 로 바로, 이름은 entry 종류
   for (const subject of shown) {
     const id = `person:${subject.person}`
-    addNode(id, subject.person, 'actor', 0, 0)
-    link(id, path.point, 'possible', entryLabel(subject.entry), virtual(subject.person).ref)
+    const lead = leadOf(subject)
+    if (lead.length) lead.forEach((hop, index) => link(nodeOf(hop.from), nodeOf(hop.to), 'possible', hopLabel(hop), refOf(hop), index + 1))
+    else link(id, nodeOf(path.point), 'possible', subject.entry, virtual(subject.person).ref, 1)
   }
   if (rest.length) {
     const id = 'people-rest:actor'
     const lane = drafts.get(`person:${shown[shown.length - 1].person}`)!.provider
-    drafts.set(id, { id, refId: virtual(rest[0].person).ref, role: 'actor', provider: lane, label: `외 ${rest.length}명`, sub: rest.map(s => virtual(s.person).label).join(', '), observed: false, isTarget: false, contents: new Map() })
-    column.set(id, 0)
-    rank.set(id, 9)
-    const entries = [...new Set(rest.map(s => s.entry))]
-    link(id, path.point, 'possible', entries.length === 1 ? entryLabel(entries[0]) : undefined, virtual(rest[0].person).ref)
+    drafts.set(id, { id, refId: virtual(rest[0].person).ref, role: lenderId ? 'via' : 'actor', provider: lane, label: `외 ${rest.length}명`, sub: rest.map(s => virtual(actorKeyOf(s)).label).join(', '), observed: false, isTarget: false, contents: new Map(), tone: 'threat', chip: gainChip(rest) })
+    // 접속자 권한 차용 그림은 위협 인원이 경유 칸 자동화 아래에 있다
+    column.set(id, lenderId ? 1 : 0)
+    rank.set(id, lenderId ? 3 + shown.length : 9)
+    // 나머지 사람이 모두 같은 객체로 들어오면 그 객체로, 아니면 point 로 잇는다
+    const firsts = [...new Set(rest.map(s => leadOf(s)[0]?.to ?? path.point))]
+    const into = firsts.length === 1 && drafts.has(nodeOf(firsts[0])) ? nodeOf(firsts[0]) : nodeOf(path.point)
+    const hop = leadOf(rest[0])[0]
+    link(id, into, 'possible', firsts.length === 1 ? (hop ? hopLabel(hop) : rest[0].entry) : undefined, virtual(rest[0].person).ref, 1)
   }
+  // point 다음 단계 번호는 가장 긴 사람 쪽 길 다음부터. 같은 곳에서 묶인 대상마다 갈라지는(또는 모이는) 같은 종류 선은 한 단계다
+  const leadSteps = Math.max(1, ...shown.map(s => leadOf(s).length))
+  let step = leadSteps
+  let lenderLinked = false
+  path.hops.forEach((hop, index) => {
+    const prev = path.hops[index - 1]
+    const fanned = !!prev && prev.kind === hop.kind && (prev.from === hop.from || prev.to === hop.to)
+    if (!fanned) step += 1
+    // 실행 계정이 자동화를 여는 단계. 자동화가 그 계정 권한으로 대상에 닿는 단계 앞에 한 번
+    if (lenderId && hop.mode === 'caller' && !lenderLinked) {
+      lenderLinked = true
+      link(lenderId, nodeOf(hop.from), 'possible', '실행', refOf(hop), step)
+      step += 1
+    }
+    link(nodeOf(hop.from), nodeOf(hop.to), 'possible', hopLabel(hop), refOf(hop), step)
+  })
 
-  /* ---------- 차단 지점 선. 엔진은 사람이 대상에 닿는 모든 경로에서 차단 지점을 찾는데 그림은 대표 경로 하나다.
-     그림에 없는 차단 선과 그 끝 객체를 경유 칸에 더해, 차단 지점 표의 줄을 누르면 그 선이 빨갛게 남게 한다.
-     11-13 실측에서 차단 선 35개 중 대표 경로에 있던 것은 5개였다 ---------- */
-  const shownNode = (key: string) => (drafts.has(`person:${key}`) ? `person:${key}` : key)
-  for (const cut of finding.threatCuts ?? []) for (const at of [cut.at, ...(cut.with ?? [])]) {
-    const id = `${at.from}|${at.to}`
-    // 자기 자신 간선은 노드에 배지만 단다. 호출 제한(from *)은 사람마다 선이 이미 있다
-    if (at.from === at.to || at.from === '*' || at.to === '*' || edges.has(id)) continue
-    const from = shownNode(at.from)
-    const to = shownNode(at.to)
-    addNode(from, at.from, 'as', 1, 6)
-    addNode(to, at.to, 'as', 1, 6)
-    edges.set(id, { id, from, to, kind: 'possible', label: at.kind, refIds: [relationBetween(virtual(at.from).ref, virtual(at.to).ref) ?? virtual(at.to).ref] })
-  }
 
-  /* ---------- 권한이 생기는 인원: 위협 사람, 직접 접근 ---------- */
-  const targetDraft = drafts.get(target)!
-  if (subjects.length) {
-    const id = 'people-derived'
-    drafts.set(id, { id, refId: virtual(subjects[0].person).ref, role: 'reader', provider: targetDraft.provider, label: finding.threatHeadcount ? headcountText(finding.threatHeadcount) : `${subjects.length}명`, sub: '', title: subjects.map(s => virtual(s.person).label).join(', '), observed: false, isTarget: false, contents: new Map() })
-    column.set(id, 3)
-    rank.set(id, 0)
-    edges.set(`${target}|${id}`, { id: `${target}|${id}`, from: target, to: id, kind: 'possible', label: gainLabel(subjects), refIds: [targetDraft.refId] })
-  }
-  // 경로 위 객체(실행 신원 계정 등)는 사람으로 세지 않는다. 대상 자신(메일함 주인 계정)은 센다
-  const pathKeys = new Set(path.hops.flatMap(hop => [virtual(hop.from).ref, virtual(hop.to).ref]))
-  pathKeys.delete(targetDraft.refId)
-  const direct = directAccessPeople(graph, target, pathKeys, subjects.map(s => s.person))
-  if (direct.length) {
-    const id = 'people-direct'
-    drafts.set(id, { id, refId: direct[0], role: 'reader', provider: targetDraft.provider, label: `직접 접근 ${direct.length}명`, sub: '', title: direct.map(key => objectName(graph, key)).join(', '), observed: false, isTarget: false, contents: new Map() })
-    column.set(id, 3)
-    rank.set(id, 1)
-    edges.set(`${target}|${id}`, { id: `${target}|${id}`, from: target, to: id, kind: 'relation', label: '원래 접근', refIds: [direct[0]] })
-  }
+  // 단계 번호는 그림에 남은 번호만 1부터 차례로. 사람에서 point 로 가는 선에 이름이 없고 엔진 경로 첫 단계가 같은 선이면
+  // (누구나가 대상 자신에 닿는 링크) 그 선이 point 다음 번호를 받아 1번이 비었다(2026-12-07)
+  const used = [...new Set([...edges.values()].flatMap(edge => edge.step === undefined ? [] : [edge.step]))].sort((a, b) => a - b)
+  for (const edge of edges.values()) if (edge.step !== undefined) edge.step = used.indexOf(edge.step) + 1
 
-  const COLUMN_LABEL: Record<number, string> = { 0: '시작', 1: '경유', 2: '대상', 3: '권한이 생기는 인원' }
-  // 대상 칸을 넓혀 대상에서 인원 두 점으로 가는 선 이름이 대상 이름과 겹치지 않게 한다
-  const layout = place([...drafts.values()], [...edges.values()], draft => column.get(draft.id) ?? 1, draft => rank.get(draft.id) ?? 0, at => COLUMN_LABEL[at], { 2: V2_TARGET_COLUMN_WIDTH, 3: V2_PEOPLE_COLUMN_WIDTH })
+  // 접속자 권한 차용 그림의 앞 칸은 자동화를 여는 계정이다
+  const COLUMN_LABEL: Record<number, string> = { 0: lenderId ? '실행 계정' : '위협 인원', 1: '경유', 2: '위협 대상' }
+  const layout = place([...drafts.values()], [...edges.values()], draft => column.get(draft.id) ?? 1, draft => rank.get(draft.id) ?? 0, at => COLUMN_LABEL[at], { 2: V2_TARGET_COLUMN_WIDTH })
   return { ...layout, variant: 'v2' }
 }
 
-/** V2 경로의 대상 칸 폭. 선 이름(최대 200px)이 대상 이름(최대 210px) 오른쪽에 놓인다 */
-const V2_TARGET_COLUMN_WIDTH = 480
-/** V2 경로의 마지막 칸 폭. 점이 칸 왼쪽에 붙고 이름(「30명과 누구나」)이 오른쪽에 붙는다 */
-const V2_PEOPLE_COLUMN_WIDTH = 220
+/** 자동화에서 나가는 관계 가운데 그림에 올릴 것과 선 이름. 실행 신원은 기록에 남는 이름, 요청 전달은 요청이 가는 곳 */
+const TRACE_OUT_LABEL: Record<string, string> = { runs_as: '실행 신원', acts_as: '실행 신원', receives_into: '요청 전달' }
 
 /**
- * 위협 사람에게 새로 생기는 것. 엔진이 사람마다 실은 새로 얻은 수준(levels, 2026-11-19)을 읽는다. 유형 이름은 읽기와 쓰기를 담지 않는다.
- * 새 읽기는 새로 읽기 가능(데이터 반출 사람이면 조직 밖에서 읽기 가능), 새 쓰기나 관리는 새로 수정 가능
+ * 추적성 상실 위협의 경로(2026-12-07). 엔진은 이 유형에 path.hops 를 비워 보내고 trace 만 준다.
+ * 칸은 경유와 연결 대상 둘이다. 경유는 그 이름으로 도는 자동화(연동 지점과 trace 사람들이 부르는 자동화),
+ * 연결 대상은 자동화의 실행 신원(runs_as, acts_as)과 요청이 가는 곳(receives_into). 부를 수 있는 사람은 그림 아래 실행 가능 인원 표에 있다.
+ * 기록에 남는 이름(runAs)은 그 노드에 「기록 이름」 칩. 관계로 닿지 않은 기록 이름은 실행 신원 선으로 잇는다.
+ * 호출 주소가 Okta Workflows(*.workflows.okta.com)라 Okta 조직으로 이어진 곳은 「Okta Workflows」로 부른다(흐름은 읽는 API 가 없어 수집 안 됨)
  */
-function gainLabel(subjects: ThreatSubjectV2[]): string {
-  const has = new Set<string>()
-  for (const s of subjects) {
-    const lv = s.levels ?? []
-    if (lv.includes('읽기')) has.add(s.types.includes('데이터 반출') ? 'out' : 'read')
-    if (lv.includes('쓰기') || lv.includes('관리')) has.add('write')
+export function buildTracePath(finding: FindingV2, graph: GraphStoreV2): ThreatPathLayout {
+  const trace = finding.threatTrace
+  const point = finding.threatPath?.point
+  if (!trace || !point) return { nodes: [], edges: [], lanes: [], columns: [], width: 0, height: 0 }
+  const objectOf = (key: string) => graph.objectsByKey.get(key)
+  const drafts = new Map<string, Draft>()
+  const column = new Map<string, number>()
+  const rank = new Map<string, number>()
+  const addNode = (key: string, role: PathRole, at: number, order: number, label?: string, sub?: string) => {
+    if (drafts.has(key)) return
+    const obj = objectOf(key)
+    drafts.set(key, {
+      id: key,
+      refId: key,
+      role,
+      provider: String(obj?.canonical.provider ?? 'external'),
+      label: label ?? (obj ? objectName(graph, key) : key),
+      sub: sub ?? kindNoun(obj),
+      objectType: obj?.canonical.object_type,
+      interfaces: obj?.canonical.interfaces,
+      observed: false,
+      isTarget: false,
+      contents: new Map(),
+    })
+    column.set(key, at)
+    rank.set(key, order)
   }
-  return [...(has.has('read') ? ['새로 읽기 가능'] : []), ...(has.has('out') ? ['조직 밖에서 읽기 가능'] : []), ...(has.has('write') ? ['새로 수정 가능'] : [])].join(', ')
-}
-
-/** 대상에 직접 닿는 관계. 소속(멤버), 역할 */
-const DIRECT_ACCESS_RELATIONS = new Set(['member_of', 'has_role_on'])
-
-/**
- * 대상에 원래 직접 닿는 사람의 계정. 대상으로 들어오는 소속, 역할 관계를 거꾸로 세 걸음까지 따라가
- * 사용자 계정을 모으고(그룹, 팀은 거쳐 간다), 대상의 소유자(owned_by)와 메일함 주인(mail:계정)을 더한다.
- * 경로 위 객체(실행 신원)와 위협 사람(같은 사람의 다른 계정 포함)은 뺀다. 같은 사람의 계정은 한 명으로 센다.
- */
-function directAccessPeople(graph: GraphStoreV2, targetKey: string, pathKeys: Set<string>, derived: string[]): string[] {
-  const isUser = (key: string) => {
-    const obj = graph.objectsByKey.get(key)
-    // GitHub 저장소 협업자(simple-user)는 Principal 표시 없이 들어온다. 종류 이름으로 사용자 계정을 고른다
-    return Boolean(obj && !obj.canonical.interfaces.includes('Credential') && /user|account|member/i.test(obj.canonical.object_type))
+  // 같은 노드로 들어가는 같은 이름은 한 번만 단다. 자동화가 많으면 「실행 신원」이 줄줄이 쌓인다
+  const edges = new Map<string, ThreatPathEdge>()
+  const link = (from: string, to: string, label: string, refId: string) => {
+    const id = `${from}|${to}`
+    if (from === to || edges.has(id)) return
+    const shown = [...edges.values()].some(e => e.to === to && e.label === label) ? undefined : label
+    edges.set(id, { id, from, to, kind: 'possible', label: shown, step: shown ? 1 : undefined, refIds: [refId] })
   }
-  const isGroup = (key: string) => /group|team|role/i.test(String(graph.objectsByKey.get(key)?.canonical.object_type ?? ''))
-  const personOf = (key: string) => graph.linkIdsByObject?.get(key)?.[0] ?? key
-  const accounts = new Set<string>()
-  const start = targetKey.startsWith('mail:') ? targetKey.slice('mail:'.length) : targetKey
-  if (start !== targetKey && isUser(start)) accounts.add(start)
-  for (const rel of graph.outgoingRelationsByObject.get(start) ?? []) if (rel.relationType === 'owned_by' && isUser(rel.targetKey)) accounts.add(rel.targetKey)
-  let frontier = [start]
-  const seen = new Set(frontier)
-  for (let depth = 0; depth < 3 && frontier.length; depth++) {
-    const next: string[] = []
-    for (const key of frontier) {
-      for (const rel of graph.incomingRelationsByObject.get(key) ?? []) {
-        if (!DIRECT_ACCESS_RELATIONS.has(rel.relationType) || seen.has(rel.sourceKey)) continue
-        seen.add(rel.sourceKey)
-        if (isUser(rel.sourceKey)) accounts.add(rel.sourceKey)
-        else if (isGroup(rel.sourceKey)) next.push(rel.sourceKey)
-      }
+  const relationBetween = (a: string, b: string) =>
+    (graph.outgoingRelationsByObject.get(a) ?? []).find(rel => rel.targetKey === b)
+    ?? (graph.outgoingRelationsByObject.get(b) ?? []).find(rel => rel.targetKey === a)
+
+  const automations = [...new Set([point, ...trace.people.map(p => p.automationKey).filter((k): k is string => !!k)])]
+  automations.forEach((key, index) => addNode(key, 'via', 1, index))
+  const workflowsHost = (key: string) => JSON.stringify(objectOf(key)?.canonical.properties ?? {}).includes('.workflows.okta.com')
+  for (const auto of automations) {
+    for (const rel of graph.outgoingRelationsByObject.get(auto) ?? []) {
+      const label = TRACE_OUT_LABEL[rel.relationType]
+      if (!label) continue
+      const okta = rel.relationType === 'receives_into' && objectOf(rel.targetKey)?.canonical.provider === 'okta' && workflowsHost(auto)
+      addNode(rel.targetKey, 'as', 2, rel.relationType === 'receives_into' ? 1 : 0, okta ? 'Okta Workflows' : undefined, okta ? 'Okta 조직' : undefined)
+      link(auto, rel.targetKey, label, rel.relationKey)
     }
-    frontier = next
   }
-  const excluded = new Set(derived.map(personOf))
-  const people = new Map<string, string>()
-  for (const key of accounts) {
-    if (pathKeys.has(key) || excluded.has(personOf(key))) continue
-    if (!people.has(personOf(key))) people.set(personOf(key), key)
+  // 자동화 자신이 기록 이름이면(슬래시 명령) 자동화 노드에 칩만
+  for (const { key } of trace.runAs) {
+    if (!drafts.has(key)) {
+      addNode(key, 'as', 2, 0)
+      const auto = automations.find(a => relationBetween(a, key)) ?? point
+      link(auto, key, '실행 신원', relationBetween(auto, key)?.relationKey ?? key)
+    }
+    drafts.get(key)!.chip = '기록 이름'
   }
-  return [...people.values()]
+
+  const COLUMN_LABEL: Record<number, string> = { 1: '경유', 2: '연결 대상' }
+  const layout = place([...drafts.values()], [...edges.values()], draft => column.get(draft.id) ?? 1, draft => rank.get(draft.id) ?? 0, at => COLUMN_LABEL[at])
+  return { ...layout, variant: 'v2' }
 }
 
+/** V2 경로의 위협 대상 칸 폭 */
+const V2_TARGET_COLUMN_WIDTH = 480
+
+/**
+ * 위협 인원에게 새로 생기는 것(획득 칩). 엔진이 사람마다 실은 새로 얻은 수준(levels, 2026-11-19)을 읽는다.
+ * 쓰기나 관리는 쓰기 획득, 읽기는 읽기 획득(데이터 반출 사람이면 조직 외부 읽기 획득). 여럿을 묶은 「외 N명」은 가장 높은 것
+ */
+function gainChip(subjects: ThreatSubjectV2[]): string | undefined {
+  const levels = new Set(subjects.flatMap(s => s.levels ?? []))
+  if (levels.has('쓰기') || levels.has('관리')) return '쓰기 획득'
+  if (!levels.has('읽기')) return undefined
+  return subjects.some(s => (s.levels ?? []).includes('읽기') && s.types.includes('데이터 반출')) ? '조직 외부 읽기 획득' : '읽기 획득'
+}
+
+const LEVEL_ORDER = ['관리', '쓰기', '읽기'] as const
+/** 역할 관계(has_role_on)의 수준. 탐지 엔진 간선과 같은 함수(roleRelationCapability)로 정한다. 모르거나 없으면 undefined */
+function roleLevel(graph: GraphStoreV2, rel: ResolvedRelation): (typeof LEVEL_ORDER)[number] | undefined {
+  const rank = roleRelationCapability(graph, rel).rank
+  if (rank === undefined || rank <= 0) return undefined
+  return rank >= RANK.admin ? '관리' : rank >= RANK.write ? '쓰기' : '읽기'
+}
+
+/**
+ * 맨 앞 칸에서 순서가 같은 노드(위협 인원)는 선으로 이어진 노드의 높이 평균 순으로 세운다. 한 번 놓고, 그 높이로 다시 놓는다.
+ * 이름순으로만 세우면 위 사람의 선이 아래 노드로, 아래 사람의 선이 위 노드로 가서 엇갈렸다.
+ * 경유, 대상 칸까지 같이 바꾸면 두 칸이 서로의 옛 높이를 보고 함께 뒤집혀 더 엇갈려서 맨 앞 칸만 바꾼다(2026-12-07)
+ */
 function place(
   drafts: Draft[],
   edges: ThreatPathEdge[],
@@ -695,6 +817,34 @@ function place(
   columnLabel: (column: number, last: boolean) => string,
   /** 칸마다 따로 정한 폭. 없으면 시작 칸 FIRST_COLUMN_WIDTH, 나머지 COLUMN_WIDTH */
   widths: Record<number, number> = {}
+): ThreatPathLayout {
+  const first = placeOnce(drafts, edges, columnOf, rankOf, columnLabel, widths)
+  const byId = new Map(first.nodes.map(node => [node.id, node]))
+  const near = new Map<string, number[]>()
+  for (const edge of edges) {
+    const a = byId.get(edge.from)
+    const b = byId.get(edge.to)
+    if (!a || !b || a.column === b.column) continue
+    if (a.column === 0) near.set(a.id, [...(near.get(a.id) ?? []), b.y])
+    if (b.column === 0) near.set(b.id, [...(near.get(b.id) ?? []), a.y])
+  }
+  // 다른 칸 노드와 이어지지 않은 맨 앞 칸 노드, 그리고 다른 칸 노드는 처음 놓인 높이를 그대로 써서 순서가 그대로다
+  const height = new Map(first.nodes.map(node => {
+    const ys = near.get(node.id)
+    return [node.id, ys ? ys.reduce((sum, y) => sum + y, 0) / ys.length : node.y]
+  }))
+  return placeOnce(drafts, edges, columnOf, rankOf, columnLabel, widths, height)
+}
+
+function placeOnce(
+  drafts: Draft[],
+  edges: ThreatPathEdge[],
+  columnOf: (draft: Draft) => number,
+  rankOf: (draft: Draft) => number,
+  columnLabel: (column: number, last: boolean) => string,
+  widths: Record<number, number>,
+  /** 이어진 노드의 높이 평균. 없으면 이름순 */
+  height?: Map<string, number>
 ): ThreatPathLayout {
   if (!drafts.length) return { nodes: [], edges: [], lanes: [], columns: [], width: 0, height: 0 }
 
@@ -724,6 +874,7 @@ function place(
   })
 
   const sideLabelled = (draft: Draft) => draft.role === 'actor' || draft.role === 'source' || draft.role === 'reader' || draft.role === 'external'
+  const rowOf = (draft: Draft) => (sideLabelled(draft) ? (draft.chip ? ROW_SIDE_CHIP : ROW_SIDE) : ROW_BELOW)
   const cells = new Map<string, Draft[]>()
   for (const draft of drafts) {
     const key = `${draft.provider}|${columnOf(draft)}`
@@ -731,17 +882,17 @@ function place(
     cells.get(key)!.push(draft)
   }
   for (const list of cells.values()) {
-    list.sort((a, b) => Number(b.observed) - Number(a.observed) || rankOf(a) - rankOf(b) || Number(a.id.startsWith('people-rest')) - Number(b.id.startsWith('people-rest')) || a.label.localeCompare(b.label))
+    list.sort((a, b) => Number(b.observed) - Number(a.observed) || rankOf(a) - rankOf(b) || Number(a.id.startsWith('people-rest')) - Number(b.id.startsWith('people-rest')) || (height ? height.get(a.id)! - height.get(b.id)! : 0) || a.label.localeCompare(b.label))
   }
 
-  const cellHeight = (list: Draft[]) => list.reduce((sum, d) => sum + (sideLabelled(d) ? ROW_SIDE : ROW_BELOW), 0)
+  const cellHeight = (list: Draft[]) => list.reduce((sum, d) => sum + rowOf(d), 0)
   const lanes: ThreatPathLane[] = []
   let top = HEADER_HEIGHT
   const nodes: ThreatPathNode[] = []
   for (const laneId of laneIds) {
     const heights = usedColumns.map(column => cellHeight(cells.get(`${laneId}|${column}`) ?? []))
     const height = Math.max(...heights) + LANE_PAD * 2 + LANE_HEAD
-    lanes.push({ id: laneId, provider: laneId === 'external' ? undefined : (laneId as Provider), label: laneId === 'external' ? '조직 밖' : laneId, top, height })
+    lanes.push({ id: laneId, provider: laneId === 'external' ? undefined : (laneId as Provider), label: laneId === 'external' ? '조직 외부' : laneId, top, height })
     for (const column of usedColumns) {
       const list = cells.get(`${laneId}|${column}`) ?? []
       const used = cellHeight(list)
@@ -750,7 +901,7 @@ function place(
       const { center, width } = columnBox(column)
       for (const draft of list) {
         const side = sideLabelled(draft)
-        const row = side ? ROW_SIDE : ROW_BELOW
+        const row = rowOf(draft)
         // 왼쪽 칸 사람은 이름을 점 왼쪽에, 오른쪽 끝 칸은 오른쪽에 둔다
         const x = draft.role === 'reader' || draft.role === 'external' ? center - width / 2 + 40 : side ? center + width / 2 - 130 : center
         nodes.push({
@@ -768,8 +919,10 @@ function place(
           isTarget: draft.isTarget,
           contents: draft.contents.size ? [...draft.contents.entries()].map(([noun, count]) => `${noun} ${count}개`).join(', ') : undefined,
           title: draft.title,
+          tone: draft.tone,
+          chip: draft.chip,
           x,
-          y: y + (side ? ROW_SIDE / 2 : NODE_RADIUS + 14),
+          y: y + (side ? row / 2 : NODE_RADIUS + 14),
         })
         y += row
       }

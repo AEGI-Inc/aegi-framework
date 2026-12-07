@@ -1,14 +1,14 @@
 # AEGI 로컬 런타임 (`runtime/`)
 
 회사 PC 한 대에 AEGI를 설치해 쓰는 판이다. 클라우드나 DB 서버 없이 그 PC 안에서 모두 돈다.
-- 9개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Google Cloud(Gemini Enterprise), Microsoft 365, 1Password
+- 10개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password, AWS
 - 정규화와 위협 판정
 - 대시보드
 - AI 질문
 
 화면과 판정은 `runtime/dashboard/`, `runtime/engine/`에서 직접 관리한다.
 
-수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 밖으로 나가는 요청은 넷뿐이다.
+수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 밖으로 나가는 요청은 넷뿐이다.
 - 각 SaaS의 읽기 API(조회 호출만)
 - Splunk를 연결한 경우 그 Splunk의 검색 REST
 - AI 키를 넣은 경우 그 AI 회사 API. 질문과 함께, AI 가 답하려고 조회한 그래프·감사 로그 결과(계정, 이메일, 권한, 이벤트 등)도 간다. 자격증명은 가지 않는다.
@@ -17,7 +17,7 @@
 ## 필요한 것
 
 - **Node.js 22.13 이상**
-- **Python 3**(표준 라이브러리만): 컴플라이언스의 「관리자 인증 보호」 검사에 쓴다. 없으면 그 검사만 실패로 기록된다.
+- **Python 3**(표준 라이브러리만): 컴플라이언스의 「관리자 인증 보호」 검사와 기준별 설정 판정(Config Findings)에 쓴다. 없으면 관리자 인증 검사는 실패로 기록되고, 설정 판정은 건너뛴다.
 - 1Password 를 수집할 때만 **1Password CLI(`op`)**: 수집기가 사용자·그룹 목록을 `op` 로 읽는다. 없으면 Adapters 카드에 「op CLI 미설치」가 뜬다. 설치: https://developer.1password.com/docs/cli/get-started/
 - 저장소를 clone해 쓰는 경우에만 **Git**과 처음 한 번 패키지를 받을 **인터넷**이 필요하다. 배포 zip은 바로 실행된다.
 
@@ -50,6 +50,7 @@ cd aegi-framework/runtime
 SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 - [docs/saas-collection-guide.md](docs/saas-collection-guide.md)
 - [docs/saas-adapter-scopes.md](docs/saas-adapter-scopes.md)
+- [docs/saas-permission-api-list.md](docs/saas-permission-api-list.md)
 - [docs/saas-adapter-guide.html](docs/saas-adapter-guide.html): 브라우저로 여세요.
 
 ### 4. 수집
@@ -100,7 +101,7 @@ macOS, Linux cron(매일 03:00). cron은 `PATH`가 짧으므로 `node`를 전체
 
 ### 6. 감사 로그와 AI (선택)
 
-- **Splunk**: 감사 로그를 쓰는 Timeline, Event Board, AI 로그 검색이 켜진다. Adapters의 「Splunk 연결」 카드나 아래 「Splunk 연결」을 따르세요. 수집하는 9개 SaaS 와 Snowflake 까지 10개의 감사 로그를 해석한다.
+- **Splunk**: 감사 로그를 쓰는 Timeline, Event Board, AI 로그 검색이 켜진다. Adapters의 「Splunk 연결」 카드나 아래 「Splunk 연결」을 따르세요. AWS를 제외한 수집 SaaS 9개와 Snowflake까지 10개의 감사 로그를 해석한다.
 - **AI 키**: Anthropic, Gemini, OpenAI 중 하나를 넣으면 「AEGI AI에게 질문」이 켜진다. Adapters의 「AI 연결」 카드나 `.env`에 넣으세요.
 
 ### 문제 해결
@@ -119,7 +120,8 @@ doctor는 Node, Python, `.env`, AI 키, SaaS별 자격증명 준비 상태, 현�
 | Overview | 위협 수, 마지막 수집, SaaS별 수집 상태, 우선 위협 |
 | Cross-SaaS Graph | SaaS를 잇는 사람, 그룹, 앱, 자격증명 관계 그래프 |
 | Explorer | SaaS 간 연결 경로와 자산 검색 |
-| Threat | 위협 목록과 상세. 차단 지점, Access Gap, 피해 범위, 예외, 「이 위협 다시 확인」 |
+| 시나리오 매트릭스 | 위협 유형·연동 지점 매트릭스 기반 시나리오 작성 및 엔진 위협 기준 검사 |
+| Threat | 위협 목록과 상세. 조치 지점, Access Gap, 피해 범위, 예외, 「이 위협 다시 확인」 |
 | Event Board | 감사 로그 조사(Splunk 필요) |
 | Compliance | ISMS-P, PIPA, ISO 27001 항목 판정과 근거, 예외 |
 | Adapters | SaaS 연결, 수집 실행, 호출 현황, Splunk, AI 연결 |
@@ -133,7 +135,7 @@ clone한 폴더는 `node --import tsx bin/aegi.ts <명령>`(또는 `npm run aegi
 | --- | --- |
 | `start [--port 5199] [--no-open]` | 대시보드를 연다. 게시된 데이터가 없으면 빈 데이터셋을 올린다 |
 | `collect [--only github,okta] [--serve]` | `.env`의 SaaS를 읽기 전용으로 수집한 뒤 정규화, 판정, 게시 |
-| `import --raw <수집 폴더> [--run <id>]` | 다른 PC에서 수집한 원본(`runs/`, `raw/`)을 가져와 같은 과정을 거친다 |
+| `import --raw <수집 폴더> [--run <id>]` | 다른 PC에서 수집한 원본(`runs/`, `raw/`)을 가져와 같은 과정을 거친다. `--run` 이 없으면 폴더 안 완료 실행들을 호출별 최신으로 합쳐 가져온다 |
 | `doctor` | 설치와 연결 상태 점검 |
 | `splunk` | Splunk 인증, 인증서, 출처별 최근 7일 이벤트 수만 점검 |
 | `sample` | 합성 샘플을 올린다 |
@@ -191,7 +193,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | Microsoft 365 | `azure:aad:signin`, `azure:aad:audit`, `o365:management:activity` | `azure:monitor:aad`(Event Hub) | Graph 로그인·디렉터리 감사, Management Activity API. Event Hub 진단 기록(`records[]`, `category`+`properties`)도 푼다 |
 | 1Password | `onepassword:audit` | | Events API 감사 이벤트 |
 | Snowflake | `snowflake:login`, `snowflake:query`, `snowflake:grant` | | ACCOUNT_USAGE 의 로그인·쿼리·권한 부여 기록 행(JSON) |
-| Gemini Enterprise (Google Cloud) | `gcp:gemini:log` | `google:gcp:pubsub:message`(Pub/Sub) | Cloud Logging 감사 로그 항목. Pub/Sub 의 `{"data": <LogEntry>}` 도 푼다 |
+| Gemini Enterprise | `gcp:gemini:log` | `google:gcp:pubsub:message`(Pub/Sub) | Cloud Logging 감사 로그 항목. Pub/Sub 의 `{"data": <LogEntry>}` 도 푼다 |
 
 - 원문에서 시각·행위자·대상을 하나도 읽지 못하면 이벤트로 쌓지 않고 출처 상태에 `mapping_errors` 로 표시한다. 조회는 `partial` 로 끝나고 다른 출처는 그대로 보인다. 이 표시가 나오면 그 출처의 원문 모양과 sourcetype 을 확인한다.
 - 원문을 감싼 모양은 위 표에 적은 두 가지(Pub/Sub `data`, Event Hub 진단 기록)만 푼다. Event Hub 진단 기록 중 로그인·감사 이외의 category(예: 위험 사용자)는 버린다.
@@ -211,7 +213,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | 운영 | 설치판 | 방법 |
 | --- | --- | --- |
 | Cloudflare KV Vault (자격증명) | `.env` 하나 | 엔진 수집기가 원래 `.env` 형식을 읽는다. tenant 식별값도 `.env` 에서 수집 설정으로 만든다 (`src/collectorConfig.ts`) |
-| Cloudflare D1 (스냅샷, 예외, 조치, 로그 캐시) | `data/aegi.sqlite` (`node:sqlite`) | D1Like, SqlExecutor 어댑터 (`src/db.ts`). 마이그레이션은 운영과 같은 세 묶음 |
+| Cloudflare D1 (스냅샷, 예외, 조치, 로그 캐시) | `data/aegi.sqlite` (`node:sqlite`) | D1Like, SqlExecutor 어댑터 (`src/db.ts`). 마이그레이션은 운영과 같은 네 묶음 |
 | `npm run publish` (D1 REST) | `src/publish.ts` | 엔진 `computeSnapshot`, `loadSnapshot`, 번들 대조, `setHead` 를 같은 순서로 |
 | Pages + Function, 지역 AI Worker | Node HTTP 서버 하나 (`src/server.ts`) | 대시보드 `handleMeasured` 를 그대로 부르고 바인딩만 로컬로 |
 | KV 로그인 기록 | 메모리 | 비밀번호가 없으면 서버가 서명한 세션을 붙인다. 운영의 공개 접속은 로그 검색을 막기 때문이다 |
@@ -219,12 +221,12 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 
 Timeline, AI `search_logs`/`read_logs` 는 운영과 같은 코드가 같은 Splunk REST 요청을 보낸다.
 
-Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬에서 돌고 Python 3 이 필요하다. 다른 Python 은 `AEGI_PYTHON` 으로 지정한다. Python 이 없으면 검사가 실패로 기록된다.
+Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬에서 돌고 Python 3 이 필요하다. 다른 Python 은 `AEGI_PYTHON` 으로 지정한다. Python 이 없으면 검사가 실패로 기록된다. 기준별 설정 판정도 같은 Python 을 쓰며, 없으면 그 단계만 건너뛴다.
 
 ## 지금 판에 없는 것
 
-- **수집 SaaS**: 이 판은 9개를 수집한다. Snowflake, AWS 수집은 넣지 않았다.
-- **연결 문서**: Google Cloud(Gemini), Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
+- **수집 SaaS**: 이 판은 10개를 수집한다. Snowflake 수집은 넣지 않았다.
+- **연결 문서**: Gemini Enterprise, Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
 - **감사 로그 샘플**: 합성 샘플에는 감사 로그가 없다. 로그 화면은 Splunk를 연결해야 채워진다.
 - **규모**: 화면이 그래프 전체를 브라우저로 받는다. 수천 명 규모 tenant는 무거울 수 있다.
 

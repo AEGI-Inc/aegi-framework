@@ -15,21 +15,27 @@ import LinkResults, { type Found } from './LinkResults'
  * 아래 목록(LinkResults)은 고른 단계에 따라 바로 바뀐다. 아무것도 고르지 않으면 모든 SaaS 의 연결, 고르면 지나온 구간마다(마지막 구간은 고른 데까지) 간선이다.
  * 위 상자의 검색창에 이름을 넣으면 그 이름이 든 줄만 남긴다.
  * 구간이 둘 이상이면 앞 구간 간선이 도착한 객체에서 다음 구간 간선이 이어지는 사슬을 「이어지는 연결」로 먼저 보인다.
- * 원 아래에 간선 수는 적지 않는다(멘토 의견 2026-11-10). 간선이 없어도 빼지 않는다. 연결 방식은 여섯 가지를, 방식 아래 상대는 다른 SaaS 전부와 외부를 늘 띄우고, 간선이 없는 것은 흐리게 0 으로 둔다.
+ * 원 아래에 간선 수는 적지 않는다(멘토 의견 2026-11-10). 간선이 없어도 빼지 않는다. 연결 방식은 여섯 가지를, 방식 아래 상대는 다른 SaaS 전부와 외부를 연결 많은 순으로 앞 PEER_SHOWN 개만 띄우고 나머지는 「더 보기」로 접는다. 간선이 없는 것은 흐리게 0 으로 둔다.
  * SaaS 가 없는 노드(누구나, 익명 호출자)와 회사·제3자가 호스팅하는 Endpoint 는 늘 상대 「외부」로 넣는다.
  */
 /** 이름 검색 글을 치다 멈춘 뒤 목록에 적용하기까지 (ms) */
 const SEARCH_DELAY = 300
 
+/** 연결 방식 아래 상대 SaaS 를 처음에 몇 개까지 띄우는지. 연결 많은 순으로 이만큼만 두고 나머지는 「더 보기」 원 하나로 접는다 (2026-12-01 사용자 결정, 5 는 정한 값) */
+const PEER_SHOWN = 5
+
 type Level =
   | { kind: 'saas'; saas: string }
   | { kind: 'method'; saas: string; method: LinkMethod }
   | { kind: 'peer'; saas: string; method: LinkMethod; peer: string }
+  /** 접어 둔 상대를 펼치는 원. 단계(path)에 들어가지 않는다 */
+  | { kind: 'more'; saas: string; method: LinkMethod; hidden: number }
 
 const levelId = (l: Level): string =>
   l.kind === 'saas' ? `s:${l.saas}`
     : l.kind === 'method' ? `m:${l.saas}:${l.method}`
-      : `p:${l.saas}:${l.method}:${l.peer}`
+      : l.kind === 'more' ? `x:${l.saas}:${l.method}`
+        : `p:${l.saas}:${l.method}:${l.peer}`
 
 /** 연결 방식 원 안에 넣는 짧은 글 */
 export const METHOD_SHORT: Record<LinkMethod, string> = { oauth_app: 'OAuth', automation: '자동화', credential: '토큰', sso: 'SSO', other: '기타' }
@@ -59,6 +65,8 @@ export default function SaasLinksView({ sg, onSelectObject, onOpenPath }: Props)
   }, [sg, external])
   /** 빈 경로는 처음 화면(SaaS 둘레) */
   const [path, setPath] = useState<Level[]>([])
+  /** 「더 보기」로 상대를 다 펼친 연결 방식 단계(levelId) */
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /** 이름 검색 글. 고른 조건이 없으면 모든 SaaS 의 연결에서, 있으면 그 결과 안에서 찾는다. 치다 멈추면 SEARCH_DELAY 뒤에, 검색 단추나 Enter 면 바로 적용한다 */
   const [query, setQuery] = useState('')
   const [applied, setApplied] = useState('')
@@ -96,6 +104,8 @@ export default function SaasLinksView({ sg, onSelectObject, onOpenPath }: Props)
         const n = hopsOf(l.saas, l.method, l.peer).length
         return { id, icon: <SaasIcon p={l.peer} />, name: peerName(l.peer), title: `${providerName(l.saas)} ↔ ${peerName(l.peer)}, ${METHOD_LABEL[l.method]}`, empty: n === 0 }
       }
+      case 'more':
+        return { id, icon: <span className="scb-orb-glyph">+{l.hidden}</span>, name: '더 보기', title: `나머지 상대 ${l.hidden}개 펼치기` }
     }
   }
 
@@ -108,11 +118,16 @@ export default function SaasLinksView({ sg, onSelectObject, onOpenPath }: Props)
         const visited = new Set(path.flatMap(x => (x.kind === 'peer' ? [x.saas, x.peer] : [x.saas])))
         const linked = (groupOf(l.saas, l.method)?.peers ?? []).map(p => p.b).filter(p => !visited.has(p))
         const rest = [...providers, ...(external ? [EXTERNAL] : [])].filter(p => !visited.has(p) && !linked.includes(p))
-        return [...linked, ...rest].map(peer => ({ kind: 'peer', saas: l.saas, method: l.method, peer }))
+        const all: Level[] = [...linked, ...rest].map(peer => ({ kind: 'peer', saas: l.saas, method: l.method, peer }))
+        // 연결 많은 순 앞 PEER_SHOWN 개만 띄우고 나머지는 「더 보기」 하나로 접는다. 하나만 남으면 접지 않는다
+        if (expanded.has(levelId(l)) || all.length <= PEER_SHOWN + 1) return all
+        return [...all.slice(0, PEER_SHOWN), { kind: 'more', saas: l.saas, method: l.method, hidden: all.length - PEER_SHOWN }]
       }
       case 'peer':
         // 상대 SaaS 에서 다시 연결 방식을 펼친다. 회사 밖과 이어 갈 수 없는 방식(OAuth 앱, SSO)은 더 뻗지 않는다(nextMethods)
         return nextMethods(l.method, l.peer).map(method => ({ kind: 'method', saas: l.peer, method }))
+      case 'more':
+        return []
     }
   }
 
@@ -189,7 +204,11 @@ export default function SaasLinksView({ sg, onSelectObject, onOpenPath }: Props)
         onRing={id => { const p = providers.find(x => levelId({ kind: 'saas', saas: x }) === id); if (p) enter({ kind: 'saas', saas: p }) }}
         onPast={goTo}
         onReset={() => setPath([])}
-        onKid={id => { const l = kidLevels.find(k => levelId(k) === id); if (l) enter(l) }}
+        onKid={id => {
+          const l = kidLevels.find(k => levelId(k) === id)
+          if (l?.kind === 'more') setExpanded(s => new Set(s).add(levelId({ kind: 'method', saas: l.saas, method: l.method })))
+          else if (l) enter(l)
+        }}
       />
       <div ref={resultsRef} className="scb-results-anchor" aria-hidden="true" />
       {shown.chains && <LinkResults key={`chains:${shown.label}`} title="이어지는 연결" empty="앞 구간이 도착한 객체에서 다음 구간이 이어지는 연결은 없음" sg={sg} saas={shown.saas} label={shown.label} found={shown.chains} query={shown.query} directed onSelectObject={onSelectObject} onOpenPath={onOpenPath} />}

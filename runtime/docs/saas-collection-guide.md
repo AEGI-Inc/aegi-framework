@@ -1,6 +1,7 @@
-# AEGI 6대 SaaS Adapter 실환경 API 수집 세팅 매뉴얼
+# AEGI SaaS Adapter 실환경 API 수집 세팅 매뉴얼
 
 각 SaaS별로 엔진이 지원하는 **수집 방법(OAuth 및 API Key·자격증명 직접 입력)**, 수집 커버리지를 결정하는 **필요 권한 계정(1순위~후순위)**, 그리고 실제 콘솔에서의 **발급 및 연동 방법**을 정리한 기준표입니다.
+추가 지원 3개 SaaS(**Microsoft 365**, **Gemini Enterprise**, **1Password**)의 연결 방법은 대시보드 **Adapters** 메뉴의 연결 창 안내를 따릅니다.
 
 * **공통 로컬 콜백 URI**: `http://127.0.0.1:5199/__aegi/oauth/callback`
 * **Salesforce 전용 콜백 URI**: `http://localhost:5199/__aegi/oauth/callback` (`127.0.0.1` 대신 `localhost` 필수)
@@ -36,7 +37,7 @@
 
 ## SaaS 3. Slack (Workspace & Enterprise Grid)
 
-* **필수/선택 식별자**: `SLACK_TEAM_ID` (OAuth 동의 시 자동 감지) / `SLACK_ENTERPRISE_ID` (Enterprise Grid인 경우)
+* **필수/선택 식별자**: `SLACK_TEAM_ID` (OAuth 동의 시 자동 감지. 앱이 추가된 워크스페이스가 여러 개면 직접 지정) / `SLACK_ENTERPRISE_ID` (Enterprise Grid인 경우)
 * **1순위에서 기업이 직접 해야 하는 일**: Slack API 콘솔에서 App Manifest로 사내 전용 Slack 앱 생성 후 OAuth 로그인(Client ID/Secret 입력) 또는 Bot·User 토큰 직접 입력 + **(Enterprise Grid) 조직 관리에서 `Add to more workspaces`로 워크스페이스 추가**
 
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
@@ -50,11 +51,11 @@
 ## SaaS 4. Google Workspace
 
 * **필수 식별자 (DWD 사용 시)**: `GWS_ADMIN_SUBJECT` (가장할 최고 관리자 이메일)
-* **1순위에서 기업이 직접 해야 하는 일**: Cloud Shell 스크립트 1회 실행(전용 프로젝트 `AEGI Collector`를 만들어 쓰며 이미 있으면 그것을 재사용 · 처음 계정이면 `welcome/new` 온보딩 완료 후 우측 상단 Cloud Shell `>_` 클릭) 후 관리 콘솔에 도메인 전체 위임(40개 scope) 등록
+* **1순위에서 기업이 직접 해야 하는 일**: Cloud Shell 스크립트 1회 실행(전용 프로젝트 `AEGI Collector`를 만들어 쓰며 이미 있으면 그것을 재사용 · 처음 계정이면 `welcome/new` 온보딩 완료 후 우측 상단 Cloud Shell `>_` 클릭) 후 관리 콘솔에 도메인 전체 위임(39개 scope) 등록
 
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
 | :--- | :--- | :--- |
-| **1순위 (전수 수집 권장 · API 13개 · 위임 scope 40개)**<br>**서비스 계정 JSON 키 + 도메인 전체 위임 (DWD)**<br>• 관리자 API뿐만 아니라 개별 사용자를 가장(Impersonate)해야만 조회 가능한 **Drive 파일/권한(GW-07), Forms(GW-08), Apps Script 코드/매니페스트/실행(GW-09, 11, 12, 13), Gmail 자동 전달(GW-15), Calendar ACL(GW-22)** 및 카탈로그 확장 API(Alert Center, Chrome Management, Vault, Licensing, Drive Labels)까지 100% 수집<br>• 환경변수: `GWS_ADMIN_SUBJECT`, `GWS_COLLECTOR_SA_KEY` | **1순위 (필수)**<br>**Super Admin (최고 관리자)**<br>• Google 관리 콘솔(`admin.google.com`)에서 도메인 전체 위임(DWD)을 승인할 수 있는 유일한 역할이며, `GWS_ADMIN_SUBJECT`로 지정 시 모든 디렉터리/보안/정책 API를 제약 없이 호출 가능<br><br>**후순위 (설정 불가)**<br>**위임된 관리자 (Delegated Admin) / 일반 사용자**<br>• 도메인 전체 위임(DWD) 등록 권한이 없으며, `GWS_ADMIN_SUBJECT`로 지정 시 일부 보안/역할 API에서 401/403 발생 | 1. 대시보드 **Google Workspace 연결 > [자격증명 직접 입력]** 탭 상단의 **[Cloud Shell 명령어 복사]** 버튼 클릭<br>2. Google Cloud 콘솔(`https://console.cloud.google.com/?cloudshell=true`)을 열어 붙여넣어 실행 (**처음 사용하는 계정이면 `welcome/new` 온보딩을 마친 뒤 우측 상단 Cloud Shell `>_` 아이콘을 눌러 실행**; 열리지 않으면 로컬 `gcloud` CLI에서 실행 가능)<br>3. `https://admin.google.com/ac/owl/domainwidedelegation` (**보안 > API 제어 > 도메인 전체 위임**)에서 **[새로 추가]**를 누르고, 출력된 Client ID와 대시보드의 **[DWD Scope 목록 일괄 복사]**(40개) 값을 붙여넣어 **승인**<br>4. 대시보드에 `GWS_ADMIN_SUBJECT`(최고 관리자 이메일)와 다운로드된 JSON 키 내용을 붙여넣고 저장 |
+| **1순위 (전수 수집 권장 · API 13개 · 위임 scope 39개)**<br>**서비스 계정 JSON 키 + 도메인 전체 위임 (DWD)**<br>• 관리자 API뿐만 아니라 개별 사용자를 가장(Impersonate)해야만 조회 가능한 **Drive 파일/권한(GW-07), Forms(GW-08), Apps Script 코드/매니페스트/실행(GW-09, 11, 12, 13), Gmail 자동 전달(GW-15), Calendar ACL(GW-22)** 및 카탈로그 확장 API(Alert Center, Chrome Management, Vault, Licensing, Drive Labels)까지 100% 수집<br>• 환경변수: `GWS_ADMIN_SUBJECT`, `GWS_COLLECTOR_SA_KEY` | **1순위 (필수)**<br>**Super Admin (최고 관리자)**<br>• Google 관리 콘솔(`admin.google.com`)에서 도메인 전체 위임(DWD)을 승인할 수 있는 유일한 역할이며, `GWS_ADMIN_SUBJECT`로 지정 시 모든 디렉터리/보안/정책 API를 제약 없이 호출 가능<br><br>**후순위 (설정 불가)**<br>**위임된 관리자 (Delegated Admin) / 일반 사용자**<br>• 도메인 전체 위임(DWD) 등록 권한이 없으며, `GWS_ADMIN_SUBJECT`로 지정 시 일부 보안/역할 API에서 401/403 발생 | 1. 대시보드 **Google Workspace 연결 > [자격증명 직접 입력]** 탭 상단의 **[Cloud Shell 명령어 복사]** 버튼 클릭<br>2. Google Cloud 콘솔(`https://console.cloud.google.com/?cloudshell=true`)을 열어 붙여넣어 실행 (**처음 사용하는 계정이면 `welcome/new` 온보딩을 마친 뒤 우측 상단 Cloud Shell `>_` 아이콘을 눌러 실행**; 열리지 않으면 로컬 `gcloud` CLI에서 실행 가능)<br>3. `https://admin.google.com/ac/owl/domainwidedelegation` (**보안 > API 제어 > 도메인 전체 위임**)에서 **[새로 추가]**를 누르고, 출력된 Client ID와 대시보드의 **[DWD Scope 목록 일괄 복사]**(39개) 값을 붙여넣어 **승인**<br>4. 대시보드에 `GWS_ADMIN_SUBJECT`(최고 관리자 이메일)와 다운로드된 JSON 키 내용을 붙여넣고 저장 |
 | **2순위 (관리자 OAuth)**<br>**자체 GCP OAuth 2.0 Client (Internal · 관리자 15개 scope)**<br>• 서비스 계정 키 발급이 제한(`iam.disableServiceAccountKeyCreation`)된 환경에서 고객사 GCP 프로젝트 내 `Internal(내부)` 동의 화면으로 데스크톱 OAuth 클라이언트를 만들어 연결 (DWD 사용자 가장 호출은 자동 건너뜀)<br>• 환경변수: `GWS_COLLECTOR_CLIENT_ID`, `GWS_COLLECTOR_CLIENT_SECRET`, `GWS_COLLECTOR_REFRESH_TOKEN` | **1순위**<br>**GCP Project Owner/Editor + GWS Super Admin**<br>• GCP API 활성화 및 OAuth 클라이언트 생성 후 GWS 최고 관리자로 로그인<br><br>**2순위 (부분 권한)**<br>**User Admin + Groups Admin + Reports Admin**<br>• 사용자/그룹/감사 로그는 접근 가능하나, 관리자 역할 배정(GW-06), 인바운드 SSO(GW-17), Cloud Identity 정책(GW-24) 등에서 403 발생 가능 | 1. Google Cloud 콘솔에서 Admin SDK, Google Drive, Cloud Identity, Groups Settings API 활성화<br>2. OAuth consent screen을 **Internal**로 설정하고, **Credentials > Create OAuth client ID**에서 애플리케이션 유형을 **데스크톱 앱**으로 생성<br>3. 발급된 Client ID와 Client Secret을 대시보드 **[OAuth로 연결]** 탭에 입력하고 **[OAuth로 연결 시작]** 클릭 후 최고 관리자 계정으로 승인 |
 
 ---
@@ -83,6 +84,20 @@
 
 ---
 
+## SaaS 7. AWS (Amazon Web Services)
+
+* **선택 식별자**: `AWS_REGION` (기본 `ap-northeast-2`), `AWS_REGIONS` (쉼표 구분 다중 리전, 비우면 켜진 리전 전체), `AWS_ACCOUNT_ID` (12자리 계정 ID, 예: `111122223333` — 비우면 STS 자동 확인), `AWS_SERVICES` (수집 묶음)
+* **1순위에서 기업이 직접 해야 하는 일**: 대시보드 **[SaaS 연결 → AWS]** 에서 수집 묶음을 고르고 **[최소 권한 정책 복사]**(역할)와 **[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 읽기 전용 IAM 역할에 적용한 뒤, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙여 `AWS_ROLE_ARN` 과 호출자 키를 입력 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**)
+
+| 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
+| :--- | :--- | :--- |
+| **1순위 (권장)**<br>**전용 읽기 전용 IAM 역할 + `ExternalId` 위임 (`AssumeRole`)**<br>• 수집기가 `sts:AssumeRole`(`DurationSeconds: 3600`, `RoleSessionName: aegi-collector`)으로 임시 자격증명을 받아 수집하며, 만료 전 자동 재위임<br>• 환경변수: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ROLE_ARN`, `AWS_EXTERNAL_ID` | **1순위**<br>**수집 전용 IAM 역할 (`arn:aws:iam::111122223333:role/...`) + 호출자 IAM 사용자**<br>• 역할에만 **[최소 권한 정책 복사]** 의 읽기 전용 정책 연결 (쓰기·비밀값 읽기 제외)<br>• 호출자 IAM 사용자에는 읽기 정책이 아니라 `sts:AssumeRole` 정책만 부착 | 1. 대시보드 **AWS 연결** 화면에서 수집할 묶음을 체크하고 **[최소 권한 정책 복사]** 클릭<br>2. AWS **IAM > 정책 > 정책 생성(JSON)** 에 붙여넣어 읽기 전용 정책 생성 후 전용 IAM 역할에 연결<br>3. 역할 ARN(`AWS_ROLE_ARN`)·`External ID`(`AWS_EXTERNAL_ID`) 입력 후 표시되는 **[신뢰 정책 복사]** 내용을 역할의 신뢰 관계에 적용(필요 시 호출 주체 ARN 지정)<br>4. 액세스 키를 가진 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙이고, 액세스 키를 입력한 뒤 **[저장]** 및 **[연결 확인]** |
+| **2순위**<br>**전용 IAM 사용자 액세스 키**<br>• 역할 위임이 어려운 경우에만 수집 전용 IAM 사용자의 장기/임시 액세스 키 사용<br>• 환경변수: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | **1순위**<br>**수집 전용 IAM 사용자 (최소 권한 정책만 부착)**<br>• **루트 계정 액세스 키 및 `AdministratorAccess` 키는 절대 사용 금지** | 1. **IAM > 사용자 > 사용자 생성** 후 위 최소 권한 정책만 직접 연결<br>2. **보안 자격 증명 > 액세스 키 만들기**로 발급한 키를 대시보드에 입력 후 **[저장]** 및 **[연결 확인]** |
+
+* **리전 및 알려진 한계**: IAM·S3 목록·STS 는 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 으로 버킷 리전을 확인해 호출합니다. 비활성(옵트인 안 됨) 리전은 해당 리전만 `partial` 로 남기고 계속 진행합니다. 단일 계정 · 상용 `aws` 파티션(`arn:aws:...`)만 지원하며, 조직 SCP 가 막는 호출은 `partial`/`failed` 로 남고 정책 해석은 `Allow` 문 위주로 펼칩니다.
+
+---
+
 ## 권한 회수와 호출 한도
 
 시험이 끝나거나 자격증명이 새었을 때 **어디서 권한을 거두는지**, 그리고 수집이 **어느 호출 한도에 걸리는지**를 SaaS 마다 적었습니다. 모두 벤더 공식 문서 기준이고, 공식 문서에서 찾지 못한 칸은 그렇게 적었습니다. 한도 숫자는 플랜과 계약에 따라 바뀔 수 있으니 실제 값은 각 콘솔에서 확인하세요.
@@ -93,5 +108,6 @@
 | **Okta** | • API 토큰: Admin Console **Security > API > Tokens** 에서 휴지통 아이콘 또는 토큰 이름 > **Revoke token**<br>• 30일 동안 안 쓰면 Okta 가 스스로 폐기한다<br>• 토큰은 만든 관리자의 권한을 그대로 갖고, 그 관리자 권한이 바뀌면 같이 바뀐다 | • 엔드포인트를 버킷으로 묶어 대개 **분당 N회**로 센다. N 은 구독 종류·라이선스 수·추가 상품에 따라 다르다(공식 문서에 고정 숫자 없음)<br>• 콘솔에서 만든 새 API 토큰은 기본으로 **각 한도의 50%** 만 쓴다(토큰 설정에서 바꿀 수 있음)<br>• 넘으면 HTTP 429 | https://help.okta.com/en-us/content/topics/security/api.htm<br>https://developer.okta.com/docs/reference/rate-limits/ |
 | **Slack** | • 토큰: `auth.revoke` 로 폐기. 봇 토큰을 폐기해도 앱이 지워지지는 않는다<br>• 앱 제거: 워크스페이스 앱은 `apps.uninstall`, 조직 단위로 설치한 앱은 조직 관리자가 관리 콘솔에서 제거 | • Web API 는 메서드·워크스페이스·앱마다 분당 한도: Tier 1 은 1회 이상, Tier 2 는 20회 이상, Tier 3 은 50회 이상, Tier 4 는 100회 이상<br>• 넘으면 HTTP 429 와 `Retry-After`(기다릴 초)<br>• Audit Logs API 한도: 공식 문서에서 확인 못 함 | https://docs.slack.dev/reference/methods/auth.revoke<br>https://docs.slack.dev/apis/web-api/rate-limits<br>https://docs.slack.dev/admins/audit-logs-api |
 | **Google Workspace** | • DWD: 최고 관리자가 관리 콘솔 **Security > Access and data control > API controls > Manage Domain Wide Delegation**(`https://admin.google.com/ac/owl/domainwidedelegation`)에서 클라이언트를 골라 **삭제**. 삭제하면 그 클라이언트로 하는 호출이 바로 멈춘다<br>• 서비스 계정 키 지우기와 2순위 OAuth 동의 철회: 공식 문서에서 확인 못 함 | • Directory API: GCP 프로젝트의 사용자당 분당 2,400회(기본값, 콘솔에서 조정)<br>• Reports API: 사용자당 분당 2,400회, `activities.list` 필터 질의는 분당 250회<br>• 넘으면 403 `userRateLimitExceeded`·`quotaExceeded` 또는 429 `rateLimitExceeded` | https://support.google.com/a/answer/162106<br>https://developers.google.com/workspace/admin/directory/v1/limits<br>https://developers.google.com/workspace/admin/reports/v1/limits |
+| **AWS** | • IAM 역할: **IAM > 역할**에서 신뢰 정책 삭제 또는 역할 삭제<br>• IAM 사용자 키: **IAM > 사용자 > 보안 자격 증명 > 액세스 키**에서 비활성화(Deactivate) 또는 삭제 | • IAM·STS·EC2·S3 등 서비스별 API 스로틀링(`Throttling`, `RequestLimitExceeded`, `SlowDown`, `TooManyRequestsException` 등 HTTP 400/503)<br>• 수집기는 AWS 스로틀링 응답을 지수 백오프로 재시도 | https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html<br>https://docs.aws.amazon.com/general/latest/gr/api-retries.html |
 | **Salesforce** | • 토큰: `POST https://<MyDomain>.my.salesforce.com/services/oauth2/revoke` 에 `token=` 을 보낸다. 갱신 토큰을 넣으면 딸린 접근 토큰까지 폐기된다<br>• 관리 화면에서 앱 접근을 거두는 메뉴 경로: 공식 문서에서 확인 못 함 | • 조직 전체 합계로 24시간마다 센다(사용자별 아님). Enterprise Edition 은 100,000 + (라이선스 수 × 라이선스당 회수, Salesforce 라이선스는 1,000) + 추가 구매분<br>• 20초 넘게 걸리는 동시 요청: 운영 조직·샌드박스 25개, Developer·Trial 5개 | https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_revoke_token.htm&type=5<br>https://developer.salesforce.com/docs/atlas.en-us.salesforce_app_limits_cheatsheet.meta/salesforce_app_limits_cheatsheet/salesforce_app_limits_platform_api.htm |
 | **Atlassian** | • 사이트 API 토큰: `https://id.atlassian.com/manage-profile/security/api-tokens` 에서 **Revoke**. 만료는 1~365일<br>• 조직 API 키: Atlassian Administration **Organization settings > API keys > Revoke**. 최대 1년, 폐기해도 멈추기까지 최대 10분<br>• 3LO 앱 동의 철회: 공식 문서에서 확인 못 함 | • Jira: 시간당 점수 한도(기본 전역 풀 65,000점/시간) + 초당 순간 한도(GET 기본 초당 100회). 넘으면 429 와 `Retry-After`<br>• 조직 감사 이벤트(AT-90, `/v1/orgs/{orgId}/events`): 사용자당 분당 10회, 경로당 분당 10회<br>• Confluence 한도: 공식 문서에서 확인 못 함 | https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/<br>https://support.atlassian.com/organization-administration/docs/manage-an-organization-with-the-admin-apis/<br>https://developer.atlassian.com/cloud/jira/platform/rate-limiting/<br>https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/ |

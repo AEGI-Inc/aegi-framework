@@ -29,7 +29,7 @@ function runtimeVersion(): string | null {
 
 export interface PublishResult { snapshotId: string; reused: boolean; findings: number; accessGaps: number; blast: number }
 
-export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; computeEa?: boolean } = {}): Promise<PublishResult> {
+export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; computeEa?: boolean; skipPrune?: boolean } = {}): Promise<PublishResult> {
   const log = opts.log ?? (() => undefined)
   if (opts.computeEa) {
     const drift = effectiveAccessDrift(datasetDir)
@@ -40,8 +40,11 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
   }
   const t0 = Date.now()
   const objectsFile = path.join(datasetDir, 'objects.json')
-  const rawObjects = fs.existsSync(objectsFile) ? JSON.parse(fs.readFileSync(objectsFile, 'utf8')) : null
-  const isEmpty = Array.isArray(rawObjects) && rawObjects.length === 0
+  // 빈 데이터셋인지만 본다. 큰 objects.json 을 여기서 파싱해 판정 내내 들고 있지 않게 작은 파일만 읽는다
+  const isEmpty = fs.existsSync(objectsFile) && fs.statSync(objectsFile).size < 64 && (() => {
+    const o = JSON.parse(fs.readFileSync(objectsFile, 'utf8'))
+    return Array.isArray(o) && o.length === 0
+  })()
 
   let computed: ComputedSnapshot
   if (isEmpty) {
@@ -70,7 +73,7 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
   } else {
     // 운영 게시(engine scripts/loader/publish.ts)와 같이 대시보드 승인 목록을 판정에 넣고 차단 지점을 다시 판정해 확인한다
     const approvals = await readApprovals(exec)
-    computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true })
+    computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true, verdicts: 'integration' })
   }
   const accessGaps = gapSummary(computed.threatsV2).threats
   log(`판정: 위협 ${computed.threatsV2.length}, 권한 차집합 위협 ${accessGaps}, 자격증명 피해 범위 ${computed.blast.length} (${Date.now() - t0}ms)`)
@@ -98,7 +101,7 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
     : bundleFromFiles(datasetDir, publishedAt)
   if (!sameBundle(bundle, fileBundle)) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
   if (head?.snapshot_id !== loaded.id) await setHead(exec, loaded.id, 'publish', undefined, head?.snapshot_id ?? null)
-  await pruneSnapshots(exec)
+  if (!opts.skipPrune) await pruneSnapshots(exec)
   log(`스냅샷 ${loaded.id} ${loaded.reused ? '(이미 있음)' : '적재'} → current`)
   return { snapshotId: loaded.id, reused: loaded.reused, findings: computed.threatsV2.length, accessGaps, blast: computed.blast.length }
 }

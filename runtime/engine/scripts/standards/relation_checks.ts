@@ -11,6 +11,8 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import YAML from 'yaml'
 import { readDatasetFiles, type DatasetFiles } from '../loader/engine.ts'
+// @ts-expect-error json-stream.mjs has no .d.ts
+import { writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine, EVERYONE } from '../../src/detection/v2/engine/index.ts'
 import type { CoverageFile, Edge } from '../../src/detection/v2/engine/types.ts'
@@ -1022,14 +1024,14 @@ export function evaluateRelationChecks(
     }
 
     // ----------------------------------------------------
-    // R4: 조직 밖 주체의 접근 (954)
+    // R4: 조직 외부 주체의 접근 (954)
     // ----------------------------------------------------
     {
       const r4Conf = rules.patterns?.R4 ?? {}
       const ruleSource = `정규화 그래프 ${datasetName} + 범용 접근 엔진 간선`
       const ruleField = 'G 간선 from, rank, 외부 계정'
-      const ruleCondition = r4Conf.threshold ?? '조직 밖 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조'
-      const ruleCombine = r4Conf.question ?? '권한을 받은 주체가 조직 밖(게스트, 외부 워크스페이스, 조직 도메인 밖 이메일)인가'
+      const ruleCondition = r4Conf.threshold ?? '조직 외부 주체의 쓰기 이상 권한 0, 읽기는 허용 목록 대조'
+      const ruleCombine = r4Conf.question ?? '권한을 받은 주체가 조직 외부(게스트, 외부 워크스페이스, 조직 도메인 밖 이메일)인가'
 
       const r4RawTargets: CheckTarget[] = []
 
@@ -1055,13 +1057,13 @@ export function evaluateRelationChecks(
             if (isOutside) {
               if (edge.rank === undefined) {
                 edgeStatus = 'unknown'
-                edgeValue = '조직 밖 주체의 권한 세기 모름'
+                edgeValue = '조직 외부 주체의 권한 세기 모름'
               } else if (edge.rank >= 3) {
                 edgeStatus = 'fail'
-                edgeValue = '조직 밖 주체에 쓰기 이상'
+                edgeValue = '조직 외부 주체에 쓰기 이상'
               } else {
                 edgeStatus = 'org_policy'
-                edgeValue = '조직 밖 주체의 읽기. 허용 목록이 있어야 위반이 정해짐(2026-11-13 결정)'
+                edgeValue = '조직 외부 주체의 읽기. 허용 목록이 있어야 위반이 정해짐(2026-11-13 결정)'
               }
             } else {
               edgeStatus = 'pass'
@@ -1086,7 +1088,7 @@ export function evaluateRelationChecks(
       const { status, note } = computeItemStatus(targets)
       items.push({
         item_id: 'AEGI-REL-R4',
-        title: r4Conf.finding ?? '조직 밖 계정이 조직 자원에 쓰기 이상 권한을 가짐',
+        title: r4Conf.finding ?? '조직 외부 계정이 조직 자원에 쓰기 이상 권한을 가짐',
         finding_id: `${provider}-954`,
         status,
         threshold: ruleCondition,
@@ -1165,7 +1167,7 @@ export function evaluateRelationChecks(
 
           const hasEdges = reachableGEdges.length > 0
           const definedRanks = ranks.filter((r): r is number => r !== undefined)
-          const maxRank = definedRanks.length > 0 ? Math.max(...definedRanks) : (hasEdges ? undefined : 0)
+          const maxRank = definedRanks.length > 0 ? definedRanks.reduce((m, v) => (v > m ? v : m), -Infinity) : (hasEdges ? undefined : 0)
 
           let status = 'pass'
           let value = '정상 연동 권한'
@@ -1970,7 +1972,7 @@ export function main(): void {
 
   for (const [provider, result] of Object.entries(results)) {
     const outFile = path.join(out, `aegi_relations_${provider}.json`)
-    fs.writeFileSync(outFile, JSON.stringify(result, null, 1), 'utf8')
+    writeJson(outFile, result)
     const statusCounts = result.items.reduce<Record<string, number>>((acc, it) => {
       acc[it.status] = (acc[it.status] ?? 0) + 1
       return acc

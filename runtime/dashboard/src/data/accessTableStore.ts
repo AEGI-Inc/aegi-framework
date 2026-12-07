@@ -1,6 +1,6 @@
 /**
  * 게시 접근 표(aegi-adapter-engine src/detection/threat/accessTable.ts, 계산 문서 access_table). 대상마다 사람별 직접 권한,
- * 파생 접근, 새로 생긴 권한과 확실성. 화면은 접근을 계산하지 않고 이 표만 읽는다(knowledge 규칙 R-judge-in-engine).
+ * 파생 접근, 신규 권한과 확실성. 화면은 접근을 계산하지 않고 이 표만 읽는다(knowledge 규칙 R-judge-in-engine).
  * 배포본은 스냅샷 번들의 derived.access_table, 로컬 개발은 데이터셋 폴더 derived.json 의 access_table 이다.
  * Explorer 와 AI access 도구처럼 데이터셋을 직접 받지 않는 곳도 읽도록 모듈 저장소에 둔다.
  */
@@ -13,14 +13,14 @@ export interface AccessGain {
   certainty: '확정' | '미확정'
   /** 미확정 이유(경로 모름 사유, 직접 수준 모름, 같은 사람 연결 약함과 없음, 조직 경계 모름) */
   reasons?: string[]
-  /** 조직 밖 직접 공유로 선 수준(엔진 share) */
+  /** 조직 외부 직접 공유로 선 수준(엔진 share) */
   share?: true
 }
 
 /**
  * 사람 한 줄. person 은 같은 사람 계정 묶음의 대표 계정 키(위협 person 과 같음), 누구나 공유는 @everyone.
  * direct: 권한 간선이 닿는 수준(모름 근거 포함, 수준 모르는 권한은 읽기). directSure: 확정 근거만.
- * derived, derivedSure: 파생 접근과 확정 경로 수준. points: 그 수준을 준 연동 지점. gained: 새로 생긴 권한(위협 판정과 같은 셈)
+ * derived, derivedSure: 파생 접근과 확정 경로 수준. points: 그 수준을 준 연동 지점. gained: 신규 권한(위협 판정과 같은 셈)
  */
 export interface AccessTableRow {
   person: string

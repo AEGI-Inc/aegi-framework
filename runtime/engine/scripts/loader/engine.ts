@@ -6,6 +6,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { StringDecoder } from 'string_decoder'
 import { fileURLToPath } from 'url'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine } from '../../src/detection/v2/engine/index.ts'
@@ -20,10 +21,10 @@ import type { EvidenceObservation, FindingEvidenceLink } from '../../src/model/e
 import type { IdentityLink } from '../../src/model/link.ts'
 import type { FixtureObject } from '../../src/model/object.ts'
 import type { FixtureRelation } from '../../src/model/relation.ts'
-import { assemble, blastExtent, hopEdges, usedKey } from '../../src/detection/threat/assemble.ts'
+import { assemble, blastExtent, hopEdges, mergeLeftover, usedKey } from '../../src/detection/threat/assemble.ts'
 import type { ThreatV2 } from '../../src/detection/threat/contract.ts'
 import { judgeGraphFromIndex } from '../../src/detection/threat/fromIndex.ts'
-import { outsideAccounts } from '../../src/detection/threat/boundary.ts'
+import { isIdpAccountInactive, isLeftReason, outsideAccounts, type HrLeaver } from '../../src/detection/threat/boundary.ts'
 import { addCuts } from '../../src/detection/threat/cuts.ts'
 import { applyApprovals, type ApprovalRow } from '../../src/detection/threat/approvals.ts'
 import { judge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge.ts'
@@ -44,9 +45,9 @@ export function auditLogged(coverage: CoverageFile | undefined): Set<string> {
   return out
 }
 
-export const OPTIONAL_FILES = ['effective_access', 'coverage', 'lineage_events', 'standard_results'] as const
+export const OPTIONAL_FILES = ['effective_access', 'coverage', 'lineage_events', 'standard_results', 'hr_records'] as const
 /** 표가 아닌 한 덩어리로 두는 파일 */
-export const DOCUMENT_FILES = ['manifest', 'coverage', 'lineage_events', 'effective_access', 'standard_results'] as const
+export const DOCUMENT_FILES = ['manifest', 'coverage', 'lineage_events', 'effective_access', 'standard_results', 'hr_records'] as const
 
 export interface DatasetFiles {
   manifest: Record<string, any>
@@ -60,6 +61,8 @@ export interface DatasetFiles {
   lineage_events?: Record<string, any>
   /** 기준별 설정 판정(scripts/standards). Config Findings 화면이 읽는다 */
   standard_results?: Record<string, any>
+  /** 인사 자료(scripts/collect/shared/hr.ts). 퇴사 판정(boundary.ts)이 읽는다. 대시보드 번들 목록에는 없어 화면으로 나가지 않는다 */
+  hr_records?: HrLeaver[]
 }
 
 export interface CredentialBlast {
@@ -109,12 +112,70 @@ export interface ActivityUsageReport {
   effective_access: Record<string, EaExercise>
 }
 
+/**
+ * 큰 JSON 배열 파일(activities.json 같은 것)을 한 문자열로 읽지 않고 원소마다 꺼낸다(V8 문자열 한도 약 512MB).
+ * 최상위 배열의 원소를 차례로 JSON.parse 해 내보낸다. 서식(공백, 줄바꿈)에 기대지 않고 문자열 안의 괄호, 쉼표, 이스케이프를 건너뛴다.
+ * 최상위가 배열이 아니면 아무것도 내보내지 않는다. 깨진 JSON 은 JSON.parse 오류가 난다.
+ */
+export function* readJsonArrayItems(file: string, chunkBytes = 1 << 20): Generator<unknown> {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(1, chunkBytes))
+    const decoder = new StringDecoder('utf8')
+    let started = false
+    let depth = 0, inString = false, escaped = false
+    let item = ''
+    let ended = false
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      let from = 0
+      for (let i = 0; i < text.length && !ended; i++) {
+        const c = text[i]
+        if (!started) {
+          if (c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\uFEFF') continue
+          if (c !== '[') return
+          started = true
+          from = i + 1
+          continue
+        }
+        if (inString) {
+          if (escaped) escaped = false
+          else if (c === '\\') escaped = true
+          else if (c === '"') inString = false
+          continue
+        }
+        if (c === '"') inString = true
+        else if (c === '[' || c === '{') depth++
+        else if (depth > 0 && (c === ']' || c === '}')) depth--
+        else if (depth === 0 && (c === ',' || c === ']')) {
+          item += text.slice(from, i)
+          from = i + 1
+          if (item.trim()) yield JSON.parse(item)
+          item = ''
+          if (c === ']') ended = true
+        }
+      }
+      if (ended) return
+      if (started) item += text.slice(from)
+      if (n <= 0) break
+    }
+    if (started) throw new SyntaxError(`${file}: 배열이 닫히지 않았다`)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 /** 데이터셋 폴더의 사건 기록. 파일이 없으면 빈 목록(로그가 없는 환경) */
 export function readActivities(dir: string): ActivityLike[] {
+  return [...iterActivities(dir)]
+}
+
+/** 사건 기록을 한 건씩 흘려 읽는다. 큰 파일도 한 문자열로 읽지 않는다. 파일이 없거나 배열이 아니면 0건 */
+export function* iterActivities(dir: string): Generator<ActivityLike> {
   const file = path.join(dir, 'activities.json')
-  if (!fs.existsSync(file)) return []
-  const rows = JSON.parse(fs.readFileSync(file, 'utf8'))
-  return Array.isArray(rows) ? rows : []
+  if (!fs.existsSync(file)) return
+  yield* readJsonArrayItems(file) as Generator<ActivityLike>
 }
 
 /**
@@ -128,13 +189,178 @@ export function selfKeysFromEnv(file = process.env.AEGI_SELF_KEYS_FILE): Set<str
   return new Set((Array.isArray(list) ? list : []).map(String).map(s => s.trim()).filter(Boolean))
 }
 
-export function readDatasetFiles(dir: string): DatasetFiles {
+/** JSON 파일의 첫 공백 아닌 문자를 확인한다. 없으면 null */
+function firstJsonChar(file: string): string | null {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(1024)
+    const decoder = new StringDecoder('utf8')
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i]
+        if (c !== ' ' && c !== '\n' && c !== '\r' && c !== '\t' && c !== '\uFEFF') return c
+      }
+      if (n <= 0) return null
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 큰 JSON 객체 파일(effective_access.json 의 rows 등)을 한 문자열로 읽지 않고 속성별로 나눠 읽는다.
+ * 최상위 속성이 배열이면 원소마다 JSON.parse 해 모으고, 그 외 속성은 해당 속성 값만 파싱한다.
+ */
+function readJsonObject(file: string, chunkBytes = 1 << 20): Record<string, unknown> {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(1, chunkBytes))
+    const decoder = new StringDecoder('utf8')
+    const out: Record<string, unknown> = {}
+    type State = 'beforeOpen' | 'keyOrClose' | 'inKey' | 'colon' | 'beforeValue' | 'inArrayValue' | 'inScalarOrObjValue' | 'commaOrClose'
+    let state: State = 'beforeOpen'
+    let key = '', keyBuf = '', keyEsc = false
+    let arr: unknown[] = [], elem = ''
+    let val = ''
+    let depth = 0, inStr = false, esc = false
+    let ended = false
+    const isWs = (c: string) => c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\uFEFF'
+
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      let from = 0
+      for (let i = 0; i < text.length && !ended; i++) {
+        const c = text[i]
+        if (state === 'beforeOpen') {
+          if (isWs(c)) continue
+          if (c !== '{') throw new SyntaxError(`${file}: JSON 객체가 아니다`)
+          state = 'keyOrClose'
+        } else if (state === 'keyOrClose') {
+          if (isWs(c)) continue
+          if (c === '}') { ended = true; break }
+          if (c !== '"') throw new SyntaxError(`${file}: 객체 키가 문자열이 아니다`)
+          state = 'inKey'
+          keyBuf = ''
+          keyEsc = false
+          from = i + 1
+        } else if (state === 'inKey') {
+          if (keyEsc) keyEsc = false
+          else if (c === '\\') keyEsc = true
+          else if (c === '"') {
+            keyBuf += text.slice(from, i)
+            key = JSON.parse(`"${keyBuf}"`)
+            state = 'colon'
+          }
+        } else if (state === 'colon') {
+          if (isWs(c)) continue
+          if (c !== ':') throw new SyntaxError(`${file}: ':' 이 없다`)
+          state = 'beforeValue'
+        } else if (state === 'beforeValue') {
+          if (isWs(c)) continue
+          depth = 0; inStr = false; esc = false
+          if (c === '[') {
+            state = 'inArrayValue'
+            arr = []
+            elem = ''
+            from = i + 1
+          } else {
+            state = 'inScalarOrObjValue'
+            val = ''
+            from = i
+            i--
+          }
+        } else if (state === 'inArrayValue') {
+          if (inStr) {
+            if (esc) esc = false
+            else if (c === '\\') esc = true
+            else if (c === '"') inStr = false
+            continue
+          }
+          if (c === '"') inStr = true
+          else if (c === '[' || c === '{') depth++
+          else if (depth > 0 && (c === ']' || c === '}')) depth--
+          else if (depth === 0 && (c === ',' || c === ']')) {
+            elem += text.slice(from, i)
+            from = i + 1
+            if (elem.trim()) arr.push(JSON.parse(elem))
+            elem = ''
+            if (c === ']') {
+              out[key] = arr
+              state = 'commaOrClose'
+            }
+          }
+        } else if (state === 'inScalarOrObjValue') {
+          if (inStr) {
+            if (esc) esc = false
+            else if (c === '\\') esc = true
+            else if (c === '"') inStr = false
+            continue
+          }
+          if (c === '"') inStr = true
+          else if (c === '{' || c === '[') depth++
+          else if (depth > 0 && (c === '}' || c === ']')) depth--
+          else if (depth === 0 && (c === ',' || c === '}')) {
+            val += text.slice(from, i)
+            out[key] = JSON.parse(val)
+            val = ''
+            if (c === '}') ended = true
+            else state = 'keyOrClose'
+          }
+        } else if (state === 'commaOrClose') {
+          if (isWs(c)) continue
+          if (c === ',') state = 'keyOrClose'
+          else if (c === '}') ended = true
+          else throw new SyntaxError(`${file}: ',' 또는 '}' 가 없다`)
+        }
+      }
+      if (ended) return out
+      if (state === 'inKey') keyBuf += text.slice(from)
+      else if (state === 'inArrayValue') elem += text.slice(from)
+      else if (state === 'inScalarOrObjValue') val += text.slice(from)
+      if (n <= 0) break
+    }
+    throw new SyntaxError(`${file}: 객체가 닫히지 않았다`)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 큰 JSON 파일(배열 또는 큰 배열 속성을 가진 객체)을 한 문자열로 읽지 않고 파싱한다.
+ * V8 문자열 한도(약 512MB)를 넘는 objects.json, relations.json, effective_access.json 등에 쓴다.
+ */
+export function readJsonFile(file: string, chunkBytes = 1 << 20): unknown {
+  const first = firstJsonChar(file)
+  if (first === '[') return [...readJsonArrayItems(file, chunkBytes)]
+  if (first === '{') return readJsonObject(file, chunkBytes)
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+/** 파일을 조각으로 읽어 해시에 더한다 (2GB 넘는 파일의 ERR_FS_FILE_TOO_LARGE 방지) */
+export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes = 1 << 20): void {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(Math.max(1, chunkBytes))
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      if (n <= 0) break
+      hash.update(buf.subarray(0, n))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+export function readDatasetFiles(dir: string, chunkBytes = 1 << 20): DatasetFiles {
   const missing = REQUIRED_FILES.filter(f => !fs.existsSync(path.join(dir, `${f}.json`)))
   if (missing.length) throw new Error(`데이터셋 파일이 없다: ${missing.join(', ')} (${dir})`)
   const out: Record<string, unknown> = {}
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
-    if (fs.existsSync(file)) out[f] = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes)
   }
   const files = out as unknown as DatasetFiles
   if (!Array.isArray(files.objects) || !files.objects.length) throw new Error('objects.json 이 비어 있다')
@@ -142,13 +368,13 @@ export function readDatasetFiles(dir: string): DatasetFiles {
 }
 
 /** 필수, 선택 파일의 원문 바이트로 만든 지문 (파일 이름 순서 고정) */
-export function datasetSha256(dir: string): string {
+export function datasetSha256(dir: string, chunkBytes = 1 << 20): string {
   const hash = crypto.createHash('sha256')
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
     if (!fs.existsSync(file)) continue
     hash.update(`${f}\n`)
-    hash.update(fs.readFileSync(file))
+    updateHashFromFile(hash, file, chunkBytes)
   }
   return hash.digest('hex')
 }
@@ -229,11 +455,13 @@ export function danglingEffectiveAccess(file: EffectiveAccessFile, graph: Return
 export interface SnapshotOptions {
   /** 대시보드 승인 목록(D1 destination_approvals, 취소 안 한 행). 게시 때 publish.ts 가 읽어 넘긴다 */
   approvals?: ApprovalRow[]
-  /** 차단 지점마다 그 간선을 지운 그래프로 다시 판정해 확인한다. 느려서 게시 때만 켠다 */
+  /** 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 확인한다. 느려서 게시 때만 켠다 */
   verifyCuts?: boolean
   selfIds?: ReadonlySet<string>
   /** 수집기 자신의 그래프 객체 키. AEGI_SELF_KEYS_FILE 의 키와 합친다 */
   selfKeys?: ReadonlySet<string>
+  /** 사건 기록 대조의 판정 줄(logUsage.verdicts)을 얼마나 남기나. 기본 'all'(점수판이 다 쓴다). 게시는 'integration'(위협 「발생」 대조만 쓴다) */
+  verdicts?: 'all' | 'integration'
 }
 
 /** 승인 행 지문. 읽은 순서와 상관없게 정렬한다 */
@@ -258,14 +486,21 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 범용 접근 엔진의 간선 색인(access.engine.ix)을 위협 판정과 사건 기록 대조가 같이 쓴다
   const access = runAccessEngine({ graph, evidence, coverage: files.coverage })
   // 조직 경계: 벤더가 계정 속성으로 밝힌 게스트, 고객, 외부 워크스페이스 계정 (src/detection/threat/boundary.ts)
-  const judgeGraph = judgeGraphFromIndex(access.engine.ix, { outside: new Set(outsideAccounts(graph).keys()) })
+  // 인사 자료 퇴사자도 같이 본다. 기준 시각은 데이터셋 만든 시각(퇴사 예정자는 아직 재직)
+  const outside = outsideAccounts(graph, { hr: files.hr_records, asOf: files.manifest?.created_at })
+  const left = new Set([...outside].filter(([, why]) => isLeftReason(why)).map(([k]) => k))
+  const judgeGraph = judgeGraphFromIndex(access.engine.ix, { outside: new Set(outside.keys()), left })
+  // 퇴사 뒤 남은 활성 계정(비활성 IdP 계정 자신은 뺌). 이 계정이 직접 받은 권한은 계정마다 한 건으로 묶고 계정 비활성화로 조치한다(assemble.ts mergeLeftover)
+  const leftover = new Set([...outside].filter(([k, why]) => {
+    const o = graph.objectsByKey.get(k)
+    return isLeftReason(why) && !!o && !isIdpAccountInactive(o)
+  }).map(([k]) => k))
   if (opts.approvals?.length) applyApprovals(judgeGraph, opts.approvals, graph)
   // 침입 탐지: 감사 로그를 수집한 SaaS(수집 범위에 그 호출이 있고 비지 않음)
   judgeGraph.logged = auditLogged(files.coverage)
   // 판정 결과는 Access Gap 원천(holders, reach)과 사건 기록 대조의 파생 접근을 물을 때 쓰려고 파생 표를 붙잡는다.
-  // 둘 다 여기서 끝내고 버려 차단 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
-  // 차단 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
-  const activities = readActivities(dir)
+  // 둘 다 여기서 끝내고 버려 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
+  // 조치 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
   // 피해 범위의 위임 쓰기는 판정 그래프(앱의 다른 SaaS 실행 신원)에서 읽는다
   const delegated = delegatedWrites(judgeGraph)
   const eaRows: EffectiveAccessRow[] = (files.effective_access?.rows ?? []).filter(r => r.level !== 'denied')
@@ -277,29 +512,33 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   }))
   // 대상이 자격증명인 위협의 심각도 범위는 그 자격증명 피해 범위(토큰 권한만 가정, 명세 「심각도」)
   const credentialExtent = new Map(blast.map(b => [b.key, blastExtent(b.token)]))
-  const { threatsV2, callers, usage, table } = (() => {
+  const { threatsV2, callers, trusted, usage, table } = (() => {
     const judged = judge(judgeGraph)
-    const usage = activities.length
-      ? collectLogUsage(access.engine, activities, { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges) })
-      : undefined
+    // 사건 기록은 한 건씩 흘려 읽어 한 번 돈다. 0 건이면 대조하지 않는다(사건 기록이 없는 것과 같다)
+    const acts = iterActivities(dir)
+    const first = acts.next()
+    const usage = first.done
+      ? undefined
+      : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
     return {
-      threatsV2: assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent), callers: judged.callers,
+      threatsV2: mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent), leftover, judged),
+      callers: judged.callers, trusted: judged.trusted,
       table: accessTable(judged.access(), judged.accountsOf),
       usage,
     }
   })()
-  // 차단 지점마다 그 간선을 지운 그래프로 다시 판정해 위협이 닫히는지 확인한다
-  addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers })
+  // 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 위협이 닫히는지 확인한다
+  addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers, trusted, leftover })
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined
-  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ severity: t.severity, category: t.primaryType })), threatsV2), displayText, accessTable: table }
+  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessTable: table }
   // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
   if (usage) {
     const withUsage = attachEdgeUsage(access.engine.ix.edges.values(), usage)
     const providerOf = (k: string) => graph.objectsByKey.get(k)?.canonical.provider
     out.logUsage = usage
     out.activityUsage = {
-      activities: activities.length,
+      activities: usage.activities,
       windows: usage.windows,
       edges: { with_usage: withUsage, observed_with_usage: [...access.engine.ix.edges.values()].filter(e => e.usage && e.observed).length },
       relations: Object.fromEntries([...usage.relations].sort(([a], [b]) => a.localeCompare(b))),
@@ -356,10 +595,10 @@ export function occurredOf(usage: Pick<LogUsage, 'verdicts'>, judged: Pick<Judge
 }
 
 /**
- * 화면이 첫 칸에 쓰는 숫자들. 화면이 전체 그래프를 받지 않아도 그릴 수 있게 미리 센다. findings 는 게시하는 위협(V2)의 심각도와 대표 유형.
+ * 화면이 첫 칸에 쓰는 숫자들. 화면이 전체 그래프를 받지 않아도 그릴 수 있게 미리 센다. findings 는 게시하는 위협(V2)의 대표 유형.
  * threats: 게시하는 위협(V2). 위협 Access Gap 벤 집계 threat_access_gap 을 센다
  */
-export function aggregatesOf(files: DatasetFiles, findings: Array<{ severity: string; category?: string }>, threats: ReadonlyArray<Pick<ThreatV2, 'accessGap'>> = []): Aggregate[] {
+export function aggregatesOf(files: DatasetFiles, findings: Array<{ category?: string }>, threats: ReadonlyArray<Pick<ThreatV2, 'accessGap'>> = []): Aggregate[] {
   const providerOf = new Map(files.objects.map(o => [o.fixture_key, o.canonical?.provider ?? 'unknown']))
   const countBy = <T>(items: T[], key: (x: T) => string) => items.reduce<Record<string, number>>((acc, x) => { const k = key(x); acc[k] = (acc[k] ?? 0) + 1; return acc }, {})
   const relProvider = (r: FixtureRelation) => {
@@ -372,7 +611,6 @@ export function aggregatesOf(files: DatasetFiles, findings: Array<{ severity: st
     { id: 'objects_by_provider', kind: 'count', detail: countBy(files.objects, o => o.canonical?.provider ?? 'unknown') },
     { id: 'relations_by_type', kind: 'count', detail: countBy(files.relations, r => (r as any).canonical?.relation_type ?? (r as any).type ?? 'unknown') },
     { id: 'relations_by_provider_pair', kind: 'count', detail: countBy(files.relations, relProvider) },
-    { id: 'findings_by_severity', kind: 'count', detail: countBy(findings, f => f.severity) },
     { id: 'findings_by_category', kind: 'count', detail: countBy(findings, f => f.category ?? 'uncategorized') },
     // 위협마다 Access Gap 벤(threatGap.ts)의 사람 수
     { id: 'threat_access_gap', kind: 'summary', detail: gapSummary(threats) },

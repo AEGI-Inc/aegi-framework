@@ -1,5 +1,5 @@
 /**
- * 실측 데이터셋 API (계획서 D-15 재개정, 2026-09-27). Pages Function `functions/api/measured/[[path]].ts` 가 부른다.
+ * 실측 데이터셋 API (계획서 D-15 재개정, 2026-09-27). 사이트 Worker `server/siteWorker.ts`(wrangler.site.jsonc)가 `/api/measured/*` 를 이리로 넘긴다.
  *
  *   POST /api/measured/login    {"password": "..."} → 맞으면 서명한 세션 쿠키(12시간)
  *   POST /api/measured/logout   세션 쿠키 지우기
@@ -9,6 +9,8 @@
  *   GET·POST /api/measured/credentials…  같은 세션으로 수집 자격증명·계정 대장(같은 D1, 비밀값 없음) — server/credentials.ts
  *   GET·POST /api/measured/handling  같은 세션으로 위협 처리 상태(같은 D1) — server/handling.ts
  *   GET·POST /api/measured/remediation-progress  같은 세션으로 조치 진행 상태(같은 D1) — server/remediationProgress.ts
+ *   GET·POST /api/measured/threat-risk  같은 세션으로 위협 위험도(같은 D1) — server/threatRisk.ts
+ *   GET·POST /api/measured/object-sensitivity  같은 세션으로 객체 개인정보 표시(같은 D1) — server/objectSensitivity.ts
  *   GET·POST /api/measured/compliance-exceptions  같은 세션으로 컴플라이언스 예외(같은 D1) — server/complianceExceptions.ts
  *   GET·POST /api/measured/investigations  같은 세션으로 조사 보드(같은 D1) — server/investigations.ts
  *   GET  /api/measured/graph/…  같은 세션으로 D1 그래프와 Splunk Connector 이벤트 조회 — server/graph.ts
@@ -23,6 +25,8 @@ import { handleCredentials } from './credentials'
 import { handleHandling } from './handling'
 import { handleComplianceExceptions } from './complianceExceptions'
 import { handleRemediationProgress } from './remediationProgress'
+import { handleThreatRisk } from './threatRisk'
+import { handleObjectSensitivity } from './objectSensitivity'
 import { handleInvestigations } from './investigations'
 import { handleAssistantPlan } from './assistant/handler'
 import { handleAssistantChat } from './assistant/chat'
@@ -57,6 +61,15 @@ export interface MeasuredEnv extends AssistantEnv, SplunkEnv {
   EXCEPTIONS_DB?: D1Like
   /** 그래프를 graph_head current 대신 이 스냅샷에서 읽는다(공개 데모). 없으면 current. server/snapshotGraph.ts withSnapshotPin */
   AEGI_GRAPH_SNAPSHOT_ID?: string
+  /**
+   * AI 호출 제한(Workers Rate Limiting 바인딩, wrangler.site.jsonc ratelimits). Worker 위치마다 함께 센다.
+   * handler.ts, chat.ts 의 isolate 안 제한은 그대로 두고 그 앞에서 한 번 더 막는다. 없으면 isolate 안 제한만 쓴다
+   */
+  AEGI_ASSISTANT_RATE_LIMITER?: RateLimiterLike
+}
+
+export interface RateLimiterLike {
+  limit(options: { key: string }): Promise<{ success: boolean }>
 }
 
 export interface HandlerDeps {
@@ -179,6 +192,8 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
   if (route === 'credentials' || route.startsWith('credentials/')) return teamDbRoute(request, url, route, env, now, 'credentials')
   if (route === 'handling') return teamDbRoute(request, url, route, env, now, 'handling')
   if (route === 'remediation-progress') return teamDbRoute(request, url, route, env, now, 'remediation-progress')
+  if (route === 'threat-risk') return teamDbRoute(request, url, route, env, now, 'threat-risk')
+  if (route === 'object-sensitivity') return teamDbRoute(request, url, route, env, now, 'object-sensitivity')
   if (route === 'compliance-exceptions') return teamDbRoute(request, url, route, env, now, 'compliance-exceptions')
   if (route === 'investigations') return teamDbRoute(request, url, route, env, now, 'investigations')
   if (route === 'graph' || route.startsWith('graph/')) return graphRoute(request, url, route.slice('graph'.length).replace(/^\/+/, ''), env, now, deps)
@@ -189,6 +204,7 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
     if (!(await signedIn(request, auth, now))) return json(401, { error: 'login_required' })
     if (!sameOriginJson(request, url)) return json(403, { error: 'bad_request_origin' })
     const client = request.headers.get('CF-Connecting-IP') || 'team'
+    if (!(await withinRateLimit(env.AEGI_ASSISTANT_RATE_LIMITER, client))) return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' })
     if (route === 'assistant/plan') return handleAssistantPlan(request, env, json, client, now, deps.assistant)
     // graph: chat steps run graph tools next to D1 when the browser sends its snapshot (runAssistantSteps).
     return handleAssistantChat(request, env, json, client, now, { ...deps.assistant, logs: await assistantLogs(request, env, auth, now, deps), graph: env.EXCEPTIONS_DB })
@@ -240,6 +256,12 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
   const body = await kv.get(DATASET_KEY, 'text')
   if (!body) return json(404, { error: 'not_published' })
   return new Response(body, { status: 200, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' } })
+}
+
+/** 바인딩이 없거나 바인딩이 실패하면 통과시킨다. isolate 안 제한(handler.ts, chat.ts)이 뒤에 남아 있다 */
+async function withinRateLimit(limiter: RateLimiterLike | undefined, client: string): Promise<boolean> {
+  if (!limiter) return true
+  try { return (await limiter.limit({ key: `assistant:${client}` })).success } catch { return true }
 }
 
 /** Search principal: the signed session's hash, or for public demo access a hash of the client IP. null means no search. */
@@ -328,7 +350,7 @@ async function timedTools(now: number, run: (stat: D1Stat) => Promise<Response>)
 }
 
 /** 위협 예외 · 수집 자격증명 대장 — 실측 번들과 같은 세션이 있어야 한다. 쓰는 요청은 같은 출처의 JSON 만 받는다 */
-async function teamDbRoute(request: Request, url: URL, route: string, env: MeasuredEnv, now: number, kind: 'exceptions' | 'credentials' | 'handling' | 'remediation-progress' | 'compliance-exceptions' | 'investigations'): Promise<Response> {
+async function teamDbRoute(request: Request, url: URL, route: string, env: MeasuredEnv, now: number, kind: 'exceptions' | 'credentials' | 'handling' | 'remediation-progress' | 'threat-risk' | 'object-sensitivity' | 'compliance-exceptions' | 'investigations'): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'POST') return json(405, { error: 'method_not_allowed' }, { Allow: 'GET, POST' })
   const kv = env.MEASURED_KV
   const auth = kv ? await readAuth(kv) : null
@@ -341,6 +363,8 @@ async function teamDbRoute(request: Request, url: URL, route: string, env: Measu
     if (kind === 'exceptions') return await handleExceptions(request, route, env.EXCEPTIONS_DB, json, now)
     if (kind === 'handling') return await handleHandling(request, route, env.EXCEPTIONS_DB, json, now)
     if (kind === 'remediation-progress') return await handleRemediationProgress(request, route, env.EXCEPTIONS_DB, json, now)
+    if (kind === 'threat-risk') return await handleThreatRisk(request, route, env.EXCEPTIONS_DB, json, now)
+    if (kind === 'object-sensitivity') return await handleObjectSensitivity(request, route, env.EXCEPTIONS_DB, json, now)
     if (kind === 'compliance-exceptions') return await handleComplianceExceptions(request, route, env.EXCEPTIONS_DB, json, now)
     if (kind === 'investigations') return await handleInvestigations(request, route, env.EXCEPTIONS_DB, json, now)
     return await handleCredentials(request, route, env.EXCEPTIONS_DB, json, now)

@@ -1,12 +1,12 @@
 // 위협 묶기 (docs/spec/AEGI_THREAT_JUDGMENT_V2.md 5절 규칙 10, 11, 12)
 //
 // 사람과 대상마다 나온 판정을 연동 지점과 대상 한 쌍에 한 건으로 묶는다. 유형은 키에서 뺀다.
-// 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원마다 한 건.
-import type { Extent, JudgeEdge, JudgeGraph, JudgeNode, JudgeResult, JudgedThreat, JudgedTrace, Hop, Likelihood, Spot } from './judge'
-import { HIDDEN, nodeClass } from './judge'
+// 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원으로 도는 자동화(자격증명은 그 신원)마다 한 건.
+import type { Entry, Extent, JudgeEdge, JudgeGraph, JudgeResult, JudgedThreat, JudgedTrace, Hop, Lent } from './judge'
+import { HIDDEN } from './judge'
 import { THREAT_TYPES, THREAT_TYPE_ORDER } from '../../ontology/generated'
-import { gainedOf, gapOf, headcountOf } from './threatGap'
-import type { AccessLevel, HopRef, ThreatHop, ThreatSeverity, ThreatSubject, ThreatType, ThreatV2 } from './contract'
+import { gainedOf, gapOf, headcountOf, mergeGaps } from './threatGap'
+import type { AccessLevel, HopRef, ThreatHop, ThreatSubject, ThreatType, ThreatV2 } from './contract'
 import type { BlastRadius } from '../v2/blastRadius'
 
 /** 키 구분자. 객체 키에 「|」가 들어 있어 쓰지 않는 제어 문자를 쓴다 */
@@ -98,18 +98,65 @@ function collapseTargets(g: JudgeGraph, threats: JudgedThreat[]): Map<string, st
   return rep
 }
 
-/** 대표 대상까지 경로. 묶인 대상의 경로를 쓰면 끝을 공통 범위로 바꾼다.
- * 간선마다 그 간선을 만든 그래프 간선의 근거를 붙인다(edgesFor). 묶인 대상이면 대상마다 찾아 합친다 */
-function pathTo(g: JudgeGraph, parents: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, list: JudgedThreat[], rows: JudgedThreat[], target: string, members: Set<string>): ThreatV2['path']['hops'] {
+/**
+ * 묶인 대상이 공통 범위(테넌트)의 전부인가. 공통 범위 아래(범위 사슬, 테넌트 소속)에서 묶인 대상과 같은 종류인 객체가
+ * 모두 묶인 대상이거나 판정 사람 자신의 것(같은 사람 계정, 그 사람이 주인인 객체)이면 전부다
+ */
+function coversAll(g: JudgeGraph, children: Map<string, string[]>, list: JudgedThreat[], root: string, members: Set<string>): boolean {
+  const asList = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+  const persons = new Set(list.flatMap(t => [t.person, ...asList(g.nodes[t.person]?.same), ...asList(g.nodes[t.person]?.weak)]))
+  const own = (k: string) => persons.has(k) || (!!g.nodes[k]?.owner && persons.has(g.nodes[k]!.owner!))
+  const shape = (k: string) => `${g.nodes[k]?.kind}|${g.nodes[k]?.cls ?? ''}`
+  const shapes = new Set([...members].map(shape))
+  const under = new Set<string>()
+  const queue = [root]
+  for (let i = 0; i < queue.length; i++) for (const c of children.get(queue[i]) ?? []) if (!under.has(c)) { under.add(c); queue.push(c) }
+  for (const e of g.edges) if (e.kind === '소속' && e.to === root && g.nodes[e.from]?.kind === 'person') under.add(e.from)
+  return [...under].every(k => members.has(k) || own(k) || !shapes.has(shape(k)))
+}
+
+/** 대표 대상까지 경로. 간선마다 그 간선을 만든 그래프 간선의 근거를 붙인다(edgesFor).
+ * 묶인 대상(공통 범위, 테넌트)의 경로에서 간선이 대상 하나에서 끝나거나 시작하면, 대상이 공통 범위의 일부일 때는 끝을 공통 범위로
+ * 바꾸지 않고 대상마다 간선 하나로 나눈다. 바꾸면 그래프에 없는 간선(사이트 전체 권한 등)이 생긴다. 공통 범위의 전부면(coversAll)
+ * 공통 범위 하나로 바꾸고 근거는 대상마다 찾아 합친다. 간선이 공통 범위 자체로 가면(조직 소속, 테넌트 전체 scope) 그대로 둔다(2026-12-07 결정) */
+function pathTo(g: JudgeGraph, parents: Map<string, string[]>, children: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, list: JudgedThreat[], rows: JudgedThreat[], target: string, members: Set<string>): ThreatV2['path']['hops'] {
   const src = list.find(t => t.target === target) ?? list[0]
   // 새 쓰기나 새 관리를 얻은 판정 줄이 있으면 쓰기 이상 권한 간선이, 아니면 읽기 권한 간선이 근거
   const need: Need = rows.some(t => gainsWrite(t).newW || gainsWrite(t).newA) ? 'w' : 'r'
-  const swap = (k: string) => (k === src.target ? target : k)
-  return src.hops.map(h => {
-    const tos = h.to === src.target ? [...new Set([src.target, ...members])] : [h.to]
-    const refs = refsOf(tos.flatMap(to => edgesFor(g, parents, outOf, byEnds, h, to, need)))
-    return { kind: h.kind, from: swap(h.from), to: swap(h.to), ...(refs.length ? { refs } : {}) }
+  // 접속자 권한 차용 간선은 묶인 판정 줄 전부의 빌려 주는 사람(줄마다 받는 사람은 이미 뺌)을 자동화와 대상마다 모아 그린 간선이 닿는 대상들 것을 합친다
+  const lent = new Map<string, Lent[]>()
+  for (const r of rows) for (const h of r.hops) {
+    if (!h.lent?.length) continue
+    const k = `${h.from}${SEP}${h.to}`
+    lent.set(k, [...(lent.get(k) ?? []), ...h.lent])
+  }
+  const hopOf = (h: Hop, from: string, to: string, tos: string[] = [to]): ThreatHop => {
+    const refs = refsOf(tos.flatMap(x => edgesFor(g, parents, outOf, byEnds, h, x, need)))
+    return {
+      kind: h.kind, from, to, ...(refs.length ? { refs } : {}),
+      ...(h.mode ? { mode: h.mode } : {}),
+      ...(h.mode === 'caller' ? lentOf(tos.flatMap(x => lent.get(`${h.from}${SEP}${x}`) ?? [])) : {}),
+    }
+  }
+  if (src.target === target) return src.hops.map(h => hopOf(h, h.from, h.to))
+  const sorted = [...members].sort()
+  if (coversAll(g, children, list, target, members)) {
+    const swap = (k: string) => (k === src.target ? target : k)
+    return src.hops.map(h => hopOf(h, swap(h.from), swap(h.to), h.to === src.target ? sorted : [h.to]))
+  }
+  const ownHop = (m: string, side: 'from' | 'to', h: Hop) => list.find(t => t.target === m)?.hops.find(x => x[side] === m) ?? h
+  return src.hops.flatMap(h => {
+    // 대상마다 그 대상 판정의 간선(반대쪽 끝이 다를 수 있다). 대상 키 차례
+    if (h.to === src.target) return sorted.map(m => { const x = ownHop(m, 'to', h); return hopOf(x, x.from, m) })
+    if (h.from === src.target) return sorted.map(m => { const x = ownHop(m, 'from', h); return hopOf(x, m, x.to) })
+    return [hopOf(h, h.from, h.to)]
   })
+}
+
+/** 빌려 주는 사람을 게시 칸으로. 계정 키 차례, 모두 관리자 신뢰가 서면 관리자 표시 */
+function lentOf(lent: readonly Lent[]): Pick<ThreatHop, 'lenders' | 'lendersAdmin'> {
+  if (!lent.length) return {}
+  return { lenders: [...new Set(lent.map(l => l.account))].sort(), ...(lent.every(l => l.admin) ? { lendersAdmin: true as const } : {}) }
 }
 
 /** 그래프 간선들의 근거. 같은 근거는 한 번, 종류와 id 차례 */
@@ -122,7 +169,13 @@ function refsOf(edges: JudgeEdge[]): HopRef[] {
 function leadOf(g: JudgeGraph, parents: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, lead: readonly Hop[]): ThreatHop[] {
   return lead.map(h => {
     const refs = refsOf(edgesFor(g, parents, outOf, byEnds, h, h.to, h.need ?? 'r'))
-    return { kind: h.kind, from: h.from, to: h.to, ...(refs.length ? { refs } : {}) }
+    // 자동화를 만든 계정의 권한 간선(벤더 표의 작성자 칸)
+    const author = h.kind === '권한' && !!h.from && g.nodes[h.to]?.author === h.from
+    return {
+      kind: h.kind, from: h.from, to: h.to, ...(refs.length ? { refs } : {}),
+      ...(h.mode ? { mode: h.mode } : {}), ...(h.mode === 'caller' ? lentOf(h.lent ?? []) : {}),
+      ...(author ? { author: true as const } : {}),
+    }
   })
 }
 
@@ -194,7 +247,7 @@ function viaMembership(start: string, hit: (k: string) => JudgeEdge[], outOf: Ma
     if (found.length) {
       const out: JudgeEdge[] = []
       for (const k of found) {
-        out.push(...hit(k))
+        for (const e of hit(k)) out.push(e)
         for (let e = prev.get(k); e; e = prev.get(e.from)) out.push(e)
       }
       return out
@@ -205,105 +258,25 @@ function viaMembership(start: string, hit: (k: string) => JudgeEdge[], outOf: Ma
 }
 
 /*
- * 심각도 (명세 「심각도」, 2026-11-18 결정). OWASP Risk Rating Methodology(https://community.owasp.org/OWASP_Risk_Rating_Methodology):
- * 위험 = 가능성 x 영향. 요소마다 0~9 점을 매겨 평균하고 3 미만 LOW, 6 미만 MEDIUM, 그 밖 HIGH 로 나눈 뒤 원문 표로 엮는다(Note 칸은 low).
- * 가능성은 신호가 있는 요소(규모, 기회, 공격 쉬움, 침입 탐지)만, 영향은 그 판정에 해당하는 요소만 평균한다. 확실성은 쓰지 않는다
+ * 맞춤 심각도 재료(명세 「맞춤 심각도 재료」, 2026-12-04 결정). AEGI 는 위협에 등급을 매기지 않는다.
+ * 기업이 세울 규칙이 쓸 사실값만 싣는다: 들어오는 길(entries)과 손실 범위(extent)
  */
-/** 규모: 관리자만 2, 특정 채널이나 그룹 구성원 4, 조직 전원 6, 누구나 9. 조직 밖 사람은 특정 자리로 들어와도 5 */
-const SIZE: Record<Spot, number> = { admin: 2, member: 4, org: 6, anyone: 9 }
-const OUTSIDE_SIZE = 5
-/** 기회: 들어가는 자리에 필요한 수준. 관리 0, 쓰기 4, 읽기나 호출 7, 계정 없이(조직 밖 직접 공유, 누구나) 9 */
-const OPPORTUNITY: Record<Likelihood['need'], number> = { admin: 0, write: 4, read: 7, none: 9 }
-/** 공격 쉬움: 평소대로(사본 읽기, 봇 호출, 폼 제출) 9, 자원 안 자격증명 꺼내 쓰기 5, 자동화를 일부러 고침 3 */
-const EXPLOIT: Record<Likelihood['effort'], number> = { usual: 9, extract: 5, edit: 3 }
-/** 침입 탐지: AEGI 가 감사 로그를 수집함 3(기록되고 검토됨), 감사 로그에 사람이 남음 8, 고정 신원 이름만 남거나 모름 9 */
-const DETECTION = { logged: 3, recorded: 8, hidden: 9 }
-/** 기밀성(새 읽기). 내용과 자격증명은 민감. 계정 프로필과 설정은 민감하지 않음(OWASP 원문 소량 2, 대량 6, 전부 9) */
-const CONFIDENTIALITY: Record<Extent, number> = { some: 5, mid: 5, wide: 7, all: 9 }
-const CONFIDENTIALITY_PLAIN: Record<Extent, number> = { some: 2, mid: 4, wide: 6, all: 9 }
-/** 조직 밖 사람이 읽는 기밀성. 밖으로 간 데이터는 되돌릴 수 없어 민감도와 상관없이 이 표 */
-const CONFIDENTIALITY_OUT: Record<Extent, number> = { some: 7, mid: 8, wide: 9, all: 9 }
-/** 대상이 민감하지 않은가: 계정 프로필이나 설정이고 자격증명이 아니다 */
-const plain = (n: JudgeNode | undefined): boolean => !!n && !n.credential && (nodeClass(n) === 'account' || nodeClass(n) === 'config')
-/** 무결성(새 쓰기). 쓰기와 관리는 심각한 훼손(조금은 원문 3을 2로 낮춤, 2026-11-19), 게시 전용은 가벼운 훼손 */
-const INTEGRITY: Record<Extent, number> = { some: 2, mid: 5, wide: 7, all: 9 }
-const INTEGRITY_POST: Record<Extent, number> = { some: 1, mid: 3, wide: 5, all: 9 }
-/** 가용성(새 관리) */
-const AVAILABILITY: Record<Extent, number> = { some: 5, mid: 5, wide: 7, all: 9 }
-/** 책임 추적성: 사람이 남음 1, 고정 신원만 남고 부르는 사람이 특정 채널이나 그룹 7, 조직 전원이나 누구나 9 */
-const accountability = (l: Likelihood): number => (l.recorded ? 1 : l.spot === 'org' || l.spot === 'anyone' ? 9 : 7)
-/** 원문 표. 행은 영향(LOW, MEDIUM, HIGH), 칸은 가능성(LOW, MEDIUM, HIGH) */
-const MATRIX: ThreatSeverity[][] = [['low', 'low', 'medium'], ['low', 'medium', 'high'], ['medium', 'high', 'critical']]
-const RANK: Record<ThreatSeverity, number> = { low: 0, medium: 1, high: 2, critical: 3 }
-const band = (x: number): 0 | 1 | 2 => (x < 3 ? 0 : x < 6 ? 1 : 2)
-/** 평균. 점수는 소수 둘째 자리까지 싣는다(등급은 반올림 전 값으로 나눈다) */
-const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length
-const round2 = (x: number): number => Math.round(x * 100) / 100
 const EXTENT_RANK: Record<Extent, number> = { some: 0, mid: 1, wide: 2, all: 3 }
 const widest = (a: Extent, b: Extent | undefined): Extent => (b && EXTENT_RANK[b] > EXTENT_RANK[a] ? b : a)
+/** 들어오는 길 목록. 값이 같은 길은 한 번만, 처음 나온 순서 */
+function uniqueEntries(list: readonly Entry[]): Entry[] {
+  const seen = new Map<string, Entry>()
+  for (const e of list) {
+    const k = [e.spot, e.need, e.effort, e.recorded, e.outside, !!e.logged].join('|')
+    if (!seen.has(k)) seen.set(k, e)
+  }
+  return [...seen.values()]
+}
 
 /** 판정 줄이 새로 얻은 쓰기(게시 전용 포함), 관리. Access Gap 값이 없으면 수준으로 본다 */
 function gainsWrite(t: JudgedThreat): { newW: boolean; newA: boolean } {
   const a = t.access
   return { newW: a ? a.base[1] < 2 && a.derived[1] >= 2 : t.level !== 'read', newA: a ? a.base[1] < 3 && a.derived[1] >= 3 : t.level === 'admin' }
-}
-
-type Factors = ThreatV2['severityFactors']
-type Scored = { severity: ThreatSeverity; likelihood: Factors['likelihood']; impact: Factors['impact']; sum: number }
-
-function likelihoodOf(l: Likelihood): { f: Factors['likelihood']; raw: number } {
-  const f = { size: l.outside ? Math.max(OUTSIDE_SIZE, SIZE[l.spot]) : SIZE[l.spot], opportunity: OPPORTUNITY[l.need], exploit: EXPLOIT[l.effort], detection: l.logged ? DETECTION.logged : l.recorded ? DETECTION.recorded : DETECTION.hidden }
-  const raw = mean([f.size, f.opportunity, f.exploit, f.detection])
-  return { f: { ...f, score: round2(raw) }, raw }
-}
-
-/** 해당하는 영향 요소만 평균한다. 책임 추적성은 추적성 상실(trace)에만 든다 */
-function scoreOf(l: Likelihood, impact: Omit<Factors['impact'], 'score' | 'accountability'>, trace = false): Scored {
-  const L = likelihoodOf(l)
-  const i = trace ? { ...impact, accountability: accountability(l) } : impact
-  if (!Object.keys(i).length) throw new Error('영향 요소가 없는 판정 줄')
-  const raw = mean(Object.values(i))
-  return { severity: MATRIX[band(raw)][band(L.raw)], likelihood: L.f, impact: { ...i, score: round2(raw) }, sum: L.raw + raw }
-}
-
-const better = (a: Scored | undefined, b: Scored): boolean => !a || RANK[b.severity] > RANK[a.severity] || (RANK[b.severity] === RANK[a.severity] && b.sum > a.sum)
-
-/**
- * 판정 줄 하나의 심각도. 영향은 그 줄이 새로 얻은 것: 새 읽기, 데이터 반출, 아래 내용 읽기면 기밀성(조직 밖 사람이면 반출 표, 프로필과 설정이면 민감하지 않은 표),
- * 새 쓰기면 무결성(게시 전용은 가벼운 훼손), 새 관리면 가용성.
- * 범위는 판정이 정한 것(extent)이고 대상이 자격증명이면 피해 범위(credentialExtent)와 견줘 넓은 쪽. 길이 둘이면 등급이 높은 길
- */
-function rowScore(g: JudgeGraph, t: JudgedThreat, credentialExtent?: ReadonlyMap<string, Extent>): Scored {
-  const extent = widest(t.extent ?? 'some', g.nodes[t.target]?.credential ? credentialExtent?.get(t.target) : undefined)
-  const a = t.access
-  const { newW, newA } = gainsWrite(t)
-  const reads = (a ? a.base[0] < 1 && a.derived[0] >= 1 : t.level === 'read') || t.types.includes('데이터 반출') || t.flags.includes(HIDDEN)
-  const outside = !!t.external || t.types.includes('데이터 반출')
-  const conf = outside ? CONFIDENTIALITY_OUT : plain(g.nodes[t.target]) ? CONFIDENTIALITY_PLAIN : CONFIDENTIALITY
-  const impact = {
-    ...(reads ? { confidentiality: conf[extent] } : {}),
-    ...(newW ? { integrity: (t.flags.includes('게시 전용') ? INTEGRITY_POST : INTEGRITY)[extent] } : {}),
-    ...(newA ? { availability: AVAILABILITY[extent] } : {}),
-  }
-  let best: Scored | undefined
-  for (const l of t.likelihood) { const s = scoreOf(l, impact); if (better(best, s)) best = s }
-  if (!best) throw new Error(`가능성 신호가 없는 판정 줄: ${t.person} ${t.target}`)
-  return best
-}
-
-/**
- * 추적성 상실 한 건의 심각도. 영향은 책임 추적성 하나(그 신원으로 사람이 얻는 접근은 비인가 접근, 권한 상승 판정이 사람마다 매긴다).
- * 등급은 medium 을 넘지 않는다(추적이 어려운 관리 문제이지 피해 자체가 아니다). 길이 여럿이면 등급이 높은 길
- */
-const TRACE_CAP: ThreatSeverity = 'medium'
-function traceScore(tr: JudgedTrace): Scored {
-  let best: Scored | undefined
-  for (const w of tr.ways) {
-    const s = scoreOf(w.likelihood, {}, true)
-    if (better(best, s)) best = s
-  }
-  if (!best) throw new Error(`길이 없는 추적성 상실: ${tr.identity}`)
-  return RANK[best.severity] > RANK[TRACE_CAP] ? { ...best, severity: TRACE_CAP } : best
 }
 
 /**
@@ -316,11 +289,11 @@ export function blastExtent(b: BlastRadius): Extent {
   return reached.length >= 2 ? 'wide' : 'some'
 }
 
-/** 위협 등급은 사람마다 매긴 등급 중 가장 높은 것. 사람 수는 등급에 쓰지 않고 같은 등급 안의 정렬에 쓴다 */
-function severityOf(g: JudgeGraph, list: JudgedThreat[], people: number, credentialExtent?: ReadonlyMap<string, Extent>): Pick<ThreatV2, 'severity' | 'severityFactors'> {
-  let best: Scored | undefined
-  for (const t of list) { const s = rowScore(g, t, credentialExtent); if (better(best, s)) best = s }
-  return { severity: best!.severity, severityFactors: { people, likelihood: best!.likelihood, impact: best!.impact } }
+/** 위협의 사실값. 들어오는 길은 판정 줄 모두에서, 손실 범위는 가장 넓은 것. 대상이 자격증명이면 피해 범위(credentialExtent)와 견줘 넓은 쪽 */
+function factsOf(g: JudgeGraph, rows: readonly JudgedThreat[], credentialExtent?: ReadonlyMap<string, Extent>): Pick<ThreatV2, 'entries' | 'extent'> {
+  let extent: Extent = 'some'
+  for (const t of rows) extent = widest(widest(extent, t.extent), g.nodes[t.target]?.credential ? credentialExtent?.get(t.target) : undefined)
+  return { entries: uniqueEntries(rows.flatMap(t => t.entries)), extent }
 }
 
 /**
@@ -332,12 +305,16 @@ export const usedKey = (point: string, person: string, target: string): string =
 /**
  * observed: 사건 기록이 쓰임을 확인한 열쇠(usedKey, 추적성 상실은 신원 키). 위협의 판정 행 하나라도 들어 있거나 데이터 반출 판정 행에 전송 기록(sent)이 있으면 「발생」(명세 5절 규칙 12).
  * gap: 판정의 제외 행, 직접 권한과 그 계정, 닿기만 하는 사람(JudgeResult.excluded, holders, holderAccounts, reach). 주면 Access Gap 벤에 넣는다.
- * credentialExtent: 자격증명마다 피해 범위의 손실 범위(blastExtent). 대상이 자격증명인 판정의 심각도 범위에 쓴다
+ * credentialExtent: 자격증명마다 피해 범위의 손실 범위(blastExtent). 대상이 자격증명인 위협의 손실 범위에 쓴다
  */
 export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, credentialExtent?: ReadonlyMap<string, Extent>): ThreatV2[] {
   const rep = collapseTargets(g, threats)
   const parents = new Map<string, string[]>()
-  for (const e of g.edges) if (e.kind === '범위') { const l = parents.get(e.from); if (l) l.push(e.to); else parents.set(e.from, [e.to]) }
+  const children = new Map<string, string[]>()
+  for (const e of g.edges) if (e.kind === '범위') {
+    const l = parents.get(e.from); if (l) l.push(e.to); else parents.set(e.from, [e.to])
+    const c = children.get(e.to); if (c) c.push(e.from); else children.set(e.to, [e.from])
+  }
   const outOf = new Map<string, JudgeEdge[]>()
   /** 출발, 종류, 도착으로 찾는 간선 색인. 근거 찾기가 출발 노드의 간선 수에 비례하지 않게 */
   const byEnds = new Map<string, JudgeEdge[]>()
@@ -350,7 +327,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
   const members = new Map<string, Set<string>>()
   /** 사람마다 미확정 판정에서만 나온 유형. 확정 판정과 합쳐질 때 확정으로 올리지 않으려고 따로 센다 */
   const unsureOnly = new Map<JudgedThreat, Set<string>>()
-  /** 사람마다 합치기 전 판정 줄. 심각도는 줄마다 매긴 등급 중 가장 높은 것. Access Gap 벤의 사람별 수준도 이 줄로 본다 */
+  /** 사람마다 합치기 전 판정 줄. 사실값과 Access Gap 벤의 사람별 수준을 이 줄로 본다 */
   const rowsOf = new Map<JudgedThreat, JudgedThreat[]>()
   /** 판정은 같은 사람, 같은 단계의 lead 를 한 배열로 돌려준다. 근거는 배열마다 한 번만 찾는다 */
   const leadMemo = new Map<readonly Hop[], ThreatHop[]>()
@@ -435,30 +412,106 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
       occurrence: rows.some(r => r.sent || observed.has(usedKey(point, r.person, r.target))) ? '발생' : '발생 가능',
       certainty: certain ? '확정' : '미확정',
       reasons,
-      path: { hops: pathTo(g, parents, outOf, byEnds, list, rows, target, members.get(key)!) },
+      path: { hops: pathTo(g, parents, children, outOf, byEnds, list, rows, target, members.get(key)!) },
       subjects,
       headcount: headcountOf(list.map(t => t.person)),
       ...(accessGap ? { accessGap } : {}),
-      ...severityOf(g, rows, list.reduce((n, t) => n + (g.nodes[t.person]?.multi ?? 1), 0), credentialExtent),
+      ...factsOf(g, rows, credentialExtent),
     })
   }
   for (const tr of traces) {
     const fingerprint = threatHash(`${tr.identity}|추적성 상실`)
-    // 대상 감사 로그로 호출자 미전달을 확인하기 전에는 미확정 (6절). 약하게 이어진 계정을 합치면 사라지는 건도 미확정(5절 규칙 12)
-    const sure = g.nodes[tr.identity]?.audit === 'caller_missing' && !tr.unsure
-    const sc = traceScore(tr)
+    // 호출자가 감사 로그에 남는 신원(caller_recorded)은 판정이 내지 않는다. 로그를 수집하지 못한 신원도 확정(6절, 2026-11-30 결정).
+    // 약하게 이어진 계정을 합치면 사라지는 건과 약한 사슬로만 닿는 건은 미확정(5절 규칙 12)
+    const sure = !tr.unsure
     out.push({
       id: `threat:${fingerprint}`, fingerprint, point: tr.identity, target: tr.identity, targets: [tr.identity],
       primaryType: '추적성 상실', types: ['추적성 상실'],
       occurrence: observed.has(tr.identity) ? '발생' : '발생 가능',
       certainty: sure ? '확정' : '미확정',
-      reasons: tr.severity === 'high' ? ['쓰기 이상'] : ['읽기'],
+      reasons: tr.gain === 'write' ? ['쓰기 이상'] : ['읽기'],
       path: { hops: [] },
       subjects: [],
-      // 확실성은 등급에 쓰지 않는다(명세 「심각도」)
-      severity: sc.severity,
-      severityFactors: { people: 0, likelihood: sc.likelihood, impact: sc.impact },
+      trace: { runAs: tr.runAs, automations: tr.automations, callers: tr.callers, headcount: headcountOf(tr.callers.map(c => c.person)) },
+      entries: uniqueEntries(tr.ways.map(w => w.entry)),
+      extent: tr.ways.reduce<Extent>((e, w) => widest(e, w.extent), 'some'),
     })
+  }
+  return out
+}
+
+/**
+ * 퇴사 뒤 남은 활성 계정(IdP 비활성, 다른 SaaS 계정 활성. boundary.ts)이 직접 받은 권한은 대상마다 따로 내지 않고 계정마다 한 건으로 묶는다(2026-12-02 결정).
+ * 조치는 대상마다 권한을 줄이는 것이 아니라 그 계정 비활성화 하나다(cuts.ts disable-account).
+ * 묶는 위협: 사람 한 명, 직접 공유, 경로가 그 계정에서 대상으로 가는 간선 하나. 연동 지점을 거친 위협은 그대로 둔다.
+ * 묶은 위협의 연동 지점은 그 계정, 대표 대상은 계정이 속한 같은 SaaS 테넌트, 경로는 그 소속 간선.
+ * Access Gap 벤은 묶은 위협들의 벤을 합친다(threatGap.ts mergeGaps). 파생 접근 원은 그 사람, 직접 권한 원은 묶인 대상의 직접 권한 보유자(gap). 권한 없는 접근자 합계에서 퇴사자가 빠지지 않게(2026-12-03 결정)
+ */
+export function mergeLeftover(g: JudgeGraph, threats: ThreatV2[], leftover: ReadonlySet<string>, gap?: Partial<Pick<JudgeResult, 'holders' | 'holderAccounts'>>): ThreatV2[] {
+  if (!leftover.size) return threats
+  const groups = new Map<string, ThreatV2[]>()
+  const accountOf = (t: ThreatV2): string | undefined => {
+    const from = t.path.hops[0]?.from
+    return t.primaryType !== '추적성 상실' && t.subjects.length === 1 && t.path.hops.length === 1 && t.reasons.includes('직접 공유') && from && leftover.has(from) ? from : undefined
+  }
+  for (const t of threats) {
+    const a = accountOf(t)
+    if (a) groups.set(a, [...(groups.get(a) ?? []), t])
+  }
+  if (!groups.size) return threats
+  const merged = new Map<string, ThreatV2>()
+  for (const [account, list] of groups) {
+    const provider = g.nodes[account]?.provider
+    const member = g.edges.find(e => e.kind === '소속' && e.from === account && g.nodes[e.to]?.kind === 'tenant' && g.nodes[e.to]?.provider === provider)
+    const target = member?.to ?? account
+    const hop: ThreatHop = member ? { kind: '소속', from: account, to: target, ...(member.refs?.length ? { refs: member.refs } : {}) } : list[0].path.hops[0]
+    // 사람마다 유형과 수준을 합친다. 확정 미확정은 어느 위협에서든 확정이면 확정, 미확정 유형과 수준은 나온 모든 위협에서 미확정일 때만
+    const subs = list.flatMap(t => t.subjects)
+    const persons = [...new Set(subs.map(s => s.person))]
+    const onlyUnsure = <T extends string>(all: T[], has: (x: T) => boolean[]): T[] => all.filter(x => { const v = has(x); return v.length > 0 && v.every(Boolean) })
+    const subjects: ThreatSubject[] = persons.map(p => {
+      const own = subs.filter(s => s.person === p)
+      const types = sortTypes(own.flatMap(s => s.types))
+      const levels = LEVELS.filter(l => own.some(s => s.levels.includes(l)))
+      const uTypes = onlyUnsure(types, ty => own.filter(s => s.types.includes(ty)).map(s => s.certainty !== '확정' || !!s.unconfirmedTypes?.includes(ty)))
+      const uLevels = onlyUnsure(levels, l => own.filter(s => s.levels.includes(l)).map(s => s.certainty !== '확정' || !!s.unconfirmedLevels?.includes(l)))
+      const certain = own.some(s => s.certainty === '확정')
+      return {
+        person: p, types, certainty: certain ? '확정' : '미확정', levels,
+        ...(certain && uTypes.length ? { unconfirmedTypes: uTypes } : {}),
+        ...(certain && uLevels.length ? { unconfirmedLevels: uLevels } : {}),
+        outside: own.some(s => s.outside),
+      }
+    })
+    const types = sortTypes(list.flatMap(t => t.types))
+    const certain = list.some(t => t.certainty === '확정')
+    const uTypes = onlyUnsure(types, ty => list.filter(t => t.types.includes(ty)).map(t => t.certainty !== '확정' || !!t.unconfirmedTypes?.includes(ty)))
+    const levels = LEVELS.filter(l => subjects.some(s => s.levels.includes(l)))
+    const uLevels = onlyUnsure(levels, l => list.filter(t => t.subjects.some(s => s.levels.includes(l))).map(t => t.certainty !== '확정' || !!t.unconfirmedLevels?.includes(l)))
+    const fingerprint = threatHash(`${account}|${target}`)
+    const accessGap = mergeGaps(list.map(t => t.accessGap), new Set(persons), [...new Set(list.flatMap(t => t.targets))], gap?.holders, gap?.holderAccounts)
+    merged.set(account, {
+      id: `threat:${fingerprint}`, fingerprint, point: account, target, targets: [...new Set(list.flatMap(t => t.targets))].sort(),
+      primaryType: certain ? types.find(ty => !uTypes.includes(ty)) ?? types[0] : types[0], types,
+      ...(certain && uTypes.length ? { unconfirmedTypes: uTypes } : {}),
+      ...(certain && uLevels.length ? { unconfirmedLevels: uLevels } : {}),
+      occurrence: list.some(t => t.occurrence === '발생') ? '발생' : '발생 가능',
+      certainty: certain ? '확정' : '미확정',
+      reasons: [...new Set(list.flatMap(t => t.reasons))].sort(),
+      path: { hops: [hop] },
+      subjects,
+      headcount: headcountOf(persons),
+      ...(accessGap ? { accessGap } : {}),
+      // 맞춤 심각도 재료: 묶은 위협의 길을 모으고 범위는 넓은 쪽
+      entries: uniqueEntries(list.flatMap(t => t.entries)),
+      extent: list.reduce<Extent>((e, t) => widest(e, t.extent), 'some'),
+    })
+  }
+  const out: ThreatV2[] = []
+  for (const t of threats) {
+    const a = accountOf(t)
+    if (!a) out.push(t)
+    else if (merged.has(a)) { out.push(merged.get(a)!); merged.delete(a) }
   }
   return out
 }

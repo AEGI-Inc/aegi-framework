@@ -73,7 +73,8 @@ export const ALLOWED_ENV_KEYS = new Set([
   'ATLASSIAN_ORG_ID',
   'ATLASSIAN_COLLECTOR_ORG_API_KEY',
   'ATLASSIAN_ORG_AUDIT_API_KEY',
-  // GCP (Gemini Enterprise)
+  // Gemini Enterprise
+  'GCP_COLLECTOR_SA_KEY',
   'GCP_COLLECTOR_CLIENT_ID',
   'GCP_COLLECTOR_CLIENT_SECRET',
   'GCP_COLLECTOR_REFRESH_TOKEN',
@@ -90,6 +91,18 @@ export const ALLOWED_ENV_KEYS = new Set([
   'M365_TENANT_ID',
   'M365_CLIENT_ID',
   'M365_CLIENT_SECRET',
+  // AWS
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_ROLE_ARN',
+  'AWS_EXTERNAL_ID',
+  'AWS_REGION',
+  'AWS_REGIONS',
+  'AWS_ACCOUNT_ID',
+  'AWS_SERVICES',
+  'AWS_IDENTITY_CENTER_REGION',
+  'AWS_CHATBOT_REGION',
   // Snowflake (엔진 머지 대기 — 입력 칸 선반영)
   'SNOWFLAKE_ACCOUNT',
   'SNOWFLAKE_HOST',
@@ -149,6 +162,14 @@ export const NON_SECRET_HINT_KEYS = new Set([
   'ONEPASSWORD_EVENTS_HOST',
   'M365_TENANT_ID',
   'M365_CLIENT_ID',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_ROLE_ARN',
+  'AWS_REGION',
+  'AWS_REGIONS',
+  'AWS_ACCOUNT_ID',
+  'AWS_SERVICES',
+  'AWS_IDENTITY_CENTER_REGION',
+  'AWS_CHATBOT_REGION',
   'SNOWFLAKE_ACCOUNT',
   'SNOWFLAKE_HOST',
   'SNOWFLAKE_COLLECTOR_USER',
@@ -183,7 +204,7 @@ export function saveEnvValues(updates: Record<string, string>, targetEnv?: Recor
       throw err
     }
     let val = String(rawVal ?? '').trim()
-    if (key === 'GWS_COLLECTOR_SA_KEY' && val) {
+    if ((key === 'GWS_COLLECTOR_SA_KEY' || key === 'GCP_COLLECTOR_SA_KEY') && val) {
       try {
         val = JSON.stringify(JSON.parse(val))
       } catch {

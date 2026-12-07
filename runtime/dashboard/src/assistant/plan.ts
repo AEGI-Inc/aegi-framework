@@ -1,14 +1,13 @@
 import { ALLOWED_RELATION_TYPES } from '../model/relation'
 
 // 데이터에 들어온 SaaS. 새 SaaS를 연동하면 여기에도 더해야 AI가 그 SaaS로 좁혀 찾는다
-export const PROVIDERS = ['slack', 'github', 'okta', 'gws', 'atlassian', 'salesforce', 'microsoft', 'onepassword', 'snowflake', 'gcp'] as const
+export const PROVIDERS = ['slack', 'github', 'okta', 'gws', 'atlassian', 'salesforce', 'microsoft', 'onepassword', 'snowflake', 'gcp', 'aws'] as const
 export type AssistantProvider = typeof PROVIDERS[number]
 export type EntitySelector = { text: string; provider?: AssistantProvider; reference?: never }
   | { reference: 'source' | 'target'; text?: never; provider?: never }
 export type AssistantPlan =
   | { intent: 'object_lookup' | 'identity_lookup'; entity: EntitySelector }
   | { intent: 'finding_explain'; findingId?: string }
-  | { intent: 'remediation_suggest'; findingId?: string }
   | { intent: 'access_analyze'; entity: EntitySelector; target?: EntitySelector; minimum?: 'read' | 'write' | 'admin'; mode?: 'direct' | 'derived' | 'all' }
   | { intent: 'path_lookup'; entity: EntitySelector; target: EntitySelector; maxHops?: number; directed?: boolean; relationTypes?: string[]; identity?: 'all' | 'person' | 'none' }
   | { intent: 'credential_risk'; entity?: EntitySelector; provider?: AssistantProvider }
@@ -43,7 +42,7 @@ export function parseAssistantPlan(value: unknown): AssistantPlan | null {
   if (value.intent === 'credential_risk' && only(value, ['intent', 'entity', 'provider']) &&
     (value.entity === undefined || selector(value.entity)) && oneOf(value.provider, PROVIDERS)) return value as AssistantPlan
   if (value.intent === 'unsupported' && only(value, ['intent'])) return { intent: 'unsupported' }
-  if ((value.intent === 'finding_explain' || value.intent === 'remediation_suggest') && only(value, ['intent', 'findingId']) &&
+  if (value.intent === 'finding_explain' && only(value, ['intent', 'findingId']) &&
     (value.findingId === undefined || (typeof value.findingId === 'string' && /^FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})$/.test(value.findingId)))) return value as AssistantPlan
   if ((value.intent === 'object_lookup' || value.intent === 'identity_lookup') && only(value, ['intent', 'entity']) && selector(value.entity)) return value as AssistantPlan
   if (value.intent === 'access_analyze' && only(value, ['intent', 'entity', 'target', 'minimum', 'mode']) && selector(value.entity) &&
@@ -80,15 +79,14 @@ export function localFixturePlan(question: string, context = emptyConversation()
       ...(/github/i.test(question) ? { provider: 'github' as const } : /okta/i.test(question) ? { provider: 'okta' as const } : /slack/i.test(question) ? { provider: 'slack' as const } : /google|gws/i.test(question) ? { provider: 'gws' as const } : {}) }
   }
   const findingId = question.match(/FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})/i)?.[0]?.toUpperCase()
-  if (/조치|추천|해결|막아/.test(question)) return findingId || context.focus.finding ? { intent: 'remediation_suggest', ...(findingId ? { findingId } : {}) } : { intent: 'unsupported' }
   if ((findingId || context.focus.finding) && /왜|이유|설명|탐지/.test(question)) return { intent: 'finding_explain', ...(findingId ? { findingId } : {}) }
   if (/탐지|Finding|왜|이유/i.test(question)) return { intent: 'unsupported' }
   const select = (text: string): EntitySelector => {
     const clean = text.trim().replace(/(?:의|은|는|이|가)$/, '').trim()
     if (/^(그 사람|그 계정|이 사람|이 계정|이 객체|그 객체|그 사용자)$/.test(clean) && context.focus.source) return { reference: 'source' }
     if (/^(그 대상|이 대상|그 자원|이 자원)$/.test(clean) && context.focus.target) return { reference: 'target' }
-    const provider: AssistantProvider | undefined = /github/i.test(clean) ? 'github' : /okta/i.test(clean) ? 'okta' : /slack/i.test(clean) ? 'slack' : /google|workspace|gws/i.test(clean) ? 'gws' : /atlassian/i.test(clean) ? 'atlassian' : /salesforce/i.test(clean) ? 'salesforce' : /microsoft|m365|entra|office/i.test(clean) ? 'microsoft' : /1password|onepassword/i.test(clean) ? 'onepassword' : /snowflake/i.test(clean) ? 'snowflake' : /gemini/i.test(clean) ? 'gcp' : undefined
-    return { text: clean.replace(/(?:GitHub|Okta|Slack|Google Workspace|GWS|Atlassian|Salesforce|Microsoft|M365|Entra|1Password|OnePassword|Snowflake|Gemini Enterprise|Gemini)/gi, '').trim(), ...(provider ? { provider } : {}) }
+    const provider: AssistantProvider | undefined = /github/i.test(clean) ? 'github' : /okta/i.test(clean) ? 'okta' : /slack/i.test(clean) ? 'slack' : /google|workspace|gws/i.test(clean) ? 'gws' : /atlassian/i.test(clean) ? 'atlassian' : /salesforce/i.test(clean) ? 'salesforce' : /microsoft|m365|entra|office/i.test(clean) ? 'microsoft' : /1password|onepassword/i.test(clean) ? 'onepassword' : /snowflake/i.test(clean) ? 'snowflake' : /gemini/i.test(clean) ? 'gcp' : /\baws\b|amazon/i.test(clean) ? 'aws' : undefined
+    return { text: clean.replace(/(?:GitHub|Okta|Slack|Google Workspace|GWS|Atlassian|Salesforce|Microsoft|M365|Entra|1Password|OnePassword|Snowflake|Gemini Enterprise|Gemini|\bAWS\b|Amazon)/gi, '').trim(), ...(provider ? { provider } : {}) }
   }
   if (/경로|연결선/.test(question)) {
     const pair = question.match(/^(.+?)(?:에서|부터)\s*(.+?)(?:까지|로|으로)\s*(?:가는\s*)?(?:경로|연결선)/)

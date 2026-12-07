@@ -24,7 +24,7 @@ const EA_MEANING = '여러 권한과 동일인 연결을 이어 계산한 실제
 
 /**
  * Effective Access 선을 누르면 뜨는 상세. 판정과 물은 질문, 답 한 줄을 먼저 두고,
- * 경로 그림 안에 연동 · SaaS 가 바뀌는 자리 · 확인하지 못한 곳 · 차단 지점을 붙인다.
+ * 경로 그림 안에 연동 · SaaS 가 바뀌는 자리 · 확인하지 못한 곳 · 조치 지점을 붙인다.
  * 선 하나에 결론이 여럿 묶였으면(같은 두 칸 사이) 결론마다 카드를 둔다.
  */
 export default function EaInspector({ rows, activeGraph, findings, onClose, onStop, onOpenThreat, onFocusObject, belowToolbar, onAskSelection }: EaInspectorProps) {

@@ -28,10 +28,16 @@ export function runProfileRules(api) {
   const ofType = (provider, type) => api.keysByTypeProvider
     ? (api.keysByTypeProvider.get(`${provider}|${type}`) ?? []).map(k => objects.get(k))
     : [...objects.values()].filter(o => o.canonical.provider === provider && o.canonical.object_type === type)
-  // 종류별 속성 색인(objects 의 where_eq, where_falsy). 열쇠는 eq 속성 값 그대로(=== 비교)와 falsy 속성의 참거짓,
-  // 중첩 Map 끝에 객체 목록(만든 순서). 새 객체는 뒤에서 더하고 속성을 쓴 객체는 그 자리에서 옮겨, 규칙마다 전체를 훑지 않는다
+  // 종류별 속성·lookup 색인(objects 의 where_eq/where_falsy 와 resolve 의 lookup).
+  // 새 객체는 keysByTypeProvider 끝에서 이어서 더하고, 속성을 쓴 객체는 그 자리에서 옮겨 규칙마다 전체를 훑지 않는다
   const propIndex = new Map()
-  const compsOf = (ix, o) => [...ix.eq.map(p => o.canonical.properties[p]), ...ix.falsy.map(p => !!o.canonical.properties[p])]
+  const propIndexesByType = new Map()
+  const addPropIndex = (k, provider, type, ix) => {
+    propIndex.set(k, ix)
+    const tk = `${provider}|${type}`
+    if (!propIndexesByType.has(tk)) propIndexesByType.set(tk, [])
+    propIndexesByType.get(tk).push(ix)
+  }
   const leaf = (ix, comps, create) => {
     let m = ix.map
     for (let i = 0; i < comps.length; i++) {
@@ -46,28 +52,86 @@ export function runProfileRules(api) {
     while (lo < hi) { const mid = (lo + hi) >> 1; if (ix.pos.get(arr[mid]) < p) lo = mid + 1; else hi = mid }
     arr.splice(lo, 0, o)
   }
-  const syncIndex = (ix, list) => {
-    for (let i = ix.n; i < list.length; i++) { const o = list[i]; ix.pos.set(o, i); const c = compsOf(ix, o); ix.compsOf.set(o, c); insertByPos(ix, c, o) }
-    ix.n = list.length
+  const syncIndex = (ix, provider, type) => {
+    if (api.keysByTypeProvider) {
+      const keys = api.keysByTypeProvider.get(`${provider}|${type}`) ?? []
+      if (ix.n >= keys.length) return
+      for (let i = ix.n; i < keys.length; i++) {
+        const o = objects.get(keys[i])
+        ix.pos.set(o, i)
+        const ks = ix.keysOf(o)
+        ix.compsOf.set(o, ks)
+        for (const c of ks) insertByPos(ix, c, o)
+      }
+      ix.n = keys.length
+      return
+    }
+    const all = ofType(provider, type)
+    if (ix.n >= all.length) return
+    for (let i = ix.n; i < all.length; i++) {
+      const o = all[i]
+      ix.pos.set(o, i)
+      const ks = ix.keysOf(o)
+      ix.compsOf.set(o, ks)
+      for (const c of ks) insertByPos(ix, c, o)
+    }
+    ix.n = all.length
   }
   const byProps = (provider, type, whereEq, whereFalsy) => {
     const eq = Object.keys(whereEq ?? {}), falsy = [...(whereFalsy ?? [])]
-    const k = `${provider}|${type}|${eq.join(',')}|${falsy.join(',')}`
+    const k = `${provider}|${type}|props|${eq.join(',')}|${falsy.join(',')}`
     let ix = propIndex.get(k)
-    if (!ix) { ix = { eq, falsy, props: new Set([...eq, ...falsy]), n: 0, map: new Map(), pos: new Map(), compsOf: new Map() }; propIndex.set(k, ix) }
-    syncIndex(ix, ofType(provider, type))
+    if (!ix) {
+      ix = {
+        props: new Set([...eq, ...falsy]),
+        keysOf: o => [[...eq.map(p => o.canonical.properties[p]), ...falsy.map(p => !!o.canonical.properties[p])]],
+        n: 0, map: new Map(), pos: new Map(), compsOf: new Map(),
+      }
+      addPropIndex(k, provider, type, ix)
+    }
+    syncIndex(ix, provider, type)
     return [...(leaf(ix, [...eq.map(p => whereEq[p]), ...falsy.map(() => false)], false) ?? [])]
   }
+  const byLookup = (provider, type, field, ci, val) => {
+    const k = `${provider}|${type}|lookup|${field}|${ci ? 1 : 0}`
+    let ix = propIndex.get(k)
+    if (!ix) {
+      const top = field.split(/[.[]/)[0]
+      ix = {
+        props: new Set([field, top]),
+        keysOf: o => {
+          const vals = new Set()
+          const idv = o.canonical.identifiers[field]?.value
+          if (idv != null) vals.add(ci ? String(idv).toLowerCase() : String(idv))
+          for (const x of list(getPath(o.canonical.properties, field))) {
+            if (x != null) vals.add(ci ? String(x).toLowerCase() : String(x))
+          }
+          const out = []
+          for (const v of vals) out.push([v])
+          return out
+        },
+        n: 0, map: new Map(), pos: new Map(), compsOf: new Map(),
+      }
+      addPropIndex(k, provider, type, ix)
+    }
+    syncIndex(ix, provider, type)
+    return leaf(ix, [val], false) ?? []
+  }
+  const sameKeys = (a, b) => a.length === b.length && a.every((c, i) => c.length === b[i].length && c.every((x, j) => Object.is(x, b[i][j])))
   const refreshIndexed = (ix, o) => {
     const old = ix.compsOf.get(o)
     if (!old) return
-    const c = compsOf(ix, o)
-    if (c.every((x, i) => Object.is(x, old[i]))) return
-    const arr = leaf(ix, old, false)
-    arr.splice(arr.indexOf(o), 1)
-    ix.compsOf.set(o, c); insertByPos(ix, c, o)
+    const next = ix.keysOf(o)
+    if (sameKeys(old, next)) return
+    for (const c of old) {
+      const arr = leaf(ix, c, false)
+      const idx = arr ? arr.indexOf(o) : -1
+      if (idx >= 0) arr.splice(idx, 1)
+    }
+    ix.compsOf.set(o, next)
+    for (const c of next) insertByPos(ix, c, o)
   }
-  const indexesOf = o => [...propIndex.entries()].filter(([k]) => k.startsWith(`${o.canonical.provider}|${o.canonical.object_type}|`)).map(([, ix]) => ix)
+  const indexesOf = o => propIndexesByType.get(`${o.canonical.provider}|${o.canonical.object_type}`) ?? []
   const propWritten = (o, prop) => { for (const ix of indexesOf(o)) if (ix.props.has(prop)) refreshIndexed(ix, o) }
   const objectWritten = o => { for (const ix of indexesOf(o)) refreshIndexed(ix, o) }
   const pushUnique = api.pushUnique ?? ((arr, x) => { if (arr.some(y => stable(y) === stable(x))) return false; arr.push(x); return true })
@@ -75,7 +139,6 @@ export function runProfileRules(api) {
   const runtimeProfiles = profiles.filter(p => p.prof.runtime_rules)
   const byFile = new Map(runtimeProfiles.map(p => [p.file.replace(/^overlays\//,''), p]))
   const aliases = new Map()
-  const observations = new Map()
   const provenance = (env) => ({ api: env.endpoint, params: {call_id: env.call_id, ...(env.request_params ?? {})}, record:'measured', collected_at:env.collected_at })
   const envs = new Map()
   const usedPages = new Set()
@@ -139,46 +202,57 @@ export function runProfileRules(api) {
       return list(getPath(p,it))
     })
   }
+  const scopeFns = new WeakMap()
+  function scopeMethods(p) {
+    let fns = scopeFns.get(p)
+    if (fns) return fns
+    const provider = dash(p.research_provider)
+    fns = {
+      has: (ref, s) => !!resolve(p, ref, s)?.key,
+      propOf: (ref, prop, s) => {
+        const x = ref?.name ? s.vars?.[`@${ref.name}`] : resolve(p, ref, s)
+        const o = x && objects.get(x.key); if (!o) return undefined
+        if (prop === '$key') return x.key
+        if (prop === '$id') return o.fixture_meta.im_profile.runtime_id ?? o.canonical.identifiers[o.canonical.identifiers.primary[0]].value
+        if (prop === '$display') return o.fixture_meta.display_name
+        if (prop.startsWith('identifiers.')) return o.canonical.identifiers[prop.slice(12)]?.value
+        return getPath(o.canonical.properties, prop)
+      },
+      objects: (type, whereEq, whereFalsy) => {
+        const t = aliasType(provider, type)
+        const all = whereEq || whereFalsy ? byProps(provider, t, whereEq, whereFalsy) : ofType(provider, t)
+        return all.map(o => ({ key: o.fixture_key, properties: o.canonical.properties }))
+      },
+      pageCount: src => pagesOf(provider, src).length,
+      index: (name, key) => {
+        const def = config.providers?.[provider]?.indexes?.[name]; if (!def) throw Error(`Missing Profile index ${provider}:${name}`)
+        // Indexes may depend on objects. Invalidate after new objects have been materialized.
+        // 객체, tenant, ctx, 변수를 읽지 않는 색인은 원본만으로 정해지므로 다시 만들지 않는다(객체마다 다시 만들어 2,000명에서 느려졌다)
+        const ck = indexReadsObjects(def) ? `${provider}:${name}:${objects.size}` : `${provider}:${name}`
+        if (!indexCache.has(ck)) {
+          const m = new Map(); indexCache.set(ck, m)
+          for (const r of records(p, def.sources)) {
+            const s = scope(p, r); if (def.where && !evalCond(def.where, s)) continue
+            const k = evalExpr(def.key, s); if (!present(k)) continue
+            const v = evalExpr(def.value, s), ks = String(k)
+            if (def.mode === 'first') { if (!m.has(ks)) m.set(ks, v) }
+            else if (def.mode === 'list') m.set(ks, [...(m.get(ks) ?? []), v])
+            else if (def.mode === 'concat') m.set(ks, [...(m.get(ks) ?? []), ...list(v)])
+            else m.set(ks, v)
+          }
+        }
+        return present(key) ? indexCache.get(ck).get(String(key)) : undefined
+      },
+    }
+    scopeFns.set(p, fns)
+    return fns
+  }
   function scope(p, rec, extra={}) {
     const provider=dash(p.research_provider)
-    const sc={r:rec.r,parent:rec.parent,req:rec.env?.request_params ?? {}, endpoint:rec.env?.endpoint ?? '',
-      tenant:tenant.get(provider),ctx:ctxVars.get(provider) ?? {},vars:{},...extra,__env:rec.env}
-    sc.has=(ref,s)=>!!resolve(p,ref,s)?.key
-    sc.propOf=(ref,prop,s)=>{
-      const x=ref?.name ? s.vars?.[`@${ref.name}`] : resolve(p,ref,s)
-      const o=x&&objects.get(x.key); if(!o)return undefined
-      if(prop==='$key')return x.key
-      if(prop==='$id')return o.fixture_meta.im_profile.runtime_id ?? o.canonical.identifiers[o.canonical.identifiers.primary[0]].value
-      if(prop==='$display')return o.fixture_meta.display_name
-      if(prop.startsWith('identifiers.'))return o.canonical.identifiers[prop.slice(12)]?.value
-      return getPath(o.canonical.properties,prop)
-    }
-    sc.objects=(type,whereEq,whereFalsy)=>{
-      const t=aliasType(provider,type)
-      const all=whereEq||whereFalsy?byProps(provider,t,whereEq,whereFalsy):ofType(provider,t)
-      return all.map(o=>({key:o.fixture_key,properties:o.canonical.properties}))
-    }
-    sc.pageCount=src=>pagesOf(provider,src).length
-    sc.index=(name,key)=>{
-      const def=config.providers?.[provider]?.indexes?.[name]; if(!def)throw Error(`Missing Profile index ${provider}:${name}`)
-      // Indexes may depend on objects. Invalidate after new objects have been materialized.
-      // 객체, tenant, ctx, 변수를 읽지 않는 색인은 원본만으로 정해지므로 다시 만들지 않는다(객체마다 다시 만들어 2,000명에서 느려졌다)
-      const ck=indexReadsObjects(def)?`${provider}:${name}:${objects.size}`:`${provider}:${name}`
-      if(!indexCache.has(ck)) {
-        const m=new Map();indexCache.set(ck,m)
-        for(const r of records(p,def.sources)) {
-          const s=scope(p,r);if(def.where&&!evalCond(def.where,s))continue
-          const k=evalExpr(def.key,s);if(!present(k))continue
-          const v=evalExpr(def.value,s), ks=String(k)
-          if(def.mode==='first'){if(!m.has(ks))m.set(ks,v)}
-          else if(def.mode==='list')m.set(ks,[...(m.get(ks)??[]),v])
-          else if(def.mode==='concat')m.set(ks,[...(m.get(ks)??[]),...list(v)])
-          else m.set(ks,v)
-        }
-      }
-      return present(key)?indexCache.get(ck).get(String(key)):undefined
-    }
-    return sc
+    const fns=scopeMethods(p)
+    return {r:rec.r,parent:rec.parent,req:rec.env?.request_params ?? {}, endpoint:rec.env?.endpoint ?? '',
+      tenant:tenant.get(provider),ctx:ctxVars.get(provider) ?? {},vars:{},...extra,__env:rec.env,
+      has:fns.has,propOf:fns.propOf,objects:fns.objects,pageCount:fns.pageCount,index:fns.index}
   }
   function records(p,sources) {
     const provider=dash(p.research_provider)
@@ -215,9 +289,9 @@ export function runProfileRules(api) {
     let key,id,parts={}
     if(spec.lookup!==undefined){
       const val=evalExpr(spec.value,sc);if(!present(val))return undefined
+      const ci=Boolean(spec.ci), needle=ci?String(val).toLowerCase():String(val), type=canonType(q).type
       for(const field of list(spec.lookup)){
-        const hits=ofType(provider,canonType(q).type).filter(o=>
-          [o.canonical.identifiers[field]?.value,...list(getPath(o.canonical.properties,field))].some(x=>x!=null&&(spec.ci?String(x).toLowerCase()===String(val).toLowerCase():String(x)===String(val))))
+        const hits=byLookup(provider,type,field,ci,needle)
         if(hits.length===1){key=hits[0].fixture_key;break}
         if(hits.length>1)return undefined
       }
@@ -275,14 +349,23 @@ export function runProfileRules(api) {
     }
   }
   function ref(key){const o=objects.get(key);return{provider:o.canonical.provider,object_type:o.canonical.object_type,identifier_type:'primary',value:key}}
+  const ruleProfileCache=new WeakMap()
+  function ruleProfile(p,rule){
+    let rp=ruleProfileCache.get(rule)
+    if(!rp){
+      rp={...p,prof:{...p.prof,vars:rule.vars??{},identity:{...p.prof.identity,...rule.identity},references:[],relation_plans:[],
+        fields:{...p.prof.fields,...Object.fromEntries(Object.entries(rule.properties??{}).filter(([k])=>k!=='...').map(([k,expr])=>[k,{expr}]))}}}
+      ruleProfileCache.set(rule,rp)
+    }
+    return rp
+  }
   function makeObject(p,rule,rec,group){
     const sc=withVars(p,rule,rec,group)
     if(rule.require&&!evalCond(rule.require,sc))return undefined
     const idRaw=evalExpr(rule.id_expr??'id',sc)
     if(!present(idRaw))return undefined
     const runtimeID=normalize(p,idRaw)
-    const rp={...p,prof:{...p.prof,vars:rule.vars??{},identity:{...p.prof.identity,...rule.identity},references:[],relation_plans:[],
-      fields:{...p.prof.fields,...Object.fromEntries(Object.entries(rule.properties??{}).filter(([k])=>k!=='...').map(([k,expr])=>[k,{expr}]))}}}
+    const rp=ruleProfile(p,rule)
     const ctx={request:rec.env?.request_params??{},params:{},parent:rec.parent,scope:sc}
     const item=emitRecord(rp,rec.r,ctx,provenance(rec.env),{role:'rule'})
     if(!item)return undefined
@@ -353,7 +436,6 @@ export function runProfileRules(api) {
       outcomes.set(`${p.file}#${id}`,us.length)
       for(const{rec,group}of us){
         report.relation_rules.units++
-        const ob=provenance(rec.env);observations.set(stable(ob),ob)
         if(rule.kind==='object')makeObject(p,rule,rec,group)
         else if(rule.kind==='enrich')enrich(p,rule,rec,group)
         else{
@@ -406,5 +488,16 @@ export function runProfileRules(api) {
       report.relation_rules.relations++
     }
   }
-  return {aliases,observations:[...observations.values()],outcomes:Object.fromEntries(outcomes),usedPages:[...usedPages],totalPages:[...envs.values()].reduce((n,a)=>n+a.length,0)}
+  const totalPages=[...envs.values()].reduce((n,a)=>n+a.length,0)
+  const out={aliases:new Map(),observations:[],outcomes:Object.fromEntries(outcomes),usedPages:[...usedPages],totalPages}
+  deferredRefs.length=0
+  deferredParents.length=0
+  deferredRelations.length=0
+  propIndex.clear()
+  propIndexesByType.clear()
+  indexCache.clear()
+  aliases.clear()
+  envs.clear()
+  usedPages.clear()
+  return out
 }

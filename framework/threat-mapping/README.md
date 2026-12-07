@@ -99,5 +99,5 @@ Cross-SaaS 시나리오 한 줄이 하나다(초안, 2026-11-25). 표만 보고 
 
 1. `<provider>/` 폴더를 만들고 세 파일과 README를 넣는다. 스프레드시트에서 만들었다면 열 이름을 위 표와 똑같이 맞춰 CSV(UTF-8)로 내보낸다.
 2. 브랜치 `docs/threat-mapping-<provider>`로 PR을 연다. 제목은 `threat-mapping: <SaaS> v<버전>`.
-3. 머지 전에 `npm run verify`를 통과시킨다. 같은 `threat_id` 중복, 허용값 밖의 값이 없는지 확인한다.
+3. 머지 전에 `npm run verify`를 통과시킨다. `verify`는 같은 `threat_id` 중복이나 허용값 밖의 값을 검사하지 않으므로, 이 둘은 따로 확인한다.
 4. 시나리오는 위 `scenarios.csv` 양식으로 끝점 SaaS 폴더에 올린다. 판정 규칙(`rules.csv`) 형식은 SaaS별 매핑이 모인 뒤 이 문서에 더한다.

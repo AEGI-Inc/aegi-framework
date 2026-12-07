@@ -23,7 +23,7 @@ export interface TutorialView {
 /** 단계를 시작한 때의 위치. 이 뒤에 생긴 대화와 그래프 진입만 센다 */
 export interface StepMark { conversationId: string; turnId: number; graphEntryKey: number }
 
-/** Access Gap 벤이 있는 위협마다 하나. 수에서 뺀 사람(관리자, 승인됨)은 outsideKeys 에 넣지 않는다 */
+/** Access Gap 벤이 있는 위협마다 하나. 수에서 뺀 사람(관리자, 승인됨, 공개 접수, 담당)은 outsideKeys 에 넣지 않는다 */
 export function gapViews(findings: readonly FindingV2[]): GapView[] {
   return findings.flatMap(f => {
     const gap = f.threatAccessGap

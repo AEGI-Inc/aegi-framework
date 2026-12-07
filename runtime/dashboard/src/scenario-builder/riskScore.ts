@@ -17,7 +17,7 @@ export const TYPE_ORDER: ThreatTypeName[] = THREAT_TYPE_ORDER.map(id => THREAT_T
 
 /**
  * 그 사람에게 생기는 위협 유형 이름(aegi-knowledge threat_types.yaml, 2026-11-19 결정). 접근 표의 직접 권한이 없으면 비인가 접근,
- * 있으면 권한 상승. 조직 밖 직접 공유로 선 권한(share)은 기준선이 아니라 비인가 접근
+ * 있으면 권한 상승. 조직 외부 직접 공유로 선 권한(share)은 기준선이 아니라 비인가 접근
  */
 export const kindOf = (p: Pick<PersonAccess, 'direct' | 'share'>): ThreatTypeName => (p.direct && !p.share ? '권한 상승' : '비인가 접근')
 

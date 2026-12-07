@@ -62,6 +62,8 @@ export interface Edge {
   tenantGrant?: string
   /** T */
   mode?: TriggerMode
+  /** E: 담은 곳에 새 객체를 하나 더 넣었을 뿐이다(실행이 만든 메시지, PR, 커밋). 담긴 기존 내용을 고친 것이 아니라 쓰기 중 게시만 */
+  postOnly?: true
   /** 비면 확실. 사유 코드 (REASON_LABELS) */
   uncertain: string[]
   /** 벤더가 적어 준 부여(stated, 합친 값 아님) — 지워서 회수할 수 있다 */

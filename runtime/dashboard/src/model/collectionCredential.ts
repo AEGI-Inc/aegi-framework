@@ -4,7 +4,7 @@
  * 실측 수집기(`npm run collect`)가 쓰는 읽기 전용 자격증명과, 수집 때문에 만든 계정(DWD 가장 대상 · 수집 봇 사용자)을
  * 한 곳에서 관리한다 — 누가 발급했고, 무슨 권한이 있고, 비밀값은 어디 보관하고, 언제 만료·폐기하는지.
  *
- * **비밀값은 이 대장에 두지 않는다.** 토큰·개인 키는 `.env.collector` · 팀 비밀 보관소에만 있고, 대장에는
+ * **비밀값은 이 대장에 두지 않는다.** 토큰·개인 키는 `.env` · 팀 비밀 보관소에만 있고, 대장에는
  * 보관 위치와 환경 변수 이름만 적는다. 모든 글자 칸은 `secretProblem()` 으로 토큰·키처럼 보이는 값을 거절한다
  * (화면·서버 둘 다). 브라우저 · D1 어디에도 비밀값이 남지 않게 하기 위해서다.
  *
@@ -62,7 +62,7 @@ export interface CollectionCredential {
   owner: string
   /** scope · 권한 · 역할 */
   permissions: string[]
-  /** `.env.collector` 변수 이름 (값이 아니라 이름) */
+  /** `.env` 변수 이름 (값이 아니라 이름) */
   envKeys: string[]
   /** 비밀값 보관 위치 (예: 팀 비밀 보관소, setup-output/secrets/…). 값은 적지 않는다 */
   storage: string
@@ -99,7 +99,7 @@ export const PROVIDER_LABELS: Record<CredentialProvider, string> = {
   gws: 'Google Workspace',
   salesforce: 'Salesforce',
   atlassian: 'Atlassian',
-  gcp: 'GCP (Gemini Enterprise)',
+  gcp: 'Gemini Enterprise',
   onepassword: '1Password',
   microsoft: 'Microsoft 365',
   snowflake: 'Snowflake',
@@ -564,7 +564,7 @@ export const PLAN_CATALOG: Seed[] = [
     owner: '엔터프라이즈 소유자',
     permissions: ['read:enterprise', 'read:org', 'read:audit_log', 'SAML SSO 승인'],
     envKeys: ['GITHUB_OWNER_TOKEN'],
-    storage: '.env.collector',
+    storage: '.env',
     calls: ['GH-20', 'GH-22', 'GH-23'],
     disposeBy: null,
     disposal: '발급 후 7일 안에 삭제 — 수집 주간에만 쓴다',
@@ -608,7 +608,7 @@ export const PLAN_CATALOG: Seed[] = [
     owner: 'Org Owner',
     permissions: ['auditlogs:read', 'admin.teams:read', 'admin.users:read', 'admin.conversations:read', 'admin.apps:read', 'admin.usergroups:read'],
     envKeys: ['SLACK_COLLECTOR_USER_TOKEN'],
-    storage: '.env.collector',
+    storage: '.env',
     disposeBy: '2026-10-31',
     disposal: 'scope 회수',
     status: 'active',
@@ -624,7 +624,7 @@ export const PLAN_CATALOG: Seed[] = [
     owner: 'Org Owner',
     permissions: ['team:read', 'users:read', 'users:read.email', 'channels:read', 'groups:read', 'channels:history', 'groups:history', 'usergroups:read', 'files:read'],
     envKeys: ['SLACK_COLLECTOR_BOT_TOKEN'],
-    storage: '.env.collector',
+    storage: '.env',
     related: ['ACCT-SL-01'],
     disposeBy: '2026-10-31',
     disposal: '봇 토큰 폐기, 쓰기 scope 없이 유지 확인',

@@ -307,7 +307,7 @@
       <p>
         본 문서는 AEGI SSPM(SaaS Security Posture Management) 엔진의 6대 핵심 SaaS(GitHub, Google Workspace, Slack, Atlassian, Salesforce, Okta) 
         데이터 수집기(Adapter) 아키텍처 및 테넌트 연동 기준을 정의한 공식 기술 명세서입니다.
-        Google Cloud(Gemini), Microsoft 365, 1Password 연결 방법은 대시보드 Adapters의 각 연결 창 안내를 따릅니다.
+        Gemini Enterprise, Microsoft 365, 1Password 연결 방법은 대시보드 Adapters의 각 연결 창 안내를 따릅니다.
       </p>
       <div class="meta-bar">
         <span>엔진 버전: <strong>v0.1.0-r3 (Universal Customer SaaS 지원)</strong></span>
@@ -627,7 +627,7 @@
 
         <h4>4. 현재 구현 현황 및 한계점 / 유의사항</h4>
         <ul>
-          <li><strong>자체 복구 패치 (Auto-Discovery)</strong>: Enterprise Grid 설치 시 워크스페이스 미지정으로 발생하던 <code>team_access_not_granted</code> 오류를 수집 엔진이 첫 단계(<code>admin.teams.list</code>)에서 기본 워크스페이스를 자동 탐색하여 Fallback하도록 개선 완료.</li>
+          <li><strong>워크스페이스 자동 탐지</strong>: Enterprise Grid 조직 설치는 <code>auth.teams.list</code> 로 앱이 추가된 워크스페이스를 찾는다. 하나면 자동으로 저장하고, 여러 개면 <code>SLACK_TEAM_ID</code> 를 직접 지정한다. 수집은 지정한 워크스페이스 하나만 받는다.</li>
           <li><strong>정상 스킵 (4건)</strong>: 워크스페이스에 생성된 유저그룹(Usergroup) 및 봇이 0개여서 하위 멤버 조회가 정상 스킵됨.</li>
         </ul>
       </article>
@@ -786,6 +786,27 @@
         <h4>4. 현재 구현 현황 및 한계점 / 유의사항</h4>
         <ul>
           <li><strong>정상 스킵 (77건)</strong>: <code>auth_failures:5</code> 사유 — Okta Identity Governance (OIG - 접근 요청, 권한 번들, 위임) 전용 유료 추가 SKU API 76건에 대해 서킷 브레이커가 동작하여 불필요한 호출을 안전하게 방지함.</li>
+        </ul>
+      </article>
+
+      <!-- AWS -->
+      <article class="adapter-card" id="aws">
+        <div class="adapter-header">
+          <span class="adapter-badge">AWS</span>
+          <h3>AWS (Amazon Web Services)</h3>
+        </div>
+        <p>AWS 계정(<code>AWS-01~16</code>)의 IAM, 네트워크(EC2/VPC), 데이터베이스(RDS), 스토리지(S3), 서버리스(Lambda) 및 연동 구성을 읽기 전용 API로 수집합니다.</p>
+        <h4>1. 권장 연결 방식</h4>
+        <ul>
+          <li><strong>1순위 — 전용 읽기 전용 IAM 역할 + External ID 위임 (AssumeRole)</strong>: <code>AWS_ROLE_ARN</code>, <code>AWS_EXTERNAL_ID</code> 와 호출자 키(<code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>)를 등록합니다.</li>
+          <li><strong>2순위 — 전용 IAM 사용자 액세스 키</strong>: 역할 위임이 어려운 경우에만 최소 권한 정책을 붙인 수집 전용 IAM 사용자의 키를 사용합니다. <strong>루트 계정 키·관리자 키는 절대 사용하지 않습니다.</strong></li>
+        </ul>
+        <h4>2. 최소 권한 정책 및 수집 범위</h4>
+        <p>대시보드 <strong>SaaS 연결 → AWS</strong> 화면에서 수집 묶음(기본 켬: <code>identity</code>, <code>network</code>, <code>database</code>, <code>storage</code>, <code>serverless</code>)을 고른 뒤 <strong>[최소 권한 정책 복사]</strong> 버튼으로 정책 JSON 을 복사해 IAM 역할/사용자에 연결합니다.</p>
+        <h4>3. 리전 및 알려진 한계</h4>
+        <ul>
+          <li>기본 리전(<code>AWS_REGION</code>, 기본 <code>ap-northeast-2</code>)으로 STS 를 호출하며, <code>AWS_REGIONS</code> 가 비어 있으면 <code>ec2:DescribeRegions</code> 로 켜진 리전 전체를 수집합니다(SCP 등으로 막힌 리전은 건너뛰고 기록만 남김). S3 버킷 정책은 <code>s3:GetBucketLocation</code> 으로 버킷 리전을 확인해 호출합니다.</li>
+          <li>단일 계정 및 상용 <code>aws</code> 파티션(<code>arn:aws:...</code>)만 지원하며(<code>aws-cn</code>, <code>aws-us-gov</code> 미지원), 조직 SCP 가 막는 호출은 <code>partial</code>/<code>failed</code> 로 남습니다.</li>
         </ul>
       </article>
     </section>

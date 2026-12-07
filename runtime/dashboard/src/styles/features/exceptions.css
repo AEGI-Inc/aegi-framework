@@ -298,7 +298,6 @@ textarea.ex-input {
 /* ---- Finding 상세 ------------------------------------------------------- */
 
 /* 머리 태그 줄은 분류 태그와 같은 꼴(흰 바탕 · 1.5px 테두리 · 같은 높이)로 맞춘다 */
-.finding-detail-header .fd-tags-row .fn-severity-badge,
 .finding-detail-header .fd-tags-row .fd-status-badge {
   display: inline-flex;
   align-items: center;
@@ -309,12 +308,6 @@ textarea.ex-input {
   border: 1.5px solid currentColor;
 }
 
-/* 위 흰 바탕을 심각도마다 되돌린다. HIGH만 되돌려 MEDIUM, CRITICAL, LOW는 흰 바탕에 흰 글씨로 안 보였다 */
-.finding-detail-header .fd-tags-row .fn-severity-badge.critical { color: #fff; background: var(--color-severity-critical); border-color: var(--color-severity-critical); }
-.finding-detail-header .fd-tags-row .fn-severity-badge.danger,
-.finding-detail-header .fd-tags-row .fn-severity-badge.high { color: #fff; background: var(--color-severity-high); border-color: var(--color-severity-high); }
-.finding-detail-header .fd-tags-row .fn-severity-badge.medium { color: #fff; background: var(--color-severity-medium); border-color: var(--color-severity-medium); }
-.finding-detail-header .fd-tags-row .fn-severity-badge.low { color: #fff; background: var(--color-severity-low); border-color: var(--color-severity-low); }
 
 .fd-status-badge.is-excepted { color: #0f172a; }
 
@@ -1011,7 +1004,6 @@ textarea.ex-input {
 .exd .exd-table tbody th { width: 30%; font-weight: var(--font-weight-regular); white-space: nowrap; }
 .exd .exd-table td { font-weight: var(--font-weight-medium); }
 .exd .exd-table td.is-changed { color: var(--color-danger-text); font-weight: var(--font-weight-bold); }
-.exd .exd-sev { display: inline-flex; align-items: center; gap: 6px; }
 
 /* 이력: 원과 세로선 */
 .exd .exd-hist { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--color-border); }

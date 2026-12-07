@@ -11,7 +11,7 @@
 // 호출 조건은 그 사람의 수준과 소속만 보므로 한 사람은 한 번에 끝난다. 다른 사람이 필요한 것은 접속자 권한 차용뿐이라,
 // 빌린 수준을 넣은 사람만 작업 목록을 다시 돈다.
 // 실행 신원 권한은 사람과 상관없어 간선마다 한 번 센다. 같은 이유 묶음은 판정 한 번 안에서 한 벌을 같이 쓴다
-import type { Hop, Index, JudgeEdge, JudgeGraph } from './judge'
+import type { Hop, Index, JudgeEdge, JudgeGraph, Lent } from './judge'
 import { L, Z, eq, get, mn, mx, type Acc, type AccMap } from './access'
 
 export const CALLERS_UNKNOWN = '호출자 모름'
@@ -229,7 +229,7 @@ export interface DerivedInput {
   autos: string[]
   accountsOf(p: string): string[]
   isMember(p: string, k: string): boolean
-  /** 누구나 공유를 뺀 직접 권한(확정 근거만). 차단 지점 확인은 물을 때 센다 */
+  /** 누구나 공유를 뺀 직접 권한(확정 근거만). 조치 지점 확인은 물을 때 센다 */
   Dself: Pick<ReadonlyMap<string, AccMap>, 'get'>
   /** 접속자 권한으로 도는 자동화마다 앞선 전체 판정의 호출자(judge opts.callers) */
   callers?: Map<string, Set<string>>
@@ -249,6 +249,8 @@ export interface Derived {
   column(t: string): (p: string) => Readonly<FullCell> | undefined
   /** 자동화마다 호출하는 사람 */
   inv: Map<string, Set<string>>
+  /** 사람 p 가 자동화 a 를 부르게 된 자리(확정 경로 먼저). from: 그 자리 노드, how: 소속(mem), 다른 자동화가 부름(call), 그 자리 쓰기 수준(level) */
+  callVia(p: string, a: string): { from: string; how: 'mem' | 'call' | 'level' } | undefined
   /** 실행 신원 간선이 주는 수준. capped 면 동작 범위로 자르고, 범위를 모르면 표시. scope 가 있으면 그 대상만 */
   idgrant(r: JudgeEdge, capped: boolean, scope?: string[]): [AccMap, string[]]
   /**
@@ -256,23 +258,35 @@ export interface Derived {
    * sure 면 확정 경로만 따른다. 앞 단계가 고리로 돌아오면 그 자리에서 사람 계정의 권한 간선으로 끊는다
    */
   lead(p: string, s: Step, sure: boolean): Hop[]
-  /** lead 와 같은 길의 단계와 첫 자리(심각도 가능성 신호) */
+  /** lead 와 같은 길의 단계와 첫 자리(들어오는 길 사실값) */
   chain(p: string, s: Step, sure: boolean): Chain
-  /** 단계 s 가 연동 지점에서 대상 t 까지 가는 간선 */
-  stepHops(s: Step, t: string): Hop[]
+  /**
+   * 단계 s 가 연동 지점에서 대상 t 까지 가는 간선. who: 그 단계로 대상에 차원 d 를 lim 이상 얻는 받는 사람 p.
+   * 접속자 권한 차용 간선은 그 수준을 빌려 주는 사람을 싣는다(받는 사람 뺌, sure 면 확정 호출자만)
+   */
+  stepHops(s: Step, t: string, who?: Who): Hop[]
+}
+
+/** 단계로 대상에 얻는 수준(차원 d 가 lim 이상)과 받는 사람. 접속자 권한 차용의 빌려 주는 사람을 고를 때 쓴다 */
+export interface Who {
+  p: string
+  d: 0 | 1
+  lim: number
+  sure: boolean
 }
 
 /**
- * 사람이 자기 권한으로 처음 서는 자리(lead 의 시작). 심각도 가능성 요소 규모, 기회가 이 자리로 정해진다(명세 「심각도」).
+ * 사람이 자기 권한으로 처음 서는 자리(lead 의 시작). 들어오는 길의 설 수 있는 사람과 필요한 수준이 이 자리로 정해진다(명세 「맞춤 심각도 재료」).
  * level: at 에 차원 d 가 lim 이상인 직접 권한으로 선다. call: at(사람 계정, 소속 주체, 직접 권한이 닿는 객체)에서 자동화를 부른다.
  * cut: 자취가 없거나 고리라 사람 계정의 권한 간선으로 끊은 자리(생기지 않아야 한다). to: call 만, 부르는 자동화
  */
 export interface Opening { how: 'level' | 'call' | 'cut'; at: string; d: 0 | 1; lim: number; to?: string }
 /**
  * lead 를 이은 단계. steps: 판정 행의 단계부터 사람이 처음 서는 자리까지 거꾸로(첫 칸이 판정 행의 단계).
- * relayed: 자동화를 부른 것이 사람이 아니라 다른 자동화이거나, 사람이 파생으로 선 자리(그 자리에 선 신원)인 단계(호출자 기록이 그 사람을 남기지 않는다)
+ * relayed: 자동화를 부른 것이 사람이 아니라 다른 자동화이거나, 사람이 파생으로 선 자리(그 자리에 선 신원)인 단계(호출자 기록이 그 사람을 남기지 않는다).
+ * reached: lead 가 파생 단계로 수준을 얻고 선 자리마다 그 단계, 확정 자취 여부, 차원. 한 자리에 여러 번 서면 가장 먼저 선 단계(고리 정리, judge.ts rootOf)
  */
-export interface Chain { steps: Step[]; open: Opening; relayed: ReadonlySet<Step> }
+export interface Chain { steps: Step[]; open: Opening; relayed: ReadonlySet<Step>; reached: ReadonlyMap<string, { step: Step; sure: boolean; d: 0 | 1 }> }
 
 /**
  * 신원 권한을 확정 수준과 그보다 높은 모름 수준으로 가른 것. other 는 신원과 다른 SaaS 의 주체가 받은 권한으로만 닿는 대상이다(Index.foreignOnly).
@@ -683,7 +697,7 @@ export function derivedAccess(input: DerivedInput): Derived {
       if (!rs.length && !trail.flowSure.has(x)) trail.flowSure.set(x, step)
       if (!better(rs, flowRead.get(x))) return
       flowRead.set(x, rs)
-      if (node(x)?.kind === 'auto') touch(x)
+      if (node(x)?.kind === 'auto' || node(x)?.credential) touch(x)
     }
 
     /** 노드 x 에서 나가는(데이터 흐름은 들어오는) 파생 간선을 지금 수준으로 다시 본다. 같은 노드를 여러 번 봐도 결과가 같다 */
@@ -747,17 +761,20 @@ export function derivedAccess(input: DerivedInput): Derived {
         }
       }
       // 자동화로 들어간 데이터는 자동화가 내보내는 곳을 볼 수 있는 사람이 본다. 하류 데이터 흐름으로 얻은 읽기만 센다(자동화 설정을 읽는 것으로는 못 봄).
+      // 자격증명(웹훅 주소, 토큰, 비밀번호 항목)으로 들어간 데이터도 같다. 자격증명은 데이터가 지나가는 통로라 쥔 사람은 지나간 데이터를 못 본다.
+      // 그 자격증명이 데이터를 넣는 곳(받는 채널 등)을 보는 사람만 본다(2026-12-02 결정)
       // 내보내는 흐름이 없으면 결과를 호출자에게 돌려주는 것으로 보고 호출자가 본다.
       // 내보내는 흐름이 있는데 호출자가 그 끝을 못 보면, 결과를 호출자에게도 돌려주는지는 수집하지 않아 미확정
+      const pass = auto || !!node(x)?.credential
       for (const e of ix.inOf('데이터 흐름', x)) {
         const via = viaReads(e)
         if (!via.ok) continue
         const point = e.via ?? e.to
-        const reads = auto ? flowRead.has(x) : E(x)[0] >= 1
+        const reads = pass ? flowRead.has(x) : E(x)[0] >= 1
         let rsRead: readonly string[] | undefined
         if (reads) {
-          rsRead = reasons(via.why, auto ? flowRead.get(x) : why(x, 0, 1))
-          const st = stepFor({ kind: '데이터 흐름', point, at: x, need: auto ? 'flow' : { d: 0, lim: 1 }, edge: e })
+          rsRead = reasons(via.why, pass ? flowRead.get(x) : why(x, 0, 1))
+          const st = stepFor({ kind: '데이터 흐름', point, at: x, need: pass ? 'flow' : { d: 0, lim: 1 }, edge: e })
           readByFlow(e.from, rsRead, st)
           put(e.from, [1, 0], fs(['데이터 흐름', ...rsRead], point, st))
         }
@@ -814,10 +831,16 @@ export function derivedAccess(input: DerivedInput): Derived {
   interface Lender {
     a: string
     lend(acc: AccMap): AccMap
+    /** 상한과 관리 범위가 없으면 lend(own) 이 호출자마다 같아 재사용한다 */
+    plain: boolean
     base: readonly string[]
     bundles: Map<string, Bundle>
     /** 호출자마다 넣은 묶음. 호출의 모름 사유가 줄면 새 묶음에 다시 넣는다. 옛 묶음 몫은 같은 수준에서 지므로 남겨 둔다 */
     seen: Map<string, string>
+    /** 고칠 수 있는 사람이 없을 때 쌓아 두는 호출자 변화. 처음 생기면 차례대로 addCaller 로 재생한다 */
+    pending: [string, readonly string[], string][]
+    /** 고칠 수 있는 사람이 없을 때 마지막으로 기록한 호출자 사유 키 */
+    logged: Map<string, string>
     /** 이 자동화로 빌린 수준의 단계 */
     step: Step
   }
@@ -855,7 +878,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     editors.set(a, new Set())
     lenders.push({
-      a, lend, base: [...(node(a)?.obs_borrow ? NONE : ['실행 기록 없음']), ...(callerEdges.every(r => r.chainUnsure?.length) ? CHAIN : NONE)], bundles: new Map(), seen: new Map(),
+      a, lend, plain: !capped && !adminOnly, base: [...(node(a)?.obs_borrow ? NONE : ['실행 기록 없음']), ...(callerEdges.every(r => r.chainUnsure?.length) ? CHAIN : NONE)], bundles: new Map(), seen: new Map(), pending: [], logged: new Map(),
       step: stepFor({ kind: '접속자 권한 차용', point: a, at: a, need: { d: 1, lim: 2 } }),
     })
   }
@@ -868,6 +891,8 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (lenders.length) people.set(p, s)
   }
 
+  /** 상한과 관리 범위가 없는 차용 자동화가 같이 쓰는 호출자별 0 제외한 직접 권한 */
+  const plainLend = new Map<string, AccMap>()
   /**
    * 호출자 한 명의 빌려 줄 수준을 그 호출의 모름 사유 묶음에 더한다. 호출자는 늘기만 하므로 더하기만 한다.
    * 누구나 공유를 뺀 직접 권한(Dself)을 빌린다. 누구나 공유 읽기는 모든 사람에게 이미 있고, 거기서 시작하는 파생은 누구나 노드가 낸다(2026-11-17 결정)
@@ -878,7 +903,13 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (!own) return
     let bd = b.bundles.get(key)
     if (!bd) b.bundles.set(key, (bd = { rs, top: new Map(), given: new Map() }))
-    for (const [t, l] of b.lend(own)) {
+    let lent: AccMap
+    if (b.plain) {
+      let cached = plainLend.get(q)
+      if (!cached) plainLend.set(q, (cached = b.lend(own)))
+      lent = cached
+    } else lent = b.lend(own)
+    for (const [t, l] of lent) {
       let tt = bd.top.get(t)
       if (!tt) bd.top.set(t, (tt = [{ b1: 0, who: '', n: 0, b2: 0 }, { b1: 0, who: '', n: 0, b2: 0 }]))
       for (let d = 0; d < 2; d++) {
@@ -892,10 +923,21 @@ export function derivedAccess(input: DerivedInput): Derived {
   }
   /** 호출자: 이번 판정에서 부르는 사람과 앞선 전체 판정이 준 호출자. 앞선 판정의 호출자는 이번에 계산하지 않았으면 확정으로 본다 */
   const syncCallers = (b: Lender) => {
+    const active = editors.get(b.a)!.size > 0
+    if (active && b.pending.length) {
+      for (const [q, rs, key] of b.pending) addCaller(b, q, rs, key)
+      b.pending.length = 0
+      b.logged.clear()
+    }
     for (const q of [...inv.get(b.a)!, ...(input.callers?.get(b.a) ?? [])]) {
       const rs = people.get(q)?.callWhy(b.a) ?? NONE
       const key = rs.join('\u0001')
-      if (b.seen.get(q) !== key) addCaller(b, q, rs, key)
+      if (active) {
+        if (b.seen.get(q) !== key) addCaller(b, q, rs, key)
+      } else if (b.logged.get(q) !== key) {
+        b.logged.set(q, key)
+        b.pending.push([q, rs, key])
+      }
     }
   }
 
@@ -933,8 +975,48 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (changed) for (const s of people.values()) s.run()
   }
 
-  /** 단계가 연동 지점에서 대상 t 까지 가는 간선. 신원과 자격증명은 그 수준을 준 단계에 남은 것 */
-  const stepHops = (s: Step, t: string): Hop[] => {
+  /**
+   * 접속자 권한 차용 자동화 a 를 부르면 대상 t 에 차원 d 를 lim 이상 빌려 주는 사람. 빌려 주는 수준표(lend)를 부르는 사람마다 펴서 본다.
+   * 사람마다 자동화와 같은 SaaS 계정 중 대상에 그 수준의 권한 간선이 있는 계정(없으면 그 SaaS 첫 계정, 계정이 없으면 사람 키).
+   * 부르는 길에 모름 사유가 없는 호출자인지 같이 둔다. 자동화, 대상, 수준마다 한 번 펴고 받는 사람마다 거른다
+   */
+  const lenderOf = new Map(lenders.map(b => [b.a, b]))
+  const lentMemo = new Map<string, Map<string, AccMap>>()
+  const lentOf = (b: Lender, q: string, own: AccMap): AccMap => {
+    if (b.plain) {
+      let cached = plainLend.get(q)
+      if (!cached) plainLend.set(q, (cached = b.lend(own)))
+      return cached
+    }
+    let m = lentMemo.get(b.a)
+    if (!m) lentMemo.set(b.a, (m = new Map()))
+    let cached = m.get(q)
+    if (!cached) m.set(q, (cached = b.lend(own)))
+    return cached
+  }
+  const lenderMemo = new Map<string, { person: string; account: string; sure: boolean }[]>()
+  const lendersAt = (a: string, t: string, who: Who): Lent[] => {
+    const b = lenderOf.get(a)
+    if (!b) return []
+    const key = `${a}${t}${who.d}${who.lim}`
+    let all = lenderMemo.get(key)
+    if (!all) {
+      const provider = node(a)?.provider
+      all = []
+      for (const q of new Set([...inv.get(a)!, ...(input.callers?.get(a) ?? [])])) {
+        const own = Dself.get(q)
+        if (!own || get(lentOf(b, q, own), t)[who.d] < who.lim) continue
+        const accts = accountsOf(q).filter(k => node(k)?.provider === provider)
+        const account = accts.find(k => get(ix.identityGrant(k), t)[who.d] >= who.lim) ?? accts[0] ?? q
+        all.push({ person: q, account, sure: !(people.get(q)?.callWhy(a) ?? NONE).length })
+      }
+      lenderMemo.set(key, all)
+    }
+    return all.filter(l => l.person !== who.p && (!who.sure || l.sure)).map(({ person, account }) => ({ person, account })).sort((x, y) => x.account.localeCompare(y.account) || x.person.localeCompare(y.person))
+  }
+
+  /** 단계가 연동 지점에서 대상 t 까지 가는 간선. 신원과 자격증명은 그 수준을 준 단계에 남은 것. who: 받는 사람과 얻는 수준(접속자 권한 차용의 빌려 주는 사람을 고른다) */
+  const stepHops = (s: Step, t: string, who?: Who): Hop[] => {
     switch (s.kind) {
       case '실행 신원':
       case '자동화 편집':
@@ -945,14 +1027,17 @@ export function derivedAccess(input: DerivedInput): Derived {
         return [{ kind: '데이터 흐름', from: t, to: s.point }]
       case '효과':
         return [{ kind: '효과', from: s.point, to: t }]
-      case '접속자 권한 차용':
-        return [{ kind: '실행 신원', from: s.point, to: t }]
+      case '접속자 권한 차용': {
+        // 접속자 권한으로 도는 자동화: 연 사람의 권한으로 대상에 닿는다. 권한을 빌려 주는 사람을 같이 싣는다
+        const lent = who ? lendersAt(s.point, t, who) : []
+        return [{ kind: '실행 신원', from: s.point, to: t, mode: 'caller', ...(lent.length ? { lent } : {}) }]
+      }
     }
   }
 
   /**
    * 사람 계정에서 소속 주체 x 까지 소속 사슬. 너비 우선으로 가장 짧은 것, 계정과 간선은 키 차례.
-   * 겹친 그룹이면 그룹마다 간선을 그린다(간선마다 근거와 차단 지점이 따로 있다). 닿지 않으면 undefined
+   * 겹친 그룹이면 그룹마다 간선을 그린다(간선마다 근거와 조치 지점이 따로 있다). 닿지 않으면 undefined
    */
   const memberChain = (p: string, x: string): Hop[] | undefined => {
     const acct = accountsOf(p)
@@ -975,7 +1060,7 @@ export function derivedAccess(input: DerivedInput): Derived {
   }
   /**
    * 직접 닿는 자리. 소속으로 닿으면 그 계정에서 소속 사슬, 아니면 필요한 수준을 가진 계정의 권한 간선.
-   * 계정이 여럿이면 그 간선을 실제로 가진 계정이다(그 계정의 간선이 차단 지점이 된다).
+   * 계정이 여럿이면 그 간선을 실제로 가진 계정이다(그 계정의 간선이 조치 지점이 된다).
    * 권한 간선에는 그 자리에 필요한 수준을 단다(게시 때 근거 간선을 고른다)
    */
   const directHop = (p: string, x: string, d: 0 | 1, lim: number): Hop[] => {
@@ -1012,6 +1097,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     const seen = new Set<string>()
     const steps: Step[] = []
     const relayed = new Set<Step>()
+    const reached = new Map<string, { step: Step; sure: boolean; d: 0 | 1 }>()
     let open: Opening | undefined
     const cut = (x: string): Hop[] => { open = { how: 'cut', at: x, d: 0, lim: 1 }; return [{ kind: '권한', from: accountsOf(p)[0] ?? p, to: x }] }
     const atLevel = (x: string, d: 0 | 1, lim: number, sure: boolean): Hop[] => {
@@ -1022,9 +1108,11 @@ export function derivedAccess(input: DerivedInput): Derived {
       seen.add(key)
       const st = (useSure ? tr.levelSure : tr.level)[slot(d, lim)].get(x)
       if (!st) return cut(x)
+      // 거꾸로 따라가므로 앞 단계에서 다시 서면 덮어써 가장 먼저 선 단계가 남는다
+      reached.set(x, { step: st, sure: useSure, d })
       // 이 자리에 선 단계의 권한 간선(신원에서 x)에도 필요한 수준을 단다
       const need = needOf(d, lim)
-      return [...before(st, useSure), ...stepHops(st, x).map(h => (h.kind === '권한' && h.to === x ? { ...h, need } : h))]
+      return [...before(st, useSure), ...stepHops(st, x, { p, d, lim, sure: useSure }).map(h => (h.kind === '권한' && h.to === x ? { ...h, need } : h))]
     }
     /** owner: 이 호출로 서는 단계. 부른 것이 다른 자동화이거나 부르는 자리에 파생으로 서면 relayed */
     const atCall = (a: string, sure: boolean, owner?: Step): Hop[] => {
@@ -1051,15 +1139,20 @@ export function derivedAccess(input: DerivedInput): Derived {
       if (seen.has(key)) return cut(x)
       seen.add(key)
       const st = (useSure ? tr.flowSure : tr.flow).get(x)
-      return st ? [...before(st, useSure), ...stepHops(st, x)] : cut(x)
+      return st ? [...before(st, useSure), ...stepHops(st, x, { p, d: 0, lim: 1, sure: useSure })] : cut(x)
     }
     const before = (st: Step, sure: boolean): Hop[] => {
       steps.push(st)
       return st.need === 'call' ? atCall(st.at, sure, st) : st.need === 'flow' ? atFlow(st.at, sure) : atLevel(st.at, st.need.d, st.need.lim, sure)
     }
     const hops = before(s, sure)
-    return { hops, chain: { steps, open: open!, relayed } }
+    return { hops, chain: { steps, open: open!, relayed, reached } }
   }
 
-  return { tables, cellOf, dvAt, column, inv, idgrant, lead, chain, stepHops }
+  const callVia = (p: string, a: string) => {
+    const t = TRAIL.get(p)
+    const v = t?.callSure.get(a) ?? t?.call.get(a)
+    return v ? { from: v.from, how: v.how } : undefined
+  }
+  return { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead, chain, stepHops }
 }

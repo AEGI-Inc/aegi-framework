@@ -10,13 +10,18 @@ class Run:
         self.titles = titles
         self.fid = {s["id"]: f["finding_id"] for f in json.load(open(uniq, encoding="utf-8")) for s in f["sources"] if s["source"].startswith(std_prefix)}
         self.keys = {o["fixture_key"] for o in json.load(open(os.path.join(ds, "objects.json"), encoding="utf-8"))}
-        root = next(ou["parentOrgUnitId"].replace("id:", "") for p in self.payloads("GW-20") for ou in p.get("organizationUnits", []) if ou.get("parentOrgUnitPath") == "/")
+        root = next((ou["parentOrgUnitId"].replace("id:", "") for p in self.payloads("GW-20") for ou in p.get("organizationUnits", []) if ou.get("parentOrgUnitPath") == "/" and ou.get("parentOrgUnitId")), None)
         self.pol = collections.defaultdict(list)
-        for p in self.payloads("GW-24"):
-            for x in p.get("policies", []):
-                q = x.get("policyQuery") or {}
-                if q.get("group") or q.get("orgUnit") != f"orgUnits/{root}": continue
-                self.pol[x["setting"]["type"].replace("settings/", "")].append({"name": x["name"], "sort": float(q.get("sortOrder") or 0), "value": x["setting"].get("value") or {}})
+        gw24_policies = [x for p in self.payloads("GW-24") for x in p.get("policies", [])]
+        if root is None:
+            org_units = {((x.get("policyQuery") or {}).get("orgUnit") or "") for x in gw24_policies if not (x.get("policyQuery") or {}).get("group") and (x.get("policyQuery") or {}).get("orgUnit")}
+            if len(org_units) == 1:
+                root = next(iter(org_units)).replace("orgUnits/", "")
+        for x in gw24_policies:
+            q = x.get("policyQuery") or {}
+            if q.get("group") or (root is not None and q.get("orgUnit") != f"orgUnits/{root}"): continue
+            if root is None: continue
+            self.pol[x["setting"]["type"].replace("settings/", "")].append({"name": x["name"], "sort": float(q.get("sortOrder") or 0), "value": x["setting"].get("value") or {}})
         self.users = [u for p in self.payloads("GW-03") for u in (p.get("users", []) if isinstance(p, dict) else p)]
         self.items = {}
 
@@ -52,7 +57,7 @@ class Run:
     def enforced_2sv(self, iid, who, rule_cond, note):
         """활성 사용자(who 로 거름)의 isEnforcedIn2Sv. 강제 안 된 사용자가 있으면 위반, 다 강제면 나머지 조건을 못 봐 해석 불가"""
         ts = [{**self.ukey(u), "name": u["primaryEmail"], "value": u.get("isEnforcedIn2Sv"), "status": "pass" if u.get("isEnforcedIn2Sv") else "fail"}
-              for u in self.users if not u.get("suspended") and who(u)]
+              for u in self.users if not u.get("suspended") and not u.get("archived") and who(u)]
         self.emit(iid, "fail" if any(t["status"] == "fail" for t in ts) else "unknown",
                   {"source": "GW-03 users", "field": "isEnforcedIn2Sv", "condition": rule_cond, "combine": "대상 사용자마다 본다. 2SV 가 강제되지 않은 사용자가 있으면 위반"}, rule_cond, ts, note)
 
@@ -66,4 +71,13 @@ class Run:
         print("그래프에 없는 대상 키:", len({t["key"] for i in self.items.values() for t in i["targets"] if not t["in_graph"]}))
 
 
-dur = lambda s: int(str(s).rstrip("s") or 0)
+def dur(s):
+    if s is None:
+        return None
+    txt = str(s).strip().rstrip("s")
+    if not txt:
+        return None
+    try:
+        return int(float(txt))
+    except ValueError:
+        return None

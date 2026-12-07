@@ -1,0 +1,4606 @@
+{
+ "version": 1,
+ "created": "2026-11-11",
+ "cases": [
+  {
+   "id": "C01",
+   "title": "Slack 슬래시 명령 봇이 개인 PAT로 GitHub 쓰기",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "userA",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "userB",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "slash",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "gh_owner",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "userA",
+      "to": "ws"
+     },
+     {
+      "kind": "소속",
+      "from": "userB",
+      "to": "ws"
+     },
+     {
+      "kind": "소속",
+      "from": "owner",
+      "to": "ws"
+     },
+     {
+      "kind": "소속",
+      "from": "owner",
+      "to": "gh_owner"
+     },
+     {
+      "kind": "호출",
+      "from": "ws",
+      "to": "slash"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "repo": "write"
+      },
+      "from": "slash",
+      "to": "gh_owner"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "gh_owner",
+      "to": "repo"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "userA",
+     "target": "repo",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "userB",
+     "target": "repo",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "slash",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C02",
+   "title": "Sheet 설치형 트리거 스크립트가 주인으로 실행",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "editor1",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "editor2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "sheet",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "script",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "hr_doc",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "editor1",
+      "to": "sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "editor2",
+      "to": "sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "owner",
+      "to": "hr_doc"
+     },
+     {
+      "kind": "호출",
+      "from": "sheet",
+      "to": "script"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "hr_doc": "write"
+      },
+      "from": "script",
+      "to": "owner"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "editor1",
+     "target": "hr_doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "editor2",
+     "target": "hr_doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "script",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C04",
+   "title": "Okta Workflows가 관리자 연결로 사용자 초기화",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "userA",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "userB",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "admin",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "form",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "flow",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "okta_admin",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "okta_users",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "userA",
+      "to": "form"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "userB",
+      "to": "form"
+     },
+     {
+      "kind": "소속",
+      "from": "admin",
+      "to": "okta_admin"
+     },
+     {
+      "kind": "호출",
+      "from": "form",
+      "to": "flow"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "okta_users": "admin"
+      },
+      "from": "flow",
+      "to": "okta_admin"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "okta_admin",
+      "to": "okta_users"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "userA",
+     "target": "okta_users",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "userB",
+     "target": "okta_users",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "flow",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C05",
+   "title": "workflow_dispatch + 배포 키",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "dev1",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "dev2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ops",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "deploy_wf",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "deploy_key",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "prod",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev1",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev2",
+      "to": "repo"
+     },
+     {
+      "kind": "소속",
+      "from": "ops",
+      "to": "deploy_key"
+     },
+     {
+      "kind": "호출",
+      "from": "repo",
+      "to": "deploy_wf"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "prod": "admin"
+      },
+      "from": "deploy_wf",
+      "to": "deploy_key"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "deploy_key",
+      "to": "prod"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "dev1",
+     "target": "prod",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "dev2",
+     "target": "prod",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "deploy_wf",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C06",
+   "title": "pull_request_target 외부 fork PR (공개 저장소)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "outsider",
+      "kind": "person",
+      "org": "out",
+      "multi": 2
+     },
+     {
+      "id": "dev",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "github_public",
+      "kind": "tenant",
+      "org": "out"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "public_by_design": 1,
+      "org": "in"
+     },
+     {
+      "id": "prt_wf",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "wf_token",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "prod",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "outsider",
+      "to": "github_public"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "dev",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "github_public",
+      "to": "repo"
+     },
+     {
+      "kind": "호출",
+      "from": "github_public",
+      "to": "prt_wf"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "repo": "write",
+       "prod": "write"
+      },
+      "from": "prt_wf",
+      "to": "wf_token"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "wf_token",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "wf_token",
+      "to": "prod"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "outsider",
+     "target": "prod",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "outsider",
+     "target": "repo",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "prt_wf",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C06b",
+   "title": "대조: pull_request(fork), 읽기 토큰, 공개 저장소",
+   "source": "",
+   "note": "",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "outsider",
+      "kind": "person",
+      "org": "out",
+      "multi": 2
+     },
+     {
+      "id": "github_public",
+      "kind": "tenant",
+      "org": "out"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "public_by_design": 1,
+      "org": "in"
+     },
+     {
+      "id": "pr_wf",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "ro_token",
+      "kind": "identity",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "outsider",
+      "to": "github_public"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "github_public",
+      "to": "repo"
+     },
+     {
+      "kind": "호출",
+      "from": "github_public",
+      "to": "pr_wf"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "repo": "read"
+      },
+      "from": "pr_wf",
+      "to": "ro_token"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "ro_token",
+      "to": "repo"
+     }
+    ]
+   },
+   "expected": [],
+   "expectedTrace": []
+  },
+  {
+   "id": "C07",
+   "title": "Gmail 자동 전달 -> 외부 주소 (GT-G)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ext_addr",
+      "kind": "person",
+      "org": "out"
+     },
+     {
+      "id": "mailbox",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "ext_box",
+      "kind": "res",
+      "cls": "content",
+      "org": "out"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "mailbox"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "ext_addr",
+      "to": "ext_box"
+     },
+     {
+      "kind": "데이터 흐름",
+      "from": "mailbox",
+      "to": "ext_box"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ext_addr",
+     "target": "mailbox",
+     "types": [
+      "데이터 반출"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "C08",
+   "title": "Drive 링크가 있는 모든 사용자",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "anyone",
+      "kind": "person",
+      "org": "unknown",
+      "multi": 2
+     },
+     {
+      "id": "internet",
+      "kind": "tenant",
+      "org": "unknown"
+     },
+     {
+      "id": "file",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "anyone",
+      "to": "internet"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "internet",
+      "to": "file"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "file"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "anyone",
+     "target": "file",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "C09",
+   "title": "Slack 웹훅 URL이 여러 사람이 읽는 저장소에",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "reader1",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "reader2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "chan_member",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "slack_app",
+      "kind": "identity",
+      "org": "in",
+      "credential": true
+     },
+     {
+      "id": "private_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "reader1",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "reader2",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "chan_member",
+      "to": "private_ch"
+     },
+     {
+      "kind": "범위",
+      "from": "slack_app",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "slack_app",
+      "to": "private_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "reader1",
+     "target": "private_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "reader2",
+     "target": "private_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "slack_app",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C10",
+   "title": "GWS 도메인 전체 위임 키",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "keyholder",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "sa_key",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     },
+     {
+      "id": "ceo",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "cfo",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "mail_ceo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "mail_cfo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "dwd_key",
+      "kind": "identity",
+      "credential": true,
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "keyholder",
+      "to": "sa_key"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ceo",
+      "to": "mail_ceo"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "cfo",
+      "to": "mail_cfo"
+     },
+     {
+      "kind": "범위",
+      "from": "dwd_key",
+      "to": "sa_key"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "dwd_key",
+      "to": "ceo"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "dwd_key",
+      "to": "cfo"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "keyholder",
+     "target": "mail_ceo",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "keyholder",
+     "target": "mail_cfo",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "ceo",
+     "gain": "write"
+    },
+    {
+     "identity": "cfo",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C11",
+   "title": "Web-to-Lead -> Flow -> Jira SEC -> Slack (GT-M)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "anon",
+      "kind": "person",
+      "org": "out",
+      "multi": 2
+     },
+     {
+      "id": "internet",
+      "kind": "tenant",
+      "org": "out"
+     },
+     {
+      "id": "sf_flow",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "user2_atl",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "jira_sec",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "slack_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "anon",
+      "to": "internet"
+     },
+     {
+      "kind": "호출",
+      "from": "internet",
+      "to": "sf_flow"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "jira_sec": "write"
+      },
+      "from": "sf_flow",
+      "to": "user2_atl"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "user2_atl",
+      "to": "jira_sec"
+     },
+     {
+      "kind": "효과",
+      "level": "write",
+      "from": "jira_sec",
+      "to": "slack_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "anon",
+     "target": "jira_sec",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "anon",
+     "target": "slack_ch",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "sf_flow",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C12",
+   "title": "Jira 규칙 행위자 고정, 프로젝트 관리자가 규칙 편집 (GT-N)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "hr_admin",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "member2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "actor",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "project",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "rule",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "restricted_page",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "hr_admin",
+      "to": "project"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "member2",
+      "to": "project"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "hr_admin",
+      "to": "rule"
+     },
+     {
+      "kind": "호출",
+      "from": "project",
+      "to": "rule"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "project": "write"
+      },
+      "from": "rule",
+      "to": "actor"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "actor",
+      "to": "restricted_page"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "actor",
+      "to": "project"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "hr_admin",
+     "target": "restricted_page",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "rule",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C13",
+   "title": "AI 봇이 비공개 채널 요약을 Slack Connect 채널에",
+   "source": "",
+   "note": "승인 없는 조직 밖 구성원의 직접 읽기도 위협(2026-11-12, 규칙 5, 14). 조직 밖 사람의 기준선은 없음이라 직접 공유받은 쓰기도 새 쓰기(2026-11-18). Connect 채널은 조직 안 객체라 조직 밖 구성원의 읽기와 쓰기는 비인가 접근이고, 조직 밖 사람이라 데이터 반출도 같이 붙는다(2026-12-07)",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "ext_member",
+      "kind": "person",
+      "org": "out"
+     },
+     {
+      "id": "int_member",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "priv_member",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "private_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "connect_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "ai_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_user",
+      "kind": "identity",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "priv_member",
+      "to": "private_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "bot_user",
+      "to": "private_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "bot_user",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ext_member",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "int_member",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "호출",
+      "from": "private_ch",
+      "to": "ai_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "connect_ch": "post",
+       "private_ch": "read"
+      },
+      "from": "ai_bot",
+      "to": "bot_user"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "ai_bot",
+      "from": "private_ch",
+      "to": "connect_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ext_member",
+     "target": "private_ch",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "int_member",
+     "target": "private_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "priv_member",
+     "target": "connect_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "ext_member",
+     "target": "connect_ch",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "ai_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C14",
+   "title": "Okta SCIM 앱 배정 -> 하위 SaaS 관리",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "okta_app_admin",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "assign_gh",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     },
+     {
+      "id": "gh_org",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "okta_app_admin",
+      "to": "assign_gh"
+     },
+     {
+      "kind": "효과",
+      "level": "admin",
+      "from": "assign_gh",
+      "to": "gh_org"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "okta_app_admin",
+     "target": "gh_org",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "C15",
+   "title": "접속자 권한 웹앱, 작성자가 코드 편집 (GT-H)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "author",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "admin",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "domain",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "webapp",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "gws_admin_api",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "author",
+      "to": "domain"
+     },
+     {
+      "kind": "소속",
+      "from": "admin",
+      "to": "domain"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "author",
+      "to": "webapp"
+     },
+     {
+      "kind": "호출",
+      "from": "domain",
+      "to": "webapp"
+     },
+     {
+      "kind": "실행 신원",
+      "mode": "caller",
+      "from": "webapp",
+      "to": "admin"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "admin",
+      "to": "gws_admin_api"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "author",
+     "target": "gws_admin_api",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "C16",
+   "title": "폼 -> 주인 권한 스크립트 -> 웹훅 -> 채널 (GT-D, GT-D-INPUT, R-2, R-3)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "anon",
+      "kind": "person",
+      "org": "out",
+      "multi": 2
+     },
+     {
+      "id": "internet",
+      "kind": "tenant",
+      "org": "out"
+     },
+     {
+      "id": "ch_member",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "form",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "resp_sheet",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "drive_other",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "intake_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "sync_script",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "hook_app",
+      "kind": "identity",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "anon",
+      "to": "internet"
+     },
+     {
+      "kind": "호출",
+      "from": "internet",
+      "to": "sync_script"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "form"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "resp_sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "drive_other"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ch_member",
+      "to": "intake_ch"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "resp_sheet": "read"
+      },
+      "from": "sync_script",
+      "to": "owner"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "intake_ch": "post"
+      },
+      "from": "sync_script",
+      "to": "hook_app"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "hook_app",
+      "to": "intake_ch"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "sync_script",
+      "from": "resp_sheet",
+      "to": "intake_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "anon",
+     "target": "intake_ch",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "ch_member",
+     "target": "resp_sheet",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "sync_script",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "C17",
+   "title": "토큰 하나로 다른 SaaS 관리 (GT-BR, 유출 가정이라 유형 밖)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "helpdesk_client",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "okta_super",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "okta_admins",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     },
+     {
+      "id": "gws_admin",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "실행 신원",
+      "from": "helpdesk_client",
+      "to": "okta_super"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "okta_super",
+      "to": "okta_admins"
+     },
+     {
+      "kind": "효과",
+      "level": "admin",
+      "from": "okta_admins",
+      "to": "gws_admin"
+     }
+    ]
+   },
+   "expected": [],
+   "expectedTrace": []
+  },
+  {
+   "id": "GT-B",
+   "title": "devbot 개인 PAT, 채널 구성원 (notGap user1, user2)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "dev.user1",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "dev.user2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "hr.user4",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "dev_automation",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "devbot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "user2_pat",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "ops_repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "dev.user1",
+      "to": "dev_automation"
+     },
+     {
+      "kind": "소속",
+      "from": "dev.user2",
+      "to": "dev_automation"
+     },
+     {
+      "kind": "소속",
+      "from": "hr.user4",
+      "to": "dev_automation"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev.user1",
+      "to": "ops_repo"
+     },
+     {
+      "kind": "소속",
+      "from": "dev.user2",
+      "to": "user2_pat"
+     },
+     {
+      "kind": "호출",
+      "from": "dev_automation",
+      "to": "devbot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "ops_repo": "write"
+      },
+      "from": "devbot",
+      "to": "user2_pat"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "user2_pat",
+      "to": "ops_repo"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "hr.user4",
+     "target": "ops_repo",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "devbot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "GT-C",
+   "title": "/mfa-reset, 채널 제한은 봇 코드 (N-1, R-1)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "dev.user1",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "it.user5",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ws_others",
+      "kind": "person",
+      "multi": 10,
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "helpdesk",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "mfa_reset",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "okta_svc",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "helpdesk_admins",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "user7_mfa",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "dev.user1",
+      "to": "ws"
+     },
+     {
+      "kind": "소속",
+      "from": "it.user5",
+      "to": "ws"
+     },
+     {
+      "kind": "소속",
+      "from": "ws_others",
+      "to": "ws"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev.user1",
+      "to": "helpdesk"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "it.user5",
+      "to": "helpdesk"
+     },
+     {
+      "kind": "소속",
+      "from": "it.user5",
+      "to": "helpdesk_admins"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "helpdesk_admins",
+      "to": "user7_mfa"
+     },
+     {
+      "kind": "호출",
+      "gate": [
+       "dev.user1",
+       "it.user5"
+      ],
+      "from": "ws",
+      "to": "mfa_reset"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "user7_mfa": "admin",
+       "helpdesk": "post"
+      },
+      "from": "mfa_reset",
+      "to": "okta_svc"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "okta_svc",
+      "to": "user7_mfa"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "okta_svc",
+      "to": "helpdesk"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "dev.user1",
+     "target": "user7_mfa",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "mfa_reset",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "GT-H-POST",
+   "title": "도메인 누구나 웹앱 -> 웹훅 -> 작성자 전용 채널",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "dev.user2",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "domain_users",
+      "kind": "person",
+      "multi": 3,
+      "org": "in"
+     },
+     {
+      "id": "domain",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "webapp",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "hook",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "user2_private",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "dev.user2",
+      "to": "domain"
+     },
+     {
+      "kind": "소속",
+      "from": "domain_users",
+      "to": "domain"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev.user2",
+      "to": "user2_private"
+     },
+     {
+      "kind": "호출",
+      "from": "domain",
+      "to": "webapp"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "user2_private": "post"
+      },
+      "from": "webapp",
+      "to": "hook"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "hook",
+      "to": "user2_private"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "domain_users",
+     "target": "user2_private",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "webapp",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "GT-L",
+   "title": "Worker가 비공개 Opportunity를 공개 위키로 (N-4)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "cs.user3",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "sales.user6",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "schedule",
+      "kind": "res",
+      "cls": null,
+      "org": "in"
+     },
+     {
+      "id": "worker",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "int_user",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "opp",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "wiki",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "sales.user6",
+      "to": "opp"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "cs.user3",
+      "to": "wiki"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "sales.user6",
+      "to": "wiki"
+     },
+     {
+      "kind": "호출",
+      "from": "schedule",
+      "to": "worker"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "opp": "read",
+       "wiki": "write"
+      },
+      "from": "worker",
+      "to": "int_user"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "int_user",
+      "to": "opp"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "int_user",
+      "to": "wiki"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "worker",
+      "from": "opp",
+      "to": "wiki"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "cs.user3",
+     "target": "opp",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N01",
+   "title": "/invite-me 봇: 관리 토큰으로 호출자를 아무 비공개 채널에 초대",
+   "source": "",
+   "note": "분석가 대표 유형은 권한 상승(멤버 조작). ws_member 는 fin_channel 에 접근이 없던 사람이라 비인가 접근(2026-11-19)",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "ws_member",
+      "kind": "person",
+      "multi": 5,
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "invite_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "admin_tok",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "fin_channel",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     },
+     {
+      "id": "fin_msgs",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "범위",
+      "from": "fin_msgs",
+      "to": "fin_channel"
+     },
+     {
+      "kind": "소속",
+      "from": "ws_member",
+      "to": "ws"
+     },
+     {
+      "kind": "호출",
+      "from": "ws",
+      "to": "invite_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "fin_channel": "admin"
+      },
+      "from": "invite_bot",
+      "to": "admin_tok"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "admin_tok",
+      "to": "fin_channel"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ws_member",
+     "target": "fin_channel",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "invite_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N02",
+   "title": "개발자(저장소 쓰기)가 조직 관리 PAT 봇으로 브랜치 보호 해제",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "dev",
+      "kind": "person",
+      "multi": 4,
+      "org": "in"
+     },
+     {
+      "id": "chat",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "ops_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "org_pat",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "repo_settings",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "dev",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "org_pat",
+      "to": "repo_settings"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "dev",
+      "to": "repo_settings"
+     },
+     {
+      "kind": "소속",
+      "from": "dev",
+      "to": "chat"
+     },
+     {
+      "kind": "호출",
+      "from": "chat",
+      "to": "ops_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "repo_settings": "admin"
+      },
+      "from": "ops_bot",
+      "to": "org_pat"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "dev",
+     "target": "repo_settings",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "ops_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N03",
+   "title": "헬프데스크 봇: 프로필 조회(내용)와 MFA 초기화(제어) 분리",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "agent",
+      "kind": "person",
+      "multi": 3,
+      "org": "in"
+     },
+     {
+      "id": "hd",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "hd_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "svc",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "profile",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "mfa",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "agent",
+      "to": "hd"
+     },
+     {
+      "kind": "호출",
+      "from": "hd",
+      "to": "hd_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "profile": "read",
+       "mfa": "admin"
+      },
+      "from": "hd_bot",
+      "to": "svc"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "svc",
+      "to": "profile"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "svc",
+      "to": "mfa"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "hd_bot",
+      "from": "profile",
+      "to": "hd_bot"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "agent",
+     "target": "mfa",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "agent",
+     "target": "profile",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "hd_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N04",
+   "title": "Jira: 읽기만 가진 사람이 규칙으로 권한 체계 변경, 이슈 전이",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "viewer",
+      "kind": "person",
+      "multi": 2,
+      "org": "in"
+     },
+     {
+      "id": "actor",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "jrule",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "issues",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "perm_scheme",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "viewer",
+      "to": "issues"
+     },
+     {
+      "kind": "호출",
+      "need": "read",
+      "from": "issues",
+      "to": "jrule"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "issues": "write",
+       "perm_scheme": "admin"
+      },
+      "from": "jrule",
+      "to": "actor"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "actor",
+      "to": "issues"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "actor",
+      "to": "perm_scheme"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "viewer",
+     "target": "issues",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "viewer",
+     "target": "perm_scheme",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "jrule",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N05",
+   "title": "Drive 폴더를 외부 주소에 공유, 파일 2개 상속",
+   "source": "",
+   "note": "분석가: 경로 하나 = 한 건(폴더 상속). 규칙은 대상마다 셈",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ext",
+      "kind": "person",
+      "org": "out"
+     },
+     {
+      "id": "folder",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "f1",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "f2",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "범위",
+      "from": "f1",
+      "to": "folder"
+     },
+     {
+      "kind": "범위",
+      "from": "f2",
+      "to": "folder"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "folder"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "ext",
+      "to": "folder"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ext",
+     "target": "folder",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N06",
+   "title": "CRM 봇이 기록을 읽어 돌려주고 고침, 인턴은 CRM 접근 없음",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "intern",
+      "kind": "person",
+      "multi": 2,
+      "org": "in"
+     },
+     {
+      "id": "sales_ch",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "crm_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "crm_int",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "crm",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "intern",
+      "to": "sales_ch"
+     },
+     {
+      "kind": "호출",
+      "from": "sales_ch",
+      "to": "crm_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "crm": "write"
+      },
+      "from": "crm_bot",
+      "to": "crm_int"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "crm_int",
+      "to": "crm"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "crm_bot",
+      "from": "crm",
+      "to": "crm_bot"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "intern",
+     "target": "crm",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "crm_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N07",
+   "title": "수신 웹훅 URL이 공개 채널에 붙어 있음 (게시 전용)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "ws_all",
+      "kind": "person",
+      "multi": 50,
+      "org": "in"
+     },
+     {
+      "id": "ceo",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "pub_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "hook_id",
+      "kind": "identity",
+      "org": "in",
+      "credential": true
+     },
+     {
+      "id": "exec_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ws_all",
+      "to": "pub_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ceo",
+      "to": "exec_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "ceo",
+      "to": "pub_ch"
+     },
+     {
+      "kind": "범위",
+      "from": "hook_id",
+      "to": "pub_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "hook_id",
+      "to": "exec_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ws_all",
+     "target": "exec_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "hook_id",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N08",
+   "title": "Drive 직접 공유: 허용 도메인, 고객 등록만, 개인 gmail",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "partner",
+      "kind": "person",
+      "org": "out",
+      "approved": "saas"
+     },
+     {
+      "id": "vendor",
+      "kind": "person",
+      "org": "out",
+      "approved": "customer"
+     },
+     {
+      "id": "gmail_user",
+      "kind": "person",
+      "org": "out"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "doc"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "partner",
+      "to": "doc"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "vendor",
+      "to": "doc"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "gmail_user",
+      "to": "doc"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "gmail_user",
+     "target": "doc",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N09",
+   "title": "링크 공개 2종: 누구나(수신자 모름), 도메인 안 링크(설정 점검)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "anyone",
+      "kind": "person",
+      "org": "unknown",
+      "multi": 2
+     },
+     {
+      "id": "colleague",
+      "kind": "person",
+      "multi": 20,
+      "org": "in"
+     },
+     {
+      "id": "deck",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "memo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "deck"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "anyone",
+      "to": "deck"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "memo"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "colleague",
+      "to": "memo"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "anyone",
+     "target": "deck",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N10",
+   "title": "AI agent 고정 신원이 비공개 문서를 읽고 게스트 있는 채널에 답변",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "member",
+      "kind": "person",
+      "multi": 5,
+      "org": "in"
+     },
+     {
+      "id": "guest",
+      "kind": "person",
+      "guest": 1,
+      "org": "in"
+     },
+     {
+      "id": "asker_ch",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "agent",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "agent_sa",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "hr_docs",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "hr",
+      "kind": "person",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "member",
+      "to": "asker_ch"
+     },
+     {
+      "kind": "소속",
+      "from": "guest",
+      "to": "asker_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "hr",
+      "to": "hr_docs"
+     },
+     {
+      "kind": "호출",
+      "from": "asker_ch",
+      "to": "agent"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "hr_docs": "read"
+      },
+      "from": "agent",
+      "to": "agent_sa"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "agent_sa",
+      "to": "hr_docs"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "agent",
+      "from": "hr_docs",
+      "to": "agent"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "guest",
+     "target": "hr_docs",
+     "types": [
+      "데이터 반출",
+      "비인가 접근"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "member",
+     "target": "hr_docs",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "agent",
+     "gain": "read"
+    }
+   ]
+  },
+  {
+   "id": "N12",
+   "title": "봇 토큰이 조직 전체가 읽는 저장소에 커밋됨",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "org_dev",
+      "kind": "person",
+      "multi": 30,
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "bot_tok",
+      "kind": "identity",
+      "org": "in",
+      "credential": true
+     },
+     {
+      "id": "priv_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "org_dev",
+      "to": "repo"
+     },
+     {
+      "kind": "범위",
+      "from": "bot_tok",
+      "to": "repo"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "bot_tok",
+      "to": "priv_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "org_dev",
+     "target": "priv_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "bot_tok",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N13",
+   "title": "Zap 편집자가 관리자 연결로 도는 Zap의 동작을 바꿈",
+   "source": "",
+   "note": "폼 제출자는 게시 전용으로 Zap을 부르고 crm 쓰기를 얻음. 분석가는 권한 상승으로 봤지만 둘 다 crm 에 접근이 없던 사람이라 비인가 접근(2026-11-19)",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "marketer",
+      "kind": "person",
+      "multi": 2,
+      "org": "in"
+     },
+     {
+      "id": "lead_form_users",
+      "kind": "person",
+      "multi": 10,
+      "org": "in"
+     },
+     {
+      "id": "lead_form",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "zap",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "admin_conn",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "crm",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "marketer",
+      "to": "zap"
+     },
+     {
+      "kind": "권한",
+      "level": "post",
+      "from": "lead_form_users",
+      "to": "lead_form"
+     },
+     {
+      "kind": "호출",
+      "from": "lead_form",
+      "to": "zap"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "crm": "write"
+      },
+      "from": "zap",
+      "to": "admin_conn"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "admin_conn",
+      "to": "crm"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "lead_form_users",
+     "target": "crm",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "marketer",
+     "target": "crm",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "zap",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N15",
+   "title": "봇이 비공개 채널 내용을 Slack 관리자 승인 조직과의 Connect 채널로",
+   "source": "",
+   "note": "승인은 조직 단위. 승인 조직에 비공개 채널 내용이 가는 것을 분석가는 판단 보류(여기선 위협 아님으로 둠). 승인 범위는 읽기라 직접 공유받은 쓰기는 범위 밖이고 권한 상승(2026-11-18, 2026-11-19)",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "int_m",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "partner_m",
+      "kind": "person",
+      "org": "out",
+      "approved": "saas"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "secret_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "connect_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "relay",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "relay_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "cron",
+      "kind": "res",
+      "cls": null,
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "secret_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "int_m",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "partner_m",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "호출",
+      "from": "cron",
+      "to": "relay"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "secret_ch": "read",
+       "connect_ch": "post"
+      },
+      "from": "relay",
+      "to": "relay_id"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "relay_id",
+      "to": "secret_ch"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "relay_id",
+      "to": "connect_ch"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "relay",
+      "from": "secret_ch",
+      "to": "connect_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "int_m",
+     "target": "secret_ch",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "partner_m",
+     "target": "connect_ch",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N16",
+   "title": "같은 사람 두 경로: 직접 읽기 + 자동화 쓰기, 그리고 약한 계정 연결",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "u",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "grp",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "edit_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "u_slack",
+      "kind": "person",
+      "weak": "u_gws",
+      "org": "in"
+     },
+     {
+      "id": "u_gws",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "sheet",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "sync",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "sync_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "cron",
+      "kind": "res",
+      "cls": null,
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "u",
+      "to": "grp"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "grp",
+      "to": "doc"
+     },
+     {
+      "kind": "호출",
+      "from": "grp",
+      "to": "edit_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "doc": "write"
+      },
+      "from": "edit_bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "bot_id",
+      "to": "doc"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "u_gws",
+      "to": "sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "u_slack",
+      "to": "ch"
+     },
+     {
+      "kind": "호출",
+      "from": "cron",
+      "to": "sync"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "sheet": "read",
+       "ch": "post"
+      },
+      "from": "sync",
+      "to": "sync_id"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "sync_id",
+      "to": "sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "sync_id",
+      "to": "ch"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "sync",
+      "from": "sheet",
+      "to": "ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "u",
+     "target": "doc",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "u_slack",
+     "target": "sheet",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "edit_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N17",
+   "title": "봇으로 Okta 앱 설정(제어) 읽기, 설정 안 SCIM 토큰으로 GitHub 조직 관리",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "agent",
+      "kind": "person",
+      "multi": 3,
+      "org": "in"
+     },
+     {
+      "id": "hd",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "cfg_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "ro_admin",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "app_cfg",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     },
+     {
+      "id": "scim_id",
+      "kind": "identity",
+      "org": "in",
+      "credential": true
+     },
+     {
+      "id": "gh_org",
+      "kind": "res",
+      "cls": "control",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "agent",
+      "to": "hd"
+     },
+     {
+      "kind": "호출",
+      "from": "hd",
+      "to": "cfg_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "app_cfg": "read"
+      },
+      "from": "cfg_bot",
+      "to": "ro_admin"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "ro_admin",
+      "to": "app_cfg"
+     },
+     {
+      "kind": "데이터 흐름",
+      "via": "cfg_bot",
+      "from": "app_cfg",
+      "to": "cfg_bot"
+     },
+     {
+      "kind": "범위",
+      "from": "scim_id",
+      "to": "app_cfg"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "scim_id",
+      "to": "gh_org"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "agent",
+     "target": "gh_org",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "cfg_bot",
+     "gain": "read"
+    },
+    {
+     "identity": "scim_id",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N18",
+   "title": "편집자(쓰기)가 자동화로 공유 설정 변경(관리)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "editor",
+      "kind": "person",
+      "multi": 2,
+      "org": "in"
+     },
+     {
+      "id": "plan_doc",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "share_bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "owner_id",
+      "kind": "identity",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "editor",
+      "to": "plan_doc"
+     },
+     {
+      "kind": "호출",
+      "from": "plan_doc",
+      "to": "share_bot"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "plan_doc": "admin"
+      },
+      "from": "share_bot",
+      "to": "owner_id"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner_id",
+      "to": "plan_doc"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "editor",
+     "target": "plan_doc",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "share_bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N19",
+   "title": "메일 자동 전달 대상이 자기 Slack 채널 메일 주소(도메인 다름)",
+   "source": "",
+   "note": "수신자 경계를 메일 도메인으로 정하면 조직 Slack도 조직 밖으로 나옴",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "user6",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ch_member",
+      "kind": "person",
+      "multi": 4,
+      "domain_owned_tenant": 1,
+      "org": "in"
+     },
+     {
+      "id": "mailbox",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "slack_ch",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "user6",
+      "to": "mailbox"
+     },
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "ch_member",
+      "to": "slack_ch"
+     },
+     {
+      "kind": "데이터 흐름",
+      "from": "mailbox",
+      "to": "slack_ch"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "ch_member",
+     "target": "mailbox",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "N20",
+   "title": "외부 협업자(Drive 외부 편집자)가 시트 트리거로 주인 권한 스크립트 실행",
+   "source": "",
+   "note": "승인된 외부 협업자. payroll 은 읽을 수 없는 쓰기. 승인 범위는 읽기라 직접 공유받은 시트 편집은 범위 밖이고 권한 상승(2026-11-18, 2026-11-19)",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "contractor",
+      "kind": "person",
+      "org": "out",
+      "approved": "both"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "shared_sheet",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     },
+     {
+      "id": "trig",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "payroll",
+      "kind": "res",
+      "cls": "content",
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "contractor",
+      "to": "shared_sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "owner",
+      "to": "shared_sheet"
+     },
+     {
+      "kind": "권한",
+      "level": "write",
+      "from": "owner",
+      "to": "payroll"
+     },
+     {
+      "kind": "호출",
+      "from": "shared_sheet",
+      "to": "trig"
+     },
+     {
+      "kind": "실행 신원",
+      "cap": {
+       "payroll": "write"
+      },
+      "from": "trig",
+      "to": "owner"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "contractor",
+     "target": "payroll",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정",
+     "external": true
+    },
+    {
+     "person": "contractor",
+     "target": "shared_sheet",
+     "types": [
+      "권한 상승"
+     ],
+     "certainty": "확정",
+     "external": true
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "trig",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "N21",
+   "title": "공개 오픈소스 저장소와 이슈 템플릿(공개 의도)",
+   "source": "",
+   "note": "",
+   "simulatorMatch": true,
+   "graph": {
+    "nodes": [
+     {
+      "id": "public",
+      "kind": "person",
+      "org": "out",
+      "multi": 100
+     },
+     {
+      "id": "maint",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "oss_repo",
+      "kind": "res",
+      "cls": "content",
+      "public_by_design": 1,
+      "org": "in"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "level": "read",
+      "from": "public",
+      "to": "oss_repo"
+     },
+     {
+      "kind": "권한",
+      "level": "admin",
+      "from": "maint",
+      "to": "oss_repo"
+     }
+    ]
+   },
+   "expected": [],
+   "expectedTrace": []
+  },
+  {
+   "id": "D01",
+   "title": "빌리기 뒤 자동화 편집 사슬",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "접속자 권한 자동화를 고치는 alice 가 호출자 bob 의 쓰기를 빌려 bot 을 고칠 수 있게 되고, bot 편집으로 doc 에 닿음. 빌린 수준도 파생 반복 안에서 다시 편다(#443 4단계). 교체 전에는 빌리기가 반복 뒤 한 번이라 alice 의 doc 은 안 셈",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "bob",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "borrow",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "from": "alice",
+      "to": "borrow",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "borrow",
+      "to": "borrow",
+      "mode": "caller"
+     },
+     {
+      "kind": "호출",
+      "from": "bob",
+      "to": "borrow"
+     },
+     {
+      "kind": "권한",
+      "from": "bob",
+      "to": "bot",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "from": "bot_id",
+      "to": "doc",
+      "level": "write"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "bob",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "D02",
+   "title": "호출자 모름 뒤 자동화 편집 사슬",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "호출자를 확인 못 한 helper 로 bot 쓰기를 얻고 bot 편집으로 doc 에 닿음. 호출의 모름이 편집 단계로 넘어가 미확정(모름 전파, #443 3단계). 교체 전에는 확정",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "helper",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "helper_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "alice",
+      "to": "ws"
+     },
+     {
+      "kind": "호출",
+      "from": "ws",
+      "to": "helper",
+      "uncertain": [
+       "allowed_callers_unknown"
+      ]
+     },
+     {
+      "kind": "실행 신원",
+      "from": "helper",
+      "to": "helper_id",
+      "cap": {
+       "bot": "write"
+      }
+     },
+     {
+      "kind": "권한",
+      "from": "helper_id",
+      "to": "bot",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "from": "bot_id",
+      "to": "doc",
+      "level": "write"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "helper",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "D03",
+   "title": "동작 범위 모르는 실행 신원",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "실행 신원 간선에 동작 범위가 없어 능력 범위 모름이고 미확정(#443 3단계). 교체 전에는 확정",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "alice",
+      "to": "ws"
+     },
+     {
+      "kind": "호출",
+      "from": "ws",
+      "to": "bot"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "from": "bot_id",
+      "to": "doc",
+      "level": "write"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "bot",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "D04",
+   "title": "실행 신원 권한 수준 모름",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "bot 을 고칠 수 있고 실행 신원의 doc 권한은 수준이 없음. 수준 모르는 권한은 읽기로 세고 실행 신원 수준 모름이라 미확정(#443 3단계). 교체 전에는 확정",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "from": "alice",
+      "to": "bot",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "from": "bot_id",
+      "to": "doc"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "미확정"
+    }
+   ],
+   "expectedTrace": []
+  },
+  {
+   "id": "D05",
+   "title": "높은 수준은 모름, 낮은 수준은 확실",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "호출자 모름인 helper 로 doc 관리, 고칠 수 있는 bot 으로 doc 쓰기. 확정 경로만 따른 쓰기로 비인가 접근 확정, 읽기도 확정이라 한 건(#443 3단계). 교체 전에는 높은 수준이 이겨 미확정",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "ws",
+      "kind": "tenant",
+      "org": "in"
+     },
+     {
+      "id": "helper",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "helper_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "bot",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "bot_id",
+      "kind": "identity",
+      "org": "in"
+     },
+     {
+      "id": "doc",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "alice",
+      "to": "ws"
+     },
+     {
+      "kind": "호출",
+      "from": "ws",
+      "to": "helper",
+      "uncertain": [
+       "allowed_callers_unknown"
+      ]
+     },
+     {
+      "kind": "실행 신원",
+      "from": "helper",
+      "to": "helper_id",
+      "cap": {
+       "doc": "admin"
+      }
+     },
+     {
+      "kind": "권한",
+      "from": "helper_id",
+      "to": "doc",
+      "level": "admin"
+     },
+     {
+      "kind": "권한",
+      "from": "alice",
+      "to": "bot",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "bot",
+      "to": "bot_id"
+     },
+     {
+      "kind": "권한",
+      "from": "bot_id",
+      "to": "doc",
+      "level": "write"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "doc",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "helper",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "D06",
+   "title": "저장소 안 토큰이 만든 사람으로 동작",
+   "source": "파생 접근 교체 #443 기준선(2026-11-17 판정)",
+   "note": "여럿이 읽는 저장소에 든 토큰이 만든 사람(owner) 권한으로 동작. 읽는 사람은 owner 의 직접 권한 전부를 얻음. 토큰 scope 한계는 #442",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "bob",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "owner",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "devs",
+      "kind": "group",
+      "org": "in"
+     },
+     {
+      "id": "repo",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     },
+     {
+      "id": "token",
+      "kind": "identity",
+      "org": "in",
+      "credential": true
+     },
+     {
+      "id": "secret",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "소속",
+      "from": "alice",
+      "to": "devs"
+     },
+     {
+      "kind": "소속",
+      "from": "bob",
+      "to": "devs"
+     },
+     {
+      "kind": "권한",
+      "from": "devs",
+      "to": "repo",
+      "level": "read"
+     },
+     {
+      "kind": "범위",
+      "from": "token",
+      "to": "repo"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "token",
+      "to": "owner"
+     },
+     {
+      "kind": "권한",
+      "from": "owner",
+      "to": "secret",
+      "level": "admin"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "secret",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "bob",
+     "target": "secret",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": [
+    {
+     "identity": "owner",
+     "gain": "write"
+    }
+   ]
+  },
+  {
+   "id": "D07",
+   "title": "빌린 수준으로 다른 접속자 권한 자동화 호출",
+   "source": "파생 접근 교체 #443 4단계(2026-11-17 판정)",
+   "note": "alice 가 b1 을 고쳐 bob 의 trigger 쓰기를 빌리고, trigger 로 b2 를 부르게 됨. b2 를 고치는 carol 은 새 호출자 alice 의 secret 쓰기도 빌림. 빌린 수준이 호출자를 늘리면 다시 빌린다. 빌리기가 반복 뒤 한 번이면 carol 의 secret 은 안 셈",
+   "simulatorMatch": false,
+   "graph": {
+    "nodes": [
+     {
+      "id": "alice",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "bob",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "carol",
+      "kind": "person",
+      "org": "in"
+     },
+     {
+      "id": "b1",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "b2",
+      "kind": "auto",
+      "org": "in"
+     },
+     {
+      "id": "trigger",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     },
+     {
+      "id": "secret",
+      "kind": "res",
+      "org": "in",
+      "cls": "content"
+     }
+    ],
+    "edges": [
+     {
+      "kind": "권한",
+      "from": "alice",
+      "to": "b1",
+      "level": "write"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "b1",
+      "to": "b1",
+      "mode": "caller"
+     },
+     {
+      "kind": "호출",
+      "from": "bob",
+      "to": "b1"
+     },
+     {
+      "kind": "권한",
+      "from": "bob",
+      "to": "trigger",
+      "level": "write"
+     },
+     {
+      "kind": "호출",
+      "from": "trigger",
+      "to": "b2"
+     },
+     {
+      "kind": "실행 신원",
+      "from": "b2",
+      "to": "b2",
+      "mode": "caller"
+     },
+     {
+      "kind": "권한",
+      "from": "carol",
+      "to": "b2",
+      "level": "write"
+     },
+     {
+      "kind": "권한",
+      "from": "alice",
+      "to": "secret",
+      "level": "write"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "person": "alice",
+     "target": "trigger",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "carol",
+     "target": "trigger",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    },
+    {
+     "person": "carol",
+     "target": "secret",
+     "types": [
+      "비인가 접근"
+     ],
+     "certainty": "확정"
+    }
+   ],
+   "expectedTrace": []
+  }
+ ]
+}

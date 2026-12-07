@@ -1,0 +1,49 @@
+format: im-pilot-profile/1
+scope: additive_runtime_projection
+provider: aws
+service: appflow
+object_type: AppFlowConnectorProfile
+interfaces: [Integration]
+identity:
+  primary:
+    - {name: id, expr: connectorProfileArn, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: AWS-APPFLOW-PROFILE-{id}
+runtime_identifiers:
+  primary: [id]
+  id: {stability: stable}
+runtime_rules:
+  - id: list
+    kind: object
+    sources:
+      - call: AWS-12
+        request: {kind: appflow_connector_profiles}
+        items: connectorProfileDetails
+    id_expr: connectorProfileArn
+    properties:
+      arn: connectorProfileArn
+      name: connectorProfileName
+      connector_type: connectorType
+      connection_mode: connectionMode
+      instance_url: InstanceUrl
+      bucket_name: BucketName
+      stage: Stage
+      account_name: AccountName
+      region: Region
+      role_arn: RoleArn
+    display:
+      any:
+        - connectorProfileName
+        - connectorProfileArn
+    relations:
+      - type: contained_in
+        source: $self
+        target: $tenant
+        basis: stated
+        require: [target]
+      - type: acts_as
+        source: $self
+        target: {type: IAMRole, lookup: arn, value: RoleArn}
+        basis: stated
+        require: [target]
