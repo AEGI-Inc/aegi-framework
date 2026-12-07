@@ -1959,7 +1959,7 @@ test('rateLimitWaitSeconds: Retry-After 우선, 없으면 x-rate-limit-reset, �
   )
 })
 
-test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를 Enterprise id 로 채우지 않으며 resolveSlackTeamId 로 재조회한다', async () => {
+test('Slack OAuth: team 이 비고 워크스페이스 조회 실패 시 SLACK_TEAM_ID 를 Enterprise id 로 채우지 않으며 resolveSlackTeamId 로 재조회한다', async () => {
   const { startOAuth, handleOAuthCallback, resolveSlackTeamId } = await import('../src/oauth.ts')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-slack-team-'))
   try {
@@ -1976,7 +1976,7 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
     )
     const state = new URL(started.authorizeUrl).searchParams.get('state')!
 
-    // team 비어 있고 enterprise 만 있으며 admin.teams.list / auth.test 모두 실패하는 콜백
+    // team 비어 있고 enterprise 만 있으며 auth.teams.list / auth.test 모두 실패하는 콜백
     const outcome = await handleOAuthCallback(
       new URLSearchParams({ code: 'slack-code', state }),
       {
@@ -1996,7 +1996,7 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
               },
             }
           }
-          if (req.url.includes('admin.teams.list')) {
+          if (req.url.includes('auth.teams.list')) {
             return { status: 200, headers: {}, body: { ok: false, error: 'missing_scope' } }
           }
           if (req.url.includes('auth.test')) {
@@ -2022,9 +2022,9 @@ test('Slack OAuth: team 이 비고 admin.teams.list 실패 시 SLACK_TEAM_ID 를
     assert.match(failed.reason ?? '', /워크스페이스 id 없음/)
     assert.equal(env.SLACK_TEAM_ID, undefined)
 
-    // 수집 직전 resolveSlackTeamId: admin.teams.list 성공 시 T... 저장
+    // 수집 직전 resolveSlackTeamId: auth.teams.list 성공 시 T... 저장
     const resolved = await resolveSlackTeamId(env, envFile, async req => {
-      if (req.url.includes('admin.teams.list')) {
+      if (req.url.includes('auth.teams.list')) {
         return { status: 200, headers: {}, body: { ok: true, teams: [{ id: 'T0EXAMPLE03' }] } }
       }
       return { status: 404, headers: {}, body: {} }
