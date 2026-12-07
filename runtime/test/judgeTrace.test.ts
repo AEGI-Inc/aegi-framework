@@ -34,10 +34,13 @@ test('추적성 상실은 기록에 남는 이름과 그 이름 뒤의 사람, �
   const t = judge(g).trace.find(x => x.identity === 'r1')!
   assert.deepEqual(t.runAs, ['bot'])
   // b 는 r2 만 부르지만 같은 이름(bot) 뒤에 숨는다. 사람마다 실제로 부르는 자동화와 그 자리
-  assert.deepEqual(t.callers.map(c => `${c.person}|${c.automation}|${c.via?.from}|${c.via?.how}`).sort(), ['a|r1|team|mem', 'b|r2|b|mem', 'owner|r1|owner|mem'])
-  assert.deepEqual([...t.automations].sort(), ['r1', 'r2'])
+  assert.deepEqual(t.callers.map(c => `${c.person}|${c.automation}|${c.via?.from}|${c.via?.how}`).sort(), ['a|r1|team|mem', 'owner|r1|owner|mem'])
+  assert.deepEqual(t.automations, ['r1'])
+  // 자동화마다 따로(2026-12-07 결정). b 는 r2 만 불러 r2 위협에 따로 있다
+  const t2 = judge(g).trace.find(x => x.identity === 'r2')!
+  assert.deepEqual(t2.callers.map(c => `${c.person}|${c.automation}`), ['b|r2'])
   const v = assemble(g, judge(g).threats, judge(g).trace).find(x => x.primaryType === '추적성 상실' && x.point === 'r1')!.trace!
-  assert.deepEqual(v.headcount, { people: 3, everyone: false })
+  assert.deepEqual(v.headcount, { people: 2, everyone: false })
 })
 
 test('자원 안 자격증명의 추적성 상실은 그 자원을 읽는 사람이 그 이름 뒤의 사람', () => {

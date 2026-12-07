@@ -11,6 +11,9 @@ import { parseToolArgs, type KgCall, type KgFact } from './chatProtocol'
 import { getStandardHistory, getStandardResults, type Item as StandardItem } from '../config-findings/standardResultsStore'
 import { remediationFor } from '../compliance/remediations'
 import { complianceForFinding } from '../compliance/findingCompliance'
+import { RISK_LABEL, type ThreatRisk } from '../model/threatRisk'
+import { SENSITIVITY_LABEL, sensitivityKinds, type ObjectSensitivity } from '../model/objectSensitivity'
+import { sensitivityTargets } from '../risk/sensitivityTargets'
 
 export interface CollectionContext {
   snapshotId?: string; createdAt?: string; providers?: readonly string[]; coverage?: CoverageFile
@@ -19,7 +22,12 @@ export interface CollectionContext {
 export interface InvestigationContext {
   dataset: ExceptionDataset; backend: 'remote' | 'local'; findings: readonly FindingV2[]
   handling: readonly ThreatHandling[]; remediation: readonly RemediationProgressRecord[]; exceptions: readonly ThreatException[]
+  /** 위협 위험도(지문 기준)와 경로 객체 개인정보 표시(객체 키 기준) */
+  risk: readonly ThreatRisk[]; sensitivity: readonly ObjectSensitivity[]
+  /** backend 와 달리 이 브라우저에만 두는 저장소(공개 데모의 위험도, 개인정보 표시) */
+  localSections?: readonly ('risk' | 'sensitivity')[]
 }
+const SECTION_LABEL: Record<string, string> = { handling: '위협 처리', remediation: '조치 진행', exceptions: '예외', risk: '위험도', sensitivity: '개인정보 표시' }
 type Fact = Omit<KgFact, 'id'>
 const text = (value: unknown, max = 300) => typeof value === 'string' ? value.slice(0, max) : null
 const validTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null
@@ -66,18 +74,24 @@ export async function investigationStatus(context: KgContext, call: KgCall, inde
   }
   const fingerprint = fingerprintOf(finding), historyOffset = Number(args.historyOffset ?? 0)
   const section = String(args.section ?? 'all'), offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 10)
-  const sections = [
-    { name: 'handling', endpoint: 'handling', items: source.handling },
-    { name: 'remediation', endpoint: 'remediation-progress', items: source.remediation },
-    { name: 'exceptions', endpoint: 'exceptions', items: source.exceptions },
+  // 개인정보 표시는 객체 기준이다. 이 위협의 경로 객체(대상과 데이터를 담는 경유 자원, 추적성 상실의 실행 근거 자원) 기록만 읽는다
+  const targets = sensitivityTargets(finding, context.graph), targetByKey = new Map(targets.map(t => [t.key, t]))
+  type StoreRecord = ThreatHandling | RemediationProgressRecord | ThreatException | ThreatRisk | ObjectSensitivity
+  const sections: Array<{ name: string; endpoint: string; items: readonly StoreRecord[]; backend: 'remote' | 'local' }> = [
+    { name: 'handling', endpoint: 'handling', items: source.handling, backend: source.backend },
+    { name: 'remediation', endpoint: 'remediation-progress', items: source.remediation, backend: source.backend },
+    { name: 'exceptions', endpoint: 'exceptions', items: source.exceptions, backend: source.backend },
+    { name: 'risk', endpoint: 'threat-risk', items: source.risk ?? [], backend: source.localSections?.includes('risk') ? 'local' as const : source.backend },
+    { name: 'sensitivity', endpoint: 'object-sensitivity', items: source.sensitivity ?? [], backend: source.localSections?.includes('sensitivity') ? 'local' as const : source.backend },
   ].filter(s => section === 'all' || section === s.name)
   const validItems = (items: unknown, section: string): boolean => Array.isArray(items) && items.every(item => item && typeof item === 'object'
-    && typeof item.fingerprint === 'string' && typeof item.dataset === 'string' && Array.isArray(item.history)
+    && typeof (section === 'sensitivity' ? item.objectKey : item.fingerprint) === 'string' && typeof item.dataset === 'string' && Array.isArray(item.history)
     && item.history.every((event: unknown) => event && typeof event === 'object' && typeof (event as { at?: unknown }).at === 'string')
     && (section !== 'remediation' || typeof item.remediationId === 'string' && Array.isArray(item.completedSteps) && item.completedSteps.every((step: unknown) => typeof step === 'string'))
-    && (section !== 'exceptions' || typeof item.id === 'string' && typeof item.reason === 'string'))
+    && (section !== 'exceptions' || typeof item.id === 'string' && typeof item.reason === 'string')
+    && (section !== 'risk' || typeof item.level === 'string'))
   const reads = await Promise.all(sections.map(async store => {
-    if (source.backend === 'local') {
+    if (store.backend === 'local') {
       const available = validItems(store.items, store.name)
       return { ...store, available, items: available ? store.items : [], checkedAt: null }
     }
@@ -93,23 +107,34 @@ export async function investigationStatus(context: KgContext, call: KgCall, inde
     }
   }))
   signal.throwIfAborted()
-  // 목적지 전체 예외는 등록한 위협과 지문이 달라도 이 위협의 조직 밖 목적지에 걸리면 이 위협의 기록이다
+  // 목적지 전체 예외는 등록한 위협과 지문이 달라도 이 위협의 조직 외부 목적지에 걸리면 이 위협의 기록이다
   const destinations = new Set(destinationKeysOf(finding))
-  const mine = (item: (typeof reads)[number]['items'][number]) => item.fingerprint === fingerprint
-    || ('scope' in item && item.scope === 'destination' && !!item.subjectKey && destinations.has(item.subjectKey))
+  const mine = (item: StoreRecord) => 'objectKey' in item ? targetByKey.has(item.objectKey)
+    : item.fingerprint === fingerprint || ('scope' in item && item.scope === 'destination' && !!item.subjectKey && destinations.has(item.subjectKey))
   const records = reads.flatMap(store => store.items.filter(item => item.dataset === source.dataset && mine(item)).map(item => ({ store: store.name, item })))
   records.sort((a, b) => String(b.item.updatedAt ?? '').localeCompare(String(a.item.updatedAt ?? '')) || ('id' in a.item ? a.item.id : 'remediationId' in a.item ? a.item.remediationId : '').localeCompare('id' in b.item ? b.item.id : 'remediationId' in b.item ? b.item.remediationId : ''))
+  // 위험도 기록이 없으면 미지정이다. 조회 불가와 다르다. 개인정보 표시는 경로 객체 중 표시된 수를 적는다
+  const riskRecord = records.find(r => r.store === 'risk')?.item as ThreatRisk | undefined
+  const marked = records.filter(r => r.store === 'sensitivity' && sensitivityKinds(r.item as ObjectSensitivity).length > 0).length
+  const storeLine = (store: (typeof reads)[number]) => !store.available ? '조회 불가'
+    : store.name === 'risk' ? RISK_LABEL[riskRecord?.level ?? 'unset'] ?? '미확인'
+      : store.name === 'sensitivity' ? `경로 객체 ${targets.length}개 중 ${marked}개 표시`
+        : `${records.filter(r => r.store === store.name).length}건`
+  const storeSource = (store: (typeof reads)[number]) => store.backend === 'remote' ? 'team' : 'browser'
   const scope: Fact = { kind: 'reference', ref: 'investigation:scope', label: '처리 기록 조회 범위', state: reads.some(s => !s.available) ? 'unknown' : undefined,
-    detail: `${source.backend === 'remote' ? '팀 공용 저장소' : '이 브라우저 저장소'}의 기록입니다. 조회하지 못한 저장소를 기록 0건으로 해석하지 마세요.\n${reads.map(store => `${({ handling: '위협 처리', remediation: '조치 진행', exceptions: '예외' } as Record<string, string>)[store.name]}: ${store.available ? `${records.filter(r => r.store === store.name).length}건` : '조회 불가'}`).join('\n')}`,
+    detail: `${reads.every(s => s.backend === 'remote') ? '팀 공용 저장소의 기록입니다' : reads.every(s => s.backend === 'local') ? '이 브라우저 저장소의 기록입니다' : '저장소마다 팀 공용 또는 이 브라우저 기록입니다'}. 조회하지 못한 저장소를 기록 0건으로 해석하지 마세요.\n${reads.map(store => `${SECTION_LABEL[store.name]}${reads.some(s => s.backend !== store.backend) ? `(${store.backend === 'remote' ? '팀 공용' : '이 브라우저'})` : ''}: ${storeLine(store)}`).join('\n')}`,
     data: { findingId: finding.id, source: source.backend === 'remote' ? 'team' : 'browser', findingFound: true,
-      stores: reads.map(store => ({ section: store.name, available: store.available, checkedAt: store.checkedAt, total: store.available ? records.filter(r => r.store === store.name).length : null })),
+      stores: reads.map(store => ({ section: store.name, source: storeSource(store), available: store.available, checkedAt: store.checkedAt, total: store.available ? records.filter(r => r.store === store.name).length : null,
+        ...(store.name === 'risk' ? { level: store.available ? riskRecord?.level ?? 'unset' : null } : {}),
+        ...(store.name === 'sensitivity' ? { pathObjects: targets.length, marked: store.available ? marked : null } : {}) })),
       total: reads.every(s => s.available) ? records.length : null, knownTotal: records.length, offset, nextOffset: null as number | null, historyOffset } }
   facts.push(scope)
   let returned = 0, historyTruncated = false
   for (const { store, item } of records.slice(offset, offset + limit)) {
-    const history = item.history.slice().reverse().slice(historyOffset, historyOffset + 5).map(h => ({ at: text(h.at, 64),
-      state: text('state' in h ? h.state : 'status' in h ? h.status : h.action, 80), actor: text(h.actor, 40),
-      ...('owner' in h ? { owner: text(h.owner, 40) } : {}), ...('note' in h ? { note: text(h.note) } : {}) }))
+    const history = (item.history as ReadonlyArray<StoreRecord['history'][number]>).slice().reverse().slice(historyOffset, historyOffset + 5).map(h => ({ at: text(h.at, 64),
+      state: text('state' in h ? h.state : 'status' in h ? h.status : 'action' in h ? h.action : 'level' in h ? h.level
+        : 'personal' in h ? sensitivityKinds(h).map(k => SENSITIVITY_LABEL[k]).join(', ') || '표시 없음' : null, 80), actor: text(h.actor, 40),
+      ...('owner' in h ? { owner: text(h.owner, 40) } : {}), ...('note' in h ? { note: text(h.note) } : {}), ...('reason' in h ? { reason: text(h.reason) } : {}) }))
     const nextHistoryOffset = historyOffset + history.length < item.history.length ? historyOffset + history.length : null
     let data: Record<string, unknown>, id: string, description: string
     if (store === 'handling') {
@@ -121,6 +146,15 @@ export async function investigationStatus(context: KgContext, call: KgCall, inde
       description = `조치 진행: ${REMEDIATION_STATUS_LABEL[r.status] ?? '미확인'}\n담당자: ${text(r.owner, 40) ?? '미기록'}\n기한: ${text(r.due, 64) ?? '미기록'}\n검증자: ${text(r.verifiedBy, 40) ?? '미기록'}\n검증 시각: ${text(r.verifiedAt, 64) ?? '미기록'}\n완료 단계: ${r.completedSteps?.length ?? 0}개`
       data = { remediationId: text(r.remediationId, 120), status: text(r.status, 80), owner: text(r.owner, 40), due: text(r.due, 64),
         verifiedBy: text(r.verifiedBy, 40), verifiedAt: text(r.verifiedAt, 64), completedSteps: r.completedSteps?.slice(0, 10).map(s => text(s, 80)) ?? [], completedStepsTotal: r.completedSteps?.length ?? 0, completedStepsTruncated: (r.completedSteps?.length ?? 0) > 10 }
+    } else if (store === 'risk') {
+      const r = item as ThreatRisk; id = 'risk'
+      description = `위험도: ${RISK_LABEL[r.level] ?? '미확인'}\n이유: ${text(r.reason) ?? '미기록'}\n마지막 변경자: ${text(r.updatedBy, 40) ?? '미기록'}`
+      data = { level: text(r.level, 20), reason: text(r.reason), updatedBy: text(r.updatedBy, 40) }
+    } else if (store === 'sensitivity') {
+      const o = item as ObjectSensitivity, target = targetByKey.get(o.objectKey); id = o.objectKey
+      const kinds = sensitivityKinds(o).map(k => SENSITIVITY_LABEL[k])
+      description = `객체: ${text(target?.name ?? o.name, 200) ?? '이름 미확인'}\n위치: ${target?.role ?? '미확인'}\n표시: ${kinds.join(', ') || '표시 없음'}\n마지막 변경자: ${text(o.updatedBy, 40) ?? '미기록'}`
+      data = { objectKey: text(o.objectKey, 512), name: text(target?.name ?? o.name, 200), role: target?.role ?? null, personal: o.personal === true, sensitive: o.sensitive === true, uniqueId: o.uniqueId === true, updatedBy: text(o.updatedBy, 40) }
     } else {
       const e = item as ThreatException; id = e.id
       let applicability = 'unknown', reviewReasons: string[] = []
@@ -129,8 +163,11 @@ export async function investigationStatus(context: KgContext, call: KgCall, inde
       data = { exceptionId: text(e.id, 120), scope: text(e.scope, 80), subjectKey: text(e.subjectKey, 512), reasonCategory: text(e.reasonCategory, 80), reason: text(e.reason),
         actor: text(e.actor, 40), approver: text(e.approver, 40), expiresAt: text(e.expiresAt, 64), revokedAt: text(e.revokedAt, 64), applicability, reviewReasons: reviewReasons.slice(0, 8).map(r => text(r)) }
     }
-    const fact: Fact = { kind: 'reference', ref: `investigation:${store}:${id}`.slice(0, 512), label: `${finding.id} ${{ handling: '위협 처리', remediation: '조치 진행', exceptions: '예외' }[store] ?? '처리'} 기록`,
-      detail: `${finding.title}\n저장소: ${source.backend === 'remote' ? '팀 공용' : '이 브라우저'}\n${description}\n최근 이력:\n${history.map(h => `${h.at ?? '시각 미확인'}: ${({ ...HANDLING_LABEL, ...REMEDIATION_STATUS_LABEL, created: '등록', extended: '연장', edited: '수정', revoked: '취소', reapplied: '재적용' } as Record<string, string>)[h.state ?? ''] ?? '상태 미확인'}, ${h.actor ?? '처리자 미기록'}`).join('\n')}${nextHistoryOffset !== null ? '\n추가 이력이 있습니다.' : ''}`,
+    const storeBackend = reads.find(r => r.name === store)?.backend ?? source.backend
+    const stateLabel = (state: string | null) => store === 'sensitivity' ? state ?? '상태 미확인'
+      : ({ ...HANDLING_LABEL, ...REMEDIATION_STATUS_LABEL, ...(store === 'risk' ? RISK_LABEL : {}), created: '등록', extended: '연장', edited: '수정', revoked: '취소', reapplied: '재적용' } as Record<string, string>)[state ?? ''] ?? '상태 미확인'
+    const fact: Fact = { kind: 'reference', ref: `investigation:${store}:${id}`.slice(0, 512), label: `${finding.id} ${SECTION_LABEL[store] ?? '처리'} 기록`,
+      detail: `${finding.title}\n저장소: ${storeBackend === 'remote' ? '팀 공용' : '이 브라우저'}\n${description}\n최근 이력:\n${history.map(h => `${h.at ?? '시각 미확인'}: ${stateLabel(h.state)}, ${h.actor ?? '처리자 미기록'}`).join('\n')}${nextHistoryOffset !== null ? '\n추가 이력이 있습니다.' : ''}`,
       data: { ...data, section: store, findingId: finding.id, updatedAt: text(item.updatedAt, 64), history, totalHistory: item.history.length, nextHistoryOffset } }
     if (JSON.stringify([...facts, fact]).length > 12_000) break
     facts.push(fact); returned++; historyTruncated ||= nextHistoryOffset !== null || data.completedStepsTruncated === true

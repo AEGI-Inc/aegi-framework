@@ -15,8 +15,8 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
   const plan = parseAssistantPlan(value)
   if (!plan) return empty('질문 해석 결과가 올바르지 않습니다. 다시 질문해 주세요.')
   if (plan.intent === 'conversation') return empty(plan.answer || '확인할 계정이나 자원을 적어 주세요.')
-  if (plan.intent === 'unsupported') return empty('객체 검색, 동일인 연결, 탐지 이유, 권한 분석, 경로 탐색, 조치 추천을 질문할 수 있습니다. 대상이나 탐지 결과를 구체적으로 적어 주세요.')
-  if (plan.intent === 'access_analyze' || plan.intent === 'path_lookup' || plan.intent === 'remediation_suggest' || plan.intent === 'credential_risk') {
+  if (plan.intent === 'unsupported') return empty('객체 검색, 동일인 연결, 탐지 이유, 권한 분석, 경로 탐색을 질문할 수 있습니다. 대상이나 탐지 결과를 구체적으로 적어 주세요.')
+  if (plan.intent === 'access_analyze' || plan.intent === 'path_lookup' || plan.intent === 'credential_risk') {
     return runExtendedQuery(graph, store, findings, plan, selectedKey, options,
       findingId => runAssistantQuery(graph, store, findings, { intent: 'finding_explain', findingId }))
   }

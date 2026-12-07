@@ -95,6 +95,8 @@ export function fromEdge(src: VocabSource, e: Edge): VocabEdge {
     }
   } else if (name === '실행 신원' || name === '효과') {
     level = WRITE
+    // 실행이 만든 객체의 효과는 담은 곳에 게시만 한 것(edges.ts addEffect)
+    if (name === '효과' && e.postOnly) postOnly = true
   } else if (name === '데이터 흐름') {
     level = READ
   }

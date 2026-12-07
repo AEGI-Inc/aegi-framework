@@ -70,7 +70,7 @@ function runThreatV2(objects: FixtureObject[], relations: FixtureRelation[], lin
   return { graph, g, judged, threatsV2 }
 }
 
-test('1. Cross-SaaS Shadow IAM: Okta 비활성화 뒤 남은 Salesforce·Snowflake·M365 활성 계정이 ThreatV2 비인가 접근으로 판정 (SC-M365-04, SC-SF-03, SC-SNOW-03)', () => {
+test('1. Cross-SaaS Shadow IAM: Okta 비활성화 뒤 남은 Salesforce·Snowflake·M365 활성 계정이 ThreatV2 비인가 접근과 데이터 반출로 판정 (SC-M365-04, SC-SF-03, SC-SNOW-03)', () => {
   const objects: FixtureObject[] = [
     mkObj('OKTA-T', 'okta', 'Tenant', ['Tenant']),
     mkObj('OKTA-EX', 'okta', 'User', ['Principal'], { principal_kind: 'human', status: 'SUSPENDED', account_state: 'suspended' }),
@@ -99,11 +99,11 @@ test('1. Cross-SaaS Shadow IAM: Okta 비활성화 뒤 남은 Salesforce·Snowfla
   ]
 
   const { threatsV2 } = runThreatV2(objects, relations, links)
-  const sfThreat = threatsV2.find(t => t.targets.includes('SF-OPP') && t.primaryType === '비인가 접근')
-  const snowThreat = threatsV2.find(t => t.targets.includes('SNOW-TBL') && t.primaryType === '비인가 접근')
-  assert.ok(sfThreat, 'Okta 비활성화 뒤 남은 활성 Salesforce 계정의 기회 열람이 ThreatV2 비인가 접근으로 나와야 한다')
+  const sfThreat = threatsV2.find(t => t.targets.includes('SF-OPP') && t.primaryType === '데이터 반출' && t.types.includes('비인가 접근'))
+  const snowThreat = threatsV2.find(t => t.targets.includes('SNOW-TBL') && t.primaryType === '데이터 반출' && t.types.includes('비인가 접근'))
+  assert.ok(sfThreat, 'Okta 비활성화 뒤 남은 활성 Salesforce 계정의 기회 열람이 ThreatV2 비인가 접근과 데이터 반출로 나와야 한다(퇴사자는 조직 밖, 2026-12-07 결정)')
   assert.equal(sfThreat.certainty, '확정')
-  assert.ok(snowThreat, 'Okta 비활성화 뒤 남은 활성 Snowflake 계정의 테이블 조회가 ThreatV2 비인가 접근으로 나와야 한다')
+  assert.ok(snowThreat, 'Okta 비활성화 뒤 남은 활성 Snowflake 계정의 테이블 조회가 ThreatV2 비인가 접근과 데이터 반출로 나와야 한다(퇴사자는 조직 밖, 2026-12-07 결정)')
   assert.equal(snowThreat.certainty, '확정')
 })
 

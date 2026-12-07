@@ -1,6 +1,7 @@
 import type { BlastMode } from '../detection/v2/blastRadius'
 import type { FindingV2 } from '../model/findingV2'
-import { cutOutcome } from '../findings/threatV2'
+import { cutOutcome, cutSentences } from './cutLines'
+import type { GraphStoreV2 } from '../model/graph'
 import { fingerprintOf } from '../exceptions/applyExceptions'
 import type { ScenarioGraph } from '../scenario-builder/scenarioGraph'
 import type { LeakPath, UsePath } from './playgroundSearch'
@@ -37,13 +38,13 @@ export interface Card {
 }
 
 /** 엔진이 게시한 위협 가운데 이 경로의 연동 지점을 판정한 것. 대상까지 같은 위협, 조치 지점 있는 위협 우선 */
-function matchFinding(findings: FindingV2[], nodes: string[]): Card['finding'] {
+function matchFinding(graph: GraphStoreV2, findings: FindingV2[], nodes: string[]): Card['finding'] {
   const target = nodes[nodes.length - 1]
   const onPath = new Set(nodes.slice(1))
   const rank = (f: FindingV2) => Number(f.threatPath!.target === target || (f.threatTargets ?? []).includes(target)) * 2 + Number(!!f.threatCuts?.length)
   const hit = findings.filter(f => f.ruleId === 'threat-v2' && f.threatPath && onPath.has(f.threatPath.point)).sort((a, b) => rank(b) - rank(a))[0]
   if (!hit) return undefined
-  return { id: hit.id, fingerprint: fingerprintOf(hit), title: hit.title, types: hit.threatHeadline?.types ?? [...new Set((hit.threatSubjects ?? []).flatMap(x => x.types))], cuts: (hit.threatCuts ?? []).map(c => ({ title: c.title, action: c.action, outcome: cutOutcome(c), verified: c.verified })) }
+  return { id: hit.id, fingerprint: fingerprintOf(hit), title: hit.title, types: hit.threatHeadline?.types ?? [...new Set((hit.threatSubjects ?? []).flatMap(x => x.types))], cuts: cutSentences(hit, graph).map(c => ({ title: c.title, action: c.action, outcome: cutOutcome(c), verified: c.verified })) }
 }
 
 export function cardFromUse(sg: ScenarioGraph, findings: FindingV2[], p: UsePath): Card {
@@ -51,7 +52,7 @@ export function cardFromUse(sg: ScenarioGraph, findings: FindingV2[], p: UsePath
   const nodes = p.steps.map(s => s.key)
   const start = nodes[0]
   const target = nodes[nodes.length - 1]
-  const finding = e ? matchFinding(findings, nodes) : undefined
+  const finding = e ? matchFinding(sg.graph, findings, nodes) : undefined
   const rows = useRows(sg, p)
   const tactics = new Set<TacticId>()
   for (const x of p.effects) { const t = tacticOf(x.kind); if (t) tactics.add(t) }

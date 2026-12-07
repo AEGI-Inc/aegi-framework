@@ -59,7 +59,7 @@ function nodeOf(ix: EdgeIndex, key: string, inputs: ThreatInputs): JudgeNode {
   }
   if (ix.has(key, 'Principal')) return { kind: 'identity' }
   if (ix.has(key, 'Resource')) return { kind: 'res', cls: 'content', ...(inputs.publicByDesign?.has(key) ? { public_by_design: true } : {}) }
-  // 요청을 받는 주소만 있는 연동 지점(Slack 명령 등)은 처리 코드가 수집 밖 서버에 있어 동작 범위를 모른다(judge.ts 정해진 동작)
+  // 요청을 받는 주소만 있는 연동 지점(Slack 명령 등)은 처리 코드가 수집 밖 서버에 있다. 호출되면 auto 로 바뀌고 조치 규칙이 이벤트 자동화와 구분한다(cuts.ts)
   if (CONTROL.some(i => ix.has(key, i))) return { kind: 'res', cls: 'control', ...(ix.has(key, 'Endpoint') && !ix.has(key, 'Automation') ? { outsideLogic: true as const } : {}) }
   return { kind: 'identity' }
 }

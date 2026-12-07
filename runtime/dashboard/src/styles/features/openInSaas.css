@@ -1,0 +1,28 @@
+/* 객체를 그 SaaS 화면에서 여는 단추 (src/links/OpenInSaasButton.tsx) */
+.open-in-saas {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 0;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm, 13px);
+  font-weight: var(--font-weight-medium, 600);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.open-in-saas:hover {
+  border-color: var(--color-select);
+}
+.open-in-saas:focus-visible {
+  outline: 2px solid var(--color-select);
+  outline-offset: 1px;
+}
+@media print {
+  .open-in-saas {
+    display: none;
+  }
+}

@@ -65,8 +65,8 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
   const path = finding.threatPath
   if (!gap || !path) return null
   const people = vennPeople(finding, graph)
-  const targets = finding.threatTargets ?? []
-  const target = targets.length > 1 ? `${keyName(path.target, graph)} 아래 ${targets.length}개` : keyName(path.target, graph)
+  // 위협 제목과 같은 대상 글(Salesforce 조직 "AEGI Inc."). 대상이 연동 지점 자신이면 그 이름
+  const target = finding.threatTargetLabel ?? keyName(path.target, graph)
   const realTarget = realKey(path.target)
   const provider = realTarget ? (graph.objectsByKey.get(realTarget)?.canonical.provider as Provider | undefined) : undefined
   return (
@@ -97,7 +97,7 @@ export default function ThreatAccessGapPanel({ finding, graph, embedded = false 
         <span><i className="lg-integration" /> 파생 접근</span>
         <span><i className="lg-gap" /> 권한 없는 접근자, 권한 초과 접근자</span>
         <span><i className="lg-approx" /> 미확정</span>
-        <span><i className="lg-excluded" /> 관리자, 승인됨, 공개 접수, 정해진 동작, 담당</span>
+        <span><i className="lg-excluded" /> 관리자, 승인됨, 공개 접수, 담당</span>
       </div>
       <PeopleTable people={people} point={keyName(path.point, graph)} />
       <EveryoneLine finding={finding} />

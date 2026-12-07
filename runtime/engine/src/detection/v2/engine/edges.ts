@@ -28,7 +28,7 @@ import { RELATION_EFFECTS } from '../../../ontology/generated'
 import { EVERYONE, RelationEffectReader, relationRoleCapability, type RelationEmit } from './relationEffects'
 import { buildSemanticEdges, semanticMode, type SemanticFact } from './semantic/facts'
 import { assignmentCaps, rankOf } from './semantic/capability'
-import { buildCeilings, edgeCaps, type Ceiling } from './semantic/ceiling'
+import { allows, buildCeilings, edgeCaps, needOf, type Ceiling } from './semantic/ceiling'
 
 /** 누구나 (anyone 공유 · 폼 응답자). 관계 효과 표 읽기(relationEffects.ts)와 같이 쓴다 */
 export { EVERYONE }
@@ -188,6 +188,8 @@ export class EdgeIndex {
       for (const r of draft.refs) if (!prev.refs.some(x => x.type === r.type && x.id === r.id)) prev.refs.push(r)
       if (draft.grantSource === 'config' && prev.grantSource !== 'config') prev.grantSource = 'config'
       if (draft.tenantGrant && !prev.tenantGrant) prev.tenantGrant = draft.tenantGrant
+      // 효과: 기존 내용을 고친 근거가 하나라도 있으면 게시 전용이 아니다
+      if (prev.postOnly && !draft.postOnly) delete prev.postOnly
       // 의미 층: 같은 세기의 두 사실이면 능력을 합친다(한쪽이 세기뿐이면 세기에서 편 목록)
       // 아래로 내려가는 능력: 한쪽만 줄였으면 다른 쪽의 능력 전부와 합친다(줄이지 않은 근거가 있으면 그만큼 내려간다)
       if (prev.capsBelow || draft.capsBelow) prev.capsBelow = [...new Set([...(prev.capsBelow ?? edgeCaps(prev) ?? []), ...(draft.capsBelow ?? edgeCaps(draft) ?? [])])]
@@ -627,9 +629,16 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
   }
 
   const effects = new Map<string, Set<string>>() // actor → 효과 객체
-  const addEffect = (actor: string, target: string, ref: EdgeRef, label = '실제 변경') => {
+  /** 실행이 새로 만든 객체의 효과. 담은 곳으로 옮기는 일은 실행 신원 간선이 다 생긴 뒤(맨 끝 addMadeEffects)에 한다 */
+  const made: Array<{ actor: string; target: string; ref: EdgeRef; label: string }> = []
+  /**
+   * 실행이 바꾼 객체(target)에 효과 간선. created 는 실행이 새로 만든 객체(전송된 메시지, 결과물 PR, 커밋, 그 후속 커밋)다.
+   * 만든 객체는 아래 addMadeEffects 가 담은 곳으로 옮긴다. effects 목록에는 만든 객체 자체를 적는다(후속 생성, 자격증명 사용, 명의 연결이 객체로 대조한다)
+   */
+  const addEffect = (actor: string, target: string, ref: EdgeRef, label = '실제 변경', created = false) => {
     if (!exists(target)) return
-    ix.add({ kind: 'E', from: actor, to: target, observed: true, refs: [ref], label })
+    if (created) made.push({ actor, target, ref, label })
+    else ix.add({ kind: 'E', from: actor, to: target, observed: true, refs: [ref], label })
     const set = effects.get(actor) ?? new Set<string>()
     set.add(target)
     effects.set(actor, set)
@@ -650,6 +659,12 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
         const guessed = (l.attributes as { basis?: string } | undefined)?.basis === 'inferred' ? ['input_inferred'] : []
         ix.add({ kind: 'F', from: l.from.id, to, observed: true, uncertain: guessed, refs: [ref], label: guessed.length ? '입력으로 사용 추정' : '입력으로 사용됨' })
         ix.add({ kind: 'T', from: l.from.id, to, mode: 'input', observed: true, uncertain: guessed, refs: [ref], label: '입력자가 결과에 영향' })
+        // 목록에 없는 스크립트(GW-16)는 묶인 파일을 API 로 알 수 없다. 목록 API 에 안 나오는 스크립트는 파일에 묶인 스크립트라,
+        // 정규화가 추정한 입력 파일을 묶인 자원으로도 본다: 그 파일 편집자가 코드를 고친다(목록에 있는 스크립트의 parentId 와 같은 간선)
+        const target = ix.obj(to)
+        const bound = CONTAINER_BOUND_AUTOMATIONS.some(c => c.provider === ix.provider(to) && c.objectType === ix.type(to))
+        if (guessed.length && bound && target?.canonical.properties.unlisted === true)
+          ix.add({ kind: 'T', from: l.from.id, to, mode: 'modify', uncertain: guessed, refs: [ref, { type: 'model', id: 'container_bound' }], label: '묶인 파일 편집자 코드 수정 가능 추정' })
         break
       }
       case 'delivered_to':
@@ -744,7 +759,7 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
         ix.add({ kind: 'T', from: context, to: actor, mode: 'input', observed: true, refs: [ref], label: '입력자가 결과에 영향' })
       }
       for (const r of [str(a.result_pull_request), str(a.result_commit)].filter(exists)) {
-        addEffect(actor, r, ref)
+        addEffect(actor, r, ref, '실제 변경', true)
         ix.add({ kind: 'F', from: actor, to: r, observed: true, uncertain: ['derived_content_unverified'], refs: [ref], label: '결과물 생성' })
       }
     } else if (o.kind === 'delivery') {
@@ -761,7 +776,7 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
       const msg = str(a.destination_message)
       if (exists(msg)) {
         if (exists(w)) ix.add({ kind: 'F', from: w, to: msg, observed: true, uncertain: withData, refs: [ref], label: '메시지로 게시됨' })
-        addEffect(x, msg, ref, '메시지 게시')
+        addEffect(x, msg, ref, '메시지 게시', true)
       }
       const form = str(a.source_form)
       if (exists(form) && a.trigger === 'form_submit') ix.add({ kind: 'T', from: form, to: x, mode: 'input', observed: true, refs: [ref], label: '폼 제출로 실행 트리거' })
@@ -780,7 +795,7 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
 
   // 효과는 이어서 만들어진 객체로도 번진다 (PR → 커밋)
   for (const [from, to, ref] of producedObjects) {
-    for (const [actor, set] of effects) if (set.has(from)) addEffect(actor, to, ref)
+    for (const [actor, set] of effects) if (set.has(from)) addEffect(actor, to, ref, '실제 변경', true)
   }
 
   // 자격증명 사용 → 그 자격증명을 쓴 행위자 (확실히 이으면 행위자 → 주인 목록에 적어 둔다)
@@ -812,6 +827,34 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
         ix.add({ kind: 'A', from: actor, to: p, observed: true, refs: [{ type: 'evidence', id: `attributed:${t}` }], label: '이 주체 명의로 결과 기록' })
       }
     }
+  }
+
+  addMadeEffects(ix, made)
+}
+
+/**
+ * 실행이 새로 만든 객체(전송된 메시지, 결과물 PR, 커밋)의 효과(2026-12-07 결정). 만든 객체는 그 실행이 고칠 수 있는 대상이 아니라
+ * 담은 곳에 하나 더 넣은 흔적이라, 효과를 담은 곳(contained_in 의 대상, 테넌트 제외)에 게시 전용(postOnly)으로 붙인다.
+ * 실행 신원(웹훅, 봇 계정)이 담은 곳이나 그 위 범위에 확실한 쓰기 권한을 가지면 그 길이 효과를 설명해 효과 간선을 두지 않는다.
+ * 효과 간선을 또 두면 실행 신원을 끊는 조치가 닫히지 않는다. 담은 곳을 모르면 그 객체에 붙인다
+ */
+function addMadeEffects(ix: EdgeIndex, made: ReadonlyArray<{ actor: string; target: string; ref: EdgeRef; label: string }>): void {
+  if (!made.length) return
+  const containers = new Map<string, string[]>()
+  for (const rel of ix.graph.relationsByKey.values()) {
+    if (rel.relationType !== 'contained_in' || !ix.obj(rel.targetKey) || ix.isTenant(rel.targetKey)) continue
+    containers.set(rel.sourceKey, [...new Set([...(containers.get(rel.sourceKey) ?? []), rel.targetKey])])
+  }
+  const write = needOf('write')
+  const posts = (g: Edge) => g.refs.some(r => r.type === 'relation' && ix.graph.relationsByKey.get(r.id)?.relationType === 'receives_into')
+  const viaIdentity = (actor: string, c: string) => {
+    const scopes = new Set([c, ...parents(ix, c)])
+    return ix.outOf(actor, 'A').some(a => !a.uncertain.length && ix.outOf(a.to, 'G').some(g => !g.uncertain.length && scopes.has(g.to) && (posts(g) || allows(edgeCaps(g), g.rank, write))))
+  }
+  for (const { actor, target, ref, label } of made) {
+    const up = containers.get(target) ?? []
+    if (!up.length) ix.add({ kind: 'E', from: actor, to: target, observed: true, refs: [ref], label })
+    for (const c of up) if (!viaIdentity(actor, c)) ix.add({ kind: 'E', from: actor, to: c, observed: true, postOnly: true, refs: [ref], label })
   }
 }
 

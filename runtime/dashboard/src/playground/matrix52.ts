@@ -81,7 +81,7 @@ export const CELLS: MatrixCell[] = [
   c('exfiltration', 'T1700', 'AI 이용 반출', 'cond', 'AI 에이전트, 커넥터 수집 시'),
   c('exfiltration', 'T1048', '다른 프로토콜 반출', 'blind', '네트워크 기록'),
   c('exfiltration', 'T1567', '웹 서비스 반출', 'path', '회사 밖 주소 도달'),
-  c('exfiltration', 'T1537', '클라우드 계정 이전', 'path', '조직 밖 공유'),
+  c('exfiltration', 'T1537', '클라우드 계정 이전', 'path', '조직 외부 공유'),
   c('impact', 'T1531', '계정 접근 제거', 'path', '계정 관리 권한 도달'),
   c('impact', 'T1657', '금전 탈취', 'blind', '결제 정보'),
   c('impact', 'T1496', '자원 탈취', 'blind', '사용량, 과금 정보'),
@@ -122,7 +122,7 @@ const TEMPLATES: Record<string, Template> = {
   T1213: { start: { kind: 'person', ...any }, via: [], target: { asset: 'record', ...any }, result: 'read' },
   T1700: { start: { kind: 'person', ...any }, via: [{ method: 'automation', saas: ANY }], target: { asset: 'outside', ...any }, result: 'read', memo: '경유 자동화가 AI 에이전트, 커넥터인 경우' },
   T1567: { start: { kind: 'person', ...any }, via: [{ method: 'automation', saas: ANY }], target: { asset: 'outside', ...any }, result: 'read' },
-  T1537: { start: { kind: 'person', ...any }, via: [], target: { asset: 'outside', ...any }, result: 'read', memo: '조직 밖 계정으로 공유' },
+  T1537: { start: { kind: 'person', ...any }, via: [], target: { asset: 'outside', ...any }, result: 'read', memo: '조직 외부 계정으로 공유' },
   T1531: { start: { kind: 'account', ...any }, via: [], target: { asset: 'account', ...any }, result: 'write' },
 }
 

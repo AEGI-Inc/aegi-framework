@@ -1,8 +1,8 @@
 // 위협 묶기 (docs/spec/AEGI_THREAT_JUDGMENT_V2.md 5절 규칙 10, 11, 12)
 //
 // 사람과 대상마다 나온 판정을 연동 지점과 대상 한 쌍에 한 건으로 묶는다. 유형은 키에서 뺀다.
-// 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원마다 한 건.
-import type { Entry, Extent, JudgeEdge, JudgeGraph, JudgeResult, JudgedThreat, JudgedTrace, Hop } from './judge'
+// 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원으로 도는 자동화(자격증명은 그 신원)마다 한 건.
+import type { Entry, Extent, JudgeEdge, JudgeGraph, JudgeResult, JudgedThreat, JudgedTrace, Hop, Lent } from './judge'
 import { HIDDEN } from './judge'
 import { THREAT_TYPES, THREAT_TYPE_ORDER } from '../../ontology/generated'
 import { gainedOf, gapOf, headcountOf, mergeGaps } from './threatGap'
@@ -98,18 +98,65 @@ function collapseTargets(g: JudgeGraph, threats: JudgedThreat[]): Map<string, st
   return rep
 }
 
-/** 대표 대상까지 경로. 묶인 대상의 경로를 쓰면 끝을 공통 범위로 바꾼다.
- * 간선마다 그 간선을 만든 그래프 간선의 근거를 붙인다(edgesFor). 묶인 대상이면 대상마다 찾아 합친다 */
-function pathTo(g: JudgeGraph, parents: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, list: JudgedThreat[], rows: JudgedThreat[], target: string, members: Set<string>): ThreatV2['path']['hops'] {
+/**
+ * 묶인 대상이 공통 범위(테넌트)의 전부인가. 공통 범위 아래(범위 사슬, 테넌트 소속)에서 묶인 대상과 같은 종류인 객체가
+ * 모두 묶인 대상이거나 판정 사람 자신의 것(같은 사람 계정, 그 사람이 주인인 객체)이면 전부다
+ */
+function coversAll(g: JudgeGraph, children: Map<string, string[]>, list: JudgedThreat[], root: string, members: Set<string>): boolean {
+  const asList = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+  const persons = new Set(list.flatMap(t => [t.person, ...asList(g.nodes[t.person]?.same), ...asList(g.nodes[t.person]?.weak)]))
+  const own = (k: string) => persons.has(k) || (!!g.nodes[k]?.owner && persons.has(g.nodes[k]!.owner!))
+  const shape = (k: string) => `${g.nodes[k]?.kind}|${g.nodes[k]?.cls ?? ''}`
+  const shapes = new Set([...members].map(shape))
+  const under = new Set<string>()
+  const queue = [root]
+  for (let i = 0; i < queue.length; i++) for (const c of children.get(queue[i]) ?? []) if (!under.has(c)) { under.add(c); queue.push(c) }
+  for (const e of g.edges) if (e.kind === '소속' && e.to === root && g.nodes[e.from]?.kind === 'person') under.add(e.from)
+  return [...under].every(k => members.has(k) || own(k) || !shapes.has(shape(k)))
+}
+
+/** 대표 대상까지 경로. 간선마다 그 간선을 만든 그래프 간선의 근거를 붙인다(edgesFor).
+ * 묶인 대상(공통 범위, 테넌트)의 경로에서 간선이 대상 하나에서 끝나거나 시작하면, 대상이 공통 범위의 일부일 때는 끝을 공통 범위로
+ * 바꾸지 않고 대상마다 간선 하나로 나눈다. 바꾸면 그래프에 없는 간선(사이트 전체 권한 등)이 생긴다. 공통 범위의 전부면(coversAll)
+ * 공통 범위 하나로 바꾸고 근거는 대상마다 찾아 합친다. 간선이 공통 범위 자체로 가면(조직 소속, 테넌트 전체 scope) 그대로 둔다(2026-12-07 결정) */
+function pathTo(g: JudgeGraph, parents: Map<string, string[]>, children: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, list: JudgedThreat[], rows: JudgedThreat[], target: string, members: Set<string>): ThreatV2['path']['hops'] {
   const src = list.find(t => t.target === target) ?? list[0]
   // 새 쓰기나 새 관리를 얻은 판정 줄이 있으면 쓰기 이상 권한 간선이, 아니면 읽기 권한 간선이 근거
   const need: Need = rows.some(t => gainsWrite(t).newW || gainsWrite(t).newA) ? 'w' : 'r'
-  const swap = (k: string) => (k === src.target ? target : k)
-  return src.hops.map(h => {
-    const tos = h.to === src.target ? [...new Set([src.target, ...members])] : [h.to]
-    const refs = refsOf(tos.flatMap(to => edgesFor(g, parents, outOf, byEnds, h, to, need)))
-    return { kind: h.kind, from: swap(h.from), to: swap(h.to), ...(refs.length ? { refs } : {}) }
+  // 접속자 권한 차용 간선은 묶인 판정 줄 전부의 빌려 주는 사람(줄마다 받는 사람은 이미 뺌)을 자동화와 대상마다 모아 그린 간선이 닿는 대상들 것을 합친다
+  const lent = new Map<string, Lent[]>()
+  for (const r of rows) for (const h of r.hops) {
+    if (!h.lent?.length) continue
+    const k = `${h.from}${SEP}${h.to}`
+    lent.set(k, [...(lent.get(k) ?? []), ...h.lent])
+  }
+  const hopOf = (h: Hop, from: string, to: string, tos: string[] = [to]): ThreatHop => {
+    const refs = refsOf(tos.flatMap(x => edgesFor(g, parents, outOf, byEnds, h, x, need)))
+    return {
+      kind: h.kind, from, to, ...(refs.length ? { refs } : {}),
+      ...(h.mode ? { mode: h.mode } : {}),
+      ...(h.mode === 'caller' ? lentOf(tos.flatMap(x => lent.get(`${h.from}${SEP}${x}`) ?? [])) : {}),
+    }
+  }
+  if (src.target === target) return src.hops.map(h => hopOf(h, h.from, h.to))
+  const sorted = [...members].sort()
+  if (coversAll(g, children, list, target, members)) {
+    const swap = (k: string) => (k === src.target ? target : k)
+    return src.hops.map(h => hopOf(h, swap(h.from), swap(h.to), h.to === src.target ? sorted : [h.to]))
+  }
+  const ownHop = (m: string, side: 'from' | 'to', h: Hop) => list.find(t => t.target === m)?.hops.find(x => x[side] === m) ?? h
+  return src.hops.flatMap(h => {
+    // 대상마다 그 대상 판정의 간선(반대쪽 끝이 다를 수 있다). 대상 키 차례
+    if (h.to === src.target) return sorted.map(m => { const x = ownHop(m, 'to', h); return hopOf(x, x.from, m) })
+    if (h.from === src.target) return sorted.map(m => { const x = ownHop(m, 'from', h); return hopOf(x, m, x.to) })
+    return [hopOf(h, h.from, h.to)]
   })
+}
+
+/** 빌려 주는 사람을 게시 칸으로. 계정 키 차례, 모두 관리자 신뢰가 서면 관리자 표시 */
+function lentOf(lent: readonly Lent[]): Pick<ThreatHop, 'lenders' | 'lendersAdmin'> {
+  if (!lent.length) return {}
+  return { lenders: [...new Set(lent.map(l => l.account))].sort(), ...(lent.every(l => l.admin) ? { lendersAdmin: true as const } : {}) }
 }
 
 /** 그래프 간선들의 근거. 같은 근거는 한 번, 종류와 id 차례 */
@@ -122,7 +169,13 @@ function refsOf(edges: JudgeEdge[]): HopRef[] {
 function leadOf(g: JudgeGraph, parents: Map<string, string[]>, outOf: Map<string, JudgeEdge[]>, byEnds: Map<string, JudgeEdge[]>, lead: readonly Hop[]): ThreatHop[] {
   return lead.map(h => {
     const refs = refsOf(edgesFor(g, parents, outOf, byEnds, h, h.to, h.need ?? 'r'))
-    return { kind: h.kind, from: h.from, to: h.to, ...(refs.length ? { refs } : {}) }
+    // 자동화를 만든 계정의 권한 간선(벤더 표의 작성자 칸)
+    const author = h.kind === '권한' && !!h.from && g.nodes[h.to]?.author === h.from
+    return {
+      kind: h.kind, from: h.from, to: h.to, ...(refs.length ? { refs } : {}),
+      ...(h.mode ? { mode: h.mode } : {}), ...(h.mode === 'caller' ? lentOf(h.lent ?? []) : {}),
+      ...(author ? { author: true as const } : {}),
+    }
   })
 }
 
@@ -257,7 +310,11 @@ export const usedKey = (point: string, person: string, target: string): string =
 export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, credentialExtent?: ReadonlyMap<string, Extent>): ThreatV2[] {
   const rep = collapseTargets(g, threats)
   const parents = new Map<string, string[]>()
-  for (const e of g.edges) if (e.kind === '범위') { const l = parents.get(e.from); if (l) l.push(e.to); else parents.set(e.from, [e.to]) }
+  const children = new Map<string, string[]>()
+  for (const e of g.edges) if (e.kind === '범위') {
+    const l = parents.get(e.from); if (l) l.push(e.to); else parents.set(e.from, [e.to])
+    const c = children.get(e.to); if (c) c.push(e.from); else children.set(e.to, [e.from])
+  }
   const outOf = new Map<string, JudgeEdge[]>()
   /** 출발, 종류, 도착으로 찾는 간선 색인. 근거 찾기가 출발 노드의 간선 수에 비례하지 않게 */
   const byEnds = new Map<string, JudgeEdge[]>()
@@ -355,7 +412,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
       occurrence: rows.some(r => r.sent || observed.has(usedKey(point, r.person, r.target))) ? '발생' : '발생 가능',
       certainty: certain ? '확정' : '미확정',
       reasons,
-      path: { hops: pathTo(g, parents, outOf, byEnds, list, rows, target, members.get(key)!) },
+      path: { hops: pathTo(g, parents, children, outOf, byEnds, list, rows, target, members.get(key)!) },
       subjects,
       headcount: headcountOf(list.map(t => t.person)),
       ...(accessGap ? { accessGap } : {}),

@@ -77,7 +77,7 @@ function AnalysisPanel({ sg, path, i, need, setNeed, onSelectObject }: { sg: Sce
               <li key={p.key}>
                 <button type="button" className="scb-link" onClick={() => sg.graph.objectsByKey.has(p.account) && onSelectObject(p.account)}>{p.name}</button>
                 {p.onPath && <span className="tl-badge scb-tag">이 경로 경유</span>}
-                {p.share && <span className="tl-badge scb-tag">직접 공유, 조직 밖</span>}
+                {p.share && <span className="tl-badge scb-tag">직접 공유, 조직 외부</span>}
                 {p.side === 'gap_inferred' && p.reasons.length > 0 && <span className="tl-badge scb-tag">{p.reasons.join(', ')}</span>}
               </li>
             ))}

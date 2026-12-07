@@ -78,7 +78,8 @@ test('자동화, 토큰, 계정 사슬: 토큰이 계정으로 돌면 기록에 
       { kind: '권한', from: 'tok', to: 'doc', level: 'write' },
     ],
   }
-  assert.deepEqual(traces(loop), ['app|write', 'a|write'])
+  // app 은 아무도 직접 부르지 않는다. 자동화마다 그 자동화를 부르는 사람으로 세서(2026-12-07 결정) a 하나만 낸다
+  assert.deepEqual(traces(loop), ['a|write'])
 })
 
 test('신원이 여럿인 자동화: 주인만 부르는 신원의 권한은 수준에 넣지 않는다', () => {
@@ -181,11 +182,29 @@ test('추적성 상실은 기록에 남는 이름과 그 이름 뒤의 사람, �
   }
   const t = judge(g).trace.find(x => x.identity === 'r1')!
   assert.deepEqual(t.runAs, ['bot'])
-  // b 는 r2 만 부르지만 같은 이름(bot) 뒤에 숨는다. 사람마다 실제로 부르는 자동화와 그 자리
-  assert.deepEqual(t.callers.map(c => `${c.person}|${c.automation}|${c.via?.from}|${c.via?.how}`).sort(), ['a|r1|team|mem', 'b|r2|b|mem', 'owner|r1|owner|mem'])
-  assert.deepEqual([...t.automations].sort(), ['r1', 'r2'])
+  // 자동화마다 따로(2026-12-07 결정). b 는 r2 만 불러 r1 위협에 없고, r2 는 r2 위협에 따로 있다
+  assert.deepEqual(t.callers.map(c => `${c.person}|${c.automation}|${c.via?.from}|${c.via?.how}`).sort(), ['a|r1|team|mem', 'owner|r1|owner|mem'])
+  assert.deepEqual(t.automations, ['r1'])
+  const t2 = judge(g).trace.find(x => x.identity === 'r2')!
+  assert.deepEqual(t2.callers.map(c => `${c.person}|${c.automation}`), ['b|r2'])
+  assert.deepEqual(t2.automations, ['r2'])
   const v = assemble(g, judge(g).threats, judge(g).trace).find(x => x.primaryType === '추적성 상실' && x.point === 'r1')!.trace!
-  assert.deepEqual(v.headcount, { people: 3, everyone: false })
+  assert.deepEqual(v.headcount, { people: 2, everyone: false })
+})
+
+test('같은 고정 실행 신원이어도 주인만 부르는 자동화는 추적성 상실이 아니다(2026-12-07 결정)', () => {
+  const g: JudgeGraph = {
+    nodes: {
+      owner: { kind: 'person', org: 'in' }, other: { kind: 'person', org: 'in' },
+      r1: { kind: 'auto', org: 'in' }, r2: { kind: 'auto', org: 'in' }, doc: { kind: 'res', cls: 'content', org: 'in' },
+    },
+    edges: [
+      { kind: '호출', from: 'owner', to: 'r1' }, { kind: '호출', from: 'other', to: 'r2' },
+      { kind: '실행 신원', from: 'r1', to: 'owner', cap: { doc: 'write' } }, { kind: '실행 신원', from: 'r2', to: 'owner', cap: { doc: 'write' } },
+      { kind: '권한', from: 'owner', to: 'doc', level: 'write' },
+    ],
+  }
+  assert.deepEqual(traces(g), ['r2|write'])
 })
 
 test('자원 안 자격증명의 추적성 상실은 그 자원을 읽는 사람이 그 이름 뒤의 사람', () => {

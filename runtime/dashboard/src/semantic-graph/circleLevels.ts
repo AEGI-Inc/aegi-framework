@@ -359,7 +359,7 @@ interface Laid {
   height: number
 }
 
-function layoutOnce(byProvider: Map<string, SemanticNode[]>, level: SemanticLevel, plan: ProviderPlan, zoom: number, linkGapScale = 1, sideways = 0.2, nameOnly = false): Laid {
+function layoutOnce(byProvider: Map<string, SemanticNode[]>, level: SemanticLevel, plan: ProviderPlan, zoom: number, linkGapScale = 1, sideways = 0.2, nameOnly = false, pullTo?: LayoutView): Laid {
   const px = labelPx(level, zoom)
   const hubLp = hubLabelPx(zoom)
   const local = new Map<string, Point>()
@@ -398,7 +398,7 @@ function layoutOnce(byProvider: Map<string, SemanticNode[]>, level: SemanticLeve
     reach.set(provider, circleLabel(list[0], side, undefined, px, nameOnly).reach)
   }
   const linkGap = level === 'ecosystem' ? (a: string, b: string) => (plan.pairs.has(pairKey(a, b)) ? LINK_GAP_PX * linkGapScale * px : 0) : undefined
-  const centers = placeProviders(plan, reach, CLUSTER_GAP_PX * px, linkGap)
+  const centers = placeProviders(plan, reach, CLUSTER_GAP_PX * px, linkGap, pullTo)
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const [provider, c] of centers) {
     const e = reach.get(provider)!
@@ -412,11 +412,16 @@ function layoutOnce(byProvider: Map<string, SemanticNode[]>, level: SemanticLeve
  * 계획을 월드 자리로(객체 단계의 SaaS 묶음 테두리도 같이 쓴다). 이어진 SaaS는 계획 모양 그대로 겹치지 않게 벌리고(spreadPlan),
  * 연결 없는 SaaS 줄은 실제 크기대로 위에서 아래로 쌓아 이어진 묶음 오른쪽에 붙인다.
  * 연결이 하나도 없으면(격자 계획) 계획 전체를 벌린다.
+ * pullTo 가 있으면 다 놓은 뒤 묶음을 가운데로 당겨 그 칸에 더 크게 들어가게 한다(pullTogether).
  */
-export function placeProviders(plan: ProviderPlan, reach: ReadonlyMap<string, Reach>, gap: number, pairGap?: (a: string, b: string) => number): Map<string, Point> {
+export function placeProviders(plan: ProviderPlan, reach: ReadonlyMap<string, Reach>, gap: number, pairGap?: (a: string, b: string) => number, pullTo?: LayoutView): Map<string, Point> {
   const column = plan.column.filter(id => reach.has(id))
   const ring = [...plan.at.keys()].filter(id => reach.has(id) && !column.includes(id))
-  if (!column.length || !ring.length) return spreadPlan(plan.at, reach, gap, pairGap)
+  if (!column.length || !ring.length) {
+    const spread = spreadPlan(plan.at, reach, gap, pairGap)
+    if (pullTo) pullTogether(spread, reach, gap, plan.at, [], pullTo)
+    return spread
+  }
   const centers = ring.length > 1 ? spreadPlan(new Map(ring.map(id => [id, plan.at.get(id)!])), reach, gap, pairGap) : new Map([[ring[0], { x: 0, y: 0 }]])
   const ringRight = Math.max(...ring.map(id => centers.get(id)!.x + reach.get(id)!.r))
   const ringTop = Math.min(...ring.map(id => centers.get(id)!.y - reach.get(id)!.t))
@@ -429,7 +434,95 @@ export function placeProviders(plan: ProviderPlan, reach: ReadonlyMap<string, Re
     centers.set(id, { x, y: y + r.t })
     y += r.t + r.b + gap
   }
+  if (pullTo) pullTogether(centers, reach, gap, plan.at, column, pullTo)
   return centers
+}
+
+/**
+ * 놓은 SaaS 묶음을 가운데로 당겨 묶음 사이 빈 곳을 메운다. 조직 단계가 이름표 바닥 배율에 들어가지 않을 때 쓴다(layoutCircleLevel).
+ * 묶음끼리 틈(gap)을 남겨 겹치지 않고, 이어진 묶음끼리 계획에서 놓인 쪽(좌우, 위아래)과
+ * 연결 없는 SaaS 줄(column)이 이어진 묶음보다 오른쪽인 것은 지킨다. 그래프 칸(view)에 맞출 배율이 줄지 않는 이동만 받는다.
+ * 묶음마다 이어진 묶음 가운데 쪽(대각선, 가로, 세로)으로 닿기 직전까지 옮기고, 오른쪽 줄은 한 덩어리로 높이를 골라 왼쪽으로 붙인다.
+ */
+function pullTogether(centers: Map<string, Point>, reach: ReadonlyMap<string, Reach>, gap: number, plan: ReadonlyMap<string, Point>, column: string[], view: LayoutView): void {
+  const ring = [...centers.keys()].filter(id => !column.includes(id))
+  const units = [...ring.map(id => [id]), ...(column.length ? [column] : [])]
+  if (!ring.length || units.length < 2) return
+  // 작을수록 좋다. 칸에 맞출 배율을 정하는 쪽(가로나 세로 비율)이 먼저, 같으면 가로세로 길이 합
+  const score = () => {
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity
+    for (const [id, c] of centers) {
+      const e = reach.get(id)!
+      l = Math.min(l, c.x - e.l); r = Math.max(r, c.x + e.r); t = Math.min(t, c.y - e.t); b = Math.max(b, c.y + e.b)
+    }
+    return Math.max((r - l) / view.width, (b - t) / view.height) * 1e6 + (r - l) + (b - t)
+  }
+  const shift = (unit: string[], d: Point) => {
+    for (const id of unit) { const c = centers.get(id)!; centers.set(id, { x: c.x + d.x, y: c.y + d.y }) }
+  }
+  // unit 을 d 만큼 옮겨도 다른 묶음과 틈이 남고 놓인 쪽이 그대로인가
+  const free = (unit: string[], d: Point) => unit.every(id => {
+    const p = { x: centers.get(id)!.x + d.x, y: centers.get(id)!.y + d.y }
+    const a = reach.get(id)!
+    return [...centers.keys()].every(other => {
+      if (unit.includes(other)) return true
+      const q = centers.get(other)!, b = reach.get(other)!
+      const apart = p.x + a.r + gap <= q.x - b.l || q.x + b.r + gap <= p.x - a.l || p.y + a.b + gap <= q.y - b.t || q.y + b.b + gap <= p.y - a.t
+      if (!apart) return false
+      const inColumn = column.includes(id), otherInColumn = column.includes(other)
+      if (inColumn !== otherInColumn) return inColumn ? p.x > q.x : p.x < q.x
+      const pa = plan.get(id)!, pb = plan.get(other)!
+      const sameSide = (k: 'x' | 'y') => Math.abs(pa[k] - pb[k]) < 0.05 || Math.sign(p[k] - q[k]) === Math.sign(pa[k] - pb[k])
+      return sameSide('x') && sameSide('y')
+    })
+  })
+  // d 쪽으로 닿기 직전까지 갈 수 있는 몫(0~1)
+  const reachable = (unit: string[], d: Point, from: Point = { x: 0, y: 0 }) => {
+    let lo = 0, hi = 1
+    for (let k = 0; k < 18; k++) {
+      const t = (lo + hi) / 2
+      if (free(unit, { x: from.x + d.x * t, y: from.y + d.y * t })) lo = t; else hi = t
+    }
+    return lo
+  }
+  const moveIfNotWorse = (unit: string[], d: Point) => {
+    const before = score()
+    shift(unit, d)
+    if (score() <= before + 1e-6) return true
+    shift(unit, { x: -d.x, y: -d.y })
+    return false
+  }
+  const mean = (ids: string[], k: 'x' | 'y') => ids.reduce((sum, id) => sum + centers.get(id)![k], 0) / ids.length
+  for (let pass = 0; pass < 40; pass++) {
+    const cx = mean(ring, 'x'), cy = mean(ring, 'y')
+    let moved = false
+    for (const unit of units) {
+      const mx = mean(unit, 'x'), my = mean(unit, 'y')
+      for (const dir of ['xy', 'x', 'y'] as const) {
+        const toward = { x: dir === 'y' ? 0 : cx - mx, y: dir === 'x' ? 0 : cy - my }
+        const t = reachable(unit, toward)
+        if (t > 0.002 && moveIfNotWorse(unit, { x: toward.x * t, y: toward.y * t })) moved = true
+      }
+      if (unit !== column) continue
+      // 오른쪽 줄: 이어진 묶음 위끝부터 아래끝까지 높이를 바꿔 보며 그 높이에서 왼쪽으로 붙이고, 가장 나은 자리로 옮긴다
+      const top = (ids: string[]) => Math.min(...ids.map(id => centers.get(id)!.y - reach.get(id)!.t))
+      const bottom = (ids: string[]) => Math.max(...ids.map(id => centers.get(id)!.y + reach.get(id)!.b))
+      const upMost = top(ring) - top(unit), downMost = bottom(ring) - bottom(unit)
+      const left = { x: Math.min(...ring.map(id => centers.get(id)!.x)) - mx, y: 0 }
+      let best: Point | null = null, bestScore = score()
+      for (let k = 0; k <= 48; k++) {
+        const dy = upMost + (downMost - upMost) * (k / 48)
+        if (!free(unit, { x: 0, y: dy })) continue
+        const d = { x: left.x * reachable(unit, left, { x: 0, y: dy }), y: dy }
+        shift(unit, d)
+        const s = score()
+        shift(unit, { x: -d.x, y: -d.y })
+        if (s < bestScore - 1e-6) { bestScore = s; best = d }
+      }
+      if (best) { shift(unit, best); moved = true }
+    }
+    if (!moved) break
+  }
 }
 
 export interface CircleLayout {
@@ -497,13 +590,24 @@ export function layoutCircleLevel(nodes: SemanticNode[], level: SemanticLevel, l
       placed = true
     }
   }
-  if (!placed) for (const step of steps) {
-    const next = layoutOnce(byProvider, level, plan, step)
-    if (fits(next, step)) {
-      zoom = step
-      laid = next
-      break
+  const largestFit = (pullTo?: LayoutView) => {
+    for (const step of steps) {
+      const next = layoutOnce(byProvider, level, plan, step, 1, 0.2, false, pullTo)
+      if (fits(next, step)) return { step, next }
     }
+    return null
+  }
+  if (!placed) {
+    let found = largestFit()
+    /* 조직 단계가 이름표 바닥 배율(LABEL_FLOOR.tenant)에 들어가지 않으면 SaaS 묶음을 가운데로 당겨 빈 곳을 메운다.
+       화면 맞춤은 조직 단계에서 바닥 배율 아래로 내려가지 않아(UnifiedFullGraph getFitCamera) 이름표가 기준 크기를 지키고,
+       그래도 칸보다 크면 끌어서 본다 */
+    const pullTo = level === 'tenant' && (!found || found.step < LABEL_FLOOR.tenant) ? { width, height } : undefined
+    if (pullTo) found = largestFit(pullTo)
+    if (found) {
+      zoom = found.step
+      laid = found.next
+    } else if (pullTo) laid = layoutOnce(byProvider, level, plan, zoom, 1, 0.2, false, pullTo)
   }
   const px = labelPx(level, zoom)
   const hubLp = hubLabelPx(zoom)

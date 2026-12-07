@@ -6,10 +6,10 @@ import type { ThreatTypeName } from '../../ontology/generated'
 export type { Entry, Extent, ThreatLevel }
 
 /**
- * 판정은 났지만 위협에서 뺀 이유. 관리자 신뢰, 승인 목록, 공개 접수 창구, 동작 범위를 아는 자동화의 정해진 동작(2026-12-02 결정),
+ * 판정은 났지만 위협에서 뺀 이유. 같은 SaaS 관리자 신뢰, 승인 목록, 공개 접수 창구(2026-12-02 결정),
  * 자동화 주인과 같은 팀(GWS 조직 단위, 믿을 수 있게 들어간 GWS 그룹)인 편집자의 담당(2026-12-04 결정)
  */
-export type ExcludedReason = '관리자' | '승인됨' | '공개 접수' | '정해진 동작' | '담당'
+export type ExcludedReason = '관리자' | '승인됨' | '공개 접수' | '담당'
 
 /** 위협 유형 이름. 정본은 aegi-knowledge schema/ontology/threat_types.yaml(npm run ontology:sync) */
 export type ThreatType = ThreatTypeName
@@ -87,6 +87,14 @@ export interface ThreatHop {
   to: string
   /** 이 간선의 근거(관계, 연결, 관측, 증거 키, 벤더 표가 읽은 속성). 상위 범위에 준 권한이면 가장 가까운 범위 간선의 근거, 묶인 대상이면 대상마다 합침. 맞는 그래프 간선이 없으면 없음 */
   refs?: HopRef[]
+  /** 실행 신원 간선만. caller 면 접속자 권한 차용: 자동화가 연 사람의 권한으로 대상에 닿는다 */
+  mode?: 'caller'
+  /** 접속자 권한 차용만. 자동화를 열어 위협이 얻은 수준을 빌려 주는 사람(자동화와 같은 SaaS 계정 키). 판정 줄마다 받는 사람을 빼고 묶인 판정 줄과 대상을 합침, 키 차례 */
+  lenders?: string[]
+  /** 접속자 권한 차용만. 빌려 주는 사람 모두 대상에 관리자 신뢰가 섬(관리자 신뢰 규칙과 같은 판정) */
+  lendersAdmin?: true
+  /** lead 의 권한 간선만. 출발 계정이 도착 자동화를 만든 계정(벤더 표의 작성자 칸) */
+  author?: true
 }
 
 /** 간선 근거 하나. 종류는 엔진 EdgeRef 와 같음(relation, link, observation, evidence, reference, model, override) */

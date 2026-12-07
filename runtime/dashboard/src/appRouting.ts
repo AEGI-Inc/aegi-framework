@@ -27,6 +27,7 @@ export const PAGE_HASH: Record<Page, string> = {
  * #credentials 는 이제 그래프 자격증명의 피해범위 화면이다. 대장 상세(?id=CRED-… / ACCT-…)만 Adapters 로 보낸다.
  * 제거한 개발용 비교 화면의 옛 주소는 Overview로 보낸다.
  * Scenario Builder(#scenarios)는 Explorer 자리로 옮겼으므로 운영에서는 #explorer 로 보낸다.
+ * 시나리오 매트릭스는 #scenario-matrix. PoC 때 주소 #playground 는 그리로 보낸다.
  * Access Gaps 와 Config Findings 는 없앤 화면이라 운영에서도 Threat 로 보낸다. 공개 데모만 Access Gaps 를 연다(hidesAccessGaps, 메뉴에는 없음).
  * Exceptions 화면은 없앴다. #exceptions(?id=) 와 옛 승인 보기(view=approvals)는 Threat 의 예외 보기로 보낸다.
  * 조치 보기(#remediation)는 없앴다. 위협이 있으면(?finding=) 그 위협 상세로, 없으면 위협 목록으로 보낸다.
@@ -62,7 +63,7 @@ export function legacyHash(hash: string): string | null {
     return query.startsWith('?') ? `${PAGE_HASH.Threat}?view=exceptions&${query.slice(1)}` : `${PAGE_HASH.Threat}?view=exceptions`
   }
   if (/^#threat\?(?:.*&)?view=approvals(?:&|$)/.test(lower)) return `${PAGE_HASH.Threat}?view=exceptions`
-  /* 조치 보기와 조치 상세는 없앴다. 위협 판정 V2 의 권장 조치는 위협 상세의 조치 지점이다 */
+  /* 조치 보기와 조치 상세는 없앴다. 조치는 위협 상세의 AI 조치에서 추천받는다(2026-12-05) */
   if (/^#remediation(?:\?|$)/.test(lower)) {
     const finding = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '').get('finding')
     return finding ? `${PAGE_HASH.Threat}?finding=${encodeURIComponent(finding)}` : PAGE_HASH.Threat

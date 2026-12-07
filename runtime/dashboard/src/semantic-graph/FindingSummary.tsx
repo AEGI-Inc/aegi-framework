@@ -3,13 +3,12 @@ import type { FindingV2 } from '../model/findingV2'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId, providerName } from '../findings/providers'
 import { findingTagKey, scenarioTag, tagClass } from '../findings/scenarioTags'
-import { sortByPriority } from '../findings/remediationMeta'
 import { Block } from './SemanticInspector'
 
 /**
  * 탐지 결과 탭에서 위협 줄을 누르면 상세 탭에 뜨는 위협 요약.
- * 그래프에서는 그 위협 경로만 강조하고, 화면을 옮기지 않은 채 무엇이 걸렸고
- * 무엇부터 할지를 본다. 판정 근거 표시는 Threat Analysis 상세와 같은 모양이다.
+ * 그래프에서는 그 위협 경로만 강조하고, 화면을 옮기지 않은 채 무엇이 걸렸는지 본다.
+ * 조치는 Threat Analysis 상세의 AI 조치에서 추천받는다(2026-12-05). 판정 근거 표시는 Threat Analysis 상세와 같은 모양이다.
  * 전체 내용(탐지 경로 그래프, 증적, 예외)은 아래 단추로 Threat Analysis에서 연다.
  */
 export default function FindingSummary({ finding, onClose, onOpenThreat }: {
@@ -20,7 +19,6 @@ export default function FindingSummary({ finding, onClose, onOpenThreat }: {
   const tag = scenarioTag(findingTagKey(finding))
   const checks = finding.checks ?? []
   const confirmed = checks.filter(check => check.state === 'confirmed').length
-  const first = sortByPriority(finding.remediation)[0]
 
   return (
     <div className="sz-inspector-float szi-panel szi-finding">
@@ -71,13 +69,6 @@ export default function FindingSummary({ finding, onClose, onOpenThreat }: {
               </li>
             ))}
           </ul>
-        </Block>
-      )}
-
-      {first && (
-        <Block title="우선 조치">
-          <p className="szi-block-lead">{first.title}</p>
-          {first.description && <p className="szi-block-text">{first.description}</p>}
         </Block>
       )}
 

@@ -36,9 +36,13 @@
   gap: 10px 14px;
 }
 
-.hd-label {
-  align-self: center;
-  font-size: var(--font-size-sm);
+/* 칸 제목은 위험도, 경로 객체, 탐지 경로 그래프 칸처럼 청회색 띠(2026-12-07) */
+.hd-editor > .hd-title {
+  margin: -12px -16px 2px;
+  padding: 12px 16px;
+  background: var(--color-card-head-bg);
+  border-bottom: 1px solid var(--color-card-line);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
   color: var(--color-text-primary);
 }

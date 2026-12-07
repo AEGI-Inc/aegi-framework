@@ -34,13 +34,35 @@ test('테넌트 권한은 종류 문턱(reach)으로 내려간다. 설정 관리
   assert.deepEqual(rows(g3), [])
 })
 
-test('조직 안 관리자는 모든 SaaS 에서 신뢰한다. 다른 SaaS 대상도 위협이 아니다(2026-12-02 결정)', () => {
+test('관리자 신뢰는 그 테넌트 SaaS 안만. 다른 SaaS 대상은 그대로 위협(2026-12-07 결정, GCP 관리자가 GitHub 저장소에 닿는 길)', () => {
   const g = editGraph({ t: { kind: 'tenant', provider: 's' }, out: { kind: 'res', cls: 'content', provider: 'x' } }, [
     { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
     { kind: '권한', from: 'id', to: 'out', level: 'read' },
   ], { kind: 'res', cls: 'content', provider: 'x' })
-  assert.deepEqual(rows(g), [])
-  assert.deepEqual([...judge(g).trusted], ['p'])
+  assert.deepEqual(rows(g), ['p|doc|비인가 접근|확정', 'p|out|비인가 접근|확정'])
+  assert.equal(judge(g).excluded.filter(t => t.excluded === '관리자').length, 0)
+  // 조치의 관리자 신뢰도 간선 단위: 관리하는 테넌트 안 대상만. 다른 SaaS 대상, 같은 SaaS 다른 테넌트(다른 GCP 프로젝트) 대상은 조치 대상
+  const two = editGraph({ t: { kind: 'tenant', provider: 's' }, t2: { kind: 'tenant', provider: 's' }, r1: { kind: 'res', cls: 'content', provider: 's' },
+    r2: { kind: 'res', cls: 'content', provider: 's' }, px: { kind: 'person', provider: 'x', same: 'p' } }, [
+    { kind: '범위', from: 'r1', to: 't' }, { kind: '범위', from: 'r2', to: 't2' },
+    { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
+  ], { kind: 'res', cls: 'content', provider: 'x' })
+  two.nodes.p = { ...two.nodes.p, same: 'px' }
+  const tj = judge(two)
+  assert.ok(tj.trusted('p', 't') && tj.trusted('p', 'r1'))
+  assert.ok(!tj.trusted('p', 'r2'), '같은 SaaS 다른 테넌트')
+  assert.ok(!tj.trusted('px', 'doc') && !tj.trusted('p', 'doc'), '다른 SaaS')
+  // 같은 SaaS 라도 그 테넌트 밖 대상은 그대로 위협
+  const other = editGraph({ t: { kind: 'tenant', provider: 's' } }, [
+    { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
+  ])
+  assert.deepEqual(rows(other), ['p|doc|비인가 접근|확정'])
+  // 같은 SaaS 테넌트 안 대상은 관리자 신뢰로 뺀다
+  const inside = editGraph({ t: { kind: 'tenant', provider: 's' } }, [
+    { kind: '범위', from: 'doc', to: 't' },
+    { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
+  ])
+  assert.deepEqual(rows(inside), [])
   // 조직 밖 관리자(퇴사 뒤 남은 계정 포함)는 신뢰하지 않는다
   const out = editGraph({ t: { kind: 'tenant', provider: 's' }, out: { kind: 'res', cls: 'content', provider: 'x' } }, [
     { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
@@ -48,18 +70,18 @@ test('조직 안 관리자는 모든 SaaS 에서 신뢰한다. 다른 SaaS 대�
   ], { kind: 'res', cls: 'content', provider: 'x' })
   out.nodes.p = { ...out.nodes.p, org: 'out' }
   assert.ok(rows(out).length > 0)
-  assert.equal(judge(out).trusted.size, 0)
+  assert.ok(!judge(out).trusted('p', 't'))
   // 퇴사 표시 계정이 있는 사람은 이미 꺼진 다른 계정이 조직 안으로 남아도 신뢰하지 않는다(2026-12-03 결정)
   const left = editGraph({ t: { kind: 'tenant', provider: 's' }, out: { kind: 'res', cls: 'content', provider: 'x' }, idp: { kind: 'person', provider: 'okta', org: 'out', left: true, same: 'p' } }, [
     { kind: '권한', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
     { kind: '권한', from: 'id', to: 'out', level: 'read' },
   ], { kind: 'res', cls: 'content', provider: 'x' })
   left.nodes.p = { ...left.nodes.p, same: 'idp' }
-  assert.equal(judge(left).trusted.size, 0)
+  assert.ok(!judge(left).trusted('p', 't'))
   assert.ok(rows(left).length > 0)
   // 같은 그래프에서 퇴사 표시만 빼면 조직 안 관리자로 신뢰한다
   const kept = { ...left, nodes: { ...left.nodes, idp: { ...left.nodes.idp, left: undefined } } }
-  assert.ok(judge(kept).trusted.size > 0)
+  assert.ok(judge(kept).trusted('p', 't'))
 })
 
 // 2026-11-20: GWS 사용자로 도는 Apps Script 가 GWS 그룹 → Google Cloud 그룹 소속으로 받은 앱 역할에 「확정」으로 닿았다.
@@ -103,7 +125,7 @@ test('누구나 공유는 모든 사람의 직접 읽기. 조직 안 사람의 �
   const g = editGraph({ '@everyone': { kind: 'person', org: 'out', multi: 2 }, guest: { kind: 'person', org: 'out' } }, [
     { kind: '권한', from: '@everyone', to: 'doc', level: 'read' },
   ])
-  assert.deepEqual(rows(g), ['@everyone|doc|비인가 접근|확정'])
+  assert.deepEqual(rows(g), ['@everyone|doc|데이터 반출+비인가 접근|확정'])
 })
 
 test('테넌트에 걸린 수준 모르는 역할은 실행 신원으로 빌릴 때 그 테넌트 소속 계정을 읽는다고 보지 않는다', () => {
@@ -153,13 +175,13 @@ test('누구나 게시(폼 제출)는 모든 사람의 쓰기가 아니다. 파�
   assert.ok(rows(g).includes('p|form|비인가 접근|확정'))
 })
 
-test('관리자 신뢰는 조직 안 사람만. 조직 밖 관리자의 직접 공유 비인가 접근은 그대로', () => {
+test('관리자 신뢰는 조직 안 사람만. 조직 밖 관리자의 직접 공유 비인가 접근과 데이터 반출은 그대로', () => {
   const g: JudgeGraph = {
     nodes: { guest: { kind: 'person', org: 'out', provider: 's' }, t: { kind: 'tenant', provider: 's' }, doc: { kind: 'res', cls: 'content', provider: 's' } },
     edges: [{ kind: '권한', from: 'guest', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
       { kind: '권한', from: 'guest', to: 'doc', level: 'read' }, { kind: '범위', from: 'doc', to: 't' }],
   }
-  assert.deepEqual(rows(g), ['guest|doc|비인가 접근|확정'])
+  assert.deepEqual(rows(g), ['guest|doc|데이터 반출+비인가 접근|확정'])
 })
 
 test('추적성 상실의 읽기 단계는 누구나 공유를 호출자 직접 읽기로 치지 않는다', () => {

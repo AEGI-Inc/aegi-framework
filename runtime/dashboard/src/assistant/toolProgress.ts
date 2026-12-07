@@ -31,6 +31,6 @@ export const TOOL_LABELS: Record<KgToolName, string> = {
   "access": "접근 권한 조회",
   "paths": "객체 간 경로 탐색",
   "findings": "탐지된 위협 조회",
-  "remediation": "권장 조치 조회",
+  "threat_remediation": "위협 조치 근거 조회",
   "credential_blast": "자격증명 피해범위 조회"
 }

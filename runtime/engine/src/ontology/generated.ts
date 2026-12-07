@@ -1,11 +1,11 @@
 /**
  * 자동 생성 파일이다. 손으로 고치지 않는다.
- * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ 11a57e6 (사본은 이 저장소 ontology/)
+ * 원본: AEGI-Inc/aegi-knowledge schema/ontology/ @ efed5cd (사본은 이 저장소 ontology/)
  * 다시 만들기: npm run ontology:gen    사전 새로 가져오기: npm run ontology:sync -- <aegi-knowledge 경로>
  */
 import type { CoverageFamily } from '../detection/v2/engine/accessModel'
 
-export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: '11a57e67e3556667f430d6245a6fbe6913ded5ce', path: 'schema/ontology/' } as const
+export const ONTOLOGY_SOURCE = { repo: 'AEGI-Inc/aegi-knowledge', commit: 'efed5cdca7a08761646ba2ee15e00375988ca59e', path: 'schema/ontology/' } as const
 
 // ---- 개념 타입, 관계 타입 (interfaces.yaml, relation_types.yaml)
 
@@ -811,7 +811,7 @@ export const SEMANTIC_ASSIGNMENTS: readonly SemanticAssignment[] = [
   { provider: 'github', object_type: 'Organization Invitation', unverified: '수집본에 행이 없다(초대 대기 — 받기 전에는 권한 아님)' },
   { provider: 'slack', object_type: 'workflow-collaborator', unverified: '수집본에 이 이름 행이 없다. 워크플로 관리자는 has_role_on 역할 이름 collaborator 로 들어온다' },
   { provider: 'gcp', object_type: 'UserLicense', skip: '권한을 더 주지 않는다 — 좌석 라이선스는 앱을 쓰는 필요조건이고 앱 권한은 IAM has_role_on 이 준다(conditions requires 후보). 받는 쪽은 메일 칸(userPrincipal)뿐이라 IamMember 로 풀리지 않는다. 3회차 실측 10개' },
-  { provider: 'gcp', object_type: 'AgentIdentityAuthorization', unverified: '명세에만 있다(Agent Identity v1 Discovery 문서). 사용자가 에이전트에 준 동의 기록 — holds · acts_as 후보' },
+  { provider: 'gcp', object_type: 'AgentIdentityAuthorization', unverified: '명세에만 있다(Agent Identity v1 Discovery 문서). 사용자가 에이전트에 준 동의 기록 — holds, acts_as 후보' },
   { provider: 'gcp', object_type: 'RegistryBinding', unverified: '명세에만 있다(Agent Registry v1 Discovery 문서). 대상과 인증 제공자를 잇고 scope 목록을 가진다 — ceiling 후보' },
 ]
 /** 자동화 범위 표(칸 ceiling 의 범위 갈래). 범위가 수집된 자동화는 실행 신원 권한을 그 범위 안에서만 쓴다 — 엔진 accessModel.ts 가 읽는다 */
@@ -1896,7 +1896,7 @@ export const ACTIVITY_SNAPSHOT_GAPS: Record<string, Record<string, string>> = {
 export const THREAT_TYPES = [
   { id: 'unauthorized_access', name: '비인가 접근', meaning: '대상에 읽기, 쓰기, 관리가 모두 없던 사람이 접근을 얻음' },
   { id: 'privilege_escalation', name: '권한 상승', meaning: '대상에 접근이 이미 있던 사람이 더 높은 수준을 얻음' },
-  { id: 'data_exfiltration', name: '데이터 반출', meaning: '조직 안 데이터가 조직 밖 목적지로 실제로 흐름' },
+  { id: 'data_exfiltration', name: '데이터 반출', meaning: '조직 안 데이터가 조직 외부 목적지로 흐르거나, 조직 외부로 확인된 사람이 조직 안 객체에 비인가 접근을 얻음' },
   { id: 'accountability_loss', name: '추적성 상실', meaning: '고정 실행 신원이 주인이 아닌 사람의 호출을 대신해 대상 감사 로그에 호출자가 남지 않음' },
 ] as const
 export type ThreatTypeId = typeof THREAT_TYPES[number]['id']

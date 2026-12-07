@@ -128,8 +128,6 @@ export default function AssistantMarkdown({ text, evidenceIds = [], onCitation, 
         if (!provider) return <span {...props}>{children}</span>
         return <span className="assistant-saas"><ProviderLogo provider={provider} />{children}</span>
       },
-      // 확인하지 못한 것은 맨 끝 한 줄로 모은다(프롬프트 규칙). 본문과 선으로 가른다
-      p: ({ node: _node, children }) => <p className={/^\s*확인 못 함/.test(extractText(children)) ? 'assistant-limit' : undefined}>{children}</p>,
       img: () => null,
       table: ({ children }) => <div className="assistant-table-scroll" tabIndex={0} role="region" aria-label="답변 표"><table>{children}</table></div>,
       pre: CodeBlock,

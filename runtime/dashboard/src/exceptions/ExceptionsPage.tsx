@@ -563,6 +563,7 @@ export default function ExceptionsPage({
             {actors.map(actor => <option key={actor} value={actor}>{actor}</option>)}
           </select>
         </div>
+        <div className="ti-filter-grid ex-filter-grid">
         <ChipGroup
           legend="상태"
           items={[
@@ -575,7 +576,7 @@ export default function ExceptionsPage({
         />
         <ChipGroup
           legend="분류"
-          items={tagOptions(exceptions.map(e => e.scenarioKey)).map(key => ({ key, label: scenarioTag(key).label, count: byGroup.get(key) ?? 0 }))}
+          items={tagOptions(exceptions.map(e => e.scenarioKey)).map(key => ({ key, label: <b className={`scenario-tag-badge sc-${key}`}>{scenarioTag(key).label}</b>, count: byGroup.get(key) ?? 0, ariaLabel: `${scenarioTag(key).label} ${byGroup.get(key) ?? 0}건` }))}
           isOn={key => groups.includes(key)}
           onToggle={key => setGroups(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))}
         />
@@ -585,6 +586,7 @@ export default function ExceptionsPage({
           isOn={key => reasonFilter === key}
           onToggle={key => setReasonFilter(reasonFilter === key ? 'all' : key)}
         />
+        </div>
       </div>
 
       {currentChecked.length > 0 && (

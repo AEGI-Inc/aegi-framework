@@ -53,8 +53,8 @@ export default function HandlingEditor({ fingerprint, findingId, title, record, 
   const last = record?.history[record.history.length - 1]
   return (
     <section className="hd-editor" aria-label="처리 상태">
+      <h3 className="hd-title">처리 상태</h3>
       <div className="hd-row">
-        <span className="hd-label">처리 상태</span>
         <div className="hd-states" role="radiogroup" aria-label="처리 상태">
           {HANDLING_STATES.map(value => (
             <button

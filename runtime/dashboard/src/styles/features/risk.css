@@ -1,0 +1,169 @@
+/* =========================================================================
+   위협 위험도와 경로 객체 개인정보 표시 (src/risk/*)
+   위험도 배지는 tokens.css 의 네 단계 색 바탕에 흰 글씨(CRITICAL 10.9, HIGH 6.6, LOW 7.7:1, MEDIUM 3.2:1 은 2026-10-21 사용자 결정 색).
+   미지정은 흰 바탕 검정 글씨에 무채색 테두리다.
+   ========================================================================= */
+
+.rk-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--color-text-on-danger);
+  border: 1px solid transparent;
+}
+.rk-badge.critical { background: var(--color-severity-critical); border-color: var(--color-severity-critical); }
+.rk-badge.high { background: var(--color-severity-high); border-color: var(--color-severity-high); }
+.rk-badge.medium { background: var(--color-severity-medium); border-color: var(--color-severity-medium); }
+.rk-badge.low { background: var(--color-severity-low); border-color: var(--color-severity-low); }
+.rk-badge.unset { color: var(--color-text-primary); background: var(--color-surface); border-color: var(--color-card-line); }
+
+/* 거르기 칩 안 배지는 분류 칩과 같은 크기 */
+.ti-filter-chip.ti-tag-chip .rk-badge { padding: 1px 6px; line-height: 1.3; }
+
+/* 목록의 개인정보 포함 배지. 흰 바탕 검정 글씨, 검정 테두리 */
+.rk-pii {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-text-primary);
+}
+
+/* 위협 상세: 처리 칸 위 두 칸 */
+.rk-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-gap);
+  margin-bottom: var(--space-gap);
+}
+@media (max-width: 1100px) {
+  .rk-panels { grid-template-columns: minmax(0, 1fr); }
+}
+
+.rk-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-line);
+}
+/* 칸 제목은 탐지 경로 그래프 칸처럼 청회색 띠(2026-12-07) */
+.rk-card > h3 {
+  margin: -12px -16px 0;
+  padding: 12px 16px;
+  background: var(--color-card-head-bg);
+  border-bottom: 1px solid var(--color-card-line);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+.rk-empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.rk-levels { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.rk-level { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.rk-level input { margin: 0; accent-color: var(--color-select-fill); }
+
+.rk-reason textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-line);
+  border-radius: 0;
+  resize: vertical;
+}
+
+.rk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  /* 넘쳐서 줄이 바뀌면 처리자 칸과 저장 버튼을 오른쪽 끝에 둔다 */
+  justify-content: flex-end;
+  gap: 10px 14px;
+}
+.rk-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  align-self: center;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-primary);
+}
+
+.rk-obj { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rk-obj-logo { display: inline-flex; width: 16px; height: 16px; flex-shrink: 0; }
+.rk-obj-logo svg, .rk-obj-logo img { width: 16px; height: 16px; }
+/* 경로 객체 이름이 그 SaaS 화면 링크일 때. 표 글자색 그대로 두고 밑줄과 바깥 링크 표시로 알린다 */
+.rk-obj-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--color-text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 3px;
+}
+.rk-obj-link:hover { text-decoration-color: var(--color-select); }
+.rk-obj-link:focus-visible { outline: 2px solid var(--color-select); outline-offset: 2px; }
+.rk-obj-link svg { flex-shrink: 0; }
+@media print {
+  .rk-obj-link { text-decoration: none; }
+  .rk-obj-link svg { display: none; }
+}
+
+.rk-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); color: var(--color-text-primary); }
+.rk-table th {
+  padding: 6px 10px;
+  text-align: left;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  border-bottom: 1px solid var(--color-card-line);
+  background: var(--color-bg-app);
+}
+.rk-table td { padding: 7px 10px; border-bottom: 1px solid var(--color-border-subtle, #f1f5f9); }
+.rk-table .rk-check-col { width: 96px; text-align: center; }
+.rk-table input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--color-select-fill); cursor: pointer; }
+
+/* Threat 목록: 제목 오른쪽 위험도 열(2026-12-04 시안 A). 설정 점검 탭은 열이 없다 */
+.threat-index.with-risk .ti-head,
+.threat-index.with-risk .ti-row,
+.threat-index.with-risk .ti-group-row { grid-template-columns: minmax(0, 1fr) 96px 150px 110px 60px 48px; }
+.threat-index.with-risk .ti-group-row .ti-saas-logos { grid-column: 3; }
+.ti-cell-risk { display: flex; align-items: center; }
+@media (max-width: 1100px) {
+  .threat-index.with-risk .ti-head,
+  .threat-index.with-risk .ti-row,
+  .threat-index.with-risk .ti-group-row { grid-template-columns: minmax(0, 1fr) 96px 150px 110px 48px; }
+  /* 좁은 화면은 증적 열을 숨긴다. 위험도 열이 앞에 들어와 증적 머리글이 다섯째다 */
+  .threat-index.with-risk .ti-head span:nth-child(4) { display: block; }
+  .threat-index.with-risk .ti-head span:nth-child(5) { display: none; }
+  /* 묶음 줄은 위험도 칸이 비어 있어 이름이 그 칸까지 쓴다 */
+  .threat-index.with-risk .ti-group-row .ti-group-name { grid-column: 1 / span 2; }
+}
+@media (max-width: 760px) {
+  .threat-index.with-risk .ti-head,
+  .threat-index.with-risk .ti-row { grid-template-columns: minmax(0, 1fr) 56px; }
+  .threat-index.with-risk .ti-group-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .threat-index.with-risk .ti-group-row .ti-saas-logos { grid-column: auto; }
+  .threat-index.with-risk .ti-group-row .ti-group-name { grid-column: auto; }
+  .ti-cell-risk { grid-column: 1; }
+}

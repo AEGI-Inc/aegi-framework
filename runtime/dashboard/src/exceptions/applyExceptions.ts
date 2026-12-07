@@ -45,6 +45,8 @@ export interface FindingView {
  */
 export interface ExceptionSummary {
   active: number
+  /** 만료나 취소가 아닌 결정 수. 지금 가리는 위협이 없는 「대상 없음」도 센다. 위협 화면 제목 줄 「예외」 탭과 예외 화면 「적용 중」 칸이 같이 쓴다(2026-12-01) */
+  current: number
   expiringSoon: number
   review: number
   unmatched: number
@@ -169,6 +171,7 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
   }
 
   const activeKeys = new Set<string>()
+  const currentKeys = new Set<string>()
   const soon = new Set<string>()
   const review = new Set<string>()
   const unmatched = new Set<string>()
@@ -182,10 +185,12 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
       if (exc.expiresAt && daysUntil(exc.expiresAt, now) <= EXPIRING_SOON_DAYS) soon.add(key)
     }
     if (i.status === 'unmatched') unmatched.add(key)
+    if (i.status === 'active' || i.status === 'unmatched') currentKeys.add(key)
     if (i.reviewReasons.length > 0) review.add(key)
   }
   const summary: ExceptionSummary = {
     active: activeKeys.size,
+    current: currentKeys.size,
     expiringSoon: soon.size,
     review: review.size,
     unmatched: unmatched.size,

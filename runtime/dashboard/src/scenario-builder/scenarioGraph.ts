@@ -285,7 +285,7 @@ export interface PersonAccess {
   point?: string
   /** 연동 지점이나 그 사람의 계정이 이 경로의 노드인가 */
   onPath: boolean
-  /** 신규 권한이 조직 밖 직접 공유로 섰다(접근 표 gained share) */
+  /** 신규 권한이 조직 외부 직접 공유로 섰다(접근 표 gained share) */
   share?: true
 }
 

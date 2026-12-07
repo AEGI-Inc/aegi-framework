@@ -556,6 +556,54 @@
       ],
       "review": "검토 전"
     },
+    "atlassian-959": {
+      "finding_id": "atlassian-959",
+      "summary": "Atlassian 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "Atlassian Administration > Directory > Users",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Organization admin 과 제품 관리자 역할을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "Atlassian Administration 에서 Directory > Users 로 이동해 Organization admin 과 제품 관리자 역할을 가진 계정을 확인하고 계정 주인에게 최근 사용 여부를 묻는다",
+        "90일 넘게 쓰지 않은 관리자 계정은 사용자 프로필의 추가 작업 메뉴(...)에서 Remove organization role 을 고르거나 Site admin 탭에서 Revoke 를 누른다"
+      ],
+      "impact": "쓰지 않는 Atlassian 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Atlassian Support: Remove admin role from a user",
+          "item": "Remove organization admin role",
+          "url": "https://support.atlassian.com/user-management/docs/remove-admin-permissions-from-users/"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "atlassian-960": {
+      "finding_id": "atlassian-960",
+      "summary": "Atlassian 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "Atlassian Administration > Directory > Users",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Organization admin 과 제품 관리자 역할",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "Atlassian 관리 업무가 필요 없는 사람은 사용자 프로필의 추가 작업 메뉴(...)에서 Remove organization role 을 고르거나 Site admin 탭에서 Revoke 를 누른다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 Atlassian 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Atlassian Support: Remove admin role from a user",
+          "item": "Remove organization admin role",
+          "url": "https://support.atlassian.com/user-management/docs/remove-admin-permissions-from-users/"
+        }
+      ],
+      "review": "검토 전"
+    },
     "atlassian-965": {
       "finding_id": "atlassian-965",
       "summary": "Atlassian 자동화 Send web request 외부 전송 대상 검토 및 제한",
@@ -576,6 +624,35 @@
           "source": "Atlassian Support: What third-party applications can I integrate with?",
           "item": "Send web request",
           "url": "https://support.atlassian.com/cloud-automation/docs/what-third-party-applications-can-i-integrate-with/"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "atlassian-977": {
+      "finding_id": "atlassian-977",
+      "summary": "Atlassian 그룹으로 받은 관리자 권한 확인",
+      "where": "Atlassian Administration > Groups",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "관리 콘솔의 Groups 에서 org-admins, site-admins, administrators, <앱>-admins 같은 관리자 기본 그룹을 열어 구성원을 확인한다",
+        "관리자 권한이 필요 없는 구성원은 그룹에서 빼고 필요한 사람에게만 Directory > Users 의 사용자 프로필에서 관리자 역할을 준다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 Atlassian 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Atlassian Support: Remove admin role from a user",
+          "item": "Remove organization admin role",
+          "url": "https://support.atlassian.com/user-management/docs/remove-admin-permissions-from-users/"
+        },
+        {
+          "source": "Atlassian Support: Give users admin permissions",
+          "item": "Use groups to grant admin roles",
+          "url": "https://support.atlassian.com/user-management/docs/give-users-admin-permissions/"
         }
       ],
       "review": "검토 전"
@@ -1995,6 +2072,64 @@
       ],
       "review": "검토 전"
     },
+    "github-959": {
+      "finding_id": "github-959",
+      "summary": "GitHub 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "GitHub Organization > People",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Organization Owner 역할을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "조직의 People 탭에서 Role 필터를 Owners 로 골라 소유자 계정을 확인하고 계정 주인에게 최근 사용 여부를 묻는다",
+        "90일 넘게 쓰지 않은 관리자 계정은 조직의 People 탭에서 역할을 Member 로 바꾼다"
+      ],
+      "impact": "쓰지 않는 GitHub 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "GitHub Docs: Permissions of predefined organization roles",
+          "item": "Owner role",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/permissions-of-predefined-organization-roles"
+        },
+        {
+          "source": "GitHub Docs: Maintaining ownership continuity for your organization",
+          "item": "Ownership continuity",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/maintaining-ownership-continuity-for-your-organization"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "github-960": {
+      "finding_id": "github-960",
+      "summary": "GitHub 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "GitHub Organization > People",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Organization Owner 역할",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "GitHub 관리 업무가 필요 없는 사람은 조직의 People 탭에서 역할을 Member 로 바꾼다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 GitHub 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "GitHub Docs: Permissions of predefined organization roles",
+          "item": "Owner role",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/permissions-of-predefined-organization-roles"
+        },
+        {
+          "source": "GitHub Docs: Maintaining ownership continuity for your organization",
+          "item": "Ownership continuity",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/maintaining-ownership-continuity-for-your-organization"
+        }
+      ],
+      "review": "검토 전"
+    },
     "github-965": {
       "finding_id": "github-965",
       "summary": "GitHub 웹훅 SSL 인증서 검증 활성화 및 외부 전송 대상 검토",
@@ -2039,6 +2174,35 @@
           "source": "GitHub Docs: Managing a branch protection rule",
           "item": "Creating a branch protection rule",
           "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "github-977": {
+      "finding_id": "github-977",
+      "summary": "GitHub 그룹으로 받은 관리자 권한 확인",
+      "where": "GitHub Organization > Settings > Organization roles > Role assignments",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "조직 Settings 의 Access 에서 Organization roles > Role assignments 로 이동해 Teams 탭에서 팀에 배정된 역할을 확인한다",
+        "관리 권한이 필요 없는 구성원은 팀에서 빼거나 팀의 역할 배정을 회수하고 필요한 사람에게만 개별로 배정한다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 GitHub 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "GitHub Docs: Using organization roles",
+          "item": "Assigning an organization role",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/using-organization-roles"
+        },
+        {
+          "source": "GitHub Docs: Permissions of predefined organization roles",
+          "item": "Owner role",
+          "url": "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/permissions-of-predefined-organization-roles"
         }
       ],
       "review": "검토 전"
@@ -7361,6 +7525,30 @@
       ],
       "review": "검토 전"
     },
+    "gws-906": {
+      "finding_id": "gws-906",
+      "summary": "인사 자료 퇴사자의 Google 계정 회수 점검 및 조치",
+      "where": "Google 관리 콘솔 > 디렉터리 > 사용자",
+      "api": "GW-03 users.list, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "User Status",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "관리 콘솔 디렉터리 > 사용자에서 인사 자료 퇴사자의 이메일로 대상 사용자를 검색한다",
+        "해당 사용자를 선택하고 '사용자 정지'를 실행한다"
+      ],
+      "impact": "퇴사자의 Google 계정 잔존 접근이 차단된다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: Google Workspace 계정과 기기",
+          "item": "AEGI-GWS-06",
+          "url": "https://support.google.com/a/answer/2400977"
+        }
+      ],
+      "review": "검토 전"
+    },
     "gws-951": {
       "finding_id": "gws-951",
       "summary": "Google Workspace 테넌트 관리자 권한 수 축소 및 비인간 신원 회수",
@@ -7545,6 +7733,98 @@
           "source": "Google Workspace Admin Help: Control which third-party and internal apps access Google Workspace data",
           "item": "API controls",
           "url": "https://knowledge.workspace.google.com/admin/apps/control-which-third-party-and-internal-apps-access-google-workspace-data"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "gws-959": {
+      "finding_id": "gws-959",
+      "summary": "Google Workspace 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "Google Admin console > Menu > Account > Admin roles",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Super Admin 과 관리 역할 배정을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "관리 콘솔 디렉터리 > 사용자에서 관리자 역할이 있는 계정의 마지막 로그인 시각을 본다",
+        "90일 넘게 로그인하지 않은 관리자는 Admin roles 에서 관리 역할 배정을 회수하거나 사용자를 정지한다"
+      ],
+      "impact": "쓰지 않는 Google Workspace 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Google Workspace Admin Help: Assign specific admin roles",
+          "item": "Step 1: Review any prebuilt or custom roles already used",
+          "url": "https://knowledge.workspace.google.com/admin/users/assign-specific-admin-roles"
+        },
+        {
+          "source": "Google Workspace Admin Help: Security best practices for administrator accounts",
+          "item": "Manage super administrator accounts",
+          "url": "https://knowledge.workspace.google.com/admin/users/security-best-practices-for-administrator-accounts"
+        },
+        {
+          "source": "AEGI 자체 점검: Google Workspace 계정과 기기",
+          "item": "AEGI-GWS-01",
+          "url": "https://support.google.com/a/answer/2400977"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "gws-960": {
+      "finding_id": "gws-960",
+      "summary": "Google Workspace 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "Google Admin console > Menu > Account > Admin roles",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Super Admin 과 관리 역할 배정",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "Google Workspace 관리 업무가 필요 없는 사람은 Admin roles 에서 그 사람의 관리 역할 배정을 회수한다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 Google Workspace 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Google Workspace Admin Help: Assign specific admin roles",
+          "item": "Step 1: Review any prebuilt or custom roles already used",
+          "url": "https://knowledge.workspace.google.com/admin/users/assign-specific-admin-roles"
+        },
+        {
+          "source": "Google Workspace Admin Help: Security best practices for administrator accounts",
+          "item": "Manage super administrator accounts",
+          "url": "https://knowledge.workspace.google.com/admin/users/security-best-practices-for-administrator-accounts"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "gws-977": {
+      "finding_id": "gws-977",
+      "summary": "Google Workspace 그룹으로 받은 관리자 권한 확인",
+      "where": "Google Admin console > Menu > Account > Admin roles",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "Admin roles 에서 관리 역할을 열어 그 역할이 배정된 보안 그룹과 그 그룹의 구성원을 확인한다",
+        "관리 권한이 필요 없는 구성원은 보안 그룹에서 빼거나 그룹의 역할 배정을 회수하고 필요한 사람에게만 개별로 배정한다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 Google Workspace 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Google Workspace Admin Help: Assign specific admin roles",
+          "item": "Assign a role to a group",
+          "url": "https://knowledge.workspace.google.com/admin/users/assign-specific-admin-roles"
+        },
+        {
+          "source": "Google Workspace Admin Help: Security best practices for administrator accounts",
+          "item": "Manage super administrator accounts",
+          "url": "https://knowledge.workspace.google.com/admin/users/security-best-practices-for-administrator-accounts"
         }
       ],
       "review": "검토 전"
@@ -8630,6 +8910,30 @@
       ],
       "review": "검토 전"
     },
+    "okta-903": {
+      "finding_id": "okta-903",
+      "summary": "인사 자료 퇴사자의 Okta 계정 회수 점검 및 조치",
+      "where": "Okta Admin Console > Directory > People",
+      "api": "OK-02 users, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "User Status",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "인사 자료 퇴사자의 이메일로 Directory > People 에서 대상 사용자를 찾는다",
+        "More Actions > Deactivate 로 비활성화한다"
+      ],
+      "impact": "퇴사자의 Okta 로그인과 Okta 를 거친 연동 앱 접근이 차단된다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: Okta 계정",
+          "item": "AEGI-OKTA-03",
+          "url": "https://help.okta.com/oie/en-us/content/topics/users-groups-profiles/usgp-deactivate-user-account.htm"
+        }
+      ],
+      "review": "검토 전"
+    },
     "okta-951": {
       "finding_id": "okta-951",
       "summary": "Okta 슈퍼 관리자(Super Admin) 수 축소 및 비인간 신원 관리 권한 제거",
@@ -8818,6 +9122,59 @@
       ],
       "review": "검토 전"
     },
+    "okta-959": {
+      "finding_id": "okta-959",
+      "summary": "Okta 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "Okta Admin Console > Security > Administrators",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Super Administrator 와 관리자 역할 배정을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "Security > Administrators 에서 관리자 역할을 가진 사용자를 확인하고 Directory > People 에서 그 사용자의 마지막 로그인 시각을 본다",
+        "90일 넘게 로그인하지 않은 관리자는 관리자 역할 배정을 제거하거나 More Actions > Deactivate 로 비활성화한다"
+      ],
+      "impact": "쓰지 않는 Okta 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Okta Help: Remove an admin role assignment",
+          "item": "Remove admin role assignment",
+          "url": "https://help.okta.com/en-us/content/topics/security/admin-remove-assignment.htm"
+        },
+        {
+          "source": "AEGI 자체 점검: Okta 계정",
+          "item": "AEGI-OKTA-01",
+          "url": "https://help.okta.com/oie/en-us/content/topics/users-groups-profiles/usgp-deactivate-user-account.htm"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "okta-960": {
+      "finding_id": "okta-960",
+      "summary": "Okta 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "Okta Admin Console > Security > Administrators",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Super Administrator 와 관리자 역할 배정",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "Okta 관리 업무가 필요 없는 사람은 Security > Administrators 에서 그 사람의 관리자 역할 배정을 제거한다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 Okta 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Okta Help: Remove an admin role assignment",
+          "item": "Remove admin role assignment",
+          "url": "https://help.okta.com/en-us/content/topics/security/admin-remove-assignment.htm"
+        }
+      ],
+      "review": "검토 전"
+    },
     "okta-961": {
       "finding_id": "okta-961",
       "summary": "Okta 로그인 및 앱 접근 규칙에 2가지 인증(2FA) 요구 설정",
@@ -8915,6 +9272,54 @@
           "source": "Okta Help: IP zones",
           "item": "Network zones",
           "url": "https://help.okta.com/oie/en-us/content/topics/security/network/about-ip-zones.htm"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "okta-977": {
+      "finding_id": "okta-977",
+      "summary": "Okta 그룹으로 받은 관리자 권한 확인",
+      "where": "Okta Admin Console > Directory > Groups > Admin roles",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "Directory > Groups 에서 관리자 역할이 배정된 그룹을 열어 Admin roles 탭과 구성원 목록을 확인한다",
+        "관리자 권한이 필요 없는 구성원은 그룹에서 빼거나 그룹의 관리자 역할 배정을 제거하고 필요한 사람에게만 개별로 배정한다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 Okta 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Okta Help: Remove an admin role assignment",
+          "item": "Remove admin role assignment",
+          "url": "https://help.okta.com/en-us/content/topics/security/admin-remove-assignment.htm"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "onepassword-904": {
+      "finding_id": "onepassword-904",
+      "summary": "인사 자료 퇴사자의 1Password 계정 회수 점검 및 조치",
+      "where": "1Password.com > People",
+      "api": "OP-01 users, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "사용자 계정 상태 및 SCIM 프로비저닝",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "1Password 관리 콘솔의 People 메뉴에서 인사 자료 퇴사자의 이메일과 일치하는 활성 계정을 찾는다",
+        "해당 계정을 Suspend 또는 Delete 처리하고 IdP 와 SCIM 자동 프로비저닝 연동을 점검한다"
+      ],
+      "impact": "퇴사자의 1Password 금고 접근이 차단된다",
+      "verify": "같은 점검을 다시 판정해 통과가 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: 1Password 설정",
+          "item": "AEGI-OP-04",
+          "url": "https://support.1password.com/scim/"
         }
       ],
       "review": "검토 전"
@@ -10295,6 +10700,30 @@
       ],
       "review": "검토 전"
     },
+    "salesforce-903": {
+      "finding_id": "salesforce-903",
+      "summary": "인사 자료 퇴사자의 Salesforce 계정 회수 점검 및 조치",
+      "where": "Setup > Users > Users",
+      "api": "SF-02 User, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "Active",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "Setup > Users > Users 에서 인사 자료 퇴사자의 이메일로 대상 사용자를 확인한다",
+        "사용자 편집 페이지에서 Active 체크박스를 해제하거나 Freeze를 클릭한다"
+      ],
+      "impact": "퇴사자의 Salesforce 접근이 차단되고 라이선스가 회수된다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: Salesforce 계정",
+          "item": "AEGI-SF-03",
+          "url": "https://help.salesforce.com/s/articleView?id=sf.users_deactivate.htm&type=5"
+        }
+      ],
+      "review": "검토 전"
+    },
     "salesforce-951": {
       "finding_id": "salesforce-951",
       "summary": "Salesforce System Administrator 프로필 및 관리 권한 부여 수 축소",
@@ -10478,6 +10907,59 @@
       ],
       "review": "검토 전"
     },
+    "salesforce-959": {
+      "finding_id": "salesforce-959",
+      "summary": "Salesforce 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "Salesforce Setup > Users > Users",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "System Administrator 프로필과 관리 권한 세트을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "Setup > Users > Users 에서 System Administrator 프로필이나 관리 권한 세트를 가진 사용자의 마지막 로그인 시각을 본다",
+        "90일 넘게 로그인하지 않은 관리자는 최소 권한 프로필로 바꾸거나 사용자 편집에서 Active 를 해제하거나 Freeze 를 누른다"
+      ],
+      "impact": "쓰지 않는 Salesforce 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Salesforce Help: Standard Profiles",
+          "item": "System Administrator",
+          "url": "https://help.salesforce.com/s/articleView?language=en_US&id=sf.admin_user_profiles.htm&type=5"
+        },
+        {
+          "source": "AEGI 자체 점검: Salesforce 계정",
+          "item": "AEGI-SF-01",
+          "url": "https://help.salesforce.com/s/articleView?id=sf.users_deactivate.htm&type=5"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "salesforce-960": {
+      "finding_id": "salesforce-960",
+      "summary": "Salesforce 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "Salesforce Setup > Users > Users",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "System Administrator 프로필과 관리 권한 세트",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "Salesforce 관리 업무가 필요 없는 사람은 프로필을 최소 권한 사용자 지정 프로필로 바꾸고 관리 권한 세트 배정을 회수한다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 Salesforce 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Salesforce Help: Standard Profiles",
+          "item": "System Administrator",
+          "url": "https://help.salesforce.com/s/articleView?language=en_US&id=sf.admin_user_profiles.htm&type=5"
+        }
+      ],
+      "review": "검토 전"
+    },
     "salesforce-964": {
       "finding_id": "salesforce-964",
       "summary": "Salesforce Trusted URLs(CSP Trusted Sites) 허용 목록 검토 및 정비",
@@ -10522,6 +11004,30 @@
           "source": "Salesforce Help: External Client App OAuth Policies",
           "item": "External Client App OAuth",
           "url": "https://help.salesforce.com/s/articleView?id=xcloud.eca_oauth_policies.htm&type=5"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "salesforce-977": {
+      "finding_id": "salesforce-977",
+      "summary": "Salesforce 그룹으로 받은 관리자 권한 확인",
+      "where": "Salesforce Setup > Users > Users",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "점검 결과의 관리자 그룹 소속 값으로 관리자 권한을 내려 준 그룹과 그 구성원을 확인한다",
+        "관리 권한이 필요 없는 구성원은 그 그룹에서 빼고 필요한 사람에게만 System Administrator 프로필이나 관리 권한 세트를 개별로 배정한다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 Salesforce 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Salesforce Help: Standard Profiles",
+          "item": "System Administrator",
+          "url": "https://help.salesforce.com/s/articleView?language=en_US&id=sf.admin_user_profiles.htm&type=5"
         }
       ],
       "review": "검토 전"
@@ -10800,6 +11306,30 @@
       ],
       "review": "검토 전"
     },
+    "slack-902": {
+      "finding_id": "slack-902",
+      "summary": "인사 자료 퇴사자의 Slack 계정 회수 점검 및 조치",
+      "where": "Slack 관리 콘솔 > 구성원 관리",
+      "api": "SL-02 users.list, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "Member Status",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "관리 대시보드의 구성원 목록에서 인사 자료 퇴사자의 이메일로 대상 사용자를 검색한다",
+        "더보기 메뉴(...)에서 계정 비활성화(Deactivate account)를 실행한다"
+      ],
+      "impact": "퇴사자의 Slack 채널 메시지 열람과 워크스페이스 접속이 차단된다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: Slack 계정",
+          "item": "AEGI-SL-02",
+          "url": "https://slack.com/help/articles/204475027-Deactivate-a-members-account"
+        }
+      ],
+      "review": "검토 전"
+    },
     "slack-951": {
       "finding_id": "slack-951",
       "summary": "Slack Workspace Owners 및 Admins 수 축소와 비인간 신원 관리 권한 제거",
@@ -10979,6 +11509,102 @@
           "source": "Slack Help: Deactivate a member's account",
           "item": "Deactivate account",
           "url": "https://slack.com/help/articles/204475027-Deactivate-a-members-account"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "slack-959": {
+      "finding_id": "slack-959",
+      "summary": "Slack 90일 넘게 로그인하지 않은 관리자 계정 정리",
+      "where": "Slack 관리 콘솔 > Workspace settings > People",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Workspace Owner 와 Workspace Admin 역할을 가진 계정의 마지막 로그인",
+        "recommended": "테넌트 관리자 계정은 90일 안에 로그인"
+      },
+      "steps": [
+        "Admin > Workspace settings > People 에서 Workspace Owner 와 Workspace Admin 계정을 확인하고 계정 주인에게 최근 사용 여부를 묻는다",
+        "90일 넘게 쓰지 않은 관리자 계정은 더보기 메뉴(...)의 Change account type 으로 Regular Member 로 낮춘다"
+      ],
+      "impact": "쓰지 않는 Slack 관리자 계정의 자격증명이 탈취돼 테넌트 설정이 바뀌는 경로가 사라진다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Slack Help: Types of roles in Slack",
+          "item": "Workspace Owners and Admins",
+          "url": "https://slack.com/help/articles/360018112273-Types-of-roles-in-Slack"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "slack-960": {
+      "finding_id": "slack-960",
+      "summary": "Slack 관리자를 여러 SaaS 관리자와 겸하는 사람 정리",
+      "where": "Slack 관리 콘솔 > Workspace settings > People",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "Workspace Owner 와 Workspace Admin 역할",
+        "recommended": "한 사람이 테넌트 관리자인 SaaS 2개 이하"
+      },
+      "steps": [
+        "점검 결과의 관리자 SaaS 목록으로 대상 계정의 주인이 다른 SaaS 에서도 테넌트 관리자인지 본다",
+        "Slack 관리 업무가 필요 없는 사람은 더보기 메뉴(...)의 Change account type 으로 Regular Member 로 낮춘다"
+      ],
+      "impact": "한 사람의 계정이 탈취돼도 Slack 관리 권한까지 함께 넘어가지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Slack Help: Types of roles in Slack",
+          "item": "Workspace Owners and Admins",
+          "url": "https://slack.com/help/articles/360018112273-Types-of-roles-in-Slack"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "slack-977": {
+      "finding_id": "slack-977",
+      "summary": "Slack 그룹으로 받은 관리자 권한 확인",
+      "where": "Slack 관리 콘솔 > Workspace settings > People",
+      "api": "정규화 데이터셋 + 범용 접근 엔진",
+      "change": {
+        "setting": "관리자 권한을 주는 그룹과 그 구성원",
+        "recommended": "그룹으로 받은 테넌트 관리자 권한은 조직 기준으로 확인"
+      },
+      "steps": [
+        "점검 결과의 관리자 그룹 소속 값으로 관리자 권한을 내려 준 그룹과 그 구성원을 확인한다",
+        "관리 권한이 필요 없는 구성원은 그 그룹에서 빼고 필요한 사람에게만 Workspace Admin 역할을 개별로 준다"
+      ],
+      "impact": "그룹에 들어가는 것만으로 Slack 관리자가 되는 사람을 관리자 목록에서 빠뜨리지 않는다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "Slack Help: Types of roles in Slack",
+          "item": "Workspace Owners and Admins",
+          "url": "https://slack.com/help/articles/360018112273-Types-of-roles-in-Slack"
+        }
+      ],
+      "review": "검토 전"
+    },
+    "snowflake-912": {
+      "finding_id": "snowflake-912",
+      "summary": "인사 자료 퇴사자의 Snowflake 계정 회수 점검 및 조치",
+      "where": "Snowsight > Admin > Users & Roles > Users",
+      "api": "SNOW-01 users, SF-13 인사 자료 (이메일로 연결)",
+      "change": {
+        "setting": "ALTER USER",
+        "recommended": "퇴사 1일 안 비활성"
+      },
+      "steps": [
+        "인사 자료 퇴사자의 이메일과 일치하는 활성 Snowflake 계정을 확인한다",
+        "해당 계정에 대해 ALTER USER ... SET DISABLED = TRUE 를 실행하여 비활성화한다"
+      ],
+      "impact": "퇴사자의 Snowflake 데이터 접근이 차단된다",
+      "verify": "같은 점검을 다시 판정해 충족이 나오는지 본다",
+      "references": [
+        {
+          "source": "AEGI 자체 점검: Snowflake 설정",
+          "item": "AEGI-SNOW-12",
+          "url": "https://docs.snowflake.com/en/sql-reference/sql/alter-user"
         }
       ],
       "review": "검토 전"

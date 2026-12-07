@@ -1,8 +1,9 @@
 import type { ToolProgress } from './toolProgress'
 import { collectionStatus, investigationStatus, standardFindings } from './supportTools'
+import { threatRemediation } from './remediationTools'
 import { complianceItem, complianceRemediationPlan, customCriterion, guidelineCriterion } from './complianceTools'
 import { eventContext } from './eventContext'
-import { CHAT_ROUNDS, KG_STREAM_TYPE, LOG_TOOLS, parseKgCall, type KgHistory, type KgRound, type KgStreamEvent, type LogToolOutput } from './chatProtocol'
+import { CHAT_ROUNDS, KG_STREAM_TYPE, LOG_TOOLS, parseKgCall, type KgHistory, type KgRound, type KgStreamEvent, type KgTask, type LogToolOutput } from './chatProtocol'
 import { executeKgTool, logToolExecution, mergeKgResults, SERVER_KG_TOOLS, usableExecution, type KgContext, type KgExecution } from './kgTools'
 import type { KgCall } from './chatProtocol'
 import { parseAssistantPlan, type AssistantPlan } from './plan'
@@ -59,7 +60,7 @@ let serverLoop = true
 type StepReply = { ok: boolean; body: Awaited<ReturnType<Response['json']>> }
 
 export async function runKgConversation(question: string, history: KgHistory[], context: KgContext, signal: AbortSignal,
-  options: { fetch?: typeof fetch; onProgress?: (tools: number) => void; onToolProgress?: (progress: ToolProgress) => void; images?: AssistantImage[]; remote?: RemoteTools; events?: EventReader } = {}): Promise<{ result?: AssistantResult; plan?: AssistantPlan; pathPlan?: AssistantPlan; fixture: boolean }> {
+  options: { fetch?: typeof fetch; task?: KgTask; onProgress?: (tools: number) => void; onToolProgress?: (progress: ToolProgress) => void; images?: AssistantImage[]; remote?: RemoteTools; events?: EventReader } = {}): Promise<{ result?: AssistantResult; plan?: AssistantPlan; pathPlan?: AssistantPlan; fixture: boolean }> {
   const rounds: KgRound[] = [], executions: KgExecution[] = []
   /** Outputs of log tools the Worker ran for the current step (server/assistant/logTools.ts), by call ID. */
   let logResults: Record<string, LogToolOutput> = {}
@@ -86,6 +87,7 @@ export async function runKgConversation(question: string, history: KgHistory[], 
     if (call.function.name === 'custom_criterion') return customCriterion(context, call, index)
     if (call.function.name === 'guideline_criterion') return guidelineCriterion(context, call, index)
     if (call.function.name === 'investigation_status') return investigationStatus(context, call, index, signal, options.fetch)
+    if (call.function.name === 'threat_remediation') return threatRemediation(context, call, index)
     if (call.function.name === 'event_context') return eventContext(context, call, index, signal, execute)
     const remote = options.remote && SERVER_KG_TOOLS.has(call.function.name) ? await executeRemoteTool(call, index, options.remote, signal, options.fetch) : null
     return remote ?? (EVENT_KG_TOOLS.has(call.function.name)
@@ -133,7 +135,7 @@ export async function runKgConversation(question: string, history: KgHistory[], 
   const step = async (loop: boolean): Promise<StepReply> => {
     const remote = loop && options.remote ? { remote: { snapshotId: options.remote.snapshotId, visibleFindings: options.remote.visibleFindings, hideDefaults: options.remote.hideDefaults } } : {}
     const response = await (options.fetch ?? fetch)('/api/measured/assistant/chat', { method: 'POST', credentials: 'same-origin', signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, history, focus: context.focus ?? {}, workspace: hasGuide(context.workspace?.page) ? context.workspace : undefined, images: options.images, rounds, ...remote }) })
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, history, focus: context.focus ?? {}, workspace: hasGuide(context.workspace?.page) ? context.workspace : undefined, images: options.images, rounds, ...remote, ...(options.task ? { task: options.task } : {}) }) })
     if (response.headers.get('Content-Type')?.startsWith(KG_STREAM_TYPE)) return readStream(response)
     const reply = { ok: response.ok, body: await response.json() }
     if (!('remote' in remote) || response.status !== 400 || reply.body.error !== 'bad_question') return reply

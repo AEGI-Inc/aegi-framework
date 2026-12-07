@@ -22,6 +22,8 @@ import BlastSummary from '../blast-radius/BlastSummary'
 import { relationLabel } from './edgeExplain'
 import { shownKind, typeNoun } from '../utils/objectPhrase'
 import { formatKst, utcTitle } from '../utils/time'
+import { openInSaasLink } from '../links/openInSaas'
+import OpenInSaasButton from '../links/OpenInSaasButton'
 import { COLLECTION_STATE_LABEL, daysAgoText, type ProviderCollection } from '../model/collectionFreshness'
 import {
   INTERFACE_COPY, providerProfile, SCOPE_KIND_LABEL,
@@ -460,6 +462,7 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
   /* 설명이 「AppUser (배정)」처럼 SaaS 용어와 유형을 되풀이할 뿐인지 */
   const term = rawObj?.catalog_ref?.provider_term ?? node.objectType
   const repeatsType = !!description && node.interfaces.some(i => description.summary === `${term} (${INTERFACE_COPY[i]?.label ?? i})`)
+  const saasLink = useMemo(() => rawObj ? openInSaasLink(rawObj, activeGraph.objectsByKey) : null, [rawObj, activeGraph])
 
   return (
     <>
@@ -474,6 +477,7 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
             {node.interfaces.map(i => (
               <span key={i} className="szi-interface-chip" title={INTERFACE_COPY[i]?.meaning}><IfaceIcon iface={i} />{INTERFACE_COPY[i]?.label ?? i}</span>
             ))}
+            {saasLink && <OpenInSaasButton link={saasLink} />}
           </div>
           {description && (description.facts.length > 0 || !repeatsType) && (
             <Block title="설명">

@@ -8,6 +8,10 @@ import { assemble, mergeLeftover } from '../../src/detection/threat/assemble'
 import { gapSummary } from '../../src/detection/threat/threatGap'
 import { addCuts, remedyOf } from '../../src/detection/threat/cuts'
 
+/** 관리자 신뢰 없음, 계정 하나만 모든 대상에서 신뢰 */
+const noTrust = () => false
+const only = (k: string) => (a: string) => a === k
+
 /** 시드가 같으면 같은 그래프 */
 function rng(seed: number) {
   let s = seed >>> 0
@@ -48,8 +52,12 @@ function randomGraph(seed: number): JudgeGraph {
 }
 
 const hk = (e: { kind: string; from: string; to: string }) => `${e.kind}|${e.from}|${e.to}`
-/** 판정 줄이 연 접근. 데이터 반출은 그 유형, 그 밖은 차원(읽기 r, 쓰기 이상 w). 유형만 바뀌어도(권한 상승이 비인가 접근으로) 같은 접근이면 열림 */
-const opensOf = (x: JudgedThreat): string[] => x.types.flatMap(ty => (ty === '데이터 반출' ? ['x'] : x.dim === 'rw' ? ['r', 'w'] : [x.dim]))
+/** 판정 줄이 연 접근. 데이터 흐름으로 온 데이터 반출은 그 유형, 그 밖은 차원(읽기 r, 쓰기 이상 w). 유형만 바뀌어도(권한 상승이 비인가 접근으로) 같은 접근이면 열림.
+ * 조직 밖 사람의 비인가 접근에 같이 붙은 데이터 반출은 차원으로만 본다(cuts.ts opensOf) */
+const opensOf = (x: JudgedThreat): string[] => {
+  const x0 = x.flowOut || !x.types.includes('비인가 접근') ? ['x'] : []
+  return x.types.flatMap(ty => (ty === '데이터 반출' ? x0 : x.dim === 'rw' ? ['r', 'w'] : [x.dim]))
+}
 /** 위협 t 가 연 접근(지우기 전 판정에서 그 연동 지점의 판정 줄) */
 const openedOf = (g: JudgeGraph, t: ThreatV2, persons: Set<string>) =>
   new Set(judge(g, { keepAll: true }).threats.filter(x => x.point === t.point && persons.has(x.person) && t.targets.includes(x.target)).flatMap(opensOf))
@@ -199,11 +207,11 @@ test('트리거 자원의 호출은 조치 지점이 아니고, 봇이 쓰는 �
   assert.deepEqual(t.cuts!.map(c => `${c.action}:${hk(c.at)}`).sort(), ['caller-identity:실행 신원|bot|tok', 'make-private:권한|t|ch'])
   // 접속자 권한으로 도는 자동화의 자기 간선
   const self: JudgeEdge = { kind: '실행 신원', from: 'web', to: 'web', mode: 'caller', revocable: true }
-  assert.equal(remedyOf({ nodes: { web: { kind: 'auto' } }, edges: [self] }, self, new Set(), new Set()), 'fixed-identity')
+  assert.equal(remedyOf({ nodes: { web: { kind: 'auto' } }, edges: [self] }, self, noTrust, new Set()), 'fixed-identity')
   // 작성자가 신뢰하는 관리자면 모든 접속자가 관리자 권한을 빌리게 되어 내지 않는다(2026-12-03 결정)
   const owned: JudgeGraph = { nodes: { web: { kind: 'auto' }, own: { kind: 'person' } }, edges: [self, { kind: '권한', from: 'own', to: 'web', level: 'admin' }] }
-  assert.equal(remedyOf(owned, self, new Set(), new Set()), 'fixed-identity')
-  assert.equal(remedyOf(owned, self, new Set(['own']), new Set()), undefined)
+  assert.equal(remedyOf(owned, self, noTrust, new Set()), 'fixed-identity')
+  assert.equal(remedyOf(owned, self, only('own'), new Set()), undefined)
 })
 
 test('자원에 든 자격증명은 자동화가 쓰는 토큰이어도 빼고 교체한다. 자동화에서 토큰으로 가는 실행 신원은 내지 않는다(2026-12-03 결정)', () => {
@@ -214,20 +222,20 @@ test('자원에 든 자격증명은 자동화가 쓰는 토큰이어도 빼고 �
       { kind: '실행 신원', from: 'bot', to: 'tok' }, { kind: '권한', from: 'tok', to: 'repo', level: 'write' }],
   }
   const held = g.edges[1]
-  assert.equal(remedyOf(g, held, new Set(), new Set(['repo']), new Set(['p'])), 'remove-credential')
+  assert.equal(remedyOf(g, held, noTrust, new Set(['repo']), new Set(['p'])), 'remove-credential')
   // 자동화에서 토큰으로 가는 실행 신원은 권한이 좁은 신원으로 바꾸는 실행 신원 교체(자격증명 교체 아님)
-  assert.equal(remedyOf(g, g.edges[2], new Set(), new Set(['repo']), new Set(['p'])), 'caller-identity')
+  assert.equal(remedyOf(g, g.edges[2], noTrust, new Set(['repo']), new Set(['p'])), 'caller-identity')
   // 자동화가 도는 토큰을 담은 곳이 자원이 아니면(자동화 등) 내지 않는다
   const inAuto = { ...g, nodes: { ...g.nodes, vault: { kind: 'auto' as const } } }
-  assert.equal(remedyOf(inAuto, held, new Set(), new Set(['repo']), new Set(['p'])), undefined)
+  assert.equal(remedyOf(inAuto, held, noTrust, new Set(['repo']), new Set(['p'])), undefined)
   // 사슬 끝까지 자동화 사슬로 본다(자동화, tok, tok2, tok3)
   const deep: JudgeGraph = { nodes: { ...g.nodes, tok2: { kind: 'identity', credential: true }, tok3: { kind: 'identity', credential: true } },
     edges: [...g.edges, { kind: '실행 신원', from: 'tok', to: 'tok2' }, { kind: '실행 신원', from: 'tok2', to: 'tok3' }] }
-  assert.equal(remedyOf(deep, deep.edges.at(-1)!, new Set(), new Set()), undefined)
+  assert.equal(remedyOf(deep, deep.edges.at(-1)!, noTrust, new Set()), undefined)
   // 자동화 사슬 안의 토큰에서 토큰으로 가는 실행 신원도 내지 않는다. 자동화 밖 자격증명이 도는 토큰은 교체
   const nodes = { ...g.nodes, tok2: { kind: 'identity' as const, credential: true }, key: { kind: 'identity' as const, credential: true } }
-  assert.equal(remedyOf({ ...g, nodes }, { kind: '실행 신원', from: 'tok', to: 'tok2' }, new Set(), new Set()), undefined)
-  assert.equal(remedyOf({ ...g, nodes }, { kind: '실행 신원', from: 'key', to: 'tok2' }, new Set(), new Set()), 'remove-credential')
+  assert.equal(remedyOf({ ...g, nodes }, { kind: '실행 신원', from: 'tok', to: 'tok2' }, noTrust, new Set()), undefined)
+  assert.equal(remedyOf({ ...g, nodes }, { kind: '실행 신원', from: 'key', to: 'tok2' }, noTrust, new Set()), 'remove-credential')
 })
 
 test('게시만 하는 웹훅은 실행 신원 교체 대신 목적지 변경으로 닫는다. 확인은 웹훅의 게시 권한까지 없앤 판정(2026-12-03 결정)', () => {
@@ -237,7 +245,7 @@ test('게시만 하는 웹훅은 실행 신원 교체 대신 목적지 변경으
     edges: [{ kind: '호출', from: 'p', to: 'rule' }, { kind: '실행 신원', from: 'rule', to: 'hook', revocable: true }, { kind: '데이터 흐름', from: 'rule', to: 'hook', level: 'read' },
       { kind: '권한', from: 'hook', to: 'ch', level: 'post', revocable: true }, { kind: '데이터 흐름', from: 'hook', to: 'ch', level: 'read', revocable: true }],
   }
-  assert.equal(remedyOf(g, g.edges[1], new Set(), new Set(['ch'])), undefined)
+  assert.equal(remedyOf(g, g.edges[1], noTrust, new Set(['ch'])), undefined)
   const j = judge(g)
   const threats = assemble(g, j.threats, j.trace)
   addCuts(g, threats, { verify: true, callers: j.callers, trusted: j.trusted })
@@ -254,34 +262,34 @@ test('트리거 자원에 대한 사람의 권한, 소속은 업무라 조치로
       { kind: '소속', from: 'p', to: 'grp', revocable: true }, { kind: '권한', from: 'grp', to: 'proj', level: 'write', revocable: true }],
   }
   const [grant, , member, other, inGroup, groupGrant] = g.edges
-  assert.equal(remedyOf(g, grant, new Set(), new Set()), undefined)
-  assert.equal(remedyOf(g, member, new Set(), new Set()), undefined)
-  assert.equal(remedyOf(g, groupGrant, new Set(), new Set()), undefined)
+  assert.equal(remedyOf(g, grant, noTrust, new Set()), undefined)
+  assert.equal(remedyOf(g, member, noTrust, new Set()), undefined)
+  assert.equal(remedyOf(g, groupGrant, noTrust, new Set()), undefined)
   // 트리거가 아닌 자원 권한과 그룹 소속은 그대로
-  assert.equal(remedyOf(g, other, new Set(), new Set()), 'reduce-grant')
-  assert.equal(remedyOf(g, inGroup, new Set(), new Set()), 'remove-member')
+  assert.equal(remedyOf(g, other, noTrust, new Set()), 'reduce-grant')
+  assert.equal(remedyOf(g, inGroup, noTrust, new Set()), 'remove-member')
   // 조직 밖 사람이 공유받은 트리거 자원 권한, 신원의 권한은 줄인다
   const guest = { ...g, nodes: { ...g.nodes, p: { kind: 'person' as const, org: 'out' as const } } }
-  assert.equal(remedyOf(guest, grant, new Set(), new Set()), 'reduce-grant')
+  assert.equal(remedyOf(guest, grant, noTrust, new Set()), 'reduce-grant')
   const bot = { ...g, nodes: { ...g.nodes, p: { kind: 'identity' as const } } }
-  assert.equal(remedyOf(bot, grant, new Set(), new Set()), 'reduce-grant')
+  assert.equal(remedyOf(bot, grant, noTrust, new Set()), 'reduce-grant')
   // 제어 객체(조직 웹훅 등)는 트리거 자원이 아니다
   const ctl = { ...g, nodes: { ...g.nodes, proj: { kind: 'res' as const, cls: 'control' as const } } }
-  assert.equal(remedyOf(ctl, grant, new Set(), new Set()), 'reduce-grant')
+  assert.equal(remedyOf(ctl, grant, noTrust, new Set()), 'reduce-grant')
 })
 
 test('신뢰하는 관리자의 권한과 대상 계정 자신의 소속, 권한은 조치로 내지 않는다(2026-12-02 결정)', () => {
   const g: JudgeGraph = { nodes: { a: { kind: 'person' }, x: { kind: 'person' }, grp: { kind: 'group' }, doc: { kind: 'res', cls: 'content' } }, edges: [] }
   const grant: JudgeEdge = { kind: '권한', from: 'a', to: 'doc', level: 'write', revocable: true }
   const member: JudgeEdge = { kind: '소속', from: 'x', to: 'grp', revocable: true }
-  assert.equal(remedyOf(g, grant, new Set(), new Set()), 'reduce-grant')
-  assert.equal(remedyOf(g, grant, new Set(['a']), new Set()), undefined)
-  assert.equal(remedyOf(g, member, new Set(), new Set()), 'remove-member')
-  assert.equal(remedyOf(g, member, new Set(), new Set(['x'])), undefined)
+  assert.equal(remedyOf(g, grant, noTrust, new Set()), 'reduce-grant')
+  assert.equal(remedyOf(g, grant, only('a'), new Set()), undefined)
+  assert.equal(remedyOf(g, member, noTrust, new Set()), 'remove-member')
+  assert.equal(remedyOf(g, member, noTrust, new Set(['x'])), undefined)
   // 계정으로 도는 실행 신원은 회수 표시와 상관없이 실행 신원 교체(2026-12-03 결정)
   const runAs: JudgeEdge = { kind: '실행 신원', from: 'bot', to: 'a' }
-  assert.equal(remedyOf({ ...g, nodes: { ...g.nodes, bot: { kind: 'auto' } } }, runAs, new Set(['a']), new Set()), 'caller-identity')
-  assert.equal(remedyOf({ ...g, nodes: { ...g.nodes, bot: { kind: 'auto' } } }, runAs, new Set(), new Set()), 'caller-identity')
+  assert.equal(remedyOf({ ...g, nodes: { ...g.nodes, bot: { kind: 'auto' } } }, runAs, only('a'), new Set()), 'caller-identity')
+  assert.equal(remedyOf({ ...g, nodes: { ...g.nodes, bot: { kind: 'auto' } } }, runAs, noTrust, new Set()), 'caller-identity')
 })
 
 test('자동화 자신의 권한(자동화, 실행 신원인 봇, 웹훅, 토큰, 주인 계정)은 줄이지 않고 실행 신원 교체와 사용자 제한만 낸다(2026-12-03 결정)', () => {
@@ -292,16 +300,16 @@ test('자동화 자신의 권한(자동화, 실행 신원인 봇, 웹훅, 토큰
       { kind: '소속', from: 'botUser', to: 'ch', revocable: true }, { kind: '권한', from: 'botUser', to: 'ch', level: 'write', revocable: true, member: true },
       { kind: '권한', from: 'cmd', to: 'ch', level: 'write', revocable: true }],
   }
-  const actions = new Set(g.edges.map(e => remedyOf(g, e, new Set(), new Set(['ch']), new Set(['p']))).filter(Boolean))
+  const actions = new Set(g.edges.map(e => remedyOf(g, e, noTrust, new Set(['ch']), new Set(['p']))).filter(Boolean))
   assert.deepEqual([...actions].sort(), ['caller-identity', 'limit-callers', 'remove-member'])
-  assert.equal(remedyOf(g, g.edges[3], new Set(), new Set(['ch']), new Set(['p'])), undefined)
-  assert.equal(remedyOf(g, g.edges[4], new Set(), new Set(['ch']), new Set(['p'])), undefined)
-  assert.equal(remedyOf(g, g.edges[5], new Set(), new Set(['ch']), new Set(['p'])), undefined)
+  assert.equal(remedyOf(g, g.edges[3], noTrust, new Set(['ch']), new Set(['p'])), undefined)
+  assert.equal(remedyOf(g, g.edges[4], noTrust, new Set(['ch']), new Set(['p'])), undefined)
+  assert.equal(remedyOf(g, g.edges[5], noTrust, new Set(['ch']), new Set(['p'])), undefined)
   // 주인 계정이 그 위협의 사람이면 그 사람 자신의 권한은 조치 대상
   const owner: JudgeGraph = { nodes: { own: { kind: 'person' }, script: { kind: 'auto' }, doc: { kind: 'res', cls: 'content' } },
     edges: [{ kind: '실행 신원', from: 'script', to: 'own' }, { kind: '권한', from: 'own', to: 'doc', level: 'write', revocable: true }] }
-  assert.equal(remedyOf(owner, owner.edges[1], new Set(), new Set(['doc'])), undefined)
-  assert.equal(remedyOf(owner, owner.edges[1], new Set(), new Set(['doc']), new Set(['own'])), 'reduce-grant')
+  assert.equal(remedyOf(owner, owner.edges[1], noTrust, new Set(['doc'])), undefined)
+  assert.equal(remedyOf(owner, owner.edges[1], noTrust, new Set(['doc']), new Set(['own'])), 'reduce-grant')
 })
 
 test('추적성 상실은 조치 지점을 내지 않는다(2026-12-02 결정)', () => {
@@ -374,7 +382,7 @@ test('화면 인원은 누구나를 숫자에 넣지 않고 따로 둔다(2026-1
 test('구성원 관계로 받은 권한은 구성원에서 빼기로 낸다', () => {
   const g: JudgeGraph = { nodes: { p: { kind: 'person' }, ch: { kind: 'res', cls: 'content' } }, edges: [] }
   const e: JudgeEdge = { kind: '권한', from: 'p', to: 'ch', level: 'write', revocable: true, member: true }
-  assert.equal(remedyOf(g, e, new Set(), new Set()), 'remove-member')
+  assert.equal(remedyOf(g, e, noTrust, new Set()), 'remove-member')
 })
 
 test('퇴사 뒤 남은 활성 계정의 직접 권한은 계정마다 한 건으로 묶고 계정 비활성화 하나로 닫는다(2026-12-02 결정)', () => {
@@ -414,4 +422,44 @@ test('퇴사 뒤 남은 활성 계정의 직접 권한은 계정마다 한 건�
   assert.ok(threats.some(t => t.target === 'r3' && t.subjects.length === 2))
   addCuts(g, threats, { verify: true, callers: j.callers, trusted: j.trusted, leftover: new Set(['acct']) })
   assert.deepEqual(merged[0].cuts!.map(c => `${c.action}:${hk(c.at)}:${c.closes}/${c.of}:${c.verified}`), ['disable-account:소속|acct|org:1/1:true'])
+})
+
+test('조직 밖 사람의 비인가 접근에 같이 붙은 데이터 반출은 차원으로 연다. 다른 연동 지점의 같은 사람 줄이 겹쳐 조합이 되지 않는다(적대적 검증, 2026-12-07)', () => {
+  const g: JudgeGraph = {
+    nodes: { ext: { kind: 'person', org: 'out' }, own: { kind: 'person' }, doc: { kind: 'res', cls: 'content' }, bot: { kind: 'auto' }, id: { kind: 'identity' } },
+    edges: [
+      { kind: '권한', from: 'own', to: 'doc', level: 'admin' },
+      { kind: '권한', from: 'ext', to: 'doc', level: 'read', revocable: true },
+      { kind: '호출', from: 'ext', to: 'bot' }, { kind: '실행 신원', from: 'bot', to: 'id', cap: { doc: 'write' } }, { kind: '권한', from: 'id', to: 'doc', level: 'write' },
+    ],
+  }
+  const j = judge(g)
+  const threats = assemble(g, j.threats, j.trace).filter(t => t.primaryType !== '추적성 상실')
+  addCuts(g, threats, { verify: true, callers: j.callers, trusted: j.trusted })
+  const of = (point: string) => threats.find(t => t.point === point)!.cuts!.map(c => `${hk(c.at)}|${(c.with ?? []).length}`)
+  assert.deepEqual(threats.map(t => `${t.point}|${t.types.join('+')}`).sort(), ['bot|데이터 반출+비인가 접근', 'doc|데이터 반출+비인가 접근'])
+  assert.deepEqual(of('doc'), ['권한|ext|doc|0'])
+  assert.deepEqual(of('bot'), ['실행 신원|bot|id|0'])
+})
+
+test('흐름으로 온 반출 읽기와 조직 밖 사람 쓰기가 한 줄로 합쳐져도 흐름 반출 접근을 연다. 쓰기만 끊는 호출 제한은 닫지 못한다(적대적 검증, 2026-12-07)', () => {
+  const g: JudgeGraph = {
+    nodes: { ext: { kind: 'person', org: 'out' }, own: { kind: 'person' }, grp: { kind: 'group' }, doc: { kind: 'res', cls: 'content' }, box: { kind: 'res', cls: 'content', org: 'out' },
+      flow: { kind: 'auto' }, fid: { kind: 'identity' } },
+    edges: [
+      { kind: '권한', from: 'own', to: 'doc', level: 'admin' },
+      { kind: '소속', from: 'ext', to: 'grp' },
+      { kind: '권한', from: 'ext', to: 'box', level: 'read' },
+      { kind: '데이터 흐름', from: 'doc', to: 'box', via: 'flow' },
+      { kind: '호출', from: 'grp', to: 'flow' },
+      { kind: '실행 신원', from: 'flow', to: 'fid', cap: { doc: 'write' } }, { kind: '권한', from: 'fid', to: 'doc', level: 'write' },
+    ],
+  }
+  const j = judge(g)
+  const row = j.threats.find(t => t.person === 'ext' && t.target === 'doc')!
+  assert.deepEqual([row.types.join('+'), row.dim, !!row.flowOut], ['데이터 반출+비인가 접근', 'rw', true])
+  const threats = assemble(g, j.threats, j.trace).filter(t => t.primaryType !== '추적성 상실')
+  addCuts(g, threats, { verify: true, callers: j.callers, trusted: j.trusted })
+  const t = threats.find(x => x.point === 'flow' && x.targets.includes('doc'))!
+  assert.ok(!t.cuts!.some(c => c.action === 'limit-callers'))
 })

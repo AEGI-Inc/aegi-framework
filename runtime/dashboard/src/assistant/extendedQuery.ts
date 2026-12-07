@@ -7,8 +7,6 @@ import type { FindingV2 } from '../model/findingV2'
 import { NEED_LEVEL, accountsOf, hasAccessTable, levelName, personOf, pointOf, reaches, rowsOfPerson } from '../data/accessTableStore'
 import { findBoundedInvestigationPaths } from '../semantic-graph/investigationQuery'
 import { relationLabel } from '../semantic-graph/edgeExplain'
-import { remediationGuide } from '../findings/remediationGuide'
-import { sortByPriority } from '../findings/remediationMeta'
 import { assistantCandidates, identityEvidenceEdges, objectLabel, providerLabel } from './lookup'
 import type { AssistantPlan, EntitySelector, AssistantFocus } from './plan'
 import type { AssistantEvidence, AssistantResult, AssistantQueryOptions, EvidenceGraphSelection, IdentityEvidenceEdge } from './types'
@@ -59,23 +57,11 @@ export class EvidenceBuilder {
   result(answer: string, focus?: AssistantFocus): AssistantResult { return { answer, evidence: this.evidence, graph: this.graph, focus } }
 }
 
-type ExtendedPlan = Extract<AssistantPlan, { intent: 'path_lookup' | 'access_analyze' | 'remediation_suggest' | 'credential_risk' }>
+type ExtendedPlan = Extract<AssistantPlan, { intent: 'path_lookup' | 'access_analyze' | 'credential_risk' }>
 export function runExtendedQuery(graph: GraphStoreV2, store: EvidenceStore, findings: FindingV2[], plan: ExtendedPlan,
   selectedKey: string | undefined, options: AssistantQueryOptions, explain: (findingId: string) => AssistantResult): AssistantResult {
   const builder = new EvidenceBuilder(graph, store)
   if (plan.intent === 'credential_risk') return credentialRisk(graph, store, findings, plan, selectedKey, options, builder)
-  if (plan.intent === 'remediation_suggest') {
-    const finding = findings.find(f => f.id === (plan.findingId ?? options.focus?.findingId))
-    if (!finding) return builder.result('조치를 추천할 탐지 결과를 선택하거나 FND 식별자를 적어 주세요.')
-    const base = explain(finding.id)
-    const actions = sortByPriority(finding.remediation).map(item => {
-      const hasDetail = !!remediationGuide(item)
-      return { id: item.id, findingId: finding.id, title: item.title, description: item.description, hasDetail }
-    })
-    const answer = actions.length ? `${finding.title}\n\n${actions.map((a, i) => `${i + 1}. ${a.title}\n${a.description}`).join('\n\n')}\n\n조치를 적용한 뒤 관련 설정을 다시 수집하고 탐지 결과를 확인하세요.`
-      : `${finding.title}\n현재 탐지 결과에 등록된 조치가 없습니다. 판정 근거와 관련 설정을 확인해 주세요.`
-    return { ...base, answer, actions, evidence: [...base.evidence, ...actions.map((a, i): AssistantEvidence => ({ id: `E${base.evidence.length + i + 1}`, kind: 'remediation', ref: `${finding.id}:${a.id}`, label: a.title, detail: a.description }))], focus: { findingId: finding.id } }
-  }
   const focus = options.focus ?? {}
   const source = resolveSelector(graph, plan.entity, focus, selectedKey)
   if (!source) return builder.result('출발 객체를 찾거나 후보에서 선택해 주세요.')
@@ -147,7 +133,7 @@ export function runExtendedQuery(graph: GraphStoreV2, store: EvidenceStore, find
       const point = m === 'derived' ? pointOf(row, minimum) : undefined
       const reasons = [
         ...(m === 'direct' && state === 'inferred' ? ['수준을 모르는 권한 간선이 있습니다.'] : []),
-        ...(gain ? [gain.share ? `조직 밖 직접 공유로 생긴 권한입니다(${gain.certainty}).` : `직접 권한보다 높아진 권한입니다(${gain.certainty}).`, ...(gain.reasons ?? [])] : []),
+        ...(gain ? [gain.share ? `조직 외부 직접 공유로 생긴 권한입니다(${gain.certainty}).` : `직접 권한보다 높아진 권한입니다(${gain.certainty}).`, ...(gain.reasons ?? [])] : []),
         ...(point ? [`연동 지점: ${objectLabel(graph, point)}`] : []),
       ]
       if (point) builder.object(point)

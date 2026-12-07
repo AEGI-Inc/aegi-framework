@@ -6,11 +6,15 @@ import { providerLogoId, providerName } from './providers'
 import { scenarioTag, scenarioTagsFor, findingTagKey, isThreatGroupKey, THREAT_GROUP_ORDER, type ThreatGroupKey } from './scenarioTags'
 import type { Provider } from '../model/object'
 import { type FindingView } from '../exceptions/applyExceptions'
-import { engineRow, groupRowsByPoint, sortRows, type ThreatRow } from './threatRows'
+import { engineRow, groupRowsByPath, sortRows, type ThreatRow } from './threatRows'
+import { pathGroupKeyOf } from './threatPathGroup'
 import { LiveCount, readListMemory, scrollBox, writeListMemory } from '../ui/ListScreen'
 import { HANDLING_LABEL, HANDLING_STATES, type HandlingState, type ThreatHandling } from '../model/handling'
 import HandlingBadge from '../handling/HandlingBadge'
 import { HINT_LABELS, type FalsePositiveHint } from '../exceptions/falsePositiveHints'
+import { RISK_LEVELS, riskRank, type RiskLevel, type ThreatRisk } from '../model/threatRisk'
+import { SENSITIVITY_LABEL, type SensitivityKind } from '../model/objectSensitivity'
+import RiskBadge from '../risk/RiskBadge'
 
 /* 목록에서 보던 자리. 상세에 다녀오거나, 다른 화면에 갔다 오거나, 새로고침해도 거르기와 스크롤,
    마지막으로 연 위협이 그대로다. Access Gaps, Exceptions, Credentials 목록과 같은 방식(탭 세션)이다. */
@@ -25,8 +29,10 @@ type ListMemory = {
   scrollTop: number
   lastId: string
   handling: HandlingState[]
-  /** 펼쳐 둔 연동 지점 묶음(연동 지점 키). 처음에는 모두 접힘 */
-  openPoints?: string[]
+  /** 위험도 거르기. 고른 게 없으면 전부 */
+  risk?: RiskLevel[]
+  /** 펼쳐 둔 탐지 경로 묶음(묶음 키). 처음에는 모두 접힘 */
+  openGroups?: string[]
   /** 예전 근거 거르기를 적어 둔 값. 지금은 'config'(설정 점검 탭)로 읽는 데만 쓴다 */
   basis?: string
   /** 설정 점검 탭. 위협 4유형과 섞지 않고 따로 본다. 처음에는 위협 탭 */
@@ -37,8 +43,8 @@ const remember = (patch: Partial<ListMemory>) => writeListMemory<ListMemory>(MEM
 
 /* 거르기는 주소에도 남긴다(#threat?tag=…&saas=…&state=…&q=…&excepted=1).
    링크를 받은 사람도, 뒤로 가기로 돌아와도 같은 목록이다. 주소에 거르기가 있으면 탭에 적어 둔 것보다 앞선다 */
-type ListFilters = Pick<ListMemory, 'tags' | 'saas' | 'handling' | 'query' | 'showExcepted' | 'showUnconfirmed' | 'configList'>
-const FILTER_PARAMS = ['tag', 'saas', 'state', 'q', 'excepted', 'unconfirmed', 'basis', 'src', 'list']
+type ListFilters = Pick<ListMemory, 'tags' | 'saas' | 'handling' | 'risk' | 'query' | 'showExcepted' | 'showUnconfirmed' | 'configList'>
+const FILTER_PARAMS = ['tag', 'saas', 'state', 'risk', 'q', 'excepted', 'unconfirmed', 'basis', 'src', 'list']
 
 function filtersFromHash(): Partial<ListFilters> | null {
   const hash = window.location.hash
@@ -50,6 +56,7 @@ function filtersFromHash(): Partial<ListFilters> | null {
     tags: list('tag').filter(k => k === 'other' || isThreatGroupKey(k)) as ListFilters['tags'],
     saas: list('saas') as Provider[],
     handling: list('state').filter((s): s is HandlingState => (HANDLING_STATES as readonly string[]).includes(s)),
+    risk: list('risk').filter((r): r is RiskLevel => (RISK_LEVELS as readonly string[]).includes(r)),
     query: params.get('q') ?? '',
     showExcepted: params.get('excepted') === '1',
     showUnconfirmed: params.get('unconfirmed') !== '0',
@@ -63,6 +70,7 @@ function filtersToHash(filters: ListFilters): string {
   if (filters.tags.length) params.set('tag', filters.tags.join(','))
   if (filters.saas.length) params.set('saas', filters.saas.join(','))
   if (filters.handling.length) params.set('state', filters.handling.join(','))
+  if (filters.risk?.length) params.set('risk', filters.risk.join(','))
   if (filters.query) params.set('q', filters.query)
   if (filters.showExcepted) params.set('excepted', '1')
   if (!filters.showUnconfirmed) params.set('unconfirmed', '0')
@@ -74,12 +82,17 @@ function filtersToHash(filters: ListFilters): string {
 /** 다른 화면(Overview 분류 단추)에서 이 거르기로 목록을 연다. 나머지 거르기와 스크롤은 처음으로 */
 export function openThreatListWith(patch: Pick<Partial<ListMemory>, 'tags' | 'showUnconfirmed'>) {
   // 설정 점검 분류로 열면 설정 점검 탭, 그 밖은 위협 탭
-  remember({ tags: [], saas: [], query: '', handling: [], scrollTop: 0, ...patch, configList: Boolean(patch.tags?.includes('config_gap')) })
+  remember({ tags: [], saas: [], query: '', handling: [], risk: [], scrollTop: 0, ...patch, configList: Boolean(patch.tags?.includes('config_gap')) })
 }
 
 /** 예외 화면의 제목 줄 탭에서 위협이나 설정 점검을 골라 위협 목록 화면을 열 때. 나머지 거르기는 그대로 */
 export function chooseThreatList(config: boolean) {
   remember({ configList: config })
+}
+
+/** 위협 상세 경로의 묶음 이름을 눌러 목록을 열 때. 그 위협의 묶음을 펼치고 그 줄로 굴린다(2026-12-07) */
+export function focusThreatGroupOf(findingId: string) {
+  remember({ lastId: findingId, configList: false })
 }
 
 /** 다른 화면이 전체 건수를 보여 주고 목록을 열 때. 미확정 위협까지 보여 건수를 맞춘다 */
@@ -98,6 +111,10 @@ export interface ThreatIndexProps {
   onOpenExceptions?: () => void
   /** 지문 → 처리 상태 기록. 기록이 없으면 New다 */
   handling?: Map<string, ThreatHandling>
+  /** 지문 → 위험도 기록. 있으면 위협 탭에 위험도 열과 거르기가 생기고, 묶음 안 줄이 위험도 높은 순이 된다. 기록이 없으면 미지정 */
+  risk?: Map<string, ThreatRisk>
+  /** 위협의 경로 객체에 표시된 개인정보 종류. 하나라도 있으면 분류 옆에 「개인정보」 배지 */
+  piiOf?: (finding: FindingV2) => SensitivityKind[]
   /** 위협 ID → 전에 오탐으로 처리한 위협과 비슷한 근거. 행에 배지만 붙인다 */
   fpHints?: Map<string, FalsePositiveHint>
   /** 처리하던 위협 중 이번 수집에서 사라진 것 (다음 수집에서 사라지면 해결됨으로 본다) */
@@ -120,7 +137,7 @@ export interface ThreatIndexProps {
  * 전에는 이 메뉴를 누르면 곧장 첫 위협 상세로 들어가서, 탐지된 다른
  * Finding이 몇 건인지도 화면에서 알 수 없었다. 담당자가 먼저 보는 건
  * "지금 무엇이 몇 건 떠 있고 어디부터 봐야 하는가"이므로 목록을 앞에
- * 두고, 같은 연동 지점을 지나는 위협을 한 묶음으로 모아 위협이 많은 연동 지점부터 보인다.
+ * 두고, 탐지 경로 모양이 같은 위협을 한 묶음으로 모아 분류 순, 같은 분류 안은 위협이 많은 묶음부터 보인다.
  */
 export default function ThreatIndex({
   findings: openFindings,
@@ -130,6 +147,8 @@ export default function ThreatIndex({
   onException,
   onOpenExceptions,
   handling = new Map(),
+  risk,
+  piiOf,
   fpHints,
   gone = [],
   syntheticOf,
@@ -172,6 +191,10 @@ export default function ThreatIndex({
   const [activeSaas, setActiveSaas] = useState<Provider[]>(() => initial.saas ?? [])
   const [query, setQuery] = useState(() => initial.query ?? '')
   const [activeHandling, setActiveHandling] = useState<HandlingState[]>(() => initial.handling ?? [])
+  const [activeRisk, setActiveRisk] = useState<RiskLevel[]>(() => initial.risk ?? [])
+  /* 위험도는 위협 탭에만 있다. 설정 점검 탭은 열, 거르기, 정렬 모두 없음 */
+  const withRisk = Boolean(risk) && !configList
+  const riskOf = (row: ThreatRow): RiskLevel => risk?.get(row.fingerprint)?.level ?? 'unset'
   const [showGone, setShowGone] = useState(false)
   const stateOf = (row: ThreatRow): HandlingState => handling.get(row.fingerprint)?.state ?? 'new'
   const [lastId] = useState(() => memory().lastId ?? '')
@@ -179,14 +202,14 @@ export default function ThreatIndex({
 
   // 거르기는 바뀔 때마다 탭과 주소에 적어 둔다. 주소는 기록을 쌓지 않고 바꾼다
   useLayoutEffect(() => {
-    const filters = { showExcepted, showUnconfirmed, tags: activeTags, saas: activeSaas, query, handling: activeHandling, configList }
+    const filters = { showExcepted, showUnconfirmed, tags: activeTags, saas: activeSaas, query, handling: activeHandling, risk: activeRisk, configList }
     remember(filters)
     const hash = window.location.hash
     const next = filtersToHash(filters)
     if (/^#threat(\?|$)/i.test(hash) && !/[?&]finding=/i.test(hash) && hash !== next) {
       window.history.replaceState(window.history.state, '', next)
     }
-  }, [showExcepted, showUnconfirmed, activeTags, activeSaas, query, activeHandling, configList])
+  }, [showExcepted, showUnconfirmed, activeTags, activeSaas, query, activeHandling, activeRisk, configList])
 
   // 보던 자리로 되돌리고, 굴릴 때마다 적어 둔다
   useLayoutEffect(() => {
@@ -213,7 +236,13 @@ export default function ThreatIndex({
     else onOpenConfig?.(row)
   }
 
-  const sorted = useMemo(() => sortRows(rows), [rows])
+  /* 묶음 안 줄은 위험도 높은 순, 미지정은 맨 아래(2026-12-04 결정). 묶음 순서는 분류 순, 같은 분류 안은 위협 건수 순 */
+  const sorted = useMemo(
+    () => sortRows(rows, withRisk ? row => riskRank(riskOf(row)) : undefined),
+    // riskOf 는 risk 에서 나온다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, withRisk, risk]
+  )
 
   const countByTag = useMemo(() => {
     const counts = new Map<ThreatGroupKey | 'other', number>()
@@ -245,11 +274,12 @@ export default function ThreatIndex({
         if (activeSaas.length > 0 && !row.providers.some(p => activeSaas.includes(p))) return false
         if (needle && !row.searchText.includes(needle)) return false
         if (activeHandling.length > 0 && !activeHandling.includes(stateOf(row))) return false
+        if (withRisk && activeRisk.length > 0 && !activeRisk.includes(riskOf(row))) return false
         return true
       }),
-    // stateOf 는 handling 에서 나온다
+    // stateOf 는 handling, riskOf 는 risk 에서 나온다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sorted, configList, activeTags, activeSaas, needle, activeHandling, handling]
+    [sorted, configList, activeTags, activeSaas, needle, activeHandling, handling, withRisk, activeRisk, risk]
   )
 
   const toggleTag = (key: ThreatGroupKey) => {
@@ -265,6 +295,7 @@ export default function ThreatIndex({
     setActiveSaas([])
     setQuery('')
     setActiveHandling([])
+    setActiveRisk([])
   }
 
   const toggleHandling = (state: HandlingState) =>
@@ -272,28 +303,34 @@ export default function ThreatIndex({
 
   const handlingCount = (state: HandlingState) => rows.filter(r => stateOf(r) === state).length
 
-  const filtered = activeSaas.length > 0 || needle.length > 0 || activeHandling.length > 0 || (!configList && activeTags.length > 0)
+  const toggleRisk = (level: RiskLevel) =>
+    setActiveRisk(prev => (prev.includes(level) ? prev.filter(l => l !== level) : [...prev, level]))
 
-  /* 연동 지점별 묶음(threatRows.groupRowsByPoint). 처음에는 모두 접혀 있고, 펼친 묶음은 탭에 적어 둔다.
+  const riskCount = (level: RiskLevel) => rows.filter(r => riskOf(r) === level).length
+
+  const filtered = activeSaas.length > 0 || needle.length > 0 || activeHandling.length > 0 || (!configList && activeTags.length > 0) || (withRisk && activeRisk.length > 0)
+
+  /* 탐지 경로 묶음(threatRows.groupRowsByPath). 처음에는 모두 접혀 있고, 펼친 묶음은 탭에 적어 둔다.
      마지막으로 연 위협이 든 묶음은 펼쳐 둔다(상세에서 돌아오면 그 줄이 보이게) */
-  const groups = useMemo(() => groupRowsByPoint(visible), [visible])
-  const [openPoints, setOpenPoints] = useState<Set<string>>(() => {
-    const open = new Set(memory().openPoints ?? [])
+  const groups = useMemo(() => groupRowsByPath(visible), [visible])
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => {
+    const open = new Set(memory().openGroups ?? [])
     const recent = lastId ? engineFindings.find(f => f.id === lastId) : undefined
-    if (recent?.threatPath?.point) open.add(recent.threatPath.point)
+    if (recent) open.add(pathGroupKeyOf(recent))
     return open
   })
-  const togglePoint = (key: string) => setOpenPoints(prev => {
+  const toggleGroup = (key: string) => setOpenGroups(prev => {
     const next = new Set(prev)
     if (next.has(key)) next.delete(key)
     else next.add(key)
-    remember({ openPoints: [...next] })
+    remember({ openGroups: [...next] })
     return next
   })
 
   const tableHead = (
     <div className="ti-head" role="row">
       <span role="columnheader">위협</span>
+      {withRisk && <span role="columnheader">위험도</span>}
       <span role="columnheader">SaaS</span>
       <span role="columnheader">처리 상태</span>
       <span role="columnheader">증적</span>
@@ -347,6 +384,10 @@ export default function ThreatIndex({
                 {tag.label}
               </span>
             ))}
+            {(() => {
+              const kinds = finding ? piiOf?.(finding) ?? [] : []
+              return kinds.length > 0 && <span className="rk-pii" title={kinds.map(k => SENSITIVITY_LABEL[k]).join(', ')}>개인정보</span>
+            })()}
           </span>
           <b>
             {row.title}
@@ -358,6 +399,12 @@ export default function ThreatIndex({
             <small className="ti-config-items">위반 기준 {[...new Set(row.config.failItems.map(i => i.standard))].join(', ')}</small>
           )}
         </span>
+
+        {withRisk && (
+          <span className="ti-cell-risk" role="gridcell">
+            <RiskBadge level={riskOf(row)} />
+          </span>
+        )}
 
         {/* 로고만 흐름 순서로 적는다(Slack → GitHub). 이름은 툴팁 · 읽기 도구로. */}
         <span className="ti-cell-saas" role="gridcell" aria-label={row.providers.map(providerName).join(' → ')}>
@@ -414,7 +461,7 @@ export default function ThreatIndex({
   }
 
   return (
-    <main className="threat-index" ref={pageRef}>
+    <main className={`threat-index ${withRisk ? 'with-risk' : ''}`} ref={pageRef}>
       <header className="ti-topbar page-title-bar page-title-bar-inset">
         <h1>Threat</h1>
         {viewSwitch?.({ config: configList, onList: setConfigList })}
@@ -487,6 +534,20 @@ export default function ThreatIndex({
             </button>
           )}
         </div>
+
+        {withRisk && <div className="ti-filter-group" role="group" aria-label="위험도 필터">
+          <span className="ti-filter-legend">위험도</span>
+          {RISK_LEVELS.map(level => {
+            const count = riskCount(level)
+            const on = activeRisk.includes(level)
+            return (
+              <button type="button" key={level} className={`ti-filter-chip ti-tag-chip ${on ? 'ti-on' : ''}`} aria-pressed={on} disabled={count === 0 && !on} onClick={() => toggleRisk(level)}>
+                <RiskBadge level={level} />
+                <em>{count}</em>
+              </button>
+            )
+          })}
+        </div>}
 
         {!configList && <div className="ti-filter-group" role="group" aria-label="분류 필터">
           <span className="ti-filter-legend">분류</span>
@@ -595,27 +656,27 @@ export default function ThreatIndex({
         <section className="ti-table" role="grid" aria-label="탐지된 위협 목록">
           {tableHead}
           {groups.map(group => {
-            const open = openPoints.has(group.key)
+            const open = openGroups.has(group.key)
             return (
               <Fragment key={group.key}>
-                {/* 연동 지점 머리 줄. 이름이 먼저 읽히게 크게 두고, 오른쪽에 유형 비율 막대와 유형별 수 */}
+                {/* 탐지 경로 묶음 머리 줄. 이름, 유형 비율 막대와 유형별 수, SaaS, 처리 상태별 수, 증적 합계. 위험도 칸은 비운다 */}
                 <div
                   role="row"
                   tabIndex={0}
                   aria-expanded={open}
                   aria-label={`${group.label}, 위협 ${group.rows.length}건`}
                   className={`ti-group-row ${open ? 'is-open' : ''}`}
-                  onClick={() => togglePoint(group.key)}
+                  onClick={() => toggleGroup(group.key)}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
-                      togglePoint(group.key)
+                      toggleGroup(group.key)
                     }
                   }}
                 >
                   <span className="ti-group-name" role="gridcell">
                     <ChevronRight className="ti-group-chevron" size={16} strokeWidth={2} aria-hidden="true" />
-                    <span className="ti-point-name">{group.label}</span>
+                    <span className="ti-group-title">{group.label}</span>
                     <span className="ti-group-mix">
                       <span className="ti-group-bar" aria-hidden="true">
                         {group.types.map(([key, n]) => <span key={key} className={`ti-group-seg sc-${key}`} style={{ flexGrow: n }} />)}
@@ -627,6 +688,14 @@ export default function ThreatIndex({
                   </span>
                   <span className="ti-saas-logos" role="gridcell" aria-label={group.providers.map(providerName).join(', ')}>
                     {group.providers.map(p => <i key={p} title={providerName(p)}><ProviderLogo provider={providerLogoId(p)} /></i>)}
+                  </span>
+                  <span className="ti-cell-handling ti-group-handling" role="gridcell">
+                    {HANDLING_STATES.map(s => [s, group.rows.filter(r => stateOf(r) === s).length] as const)
+                      .filter(([, n]) => n > 0)
+                      .map(([s, n]) => <span key={s}><HandlingBadge state={s} /><b>{n}</b></span>)}
+                  </span>
+                  <span className="ti-cell-evidence" role="gridcell">
+                    <b>{group.rows.reduce((n, r) => n + (r.engine?.evidenceObservationIds.length ?? 0), 0)}</b>
                   </span>
                 </div>
                 {open && group.rows.map(row => renderRow(row, true))}

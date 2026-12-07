@@ -3,7 +3,7 @@
 // 조치 지점은 바꾸면 위협이 실제로 닫히는 설정이다. 경로 그림의 간선에서 고르지 않고, 다시 판정해서 찾는다.
 //  1. 후보: 그 위협의 사람에서 접근이 퍼지는 방향으로 닿고, 대상까지 이어지는 노드 사이의 간선 전부(사람이 바뀔 수 있는 모든 경로)
 //  2. 후보를 묶음으로 지우고 같은 연결 요소를 다시 판정한다. 같은 사람이 같은 대상에서 같은 접근을 다시 얻으면 그 사람은 열림.
-//     같은 접근은 데이터 반출이면 데이터 반출, 그 밖은 같은 차원(읽기, 쓰기 이상)이다. 기준선이 바뀌어 비인가 접근이 권한 상승으로 바뀌어도 열림
+//     같은 접근은 데이터 흐름으로 온 데이터 반출이면 데이터 반출, 그 밖은 같은 차원(읽기, 쓰기 이상)이다. 조직 밖 사람의 비인가 접근에 같이 붙은 데이터 반출은 차원으로 본다. 기준선이 바뀌어 비인가 접근이 권한 상승으로 바뀌어도 열림
 //     간선을 지우면 접근은 줄기만 하므로, 묶음을 지워도 열린 사람은 묶음 안 어느 간선 하나를 지워도 열려 있다. 닫힌 사람이 있는 묶음만 반으로 나눠 다시 본다.
 //     끝에 남는 간선 하나는 그 간선만 지운 판정이라 정확하다(닫힌 사람 수 closes)
 //  3. 보안 담당자가 업무를 멈추지 않고 바꿀 설정만 조치 지점으로 낸다(remedyOf, 2026-12-02 결정).
@@ -14,14 +14,22 @@
 //  퇴사 뒤 남은 활성 계정의 묶은 위협(assemble.ts mergeLeftover)은 그 계정의 간선을 모두 지운 판정으로 확인하고 계정 비활성화 하나만 낸다
 // 조치는 간선 종류와 양 끝 노드 종류로만 정한다(SaaS 이름 없음). 화면은 action 코드와 객체 키로 문장을 만든다.
 import type { ThreatCutV2, ThreatHop, ThreatV2 } from './contract'
-import { Index, judge, others, sortEdges, type JudgeEdge, type JudgeGraph, type JudgedThreat } from './judge'
+import { Index, judge, others, sortEdges, type JudgeEdge, type JudgeGraph, type JudgedThreat, type TrustCheck } from './judge'
 import { THREAT_TYPES, VISIBILITY_SCOPED } from '../../ontology/generated'
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { headcountOf } from './threatGap'
 
 const EXFIL: string = THREAT_TYPES.find(t => t.id === 'data_exfiltration')!.name
-/** 판정 줄이 연 접근. 데이터 반출은 그 유형, 그 밖은 차원(읽기 r, 쓰기 이상 w). 유형 이름만으로는 읽기와 쓰기를 못 가른다 */
-const opensOf = (x: JudgedThreat): string[] => x.types.flatMap(ty => (ty === EXFIL ? ['x'] : x.dim === 'rw' ? ['r', 'w'] : [x.dim]))
+const UNAUTH: string = THREAT_TYPES.find(t => t.id === 'unauthorized_access')!.name
+/**
+ * 판정 줄이 연 접근. 데이터 흐름으로 온 데이터 반출은 그 유형(x), 그 밖은 차원(읽기 r, 쓰기 이상 w). 유형 이름만으로는 읽기와 쓰기를 못 가른다.
+ * 조직 밖 사람의 비인가 접근에 같이 붙은 데이터 반출(2026-12-07 결정)은 그 접근 자체라 차원으로만 본다. x 로 열면 다른 연동 지점의 같은 사람 줄이 겹쳐 닫히지 않는다.
+ * 흐름 반출인지는 줄 전체가 아니라 판정이 표시한 flowOut 으로 가른다. 흐름 반출 읽기와 조직 밖 사람 쓰기가 한 줄로 합쳐져도 x 를 연다(적대적 검증)
+ */
+const opensOf = (x: JudgedThreat): string[] => {
+  const x0 = x.flowOut || !x.types.includes(UNAUTH) ? ['x'] : []
+  return x.types.flatMap(ty => (ty === EXFIL ? x0 : x.dim === 'rw' ? ['r', 'w'] : [x.dim]))
+}
 
 export type CutAction =
   | 'limit-callers'      // 호출: 사람 묶음(테넌트, 그룹, 누구나)이 연동 지점을 부를 수 있는 범위를 좁힘
@@ -66,6 +74,25 @@ function triggersOf(g: JudgeGraph): ReadonlySet<string> {
   return s
 }
 
+const EVENT = new WeakMap<JudgeGraph, Map<string, boolean>>()
+/**
+ * 자원 이벤트(시트 수정, 이슈 생성)로만 도는 자동화. 부르는 곳이 모두 자원이고 처리 코드를 아는 자동화(봇 명령 같은 outsideLogic 아님).
+ * 자동화가 그 계정으로 도는 주인이 직접 돌린 기록은 다른 사람이 부르는 길이 아니라 보지 않는다
+ */
+function eventDriven(g: JudgeGraph, a: string): boolean {
+  let m = EVENT.get(g)
+  if (!m) EVENT.set(g, (m = new Map()))
+  let v = m.get(a)
+  if (v === undefined) {
+    const n = g.nodes[a]
+    const own = new Set(g.edges.filter(e => e.kind === '실행 신원' && e.from === a).map(e => e.to))
+    const callers = g.edges.filter(e => e.kind === '호출' && e.to === a && !own.has(e.from))
+    v = n?.kind === 'auto' && !n.outsideLogic && callers.length > 0 && callers.every(e => g.nodes[e.from]?.kind === 'res')
+    m.set(a, v)
+  }
+  return v
+}
+
 /** 자동화를 관리 수준으로 가진 사람(작성자, 주인). 작성자 권한 실행은 배포한 사람 권한으로 돈다(USER_DEPLOYING) */
 const ownersOf = (g: JudgeGraph, auto: string): string[] =>
   g.edges.filter(e => e.kind === '권한' && e.to === auto && e.level === 'admin' && g.nodes[e.from]?.kind === 'person').map(e => e.from)
@@ -97,22 +124,24 @@ const VISIBILITY_REFS: ReadonlySet<string> = new Set(VISIBILITY_SCOPED.map(v => 
  *  자동화 자신의 권한(자동화와, 자동화가 그 신원으로 도는 봇, 웹훅, 토큰, 주인 계정의 소속, 권한, 범위)은 줄이면 업무가 멈춰 내지 않는다.
  *  그 자리는 실행 신원 교체와 사용자 제한이 맡는다(2026-12-03 결정). accounts 는 그 위협의 사람 계정(같은 사람 포함)
  */
-export function remedyOf(g: JudgeGraph, e: JudgeEdge, trusted: ReadonlySet<string>, targets: ReadonlySet<string>, accounts: ReadonlySet<string> = new Set()): CutAction | undefined {
+export function remedyOf(g: JudgeGraph, e: JudgeEdge, trusted: TrustCheck, targets: ReadonlySet<string>, accounts: ReadonlySet<string> = new Set()): CutAction | undefined {
   const from = g.nodes[e.from]
   const to = g.nodes[e.to]
   switch (e.kind) {
     case '효과': return undefined
-    case '호출': return e.from === EVERYONE || from?.kind === 'tenant' || from?.kind === 'group' ? 'limit-callers' : undefined
+    // 자원 이벤트로만 도는 자동화는 트리거 자원의 호출이 호출 제한(2026-12-07 결정). 트리거 자원의 직원 권한은 줄이지 않는다
+    case '호출': return e.from === EVERYONE || from?.kind === 'tenant' || from?.kind === 'group' || (from?.kind === 'res' && eventDriven(g, e.to)) ? 'limit-callers' : undefined
     // 받는 곳 변경은 흐름의 마지막 구간만(2026-12-02 결정). 받은 곳이 다시 흘려보내면 중간 구간이다
     case '데이터 흐름': return ((to?.kind === 'res' && to.cls !== 'control') || to?.kind === 'person') && !g.edges.some(x => x.kind === '데이터 흐름' && x.from === e.to) ? 'change-destination' : undefined
     case '실행 신원':
-      if (e.from === e.to) return e.mode === 'caller' && !ownersOf(g, e.from).some(p => trusted.has(p)) ? 'fixed-identity' : undefined
+      if (e.from === e.to) return e.mode === 'caller' && !ownersOf(g, e.from).some(p => trusted(p, e.from)) ? 'fixed-identity' : undefined
       // 자동화가 도는 계정, 토큰은 권한이 좁은 신원으로 교체(2026-12-03 결정). 게시만 하는 신원은 목적지 변경이 맡는다
-      if (from?.kind === 'auto') return postOnly(g, e.to) ? undefined : 'caller-identity'
+      // 자원 이벤트로만 도는 자동화는 호출 제한만 낸다(2026-12-07 결정)
+      if (from?.kind === 'auto') return postOnly(g, e.to) || eventDriven(g, e.from) ? undefined : 'caller-identity'
       // 같은 권한의 새 토큰으로 바꿔도 접근이 남는다. 자동화 사슬 밖 자격증명이 도는 토큰만 교체
       if (to?.credential || to?.kind === 'res') return runAsOf(g).has(e.from) ? undefined : 'remove-credential'
       // 토큰이 쓰는 계정처럼 자동화가 아닌 신원은 회수할 수 있거나 신뢰하는 관리자일 때만
-      return e.revocable || trusted.has(e.to) ? 'caller-identity' : undefined
+      return e.revocable || trusted(e.to, e.from) ? 'caller-identity' : undefined
   }
   if (from?.kind === 'auto') return undefined
   // 자원에 든 자격증명은 자동화가 쓰는 토큰이어도 빼고 교체하면 그 자원을 읽는 사람 손에서 사라진다(자동화는 새 토큰으로 계속 돈다).
@@ -122,7 +151,7 @@ export function remedyOf(g: JudgeGraph, e: JudgeEdge, trusted: ReadonlySet<strin
   if (runAsOf(g).has(e.from) && !accounts.has(e.from)) return undefined
   if (e.kind === '권한' && from?.kind === 'tenant' && e.refs?.some(r => r.type === 'model' && VISIBILITY_REFS.has(r.id))) return 'make-private'
   if (!e.revocable) return undefined
-  if ((e.kind === '소속' || e.kind === '권한') && (trusted.has(e.from) || targets.has(e.from))) return undefined
+  if ((e.kind === '소속' || e.kind === '권한') && (trusted(e.from, e.to) || targets.has(e.from))) return undefined
   // 트리거 자원에 대한 조직 안 사람과 사람 묶음(그룹, 테넌트)의 권한은 업무라 줄이지 않는다. 조직 밖 사람이 공유받은 것은 줄인다
   if ((e.kind === '소속' || e.kind === '권한') && triggersOf(g).has(e.to) && (from?.kind === 'group' || from?.kind === 'tenant' || (from?.kind === 'person' && from.org !== 'out' && from.org !== 'unknown'))) return undefined
   return e.kind === '소속' || e.member ? 'remove-member' : 'reduce-grant'
@@ -196,8 +225,8 @@ export interface CutOptions {
   verify?: boolean
   /** 앞선 전체 판정의 접속자 권한 자동화 호출자. 없으면 여기서 한 번 판정한다 */
   callers?: Map<string, Set<string>>
-  /** 신뢰하는 조직 안 관리자 계정(JudgeResult.trusted). 이 계정의 소속, 권한은 줄이라고 하지 않는다 */
-  trusted?: ReadonlySet<string>
+  /** 관리자 신뢰(JudgeResult.trusted). 계정이 신뢰받는 대상에 대한 그 계정의 소속, 권한은 줄이라고 하지 않는다 */
+  trusted?: TrustCheck
   /** 퇴사 뒤 남은 활성 계정(boundary.ts). 이 계정으로 묶은 위협은 계정 비활성화로 확인한다 */
   leftover?: ReadonlySet<string>
 }

@@ -158,7 +158,7 @@ export function describeObject(graph: Graph, key: string): ObjectDescription | n
     fact('역할', role ? `${role} (${nameOf(r.targetKey)})` : nameOf(r.targetKey))
   }
   const holders = inOf('has_role_on')
-  if (holders.length) fact('역할 보유자', listNames(holders.map(r => r.sourceKey), '개'))
+  if (holders.length) fact('권한 보유자', listNames(holders.map(r => r.sourceKey), '개'))
   const owner = outOf('owned_by')[0]
   if (owner) fact('소유자', nameOf(owner.targetKey))
   const owns = inOf('owned_by')
