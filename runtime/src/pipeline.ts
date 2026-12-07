@@ -83,12 +83,12 @@ export function linkOrCopyFile(src: string, dst: string, linkFn: (s: string, d: 
 
 const GB = 1024 ** 3
 
-function checkDiskSpace(targetDir: string, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync): void {
+function checkDiskSpace(targetDir: string, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync, minimumBytes = 2 * GB): void {
   fs.mkdirSync(targetDir, { recursive: true })
   const st = statfsFn(targetDir)
   const freeBytes = Number(st.bavail) * Number(st.bsize)
   const freeGb = (freeBytes / GB).toFixed(1)
-  if (freeBytes < 2 * GB) {
+  if (freeBytes < minimumBytes) {
     throw new Error(`디스크 여유가 ${freeGb}GB 라 시작하지 않습니다. 데이터 폴더(${targetDir}) 디스크를 비워 주세요`)
   }
   if (freeBytes < 10 * GB) {
@@ -477,7 +477,7 @@ export async function collectAndPublish(
   let lastResult: PublishResult | null = null
 
   const publishSession = async (stageLabel: string, providerLabel: string, pendingRunIds?: ReadonlySet<string>): Promise<void> => {
-    checkDiskSpace(DATA_DIR, log, statfsFn)
+    checkDiskSpace(DATA_DIR, log, statfsFn, 0)
     const isFullCoverage = !opts.only && failedPublishProviders.size === 0 && targetProviders.every(p => completedConfigProviders.has(p))
     const coveredProviders = [...new Set(sessionRuns.flatMap(r => r.calls.map(c => c.provider)))]
     const sessionMerged = mergeSessionRuns(

@@ -73,7 +73,7 @@ test('JWK object with secret component d fails no_secret_values', () => {
     }),
   ])
   assert.equal(chk.ok, false)
-  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].d'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].d'))
 })
 
 test('JWK object with non-00 private key component d still fails no_secret_values', () => {
@@ -85,7 +85,7 @@ test('JWK object with non-00 private key component d still fails no_secret_value
     }),
   ])
   assert.equal(chk.ok, false)
-  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].d'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].d'))
 })
 
 test('Object without kty having x with 42-char Okta token shape fails no_secret_values', () => {
@@ -97,7 +97,7 @@ test('Object without kty having x with 42-char Okta token shape fails no_secret_
     }),
   ])
   assert.equal(chk.ok, false)
-  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].x'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].x'))
 })
 
 test('Existing jwks.keys and WebKey public key cases continue to pass', () => {
@@ -123,8 +123,8 @@ test('JWK public fields still reject non-Okta token patterns like Slack or GitHu
     }),
   ])
   assert.equal(chk.ok, false)
-  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].x'))
-  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].y'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].x'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].y'))
 })
 
 test('43-char base64url values starting with 00 in credentialId, x5t#S256, kid pass no_secret_values', () => {
@@ -146,7 +146,7 @@ test('42-char synthetic Okta token shape fails no_secret_values anywhere', () =>
     }),
   ])
   assert.equal(chk.ok, false)
-  assert.ok(chk.detail.includes('okta:User:u1.note'))
+  assert.ok(chk.detail.includes('okta:User:<id>.note'))
 })
 
 test('Existing hex git SHA and digest exceptions still pass, and private key fails', () => {
@@ -168,7 +168,7 @@ test('Existing hex git SHA and digest exceptions still pass, and private key fai
   assert.equal(failChk.ok, false)
 })
 
-test('no_secret_values summarizes 25 same-shape + 3 other-shape leaks as total 28, 4 shapes, 1 example each', () => {
+test('no_secret_values summarizes 25 same-shape + 3 other-shape leaks as total 28, 4 shapes without fixture IDs', () => {
   const objs = []
   for (let i = 0; i < 25; i++) {
     objs.push(
@@ -177,7 +177,7 @@ test('no_secret_values summarizes 25 same-shape + 3 other-shape leaks as total 2
       })
     )
   }
-  objs.push(makeObj('okta:User:u1', 'User', { tokenA: OKTA_TOKEN_FAKE }))
+  objs.push(makeObj('im:okta:User:person.name@example.test', 'User', { tokenA: OKTA_TOKEN_FAKE }))
   objs.push(makeObj('okta:Application:app1', 'Application', { tokenB: 'xoxb-1234567890-fake-token' }))
   objs.push(makeObj('okta:Group:g1', 'Group', { tokenC: 'ghp_1234567890abcdefghij12345' }))
 
@@ -186,10 +186,9 @@ test('no_secret_values summarizes 25 same-shape + 3 other-shape leaks as total 2
   assert.equal(typeof chk.detail, 'string')
   assert.ok(chk.detail.includes('28건'))
   assert.ok(chk.detail.includes('모양 4개'))
-  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].d (25건, 예: okta:UserFactor:uf0.profile.keys[0].d)'))
-  assert.ok(chk.detail.includes('okta:User:<id>.tokenA (1건, 예: okta:User:u1.tokenA)'))
-  assert.ok(chk.detail.includes('okta:Application:<id>.tokenB (1건, 예: okta:Application:app1.tokenB)'))
-  assert.ok(chk.detail.includes('okta:Group:<id>.tokenC (1건, 예: okta:Group:g1.tokenC)'))
-  // 25개 중 나머지 24개 예시는 중복 출력하지 않는다
-  assert.ok(!chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].d'))
+  assert.ok(chk.detail.includes('okta:UserFactor:<id>.profile.keys[n].d (25건)'))
+  assert.ok(chk.detail.includes('okta:User:<id>.tokenA (1건)'))
+  assert.ok(chk.detail.includes('okta:Application:<id>.tokenB (1건)'))
+  assert.ok(chk.detail.includes('okta:Group:<id>.tokenC (1건)'))
+  assert.doesNotMatch(chk.detail, /person\.name|uf1|app1|g1/)
 })

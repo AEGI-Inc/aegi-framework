@@ -215,10 +215,10 @@ const scan = (v, where, parent, key) => {
     }
   }
 }
-for (const o of objects) scan(o.canonical.properties, o.fixture_key)
+for (const o of objects) scan(o.canonical.properties, `${o.canonical.provider}:${o.canonical.object_type}:<id>`)
 scan(relations,'relations');scan(links,'links');scan(observations,'observations');scan(evidenceLinks,'evidence_links')
 const normalizeLeakPath = p =>
-  p.replace(/^([^.[\]:]+:[^.[\]:]+):[^.[\]]+/, '$1:<id>').replace(/\[\d+\]/g, '[n]')
+  p.replace(/\[\d+\]/g, '[n]')
 const summarizeLeaks = list => {
   if (list.length === 0) return []
   const byShape = new Map()
@@ -226,10 +226,10 @@ const summarizeLeaks = list => {
     const shape = normalizeLeakPath(p)
     const entry = byShape.get(shape)
     if (entry) entry.count++
-    else byShape.set(shape, { shape, count: 1, example: p })
+    else byShape.set(shape, { shape, count: 1 })
   }
   const shapes = [...byShape.values()].sort((a, b) => b.count - a.count || a.shape.localeCompare(b.shape))
-  return `총 ${list.length}건 (모양 ${shapes.length}개): ${shapes.map(s => `${s.shape} (${s.count}건, 예: ${s.example})`).join('; ')}`
+  return `총 ${list.length}건 (모양 ${shapes.length}개): ${shapes.map(s => `${s.shape} (${s.count}건)`).join('; ')}`
 }
 check('no_secret_values', leaks.length === 0, summarizeLeaks(leaks))
 
