@@ -627,7 +627,7 @@
 
         <h4>4. 현재 구현 현황 및 한계점 / 유의사항</h4>
         <ul>
-          <li><strong>자체 복구 패치 (Auto-Discovery)</strong>: Enterprise Grid 설치 시 워크스페이스 미지정으로 발생하던 <code>team_access_not_granted</code> 오류를 수집 엔진이 첫 단계(<code>admin.teams.list</code>)에서 기본 워크스페이스를 자동 탐색하여 Fallback하도록 개선 완료.</li>
+          <li><strong>워크스페이스 자동 탐지</strong>: Enterprise Grid 조직 설치는 <code>auth.teams.list</code> 로 앱이 추가된 워크스페이스를 찾는다. 하나면 자동으로 저장하고, 여러 개면 <code>SLACK_TEAM_ID</code> 를 직접 지정한다. 수집은 지정한 워크스페이스 하나만 받는다.</li>
           <li><strong>정상 스킵 (4건)</strong>: 워크스페이스에 생성된 유저그룹(Usergroup) 및 봇이 0개여서 하위 멤버 조회가 정상 스킵됨.</li>
         </ul>
       </article>

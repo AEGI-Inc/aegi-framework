@@ -37,7 +37,7 @@
 
 ## SaaS 3. Slack (Workspace & Enterprise Grid)
 
-* **필수/선택 식별자**: `SLACK_TEAM_ID` (OAuth 동의 시 자동 감지) / `SLACK_ENTERPRISE_ID` (Enterprise Grid인 경우)
+* **필수/선택 식별자**: `SLACK_TEAM_ID` (OAuth 동의 시 자동 감지. 앱이 추가된 워크스페이스가 여러 개면 직접 지정) / `SLACK_ENTERPRISE_ID` (Enterprise Grid인 경우)
 * **1순위에서 기업이 직접 해야 하는 일**: Slack API 콘솔에서 App Manifest로 사내 전용 Slack 앱 생성 후 OAuth 로그인(Client ID/Secret 입력) 또는 Bot·User 토큰 직접 입력 + **(Enterprise Grid) 조직 관리에서 `Add to more workspaces`로 워크스페이스 추가**
 
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
