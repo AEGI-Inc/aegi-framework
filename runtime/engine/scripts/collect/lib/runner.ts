@@ -195,7 +195,7 @@ export class Runner {
   labels: LabelEntry[] = []
 
   constructor(private opts: RunnerOptions) {
-    this.cursors = opts.ignoreCursors ? {} : opts.store.readCursors()
+    this.cursors = opts.ignoreCursors ? {} : opts.store.readCursors(msg => opts.log?.(msg))
   }
 
   private now(): string {
@@ -223,7 +223,7 @@ export class Runner {
     }
     run.finished_at = this.now()
     this.opts.store.writeRun(run)
-    this.opts.store.writeCursors({ ...this.opts.store.readCursors(), ...this.pendingCursors })
+    this.opts.store.writeCursors({ ...this.opts.store.readCursors(msg => this.opts.log?.(msg)), ...this.pendingCursors })
     this.opts.store.appendLabels(this.labels)
     return run
   }
@@ -368,6 +368,13 @@ export class Runner {
         }
         throw new CallError(verdict.kind, res.status, verdict.code, `${verdict.code} ${where}: ${shortError(res)}`)
       }
+      if (typeof res.body === 'string') {
+        const head = res.body.trimStart().toLowerCase()
+        if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+          const where = `${opts.method ?? 'GET'} ${stripQuery(opts.url)}`
+          throw new CallError('api', res.status, 'html_response', `html_response ${where}: 프록시나 SSO 로그인 화면이 요청을 가로챘을 수 있습니다`)
+        }
+      }
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
@@ -385,7 +392,7 @@ export class Runner {
     async function eachPage(opts: ListOptions, onItems: (items: any[]) => void, keep: boolean): Promise<void> {
       let url: string | undefined = opts.url
       let pages = 0
-      const seenAwsUrls = opts.paginate.kind === 'aws' ? new Set<string>([opts.url]) : null
+      const seenUrls = new Set<string>([opts.url])
       while (url) {
         const r = await fetchPage({ ...opts, url }, keep)
         if (!r) {
@@ -393,18 +400,20 @@ export class Runner {
           if (pages > 0) markPartial('next_page_unavailable')
           break
         }
-        const items = opts.items(r.payload) ?? []
+        const rawItems = opts.items(r.payload) ?? []
+        const items = Array.isArray(rawItems) ? rawItems : []
+        if (!Array.isArray(rawItems)) markPartial('items_not_array')
         onItems(items)
         rec.record_count += items.length
         pages++
         const next = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
         rec.next_cursor = next ?? null
-        if (seenAwsUrls && next) {
-          if (seenAwsUrls.has(next)) {
+        if (next) {
+          if (seenUrls.has(next)) {
             markPartial('page_token_repeated')
             break
           }
-          seenAwsUrls.add(next)
+          seenUrls.add(next)
         }
         if (next && opts.maxPages && pages >= opts.maxPages) {
           markPartial(`max_pages:${opts.maxPages}`)
@@ -525,7 +534,7 @@ export class Runner {
       checkpoint(stream, state) {
         const saved = { ...state, last_success_at: self.now() }
         cursorUpdates[stream] = saved
-        if (self.opts.checkpointCursors) self.opts.store.writeCursors({ ...self.opts.store.readCursors(), [stream]: saved })
+        if (self.opts.checkpointCursors) self.opts.store.writeCursors({ ...self.opts.store.readCursors(msg => self.opts.log?.(msg)), [stream]: saved })
       },
       collected(provider, callId) {
         return [...(self.pagesByCall.get(`${provider}/${callId}`) ?? [])]

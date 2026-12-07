@@ -138,7 +138,7 @@ export function loadConfig(file: string): CollectorConfig {
 export function parseEnvFile(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
+    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
     if (!m || line.trim().startsWith('#')) continue
     out[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, '$2')
   }
@@ -172,7 +172,7 @@ export function atomicUpdateEnvFile(file: string, updates: Record<string, string
   const seen = new Set<string>()
   const nextLines: string[] = []
   for (const line of lines) {
-    const m = /^\s*(#?\s*)([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
+    const m = /^\s*(#?\s*)(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
     if (m && Object.prototype.hasOwnProperty.call(updates, m[2])) {
       const key = m[2]
       const val = updates[key]

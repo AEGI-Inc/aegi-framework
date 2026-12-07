@@ -135,9 +135,21 @@ export class CollectStore {
   }
 
   private read<T>(rel: string, fallback: T): T {
-    if (!this.dir) return this.memory.has(rel) ? (JSON.parse(this.memory.get(rel)!) as T) : fallback
+    if (!this.dir) {
+      if (!this.memory.has(rel)) return fallback
+      try {
+        return JSON.parse(this.memory.get(rel)!) as T
+      } catch (err) {
+        throw new Error(`JSON 파싱 실패 (${rel}): ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
     const file = path.join(this.dir, rel)
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as T) : fallback
+    if (!fs.existsSync(file)) return fallback
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8')) as T
+    } catch (err) {
+      throw new Error(`JSON 파싱 실패 (${file}): ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   nextPage(provider: Provider, callId: string): number {
@@ -156,8 +168,26 @@ export class CollectStore {
     this.write(path.posix.join('runs', `${run.run_id}.json`), run)
   }
 
-  readCursors(): Record<string, CursorState> {
-    return this.read('cursors.json', {} as Record<string, CursorState>)
+  readCursors(onBroken?: (message: string) => void): Record<string, CursorState> {
+    try {
+      return this.read('cursors.json', {} as Record<string, CursorState>)
+    } catch (err) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const brokenRel = `cursors.json.broken-${stamp}`
+      if (!this.dir) {
+        const raw = this.memory.get('cursors.json')
+        if (raw !== undefined) {
+          this.memory.set(brokenRel, raw)
+          this.memory.delete('cursors.json')
+        }
+      } else {
+        const file = path.join(this.dir, 'cursors.json')
+        const brokenFile = path.join(this.dir, brokenRel)
+        if (fs.existsSync(file)) renameOver(file, brokenFile)
+      }
+      onBroken?.(`[경고] 깨진 cursors.json 을 ${brokenRel} 로 옮기고 빈 커서({})로 계속합니다 (${err instanceof Error ? err.message : String(err)})`)
+      return {}
+    }
   }
 
   writeCursors(cursors: Record<string, CursorState>): void {
