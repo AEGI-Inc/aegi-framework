@@ -50,11 +50,31 @@ const TABLE_FOR_PART: Partial<Record<ViewPartName, string>> = {
 }
 
 const latestCollectedCache = new Map<string, Record<string, string>>()
-let accessTableCache: { snapshotId: string; targets: Array<[string, unknown]> } | null = null
+const ACCESS_TABLE_CACHE_TTL_MS = 60_000
+let accessTableCache: { snapshotId: string; targets: Array<[string, unknown]>; expiresAt: number } | null = null
+let accessTableCacheTimer: ReturnType<typeof setTimeout> | null = null
+
+function setAccessTableCache(snapshotId: string, targets: Array<[string, unknown]>): void {
+  if (accessTableCacheTimer) clearTimeout(accessTableCacheTimer)
+  accessTableCache = { snapshotId, targets, expiresAt: Date.now() + ACCESS_TABLE_CACHE_TTL_MS }
+  accessTableCacheTimer = setTimeout(() => {
+    accessTableCache = null
+    accessTableCacheTimer = null
+  }, ACCESS_TABLE_CACHE_TTL_MS)
+  accessTableCacheTimer.unref?.()
+}
+
+function dropAccessTableCache(): void {
+  if (accessTableCacheTimer) {
+    clearTimeout(accessTableCacheTimer)
+    accessTableCacheTimer = null
+  }
+  accessTableCache = null
+}
 
 export function clearSnapshotViewCache(): void {
   latestCollectedCache.clear()
-  accessTableCache = null
+  dropAccessTableCache()
 }
 
 /** 뼈대 객체: 목록·집계·그래프 그리기에 필요한 필드만 남기고 무거운 source, catalog_ref, im_profile 등을 뺀다. */
@@ -266,7 +286,7 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
     if (at) {
       accessTableCount = at.targets.length
       small.access_table_meta = { version: at.version, ...(at.accounts ? { accounts: at.accounts } : {}) }
-      accessTableCache = { snapshotId, targets: at.targets }
+      setAccessTableCache(snapshotId, at.targets)
     }
   }
 
@@ -312,22 +332,23 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), spec.max_limit) : spec.page_size
 
   if (name === 'access_table') {
-    if (!accessTableCache || accessTableCache.snapshotId !== currentId) {
+    if (!accessTableCache || accessTableCache.snapshotId !== currentId || accessTableCache.expiresAt <= Date.now()) {
       const at = await loadAccessTableEntries(db, currentId)
-      accessTableCache = at ? { snapshotId: currentId, targets: at.targets } : { snapshotId: currentId, targets: [] }
+      setAccessTableCache(currentId, at ? at.targets : [])
     }
-    const end = Math.min(offset + limit, accessTableCache.targets.length)
+    const cache = accessTableCache!
+    const end = Math.min(offset + limit, cache.targets.length)
     const parts: string[] = []
     let approxChars = 0
     for (let i = offset; i < end; i++) {
-      const [target, rows] = accessTableCache.targets[i]
+      const [target, rows] = cache.targets[i]
       const itemJson = JSON.stringify({ target, rows })
       if (parts.length > 0 && approxChars + itemJson.length + 1 > ACCESS_TABLE_PAGE_BUDGET_CHARS) break
       parts.push(itemJson)
       approxChars += itemJson.length + 1
     }
-    if (offset + parts.length >= accessTableCache.targets.length) {
-      accessTableCache = null
+    if (offset + parts.length >= cache.targets.length) {
+      dropAccessTableCache()
     }
     const text = checkResponseSize(
       `view/part:${name}`,

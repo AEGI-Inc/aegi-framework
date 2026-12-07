@@ -161,12 +161,15 @@ export interface CredentialRiskPageProps {
  * Access Gaps 처럼 목록과 상세가 나뉜다. 상세는 토큰 권한만, 소유 계정 탈취 두 가정을 바꿔 보며
  * 노드끼리 어떻게 이어져 퍼지는지 그림과 근거로 보인다.
  */
+const CRED_PAGE_SIZE = 200
+
 export default function CredentialRiskPage({ credentials, graph, onSelectObject }: CredentialRiskPageProps) {
   const [{ key: openKey, mode }, setRoute] = useState(readHash)
   const memory = readListMemory<ListMemory>(MEMORY_KEY)
   const [view, setView] = useState<View>(memory.view ?? 'all')
   const [providers, setProviders] = useState<Provider[]>(memory.providers ?? [])
   const [lastId, setLastId] = useState(memory.lastId ?? '')
+  const [shownLimit, setShownLimit] = useState(CRED_PAGE_SIZE)
   const pageRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -264,15 +267,19 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
   const adminCount = credentials.filter(isAdmin).length
   /* 분포 범례는 두 가정 어디에든 있는 단계만 */
   const shownTiers = TIERS.filter(t => credentials.some(c => tierOf(c.token) === t || tierOf(c.account) === t))
-  const groups = TIERS.map(tier => ({ tier, rows: visible.filter(c => tierOf(c.token) === tier) })).filter(g => g.rows.length)
+  const shownVisible = visible.slice(0, shownLimit)
+  const remainingCount = Math.max(0, visible.length - shownVisible.length)
+  const groups = TIERS.map(tier => ({ tier, rows: shownVisible.filter(c => tierOf(c.token) === tier) })).filter(g => g.rows.length)
 
   const changeView = (v: View) => {
     setView(v)
+    setShownLimit(CRED_PAGE_SIZE)
     writeListMemory<ListMemory>(MEMORY_KEY, { view: v })
   }
   const toggleProvider = (p: Provider) => {
     const nextProviders = providers.includes(p) ? providers.filter(x => x !== p) : [...providers, p]
     setProviders(nextProviders)
+    setShownLimit(CRED_PAGE_SIZE)
     writeListMemory<ListMemory>(MEMORY_KEY, { providers: nextProviders })
   }
 
@@ -356,6 +363,17 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
                 ))}
               </section>
             ))}
+            {remainingCount > 0 && (
+              <div className="lst-more" style={{ padding: '12px 0', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="lst-more-btn"
+                  onClick={() => setShownLimit(n => n + CRED_PAGE_SIZE)}
+                >
+                  더 보기 ({Math.min(CRED_PAGE_SIZE, remainingCount)}개 추가 · 남은 {remainingCount.toLocaleString()}개)
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

@@ -286,6 +286,8 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
     hiddenDefaults: shown.hidden ? all.objects.filter(isUnusedPlatformDefault) : [],
     derived: readDerived(src.derived, graph, evidenceStore),
   }
+  // 조립이 끝나면 원본 참조를 놓아 observations 중복 배열 등 불필요한 힙 점유를 줄인다
+  datasetOverride = null
 
   return cachedData
 }

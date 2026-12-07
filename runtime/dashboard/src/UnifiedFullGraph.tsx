@@ -732,8 +732,8 @@ export default function UnifiedFullGraph({
   }, [currentGraph, findings, providerFilter, selectedProviders, evidenceMode, identityEdges])
 
   const [extraLinks] = useState(initialExtraLinks)
-  // Project graph dynamically
-  const projected = useMemo(() => {
+  // Project graph dynamically (layoutView 변경 시 전체 그래프 재투영을 피하기 위해 투영과 레이아웃을 분리한다)
+  const scopedProjection = useMemo(() => {
     const full = projectSemanticGraph(currentGraph, findings, semanticLevel, {
       provider: providerFilter, providers: selectedProviders, selectedFindingIds,
       relationLens: 'all', includeIdentityLinks: true,
@@ -748,12 +748,17 @@ export default function UnifiedFullGraph({
     const nesting = semanticLevel === 'object'
       ? visibleContainment(containment, new Set(scope.nodes.map(node => node.id)))
       : undefined
+    return { scope, nesting }
+  }, [extraLinks, currentGraph, findings, semanticLevel, providerFilter, selectedProviders, selectedFindingIds, scopedObjects, showAllObjects, focusObjectKey, queryObjectKeys, queryExecuted, containment, evidenceMode, identityEdges])
+
+  const projected = useMemo(() => {
+    const { scope, nesting } = scopedProjection
     if (isCircleLevel(semanticLevel)) {
       const laid = layoutCircleLevel(scope.nodes, semanticLevel, ecosystemLinks, layoutView)
       return { ...scope, nodes: laid.nodes, hubs: laid.hubs, circle: laid as CircleLayout | null }
     }
     return { ...scope, nodes: layoutGraphNodes(scope.nodes, scope.edges, semanticLevel, nesting, ecosystemLinks), hubs: [] as CircleLayout['hubs'], circle: null }
-  }, [extraLinks, currentGraph, findings, semanticLevel, providerFilter, selectedProviders, selectedFindingIds, scopedObjects, showAllObjects, focusObjectKey, queryObjectKeys, queryExecuted, containment, evidenceMode, identityEdges, ecosystemLinks, layoutView])
+  }, [scopedProjection, semanticLevel, ecosystemLinks, layoutView])
 
   /* 화면 맞춤이 원과 이름표, 조직, 그룹 단계의 SaaS 가운데 원까지 담게(자리를 잡을 때 같이 잰다) */
   const circleFrames = useMemo(() => projected.circle?.frames ?? [], [projected])
