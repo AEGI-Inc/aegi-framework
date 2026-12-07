@@ -236,7 +236,8 @@ export interface GoogleKey {
 
 export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transport: Transport }): (subject: string, scopes: string[]) => Auth {
   const cache = new Map<string, { token: string; exp: number }>()
-  return (subject, scopes) => ({
+  const pending = new Map<string, Promise<Record<string, string>>>()
+  const exchange = (subject: string, scopes: string[]): Auth => ({
     ref: opts.ref,
     async headers() {
       const cacheKey = `${subject}|${scopes.join(' ')}`
@@ -269,6 +270,22 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
       return { Authorization: `Bearer ${body.access_token}` }
     },
   })
+  // 같은 대상·범위의 토큰 교환이 진행 중이면 그 결과를 같이 쓴다. 동시에 도는 호출이 토큰 요청을 겹쳐 보내지 않는다
+  return (subject, scopes) => {
+    const key = `${subject}|${scopes.join(' ')}`
+    const auth = exchange(subject, scopes)
+    return {
+      ref: auth.ref,
+      headers() {
+        let p = pending.get(key)
+        if (!p) {
+          p = auth.headers().finally(() => pending.delete(key))
+          pending.set(key, p)
+        }
+        return p
+      },
+    }
+  }
 }
 
 
@@ -294,7 +311,10 @@ export function oauthRefreshTokenAuth(cfg: OAuthRefreshConfig): Auth & { granted
   let currentRefresh = cfg.refreshToken
   let cached: { token: string; exp: number; scopes: string[] } | null = null
 
-  async function refresh(): Promise<{ token: string; scopes: string[] }> {
+  // 갱신이 진행 중이면 그 결과를 같이 쓴다. 동시에 도는 호출이 갱신 요청을 겹쳐 보내지 않는다
+  let pending: Promise<{ token: string; scopes: string[] }> | null = null
+  const refresh = (): Promise<{ token: string; scopes: string[] }> => (pending ??= doRefresh().finally(() => { pending = null }))
+  async function doRefresh(): Promise<{ token: string; scopes: string[] }> {
     if (cached && cached.exp > now() + 60_000) return cached
     const params: Record<string, string> = {
       grant_type: 'refresh_token',

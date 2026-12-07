@@ -445,9 +445,10 @@ test('OktaPacer: 한 엔드포인트 묶음의 대기가 다른 묶음을 막지
 test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 버리지 않고 다시 보내 받는다. 끝내 안 풀리면 rate_limited 로 남긴다', async () => {
   const limited = (reason: string) => json(403, { error: { code: 403, message: 'User Rate Limit Exceeded', errors: [{ domain: 'usageLimits', reason, message: 'User Rate Limit Exceeded' }] } })
   const hits = new Map<string, number>()
+  let tokenPosts = 0
   const { ctx, runner } = harness(
     [
-      route('POST', '/token', () => json(200, { access_token: 'tok', expires_in: 3600 })),
+      route('POST', '/token', () => { tokenPosts++; return json(200, { access_token: 'tok', expires_in: 3600 }) }),
       route('GET', '/admin/directory/v1/users/', req => {
         const id = new URL(req.url).pathname.split('/')[5]
         const n = (hits.get(id) ?? 0) + 1
@@ -466,4 +467,6 @@ test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 �
   assert.equal(hits.get('2'), 3)
   assert.equal(gw05.record_count, 2)
   assert.deepEqual(gw05.reasons, ['tokens:u3@test:rate_limited'])
+  // 토큰 교환은 범위마다 한 번(GW-03, GW-05). 동시에 도는 사용자 3명이 같은 관리자 토큰을 겹쳐 받지 않는다
+  assert.equal(tokenPosts, 2)
 })
