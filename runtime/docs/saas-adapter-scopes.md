@@ -536,7 +536,7 @@
 
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 스코프 (Application Permissions) | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 26종 + Office 365 Management API 권한 3종 (관리자 동의, 이름은 아래 「부여할 권한 목록」)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 26종과 Office 365 Management APIs 권한 3종 부여 후 Admin consent 승인 | `M365-01~34` |
+| **1순위** | **Microsoft Entra 앱 등록 (Client Credentials)**<br>(`CRED-M365-01`, `M365_TENANT_ID` · `M365_CLIENT_ID` · `M365_CLIENT_SECRET`) | **Microsoft Graph 애플리케이션 권한 29종 + Office 365 Management API 권한 1종 (관리자 동의, 이름은 아래 「부여할 권한 목록」)** | Entra 앱 등록 > API permissions > Microsoft Graph Application permissions 29종과 Office 365 Management APIs 권한 1종 부여 후 Admin consent 승인 | `M365-01~34` |
 
 ### 호출별 API와 필요한 권한
 
@@ -611,10 +611,10 @@
 
 Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣고 관리자 동의를 누른다. 전부 읽기 전용이다.
 
-- 시험 테넌트의 수집 앱에 부여해 둔 권한 중 수집 호출이 쓰는 것만 적었다(Microsoft Graph 26종, Office 365 Management APIs 3종). 시험 수집 앱에는 수집 호출이 쓰지 않는 Graph 권한 8종이 더 있었고, 그 상태로 2026-11-29 에 `M365-01`~`M365-33` 을 수집했을 때 실행 기록에 401·403 은 없다. 이 26종만으로 수집해 보지는 않았다. `M365-34` 는 DNS 조회라 권한이 필요 없다.
+- 수집 호출이 쓰는 권한만 적었다(Microsoft Graph 29종, Office 365 Management APIs 1종). 시험 수집 앱에는 수집 호출이 쓰지 않는 Graph 권한 8종이 더 있었고, 그 상태로 2026-11-29 에 `M365-01`~`M365-33` 을 수집했을 때 실행 기록에 401·403 은 없다. 이 목록만으로 수집해 보지는 않았다. `M365-34` 는 DNS 조회라 권한이 필요 없다.
 - 「읽을 수 있는 호출」 열은 [Microsoft Graph 권한 데이터](https://github.com/microsoftgraph/microsoft-graph-devx-content/blob/master/permissions/new/permissions.json)에서 그 권한으로 읽을 수 있다고 적힌 호출이다. 한 호출을 여러 권한으로 읽을 수 있으면 모두에 적었다.
 
-**Microsoft Graph (26종)**
+**Microsoft Graph (29종)**
 
 | 권한 | 이 권한으로 읽을 수 있는 호출 |
 | :--- | :--- |
@@ -623,10 +623,12 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 | `AuditLog.Read.All` | `M365-16`, `M365-17`, `M365-32` |
 | `BitlockerKey.ReadBasic.All` | `M365-31` |
 | `Channel.ReadBasic.All` | `M365-14` |
+| `DelegatedAdminRelationship.Read.All` | `M365-20` |
 | `Device.Read.All` | `M365-12` |
 | `DeviceLocalCredential.ReadBasic.All` | `M365-31` |
 | `Directory.Read.All` | `M365-01`, `M365-02`, `M365-03`, `M365-04`, `M365-05`, `M365-06`, `M365-07`, `M365-08`, `M365-09`, `M365-10`, `M365-12`, `M365-14`, `M365-17`, `M365-23`, `M365-24`, `M365-26`, `M365-30` |
 | `Domain.Read.All` | `M365-10` |
+| `Domain-InternalFederation.Read.All` | `M365-25` |
 | `ExternalConnection.Read.All` | `M365-27` |
 | `Files.Read.All` | `M365-13`, `M365-15` |
 | `Group.Read.All` | `M365-04`, `M365-14`, `M365-26`, `M365-30` |
@@ -642,21 +644,20 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 | `Sites.Read.All` | `M365-13`, `M365-15` |
 | `Team.ReadBasic.All` | `M365-14` |
 | `TeamMember.Read.All` | `M365-14` |
+| `TeamsAppInstallation.Read.All` | `M365-26` |
 | `User.Read.All` | `M365-01`, `M365-02`, `M365-03` |
 | `UserAuthenticationMethod.Read.All` | `M365-03` |
 
 - `DeviceLocalCredential.ReadBasic.All` 은 Microsoft 문서의 [deviceLocalCredentials 목록](https://learn.microsoft.com/en-us/graph/api/directory-list-devicelocalcredentials) 권한 표 기준이다.
 - `OnPremDirectorySynchronization.Read.All`: Microsoft 문서의 [onPremisesDirectorySynchronization 조회](https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get)는 애플리케이션 권한을 지원하지 않는다고 적는다. 2026-11-29 수집에서는 이 권한이 있는 앱으로 `M365-21` 이 200 으로 받아졌다.
 - `M365-24` 의 `/policies/activityBasedTimeoutPolicies/{id}/appliesTo` 는 v1.0 문서의 activityBasedTimeoutPolicy 메서드 목록에 없고 관계도 「None」이다. 그래서 이 호출에 필요한 권한은 문서로 정할 수 없다.
-- Graph 권한 데이터는 `M365-20` 에 `DelegatedAdminRelationship.Read.All`, `M365-25` 의 `federationConfiguration` 에 `Domain-InternalFederation.Read.All`, `M365-26` 의 `permissionGrants` 에 `TeamsAppInstallation.Read.All` 을 적는데, 이 셋은 목록에 없다. 2026-11-29 수집에서 `M365-20` 과 `M365-26` 의 `permissionGrants` 는 200(0건), `federationConfiguration` 은 404 였다.
+- `DelegatedAdminRelationship.Read.All`(`M365-20`), `Domain-InternalFederation.Read.All`(`M365-25` 의 `federationConfiguration`), `TeamsAppInstallation.Read.All`(`M365-26` 의 `permissionGrants`)은 Graph 권한 데이터가 그 호출에 적는 권한이다. 2026-11-29 수집에서 `M365-20` 과 `M365-26` 의 `permissionGrants` 는 200(0건), `federationConfiguration` 은 404 였다.
 
-**Office 365 Management APIs (3종)**
+**Office 365 Management APIs (1종)**
 
 | 권한 | 쓰는 호출 |
 | :--- | :--- |
 | `ActivityFeed.Read` | `M365-33` |
-| `ActivityFeed.ReadDlp` | 확인 못 함 (`M365-33` 이 읽는 콘텐츠 종류 4개에 `DLP.All` 은 없다) |
-| `ServiceHealth.Read` | 수집 코드에 대응 호출 없음 |
 
 ---
 

@@ -371,7 +371,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 `M365-16`(로그인 기록)은 Microsoft Entra ID P1 또는 P2 라이선스가 있는 테넌트에서만 된다. Entra ID Free 테넌트는 권한이 있어도 403 으로 거절된다.
 
-Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`ActivityFeed.Read`, `ActivityFeed.ReadDlp`, `ServiceHealth.Read`). 한 API 를 여러 권한으로 읽을 수 있으면 그 권한들에 모두 나온다. `ActivityFeed.ReadDlp`, `ServiceHealth.Read` 는 수집 코드가 쓰는 곳을 찾지 못했다.
+Microsoft Graph 29종과 Office 365 Management APIs 1종(`ActivityFeed.Read`)을 부여한다. 한 API 를 여러 권한으로 읽을 수 있으면 그 권한들에 모두 나온다.
 
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
@@ -380,10 +380,12 @@ Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`Activi
 | `AuditLog.Read.All` | `M365-16`, `M365-17`, `M365-32` | `/auditLogs/signIns`<br>`/auditLogs/directoryAudits`<br>`/reports/authenticationMethods/userRegistrationDetails` | SignIn logs, Directory audit logs, Authentication method registration details |
 | `BitlockerKey.ReadBasic.All` | `M365-31` | `/informationProtection/bitlocker/recoveryKeys` | BitLocker and LAPS metadata |
 | `Channel.ReadBasic.All` | `M365-14` | `/teams/{tid}/channels` | Teams |
+| `DelegatedAdminRelationship.Read.All` | `M365-20` | `/tenantRelationships/delegatedAdminRelationships` | Delegated admin relationships |
 | `Device.Read.All` | `M365-12` | `/devices` | Devices |
 | `DeviceLocalCredential.ReadBasic.All` | `M365-31` | `/directory/deviceLocalCredentials` | BitLocker and LAPS metadata |
 | `Directory.Read.All` | `M365-01`, `M365-02`, `M365-03`, `M365-04`, `M365-05`, `M365-06`, `M365-07`, `M365-08`, `M365-09`, `M365-10`, `M365-12`, `M365-14`, `M365-17`, `M365-23`, `M365-24`, `M365-26`, `M365-30` | `/organization`<br>`/users`<br>`/users/{uid}/licenseDetails`<br>`/users/{uid}/manager`<br>`/groups`<br>`/groups/{gid}/members`<br>`/groups/{gid}/owners`<br>`/applications`<br>`/applications/{aid}/owners`<br>`/servicePrincipals`<br>`/servicePrincipals/{spid}/appRoleAssignedTo`<br>`/servicePrincipals/{spid}/appRoleAssignments`<br>`/oauth2PermissionGrants`<br>`/directoryRoles`<br>`/roleManagement/directory/roleAssignments`<br>`/roleManagement/directory/roleDefinitions`<br>`/directory/administrativeUnits`<br>`/directory/administrativeUnits/{au_id}/members`<br>`/domains`<br>`/subscribedSkus`<br>`/devices`<br>`/groups (Team 인 그룹만 걸러 팀 목록으로 씀)`<br>`/teams/{tid}`<br>`/teams/{tid}/channels`<br>`/auditLogs/directoryAudits`<br>`/policies/adminConsentRequestPolicy`<br>`/policies/permissionGrantPolicies/{pid}/excludes`<br>`/policies/permissionGrantPolicies/{pid}/includes`<br>`/policies/tokenLifetimePolicies/{id}/appliesTo`<br>`/policies/tokenIssuancePolicies/{id}/appliesTo`<br>`/policies/claimsMappingPolicies/{id}/appliesTo`<br>`/policies/homeRealmDiscoveryPolicies/{id}/appliesTo`<br>`/teams/{tid}/installedApps`<br>`/groupSettings` | Organization, Users, User details, Groups, Applications, ServicePrincipals, OAuth2PermissionGrants, Directory Roles and Assignments, AdministrativeUnits, Licenses and Domains, Devices, Teams, Directory audit logs, Tenant authorization and authentication policies, Application token and sign-in policies, Teams apps and resource-specific consent, Directory group settings |
 | `Domain.Read.All` | `M365-10` | `/domains` | Licenses and Domains |
+| `Domain-InternalFederation.Read.All` | `M365-25` | `/domains/{d_id}/federationConfiguration` | Domain federation and certificate-based auth |
 | `ExternalConnection.Read.All` | `M365-27` | `/external/connections` | Graph connectors |
 | `Files.Read.All` | `M365-13`, `M365-15` | `/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/root/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
 | `Group.Read.All` | `M365-04`, `M365-14`, `M365-26`, `M365-30` | `/groups`<br>`/groups/{gid}/members`<br>`/groups/{gid}/owners`<br>`/groups (Team 인 그룹만 걸러 팀 목록으로 씀)`<br>`/teams/{tid}`<br>`/teams/{tid}/channels`<br>`/teams/{tid}/installedApps`<br>`/groupSettings` | Groups, Teams, Teams apps and resource-specific consent, Directory group settings |
@@ -399,6 +401,7 @@ Microsoft Graph 26종과 Office 365 Management APIs 3종을 부여한다(`Activi
 | `Sites.Read.All` | `M365-13`, `M365-15` | `/sites/getAllSites`<br>`/sites/{s_id}/drives`<br>`/drives/{driveId}/items/{item_id}/children`<br>`/drives/{driveId}/root/children`<br>`/drives/{driveId}/items/{item_id}/permissions`<br>`/users/{u_id}/drive` | SharePoint sites and drives, Drive items and sharing permissions |
 | `Team.ReadBasic.All` | `M365-14` | `/teams/{tid}` | Teams |
 | `TeamMember.Read.All` | `M365-14` | `/teams/{tid}/members` | Teams |
+| `TeamsAppInstallation.Read.All` | `M365-26` | `/teams/{tid}/installedApps`<br>`/teams/{tid}/permissionGrants` | Teams apps and resource-specific consent |
 | `User.Read.All` | `M365-01`, `M365-02`, `M365-03` | `/organization`<br>`/users`<br>`/users/{uid}/licenseDetails`<br>`/users/{uid}/manager` | Organization, Users, User details |
 | `UserAuthenticationMethod.Read.All` | `M365-03` | `/users/{uid}/authentication/methods` | User details |
 | `ActivityFeed.Read` | `M365-33` | `https://manage.office.com/api/v1.0/{tenantId}/activity/feed/subscriptions/content`<br>`응답의 contentUri (https://manage.office.com/...)` | Unified audit log |
