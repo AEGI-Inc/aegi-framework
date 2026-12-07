@@ -300,8 +300,9 @@ export async function collectAndPublish(
   // 이전 세션에서 검증 오류로 게시를 막았던 실행. 다시 시작한 뒤에도 그 실행은 합치지 않는다
   const blockedRunCalls = new Set<string>()
   for (const f of readPublishFailures()) for (const id of f.call_ids) blockedRunCalls.add(failedRunCallKey(f.run_id, f.provider, id))
-  const rememberFailure = (run: RunRecord, provider: string, stage: 'config' | 'log', reason: string): void => {
-    if (!isValidationFailure(reason)) return
+  // 직전 게시에 함께 합쳤던 이전 실행. 검증 오류의 원인이 이번 수집인지 이전 실행인지 가를 때 쓴다
+  let lastMergedOlder: Array<{ provider: string; runId: string }> = []
+  const rememberFailure = (run: RunRecord, provider: string, stage: PublishFailureRecord['stage'], reason: string): void => {
     const callIds = run.calls.filter(c => c.provider === provider).map(c => c.call_id)
     for (const id of callIds) blockedRunCalls.add(failedRunCallKey(run.run_id, provider, id))
     try {
@@ -333,6 +334,7 @@ export async function collectAndPublish(
         excludeRunCalls: blockedRunCalls.size ? blockedRunCalls : undefined,
       },
     )
+    lastMergedOlder = latestMerged?.added ?? []
     let res: PublishResult
     if (latestMerged) {
       log(`이전 수집 호출을 함께 게시: ${latestMerged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
@@ -396,7 +398,31 @@ export async function collectAndPublish(
       } catch (err) {
         if (err instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
         const msg = err instanceof Error ? err.message : String(err)
-        rememberFailure(pRun, p, stageLabel === '2단계' ? 'log' : 'config', msg)
+        if (isValidationFailure(msg)) {
+          const older = lastMergedOlder
+          if (!older.length) {
+            // 이전 실행을 합치지 않았으니 원인은 이번 수집이다
+            rememberFailure(pRun, p, stageLabel === '2단계' ? 'log' : 'config', msg)
+          } else {
+            // 함께 합친 이전 실행을 빼고 한 번 더 게시한다. 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
+            const all = readRuns()
+            const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
+              .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
+              .filter(k => !blockedRunCalls.has(k))
+            for (const k of keys) blockedRunCalls.add(k)
+            try {
+              log(`${p} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
+              await publishSession(stageLabel, p)
+              // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
+              const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
+              if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
+              continue
+            } catch (retryErr) {
+              if (retryErr instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
+              for (const k of keys) blockedRunCalls.delete(k)
+            }
+          }
+        }
         if (stageLabel === '2단계' && completedConfigProviders.has(p)) {
           log(`경고: ${p} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
           failedLogPublishProviders.set(p, msg)
@@ -521,7 +547,7 @@ export interface PublishFailureRecord {
   run_id: string
   provider: string
   call_ids: string[]
-  stage: 'config' | 'log'
+  stage: 'config' | 'log' | 'older'
   reason: string
   recorded_at: string
 }
