@@ -44,6 +44,8 @@ const OKTA_OIDC = { title: 'Okta: Implement OAuth for Okta (User / OIDC App)', u
 const OKTA_ROLES = { title: 'Okta: Administrator role comparison', url: 'https://help.okta.com/en-us/content/topics/security/administrators-admin-comparison.htm' }
 
 const GCP_KEYS = { title: 'Google Cloud: Create and delete service account keys', url: 'https://docs.cloud.google.com/iam/docs/keys-create-delete' }
+const GCP_DATA_ACCESS_LOGS = { title: 'Cloud Logging: Enable Data Access audit logs', url: 'https://docs.cloud.google.com/logging/docs/audit/configure-data-access' }
+const GEMINI_USAGE_LOGS = { title: 'Gemini Enterprise: usage audit logs', url: 'https://docs.cloud.google.com/gemini/enterprise/docs/set-up-usage-audit-logs' }
 const GWS_CREDS = { title: 'Google Workspace: Create access credentials', url: 'https://developers.google.com/workspace/guides/create-credentials' }
 const GWS_DWD = { title: 'Google Workspace: Control API access with domain-wide delegation', url: 'https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation' }
 
@@ -374,6 +376,9 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   ATLASSIAN_ORG_AUDIT_API_KEY: {
     summary: 'Atlassian Guard 조직 API 키 (Settings > API keys · 읽기 7개 범위)',
     steps: [],
+    notes: [
+      'AT-90(조직 감사 기록)은 Atlassian Guard(Standard·Premium) 구독이나 Enterprise 플랜이 있는 조직에서만 기록이 쌓입니다. 없으면 오류 없이 0건으로 끝나고, 구독한 뒤의 기록만 받습니다.',
+    ],
     sources: [
       { title: 'Atlassian Admin 콘솔 ↗', url: 'https://admin.atlassian.com/' },
       ATL_TOKENS,
@@ -381,7 +386,9 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   },
   ONEPASSWORD_SERVICE_ACCOUNT_TOKEN: {
     summary: '1Password 서비스 계정 토큰 (ops_... · Developer > Directory > Service Accounts)',
-    steps: [],
+    steps: [
+      '서비스 계정을 만들 때 수집할 금고마다 Read Items 권한을 줍니다. 권한을 주지 않은 금고는 OP-02 에서 보이지 않습니다.',
+    ],
     sources: [
       { title: '1Password 서비스 계정 콘솔 ↗', url: 'https://my.1password.com/developer-tools/infrastructure-secrets/serviceaccount' },
       { title: 'Service Accounts 문서', url: 'https://developer.1password.com/docs/service-accounts/get-started/' },
@@ -389,7 +396,10 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   },
   ONEPASSWORD_EVENTS_TOKEN: {
     summary: '1Password Events Reporting 토큰 (Integrations > Events Reporting)',
-    steps: [],
+    steps: [
+      '1Password Business 계정에서 Owner 또는 Administrator 가 Integrations > Events Reporting 에서 연동을 만들고 토큰을 발급합니다.',
+    ],
+    notes: ['Events API 는 1Password Business 이상에서만 됩니다. 토큰이 없으면 OP-03(감사 이벤트)만 건너뛰고 나머지는 수집합니다.'],
     sources: [
       { title: '1Password Events Reporting 콘솔 ↗', url: 'https://my.1password.com/integrations/events-reporting' },
       { title: 'Events API 문서', url: 'https://developer.1password.com/docs/events-api/' },
@@ -406,6 +416,9 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
       'Entra 앱 등록 > API permissions > Microsoft Graph > Application permissions 에 다음 26종을 넣습니다: AdministrativeUnit.Read.All, Application.Read.All, AuditLog.Read.All, BitlockerKey.ReadBasic.All, Channel.ReadBasic.All, Device.Read.All, DeviceLocalCredential.ReadBasic.All, Directory.Read.All, Domain.Read.All, ExternalConnection.Read.All, Files.Read.All, Group.Read.All, MailboxSettings.Read, OnPremDirectorySynchronization.Read.All, Organization.Read.All, Policy.Read.All, Policy.Read.PermissionGrant, RoleManagement.Read.All, SecurityAlert.Read.All, SecurityIncident.Read.All, SharePointTenantSettings.Read.All, Sites.Read.All, Team.ReadBasic.All, TeamMember.Read.All, User.Read.All, UserAuthenticationMethod.Read.All',
       '같은 화면에서 Office 365 Management APIs > Application permissions 에 다음 3종을 넣습니다: ActivityFeed.Read, ActivityFeed.ReadDlp, ServiceHealth.Read',
       '[Grant admin consent] 를 눌러 관리자 동의를 줍니다.',
+    ],
+    notes: [
+      'M365-16(로그인 기록, /auditLogs/signIns)은 Microsoft Entra ID P1 또는 P2 라이선스가 있는 테넌트에서만 됩니다. Entra ID Free 테넌트는 권한과 관리자 동의가 있어도 403 으로 거절됩니다.',
     ],
     sources: [{ title: 'Entra 앱 등록 콘솔 ↗', url: 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' }],
   },
@@ -465,16 +478,25 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
   GCP_COLLECTOR_SA_KEY: {
     summary: '기본 방법: GCP 서비스 계정 JSON 키 (한 줄 JSON · 갱신 토큰보다 먼저 사용)',
     steps: [
-      '1. Google Cloud 콘솔 → IAM 및 관리자 → 서비스 계정에서 수집 전용 서비스 계정을 만들고 [키] → [키 추가] → [새 키 만들기(JSON)]로 키 파일을 내려받습니다.',
-      '2. 아래 읽기 전용 역할을 부여합니다. (프로젝트 기준, 조직 범위 유효 IAM·workforce pool 은 조직에도 부여): GCP-01 roles/browser · roles/cloudasset.viewer / GCP-02 roles/iam.securityReviewer / GCP-03 roles/discoveryengine.viewer / GCP-04·05 각 서비스 Viewer 역할 / GCP-06 roles/aiplatform.viewer / GCP-07 roles/logging.privateLogViewer',
-      '3. 내려받은 JSON 파일을 끌어다 놓거나 붙여넣으면 한 줄로 저장됩니다. 조직 정책(iam.disableServiceAccountKeyCreation 등)으로 키 생성이 막힌 조직만 [OAuth (키 생성 불가 조직)] 탭을 쓰세요.',
+      '수집 전용 프로젝트(예: AEGI Collector)를 하나 정하고, 그 프로젝트의 API 및 서비스 → 라이브러리에서 다음 API 를 사용 설정합니다: Cloud Resource Manager API(cloudresourcemanager.googleapis.com), Cloud Asset API(cloudasset.googleapis.com), IAM API(iam.googleapis.com), Discovery Engine API(discoveryengine.googleapis.com), Vertex AI API(aiplatform.googleapis.com), Cloud Logging API(logging.googleapis.com). 꺼져 있으면 해당 호출이 403 SERVICE_DISABLED 로 실패합니다.',
+      '같은 프로젝트의 IAM 및 관리자 → 서비스 계정에서 수집 전용 서비스 계정을 만들고 [키] → [키 추가] → [새 키 만들기(JSON)]로 키 파일을 내려받습니다.',
+      '수집할 프로젝트마다 이 서비스 계정에 읽기 전용 역할을 부여합니다: GCP-01 roles/browser · roles/cloudasset.viewer / GCP-02 roles/iam.securityReviewer / GCP-03 roles/discoveryengine.viewer / GCP-04·05 각 서비스 Viewer 역할 / GCP-06 roles/aiplatform.viewer / GCP-07 roles/logging.privateLogViewer',
+      '조직 범위까지 보려면 조직 관리자가 조직 IAM 에서 roles/browser · roles/cloudasset.viewer(조직 유효 IAM) 와 roles/iam.securityReviewer(workforce pool) 를 이 서비스 계정에 부여합니다.',
+      'GCP-07 감사 로그: Gemini Enterprise 를 쓰는 프로젝트의 IAM 및 관리자 → 감사 로그에서 Discovery Engine API 의 [데이터 읽기]·[데이터 쓰기]를 켭니다. 데이터 접근 감사 로그는 기본값이 꺼짐이라, 켜지 않으면 GCP-07 은 오류 없이 사용 기록 0건으로 끝납니다. 켠 뒤의 기록만 쌓입니다.',
+      '사용자 활동 로그(gemini_enterprise_user_activity)까지 받으려면 Gemini Enterprise 앱의 구성 → 관측 가능성(Observability)에서 로그 기록을 켭니다. Gemini Enterprise 관리자 역할이 필요합니다.',
+      '내려받은 JSON 파일을 끌어다 놓거나 붙여넣으면 한 줄로 저장됩니다. 조직 정책(iam.disableServiceAccountKeyCreation 등)으로 키 생성이 막힌 조직만 [OAuth (키 생성 불가 조직)] 탭을 쓰세요.',
     ],
-    sources: [GCP_KEYS],
+    notes: [
+      '프로젝트 자동 탐색(GCP_PROJECTS 를 비운 경우)은 이 서비스 계정이 볼 수 있는 프로젝트만 찾습니다. 조직의 모든 프로젝트를 보려면 4번처럼 조직에 roles/browser 를 주거나, GCP_PROJECTS 에 프로젝트 ID 를 직접 적습니다.',
+      'Antigravity 사용 기록(선택)도 키 방식에서 쓸 수 있습니다. businessaicode.googleapis.com API 를 사용 설정하고 같은 감사 로그 화면에서 데이터 읽기·쓰기를 켠 뒤, 서비스 계정에 roles/logging.viewer(inference_response)를 더 줍니다.',
+    ],
+    sources: [GCP_KEYS, GCP_DATA_ACCESS_LOGS, GEMINI_USAGE_LOGS],
   },
   GCP_COLLECTOR_CLIENT_ID: {
     summary: '대안(키 생성 불가 조직): GCP OAuth 2.0 데스크톱 클라이언트 ID (cloud-platform 범위)',
     steps: [
       '조직 정책으로 서비스 계정 키를 만들 수 없는 경우에만 OAuth 동의 흐름을 사용합니다.',
+      '켜야 할 API, 동의 계정에 줄 역할, GCP-07 감사 로그 켜기는 [서비스 계정 키] 탭 안내와 같습니다. 역할은 서비스 계정 대신 동의하는 계정에 줍니다.',
       'Antigravity(선택): 사용 기록까지 수집하려면 businessaicode.googleapis.com API를 사용 설정하고, 데이터 접근 감사 로그(businessaicode.googleapis.com DATA_READ·DATA_WRITE)를 켜며, 동의 계정에 roles/logging.privateLogViewer(감사 로그)와 roles/logging.viewer(inference_response)를 부여합니다.',
     ],
     notes: [
@@ -488,7 +510,7 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     sources: [{ title: 'Google Cloud Credentials 콘솔 ↗', url: 'https://console.cloud.google.com/apis/credentials' }],
   },
   GCP_PROJECTS: {
-    summary: '선택: 수집 대상 GCP 프로젝트 ID (쉼표 구분 · 비우면 자동 탐색)',
+    summary: '선택: 수집 대상 GCP 프로젝트 ID (쉼표 구분 · 비우면 서비스 계정이 볼 수 있는 프로젝트를 자동 탐색)',
     steps: [],
     sources: [],
   },
@@ -666,12 +688,12 @@ export const PROVIDER_REQUIRED_ACCOUNTS: Record<string, RequiredAccountRole> = {
   okta: {
     role: 'Read-only Admin 이상 (권장: 전용 서비스 계정)',
     reason: '100% 읽기 전용 · 사용자·그룹·앱·정책·System Log 조회',
-    warning: 'OAuth 스코프(24개) Grant는 Super Admin 필요',
+    warning: 'OAuth 스코프 Grant는 Super Admin 필요',
   },
   github: {
     role: 'Organization Owner (Enterprise 감사로그는 Enterprise Owner)',
     reason: '100% 읽기 전용 · 저장소·팀·Actions·감사 로그 조회',
-    warning: 'SAML SSO 조직은 PAT 발급 후 Configure SSO > Authorize 필수',
+    warning: 'SAML SSO 조직은 PAT 발급 후 Configure SSO > Authorize 필수 · 조직 감사 로그(GH-17)는 GitHub Enterprise Cloud 조직에서만 됨',
   },
   slack: {
     role: 'Workspace Admin/Owner (Enterprise Grid는 Org Admin)',
@@ -685,6 +707,7 @@ export const PROVIDER_REQUIRED_ACCOUNTS: Record<string, RequiredAccountRole> = {
   atlassian: {
     role: 'Jira · Confluence Admin (Guard 감사는 Org Admin)',
     reason: '100% 읽기 전용 · 프로젝트·권한 스킴·스페이스·감사 로그 조회',
+    warning: '조직 감사 기록(AT-90)은 Atlassian Guard 구독 또는 Enterprise 플랜 필요',
   },
   salesforce: {
     role: 'System Admin 또는 API Only (View All Data · View Health Check)',
@@ -694,6 +717,20 @@ export const PROVIDER_REQUIRED_ACCOUNTS: Record<string, RequiredAccountRole> = {
   snowflake: {
     role: 'ACCOUNTADMIN 또는 SECURITYADMIN (서비스 사용자 생성 및 ACCOUNT_USAGE 읽기 권한 부여)',
     reason: '100% 읽기 전용 · TYPE=SERVICE 계정과 RSA Key-Pair JWT로 계정·사용자·역할·권한·접근 기록 조회',
-    warning: '현재 엔진 Snowflake 수집기 머지 대기 중 (입력·키 형식 검증은 미리 가능)',
+  },
+  microsoft: {
+    role: '전역 관리자 또는 권한 있는 역할 관리자 (앱 등록 관리자 동의)',
+    reason: '100% 읽기 전용 · Graph 애플리케이션 권한으로 사용자·그룹·앱·역할·감사 로그 조회',
+    warning: '로그인 기록(M365-16)은 Entra ID P1·P2 라이선스 테넌트에서만 됨',
+  },
+  onepassword: {
+    role: 'Owner 또는 Administrator (서비스 계정·Events Reporting 발급)',
+    reason: '100% 읽기 전용 · 사용자·그룹·금고 권한·항목 메타·감사 이벤트 조회 (항목 값은 읽지 않음)',
+    warning: '감사 이벤트(OP-03)는 1Password Business 이상',
+  },
+  gcp: {
+    role: '프로젝트 IAM 관리자 (조직 범위는 조직 관리자)',
+    reason: '100% 읽기 전용 · 프로젝트 IAM·서비스 계정·Gemini Enterprise 에이전트·감사 로그 조회',
+    warning: '감사 로그(GCP-07)는 Discovery Engine API 의 데이터 접근 감사 로그를 켜야 쌓임',
   },
 };
