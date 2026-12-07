@@ -117,7 +117,7 @@ export default function AiRemediation({ finding, context, remote, onContinue }: 
         <div className="fd-ai-fix-label">AI 조치 추천</div>
         <div className="fd-ai-fix-cell">
       <div className="fd-ai-fix-ask">
-        <textarea rows={1} value={text} maxLength={QUESTION_LIMIT} disabled={busy} placeholder="유지할 자동화, 허용한 공유" aria-label="AI 조치 담당자 맥락"
+        <textarea rows={1} value={text} maxLength={QUESTION_LIMIT} disabled={busy} placeholder="AI에게 이 위협의 조치 방법을 물어보세요" aria-label="AI 조치 담당자 맥락"
           onChange={event => setText(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void run() } }} />
         {busy
