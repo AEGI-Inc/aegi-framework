@@ -4,7 +4,7 @@
  *   aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 게시된 데이터가 없으면 내장 샘플을 먼저 올린다
  *   aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시 (→ 대시보드)
  *   aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
- *   aegi doctor                                                 Node, Python, .env, AI 키, 수집 자격증명, 데이터, Splunk 연결을 점검
+ *   aegi doctor [--estimate]                                    Node, Python, .env, AI 키, 수집 자격증명, 데이터, 규모 예측, Splunk 연결을 점검
  *   aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
  *   aegi sample                                                 내장 샘플을 다시 올리고 current 로
  *   aegi reset --yes                                            data/ 를 지운다(수집 원본, 데이터셋, SQLite)
@@ -13,15 +13,17 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getHead, getSnapshot } from '../engine/scripts/loader/snapshot.ts'
-import { missingIdentifiers } from '../src/collectorConfig.ts'
+import { collectorConfig, missingIdentifiers } from '../src/collectorConfig.ts'
 import { migrate, openDb, type LocalDb } from '../src/db.ts'
 import { accessPassword, assistantEnv, loadEnv } from '../src/env.ts'
+import { effectiveMaxHeapMb } from '../src/heap.ts'
 import { createLogServices } from '../src/logs.ts'
 import { checkSplunk, tlsLabel } from '../src/splunk.ts'
 import { DATA_DIR, DB_FILE, ENV_FILE, HOME, WEB_DIR } from '../src/paths.ts'
-import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample } from '../src/pipeline.ts'
+import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample, runCollector } from '../src/pipeline.ts'
+import { estimateFromOktaUserCount, formatDurationCompact, formatEstimateWarnings, summarizeCollectedScale } from '../src/scaleEstimate.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
-import { collectorStatus } from '../src/status.ts'
+import { collectorStatus, readRuns } from '../src/status.ts'
 import { findPython } from '../src/standards.ts'
 
 const args = process.argv.slice(2)
@@ -30,7 +32,7 @@ const USAGE = `AEGI 로컬 설치판
   aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 명령을 안 쓰면 start
   aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시
   aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
-  aegi doctor                                                 Node, Python, .env, AI 키, 수집 자격증명, 데이터, Splunk 연결 점검
+  aegi doctor [--estimate]                                    Node, Python, .env, AI 키, 수집 자격증명, 데이터, 규모 예측, Splunk 연결 점검
   aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
   aegi sample                                                 내장 샘플을 다시 올리고 current 로
   aegi reset --yes                                            data/ 를 지운다(수집 원본, 데이터셋, SQLite)
@@ -124,6 +126,52 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
     : '없음 (aegi start 가 빈 데이터셋을 올린다)'
   console.log(`  ${ok(!!snap)} current: ${currentLabel}`)
   console.log(`  수집 실행 ${status.runs}회${status.lastRun ? `, 마지막 ${status.lastRun.runId}` : ''}`)
+  const heapLimitMb = effectiveMaxHeapMb({ env })
+  const scale = summarizeCollectedScale(readRuns())
+  if (scale.providers.length > 0) {
+    console.log(`\n규모 예측 (지난 수집 기록)`)
+    for (const p of scale.providers) {
+      console.log(`  ✓ ${p.provider}: ${p.recordCount.toLocaleString()}건, 호출 시간 합계 ${formatDurationCompact(p.durationMs)} (최근 실행 ${p.runId})`)
+    }
+    if (scale.okta) {
+      const countLabel = (count: number | null, unit: string) => count === null ? '미확인' : `${count.toLocaleString()}${unit}`
+      console.log(`  · Okta 상세: 사용자(OK-02) ${countLabel(scale.okta.users, '명')}, 그룹·멤버(OK-03) ${countLabel(scale.okta.groupMembers, '건')}, 앱·배정(OK-07) ${countLabel(scale.okta.appAssignments, '건')}`)
+      console.log(`  · 예상 분석 메모리(Okta 수집 기록 기준): 약 ${(scale.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
+    } else if (scale.providers.some(p => p.provider === 'okta')) {
+      console.log('  · Okta 설정 수집이 완료된 기록이 없어 사용자 수와 예상 메모리를 표시하지 않습니다.')
+    }
+    for (const w of formatEstimateWarnings({ estimatedMemoryMb: scale.estimatedMemoryMb, heapLimitMb })) console.log(w)
+  }
+  if (args.includes('--estimate')) {
+    console.log(`\n규모 예측 (--estimate)`)
+    const oktaReady = status.credentials.some(c => c.id.startsWith('CRED-OK-') && c.ready) && missingIdentifiers(env, 'okta').length === 0
+    if (!oktaReady) {
+      console.log(`  · Okta 자격증명 또는 식별값(OKTA_ORG_URL)이 준비되지 않아 --estimate 를 건너뛴다`)
+    } else {
+      const estimateDir = path.join(DATA_DIR, 'estimate')
+      fs.rmSync(estimateDir, { recursive: true, force: true })
+      fs.mkdirSync(estimateDir, { recursive: true })
+      try {
+        const configFile = path.join(estimateDir, 'collector.config.json')
+        fs.writeFileSync(configFile, JSON.stringify(collectorConfig(env), null, 2))
+        await runCollector(['--config', configFile, '--env', ENV_FILE, '--out', estimateDir, '--only', 'okta', '--calls', 'OK-02'], line => console.log(`  · ${line}`))
+        const users = summarizeCollectedScale(readRuns(path.join(estimateDir, 'runs'))).okta?.users
+        if (users === undefined || users === null) {
+          console.log('  ✗ Okta 사용자 조회(OK-02)를 끝까지 받지 못해 규모를 예상할 수 없습니다.')
+        } else {
+          const est = estimateFromOktaUserCount(users)
+          console.log(`  ✓ Okta 사용자(OK-02): ${est.users.toLocaleString()}명`)
+          console.log(`  · 예상 Okta 설정 수집 시간: 약 ${est.collectMinHours.toFixed(1)}~${est.collectMaxHours.toFixed(1)}시간 (동시 호출 적용 전 실측 기준)`)
+          console.log(`  · 예상 분석 메모리(Okta만): 약 ${(est.estimatedMemoryMb / 1024).toFixed(1)}GB (분석 한도 ${(heapLimitMb / 1024).toFixed(1)}GB)`)
+          for (const w of formatEstimateWarnings({ ...est, heapLimitMb })) console.log(w)
+        }
+      } catch (err) {
+        console.log(`  ✗ Okta 규모 확인 실패: ${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        fs.rmSync(estimateDir, { recursive: true, force: true })
+      }
+    }
+  }
   await splunk(local, env)
 }
 

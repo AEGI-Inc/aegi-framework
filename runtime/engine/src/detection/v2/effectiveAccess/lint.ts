@@ -86,6 +86,7 @@ export function lintEffectiveAccess(file: EffectiveAccessFile, graph: GraphStore
   for (const row of file.rows) {
     if (ids.has(row.id)) errors.push(`${row.id}: 행 동일성이 겹친다 (한 행 = 한 경로)`)
     ids.add(row.id)
+    // large-data-ok: 단일 행 검증 오류 목록으로 크기가 작게 고정
     errors.push(...lintRow(row, graph))
   }
   return errors

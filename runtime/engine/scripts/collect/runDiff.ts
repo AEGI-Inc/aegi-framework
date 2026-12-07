@@ -628,7 +628,9 @@ export function diffRuns(input: {
   }
 
   if (input.coveragePrevious && input.coverageCurrent && input.declaredFields) {
-    items.push(...diffFieldCoverage(input.coveragePrevious, input.coverageCurrent, input.declaredFields))
+    for (const item of diffFieldCoverage(input.coveragePrevious, input.coverageCurrent, input.declaredFields)) {
+      items.push(item)
+    }
   }
 
   const apiListValues = input.apiList ? [...input.apiList.values()] : []
@@ -960,7 +962,7 @@ export function main(argv = process.argv.slice(2)): number {
     ...(coveragePrevious && coverageCurrent ? { coveragePrevious, coverageCurrent, declaredFields } : {}),
     ...(latestSurfaces ? { latestSurfaces } : {}),
   })
-  report.warnings.push(...mainWarnings)
+  for (const w of mainWarnings) report.warnings.push(w)
 
   console.log(formatConsoleSummary(report))
 

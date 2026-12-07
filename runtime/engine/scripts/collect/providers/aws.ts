@@ -167,7 +167,7 @@ async function awsPaginatedPost(
     })) as any
     if (!payload) break
     const items = opts.itemsKey ? (payload?.[opts.itemsKey] ?? []) : []
-    if (Array.isArray(items)) out.push(...items)
+    if (Array.isArray(items)) for (const item of items) out.push(item)
     const next = payload?.[opts.tokenKey] ?? payload?.nextToken ?? payload?.NextToken ?? payload?.NextMarker
     if (typeof next !== 'string' || !next) break
     if (seenTokens.has(next)) {
@@ -266,7 +266,7 @@ function xmlBlocks(xml: string, tag: string): string[] {
 function xmlItems(xml: string, containerTag: string, itemTag = 'item'): string[] {
   const out: string[] = []
   for (const inner of xmlBlocks(xml, containerTag)) {
-    out.push(...xmlBlocks(inner, itemTag))
+    for (const blk of xmlBlocks(inner, itemTag)) out.push(blk)
   }
   return out
 }
@@ -1012,14 +1012,17 @@ export function awsCalls(ctx: ProviderContext): CallDef[] {
                   if (p) {
                     if (p.Service) {
                       const arr = Array.isArray(p.Service) ? p.Service : [p.Service]
+                      // large-data-ok: 단일 IAM 신뢰 정책 Statement의 Principal 목록으로 크기가 작게 고정
                       trustedServices.push(...arr)
                     }
                     if (p.AWS) {
                       const arr = Array.isArray(p.AWS) ? p.AWS : [p.AWS]
+                      // large-data-ok: 단일 IAM 신뢰 정책 Statement의 Principal 목록으로 크기가 작게 고정
                       trustedAwsPrincipals.push(...arr)
                     }
                     if (p.Federated) {
                       const arr = Array.isArray(p.Federated) ? p.Federated : [p.Federated]
+                      // large-data-ok: 단일 IAM 신뢰 정책 Statement의 Principal 목록으로 크기가 작게 고정
                       trustedFederated.push(...arr)
                     }
                   }

@@ -1532,6 +1532,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     ownerMemo.set(id, o)
     return o
   }
+  // large-data-ok: 한 사람(p)이 가진 SaaS 계정 수(소수)만 계산
   const multi = (p: string) => Math.max(...accountsOf(p).map(k => node(k)?.multi ?? 1))
   const notOwner = (p: string, id: string, weak = false) => {
     if (multi(p) >= 2) return true

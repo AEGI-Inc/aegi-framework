@@ -86,6 +86,7 @@ function scopeRank(provider: string, role: FixtureObject | undefined): number | 
   const raw = role?.canonical.properties.scopes
   const scopes = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : undefined
   if (!table || !scopes) return undefined
+  // large-data-ok: 단일 역할의 scopes 목록으로 크기가 작게 고정
   return Math.max(0, ...scopes.flatMap(s => table.filter(row => new RegExp(row.match).test(s)).map(row => row.rank)))
 }
 
@@ -98,6 +99,7 @@ function privilegeRank(provider: string, role: FixtureObject | undefined): numbe
   const raw = role?.canonical.properties.privileges
   if (!table || !Array.isArray(raw)) return undefined
   const ranks = raw.map(p => table.find(row => new RegExp(row.match).test(String(p)))?.rank).filter((r): r is number => r !== undefined)
+  // large-data-ok: 단일 역할의 privileges 목록으로 크기가 작게 고정
   return ranks.length ? Math.max(...ranks) : undefined
 }
 
@@ -116,6 +118,7 @@ function flagRank(provider: string, role: FixtureObject | undefined): number | u
   if (!table || !props) return undefined
   const seen = table.filter(row => row.field.replace(/^properties\./, '') in props)
   if (!seen.length) return undefined
+  // large-data-ok: 단일 역할의 flag 표 항목 수로 크기가 작게 고정
   return Math.max(0, ...seen.filter(row => props[row.field.replace(/^properties\./, '')] === true).map(row => row.rank))
 }
 
@@ -137,6 +140,7 @@ export interface RoleContext {
 function grantsRank(provider: string, role: FixtureObject | undefined, context: RoleContext | undefined): number | undefined {
   if (!role || !onto.ROLE_RANK_FROM_GRANTS[provider]?.includes(role.canonical.object_type)) return undefined
   const known = (context?.grantRanks?.() ?? []).filter((r): r is number => r !== undefined)
+  // large-data-ok: 단일 역할·대상 쌍의 부여 순위 목록으로 크기가 작게 고정
   return known.length ? Math.max(...known) : undefined
 }
 

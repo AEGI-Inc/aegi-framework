@@ -273,6 +273,7 @@ export function relationRoleCapability(rel: ResolvedRelation, graph: GraphStoreV
     const ranks = (Array.isArray(rel.properties.permissions) ? rel.properties.permissions : [])
       .map(p => roleCapability(rel.provider, String(p), undefined, undefined, overrides).rank)
       .filter((r): r is number => r !== undefined)
+    // large-data-ok: 단일 관계의 권한 목록으로 크기가 작게 고정
     if (ranks.length) return { rank: Math.max(...ranks), applies_to: undefined, source: 'permissions' }
   }
   const grantRanks = () => (rel.roleKey ? graph.outgoingRelationsByObject.get(rel.roleKey) ?? [] : [])
