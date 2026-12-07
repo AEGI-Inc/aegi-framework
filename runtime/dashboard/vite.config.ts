@@ -255,19 +255,43 @@ function assistantDevPlugin(env: Record<string, string>): Plugin {
           return send(result.status, result.body)
         } catch { return send(400, { error: 'invalid_body' }) }
       })
+      server.middlewares.use('/api/measured/view', async (req, res) => {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
+        if (env.AEGI_REMOTE_D1 !== '1') return sendJson(res, 404, { error: 'not_published' })
+        const url = new URL(req.url ?? '/', 'http://aegi.local')
+        try {
+          const db = await getD1()
+          if (!db) return sendJson(res, 503, { error: 'database_not_configured' })
+          const { viewManifest, viewPart, viewObjectDetail, viewBlastDetail } = await server.ssrLoadModule('/server/snapshotView.ts')
+          const result = url.pathname === '/manifest' ? await viewManifest(db)
+            : url.pathname === '/part' ? await viewPart(db, url)
+            : url.pathname === '/object' ? await viewObjectDetail(db, url)
+            : url.pathname === '/blast' ? await viewBlastDetail(db, url)
+            : null
+          if (!result) return sendJson(res, 404, { error: 'not_found' })
+          res.statusCode = result.status
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.setHeader('Cache-Control', 'private, no-store')
+          res.end(result.body)
+        } catch (error) {
+          return sendJson(res, 503, { error: 'dataset_unavailable', message: error instanceof Error ? error.message : String(error) })
+        }
+      })
       server.middlewares.use('/api/measured/dataset-v2', async (req, res) => {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
         if (env.AEGI_REMOTE_D1 !== '1') return sendJson(res, 404, { error: 'not_published' })
         try {
           const db = await getD1()
           if (!db) return sendJson(res, 503, { error: 'database_not_configured' })
-          const [{ currentSnapshotId }, { bundleTextForSnapshot }] = await Promise.all([
+          const [{ currentSnapshotId }, { bundleTextForSnapshot }, { isSnapshotTooLargeForBundle }] = await Promise.all([
             server.ssrLoadModule('/server/snapshotGraph.ts'),
             server.ssrLoadModule('/server/snapshotBundle.ts'),
+            server.ssrLoadModule('/server/snapshotView.ts'),
           ])
           const snapshotId = await currentSnapshotId(db)
           if (!snapshotId) return sendJson(res, 404, { error: 'not_published' })
           if (!datasetCache || datasetCache.snapshotId !== snapshotId) {
+            if (await isSnapshotTooLargeForBundle(db, snapshotId)) return sendJson(res, 413, { error: 'too_large' })
             const bundle = await bundleTextForSnapshot(db, snapshotId)
             if (!bundle) return sendJson(res, 404, { error: 'not_published' })
             datasetCache = { snapshotId, bundle }

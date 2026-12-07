@@ -208,8 +208,15 @@ async function computeLatestCollectedByProvider(db: D1Like, snapshotId: string):
     if (at > (latest[provider] ?? '')) latest[provider] = at
   }
   const [objRows, relRows] = await Promise.all([
-    db.prepare("SELECT provider, MAX(COALESCE(json_extract(detail, '$.canonical.source.collected_at'), json_extract(detail, '$.canonical.source.observations[0].collected_at'))) AS m FROM snap_objects WHERE snapshot_id = ? GROUP BY provider")
-      .bind(snapshotId).all<{ provider: string; m: string | null }>(),
+    db.prepare(`SELECT provider, MAX(collected_at) AS m FROM (
+      SELECT provider, json_extract(detail, '$.canonical.source.collected_at') AS collected_at
+      FROM snap_objects WHERE snapshot_id = ?
+      UNION ALL
+      SELECT o.provider, json_extract(obs.value, '$.collected_at') AS collected_at
+      FROM snap_objects AS o, json_each(o.detail, '$.canonical.source.observations') AS obs
+      WHERE o.snapshot_id = ?
+    ) GROUP BY provider`)
+      .bind(snapshotId, snapshotId).all<{ provider: string; m: string | null }>(),
     db.prepare("SELECT json_extract(detail, '$.canonical.provider') AS provider, MAX(json_extract(detail, '$.canonical.source.collected_at')) AS m FROM snap_relations WHERE snapshot_id = ? GROUP BY 1")
       .bind(snapshotId).all<{ provider: string | null; m: string | null }>(),
   ])
