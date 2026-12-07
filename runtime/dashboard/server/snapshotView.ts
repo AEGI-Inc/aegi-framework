@@ -78,7 +78,7 @@ export function clearSnapshotViewCache(): void {
   dropAccessTableCache()
 }
 
-/** 뼈대 객체: 목록·집계·그래프 그리기에 필요한 필드만 남기고 무거운 source, catalog_ref, im_profile 등을 뺀다. */
+/** 뼈대 객체: 목록·집계·그래프 그리기에 필요한 필드만 남기고 상세 source와 im_profile을 뺀다. */
 export function projectSkeletonObject(obj: FixtureObject): Record<string, unknown> {
   const c = obj.canonical
   const keepIds: Record<string, unknown> = {}
@@ -122,11 +122,15 @@ export function projectSkeletonObject(obj: FixtureObject): Record<string, unknow
 
   const out: Record<string, unknown> = {
     fixture_key: obj.fixture_key,
+    ...(obj.catalog_ref ? { catalog_ref: obj.catalog_ref } : {}),
     canonical,
   }
   if (obj.fixture_meta) {
     const meta: Record<string, unknown> = {}
     if (obj.fixture_meta.display_name !== undefined) meta.display_name = obj.fixture_meta.display_name
+    const model = obj.fixture_meta.model_v1 as { profile_constants?: { direction?: unknown } } | undefined
+    const direction = model?.profile_constants?.direction
+    if (direction !== undefined) meta.model_v1 = { profile_constants: { direction } }
     if (obj.fixture_meta.demo_role !== undefined) meta.demo_role = obj.fixture_meta.demo_role
     if (Object.keys(meta).length > 0) out.fixture_meta = meta
   }
@@ -256,6 +260,7 @@ export async function isSnapshotTooLargeForBundle(db: D1Like, snapshotId: string
 export async function viewManifest(db: D1Like): Promise<{ status: number; body: string }> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
+  if (accessTableCache && accessTableCache.snapshotId !== snapshotId) dropAccessTableCache()
 
   const [docsRows, aggRows, countsRows, latestByProvider] = await Promise.all([
     db.prepare("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table#%' ORDER BY ord")
@@ -372,9 +377,15 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   }
 
   const table = TABLE_FOR_PART[name]!
-  const rows = await db.prepare(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord LIMIT ? OFFSET ?`)
-    .bind(currentId, limit, offset)
-    .all<{ detail: string }>()
+  const cursor = url.searchParams.get('after')
+  const after = cursor === null ? null : Number(cursor)
+  if (after !== null && (!cursor || !Number.isSafeInteger(after) || after < -1)) {
+    return { status: 400, body: JSON.stringify({ error: 'invalid_cursor' }) }
+  }
+  const query = after === null
+    ? db.prepare(`SELECT ord, detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord LIMIT ? OFFSET ?`).bind(currentId, limit, offset)
+    : db.prepare(`SELECT ord, detail FROM ${table} WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`).bind(currentId, after, limit)
+  const rows = await query.all<{ ord: number; detail: string }>()
 
   const items = rows.results.map(r => {
     const parsed = JSON.parse(r.detail)
@@ -389,6 +400,7 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
     snapshot_id: currentId,
     name,
     offset,
+    next_after: rows.results.at(-1)?.ord,
     items,
   }))
   return { status: 200, body: text }

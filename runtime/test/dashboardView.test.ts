@@ -95,7 +95,13 @@ function makeLargeSyntheticDataset(objCount: number, relCount: number): Dataset 
         references: {
           tenant: { kind: 'tenant', targets: [{ provider: 'okta', object_type: 'OrgSetting', identifier_type: 'primary', value: 'im:okta:OrgSetting:org-1' }] },
         },
-        source: { schema_version: 1, observations: [{ api: '/api/v1/users', record: 'measured', collected_at: '2026-12-06T11:00:00Z' }] },
+        source: {
+          schema_version: 1, collected_at: '2026-12-06T09:00:00Z',
+          observations: [
+            { api: '/api/v1/users', record: 'measured', collected_at: '2026-12-06T10:00:00Z' },
+            { api: '/api/v1/users', record: 'measured', collected_at: '2026-12-06T11:00:00Z' },
+          ],
+        },
       },
       fixture_meta: { display_name: `User ${i}`, im_profile: 'okta/user@v1', stub: false },
     })
@@ -235,11 +241,21 @@ test('2. 뼈대: 받은 객체와 관계에 뺀 필드가 없고, 뼈대 필드�
   assert.equal(objRes.status, 200)
   const { items: skObjs } = await objRes.json() as { items: FixtureObject[] }
   assert.equal(skObjs.length, ds.objects.length)
+  const firstPage = await handleMeasured(
+    await authedReq(`/api/measured/view/part?name=objects&snapshot=${SNAPSHOT_ID}&after=-1&limit=1`), env, { now: NOW },
+  )
+  const first = await firstPage.json() as { items: FixtureObject[]; next_after: number }
+  const secondPage = await handleMeasured(
+    await authedReq(`/api/measured/view/part?name=objects&snapshot=${SNAPSHOT_ID}&after=${first.next_after}&limit=1`), env, { now: NOW },
+  )
+  const second = await secondPage.json() as { items: FixtureObject[] }
+  assert.deepEqual([...first.items, ...second.items], skObjs.slice(0, 2))
+
   for (let i = 0; i < ds.objects.length; i++) {
     const orig = ds.objects[i]
     const sk = skObjs[i]
     assert.equal('source' in sk.canonical, false)
-    assert.equal('catalog_ref' in sk, false)
+    assert.deepEqual(sk.catalog_ref, orig.catalog_ref)
     assert.equal(sk.fixture_meta?.im_profile, undefined)
     assert.equal(sk.fixture_key, orig.fixture_key)
     assert.equal(sk.canonical.provider, orig.canonical.provider)

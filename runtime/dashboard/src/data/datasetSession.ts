@@ -106,8 +106,10 @@ export function createDatasetSession(
           collected[part] = items
           if (total <= 0) continue
 
+          let after: number | undefined = part === 'access_table' ? undefined : -1
           for (let offset = 0; offset < total; ) {
-            const url = `/api/measured/view/part?name=${encodeURIComponent(part)}&snapshot=${encodeURIComponent(manifestBody.snapshot_id)}&offset=${offset}&limit=${pageSize}`
+            const cursor = after === undefined ? '' : `&after=${after}`
+            const url = `/api/measured/view/part?name=${encodeURIComponent(part)}&snapshot=${encodeURIComponent(manifestBody.snapshot_id)}&offset=${offset}&limit=${pageSize}${cursor}`
             const pRes = await request(url, { credentials: 'same-origin', cache: 'no-store' })
             if (pRes.status === 401) { problem = undefined; return false }
             if (pRes.status === 409) {
@@ -118,7 +120,7 @@ export function createDatasetSession(
               problem = UNAVAILABLE
               return false
             }
-            const page = await pRes.json() as { items?: unknown[] }
+            const page = await pRes.json() as { items?: unknown[]; next_after?: number }
             if (!Array.isArray(page.items) || !page.items.length || page.items.length > total - offset) {
               problem = UNAVAILABLE
               return false
@@ -126,6 +128,7 @@ export function createDatasetSession(
             for (const item of page.items) items.push(item)
             emitProgress(part, items.length, total)
             offset += page.items.length
+            after = page.next_after
           }
           if (snapshotChanged) break
         }
