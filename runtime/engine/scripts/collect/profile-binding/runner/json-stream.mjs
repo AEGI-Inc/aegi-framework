@@ -1,3 +1,6 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+
 // JSON.stringify(v, null, 1) + '\n' 과 같은 바이트를 조각으로 낸다. 배열은 원소마다 나눠 큰 출력도 한 문자열로 만들지 않는다
 // (V8 문자열 한도가 약 512MB 라 10,000명 objects.json 을 한 번에 만들 수 없다)
 export function* jsonChunks(v, size = 1 << 20) {
@@ -9,14 +12,30 @@ export function* jsonChunks(v, size = 1 << 20) {
   yield buf + '\n'
 }
 
-// JSON.stringify(v, null, 1) 과 같은 바이트. 한 문자열로 만들 수 없을 만큼 크면 배열과 객체를 원소 단위로 나눈다
+// jsonChunks 바이트의 sha256. 큰 값을 한 문자열로 만들지 않고 비교할 때 쓴다
+export function jsonSha256(v, size = 1 << 20) {
+  const hash = crypto.createHash('sha256')
+  for (const chunk of jsonChunks(v, size)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+// JSON.stringify(v, null, 1) 과 같은 바이트. 배열과 최상위 객체는 통째로 만들지 않고 원소 단위로 나눈다.
+// 그 밖의 값은 한 번에 만들고, 한 문자열로 만들 수 없을 만큼 크면(RangeError) 나눈다
 function* pretty(v, ind) {
-  let s
-  try { s = JSON.stringify(v, null, 1) } catch (e) { if (!(e instanceof RangeError)) throw e }
-  if (s !== undefined || v === undefined) { yield ind ? s.replaceAll('\n', '\n' + ' '.repeat(ind)) : s; return }
+  const container = v !== null && typeof v === 'object' && typeof v.toJSON !== 'function'
+  if (!container || !(Array.isArray(v) || ind === 0)) {
+    let s = null
+    try {
+      s = JSON.stringify(v, null, 1)
+      // 들여쓰기를 넣으면 길이가 늘어 여기서 한도를 넘을 수도 있다
+      if (s !== undefined && ind) s = s.replaceAll('\n', '\n' + ' '.repeat(ind))
+    } catch (e) { if (!(e instanceof RangeError) || !container) throw e; s = null }
+    if (s !== null) { yield s; return }
+  }
   const pad = ' '.repeat(ind + 1)
   const skip = x => x === undefined || typeof x === 'function' || typeof x === 'symbol'
   if (Array.isArray(v)) {
+    if (!v.length) { yield '[]'; return }
     yield '[\n'
     for (let i = 0; i < v.length; i++) {
       yield pad
@@ -27,6 +46,7 @@ function* pretty(v, ind) {
     return
   }
   const keys = Object.keys(v).filter(k => !skip(v[k]))
+  if (!keys.length) { yield '{}'; return }
   yield '{\n'
   for (let i = 0; i < keys.length; i++) {
     yield pad + JSON.stringify(keys[i]) + ': '
@@ -36,7 +56,6 @@ function* pretty(v, ind) {
   yield ' '.repeat(ind) + '}'
 }
 
-import fs from 'node:fs'
 export function writeJson(file, v) {
   const fd = fs.openSync(file, 'w')
   try { for (const chunk of jsonChunks(v)) fs.writeSync(fd, chunk) } finally { fs.closeSync(fd) }

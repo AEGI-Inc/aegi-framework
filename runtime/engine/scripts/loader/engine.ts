@@ -189,13 +189,178 @@ export function selfKeysFromEnv(file = process.env.AEGI_SELF_KEYS_FILE): Set<str
   return new Set((Array.isArray(list) ? list : []).map(String).map(s => s.trim()).filter(Boolean))
 }
 
-export function readDatasetFiles(dir: string): DatasetFiles {
+/** JSON 파일의 첫 공백 아닌 문자를 확인한다. 없으면 null */
+function firstJsonChar(file: string): string | null {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(1024)
+    const decoder = new StringDecoder('utf8')
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i]
+        if (c !== ' ' && c !== '\n' && c !== '\r' && c !== '\t' && c !== '\uFEFF') return c
+      }
+      if (n <= 0) return null
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 큰 JSON 객체 파일(effective_access.json 의 rows 등)을 한 문자열로 읽지 않고 속성별로 나눠 읽는다.
+ * 최상위 속성이 배열이면 원소마다 JSON.parse 해 모으고, 그 외 속성은 해당 속성 값만 파싱한다.
+ */
+function readJsonObject(file: string, chunkBytes = 1 << 20): Record<string, unknown> {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(1, chunkBytes))
+    const decoder = new StringDecoder('utf8')
+    const out: Record<string, unknown> = {}
+    type State = 'beforeOpen' | 'keyOrClose' | 'inKey' | 'colon' | 'beforeValue' | 'inArrayValue' | 'inScalarOrObjValue' | 'commaOrClose'
+    let state: State = 'beforeOpen'
+    let key = '', keyBuf = '', keyEsc = false
+    let arr: unknown[] = [], elem = ''
+    let val = ''
+    let depth = 0, inStr = false, esc = false
+    let ended = false
+    const isWs = (c: string) => c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\uFEFF'
+
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      const text = n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end()
+      let from = 0
+      for (let i = 0; i < text.length && !ended; i++) {
+        const c = text[i]
+        if (state === 'beforeOpen') {
+          if (isWs(c)) continue
+          if (c !== '{') throw new SyntaxError(`${file}: JSON 객체가 아니다`)
+          state = 'keyOrClose'
+        } else if (state === 'keyOrClose') {
+          if (isWs(c)) continue
+          if (c === '}') { ended = true; break }
+          if (c !== '"') throw new SyntaxError(`${file}: 객체 키가 문자열이 아니다`)
+          state = 'inKey'
+          keyBuf = ''
+          keyEsc = false
+          from = i + 1
+        } else if (state === 'inKey') {
+          if (keyEsc) keyEsc = false
+          else if (c === '\\') keyEsc = true
+          else if (c === '"') {
+            keyBuf += text.slice(from, i)
+            key = JSON.parse(`"${keyBuf}"`)
+            state = 'colon'
+          }
+        } else if (state === 'colon') {
+          if (isWs(c)) continue
+          if (c !== ':') throw new SyntaxError(`${file}: ':' 이 없다`)
+          state = 'beforeValue'
+        } else if (state === 'beforeValue') {
+          if (isWs(c)) continue
+          depth = 0; inStr = false; esc = false
+          if (c === '[') {
+            state = 'inArrayValue'
+            arr = []
+            elem = ''
+            from = i + 1
+          } else {
+            state = 'inScalarOrObjValue'
+            val = ''
+            from = i
+            i--
+          }
+        } else if (state === 'inArrayValue') {
+          if (inStr) {
+            if (esc) esc = false
+            else if (c === '\\') esc = true
+            else if (c === '"') inStr = false
+            continue
+          }
+          if (c === '"') inStr = true
+          else if (c === '[' || c === '{') depth++
+          else if (depth > 0 && (c === ']' || c === '}')) depth--
+          else if (depth === 0 && (c === ',' || c === ']')) {
+            elem += text.slice(from, i)
+            from = i + 1
+            if (elem.trim()) arr.push(JSON.parse(elem))
+            elem = ''
+            if (c === ']') {
+              out[key] = arr
+              state = 'commaOrClose'
+            }
+          }
+        } else if (state === 'inScalarOrObjValue') {
+          if (inStr) {
+            if (esc) esc = false
+            else if (c === '\\') esc = true
+            else if (c === '"') inStr = false
+            continue
+          }
+          if (c === '"') inStr = true
+          else if (c === '{' || c === '[') depth++
+          else if (depth > 0 && (c === '}' || c === ']')) depth--
+          else if (depth === 0 && (c === ',' || c === '}')) {
+            val += text.slice(from, i)
+            out[key] = JSON.parse(val)
+            val = ''
+            if (c === '}') ended = true
+            else state = 'keyOrClose'
+          }
+        } else if (state === 'commaOrClose') {
+          if (isWs(c)) continue
+          if (c === ',') state = 'keyOrClose'
+          else if (c === '}') ended = true
+          else throw new SyntaxError(`${file}: ',' 또는 '}' 가 없다`)
+        }
+      }
+      if (ended) return out
+      if (state === 'inKey') keyBuf += text.slice(from)
+      else if (state === 'inArrayValue') elem += text.slice(from)
+      else if (state === 'inScalarOrObjValue') val += text.slice(from)
+      if (n <= 0) break
+    }
+    throw new SyntaxError(`${file}: 객체가 닫히지 않았다`)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 큰 JSON 파일(배열 또는 큰 배열 속성을 가진 객체)을 한 문자열로 읽지 않고 파싱한다.
+ * V8 문자열 한도(약 512MB)를 넘는 objects.json, relations.json, effective_access.json 등에 쓴다.
+ */
+export function readJsonFile(file: string, chunkBytes = 1 << 20): unknown {
+  const first = firstJsonChar(file)
+  if (first === '[') return [...readJsonArrayItems(file, chunkBytes)]
+  if (first === '{') return readJsonObject(file, chunkBytes)
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+/** 파일을 조각으로 읽어 해시에 더한다 (2GB 넘는 파일의 ERR_FS_FILE_TOO_LARGE 방지) */
+export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes = 1 << 20): void {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(Math.max(1, chunkBytes))
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null)
+      if (n <= 0) break
+      hash.update(buf.subarray(0, n))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+export function readDatasetFiles(dir: string, chunkBytes = 1 << 20): DatasetFiles {
   const missing = REQUIRED_FILES.filter(f => !fs.existsSync(path.join(dir, `${f}.json`)))
   if (missing.length) throw new Error(`데이터셋 파일이 없다: ${missing.join(', ')} (${dir})`)
   const out: Record<string, unknown> = {}
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
-    if (fs.existsSync(file)) out[f] = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes)
   }
   const files = out as unknown as DatasetFiles
   if (!Array.isArray(files.objects) || !files.objects.length) throw new Error('objects.json 이 비어 있다')
@@ -203,13 +368,13 @@ export function readDatasetFiles(dir: string): DatasetFiles {
 }
 
 /** 필수, 선택 파일의 원문 바이트로 만든 지문 (파일 이름 순서 고정) */
-export function datasetSha256(dir: string): string {
+export function datasetSha256(dir: string, chunkBytes = 1 << 20): string {
   const hash = crypto.createHash('sha256')
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
     if (!fs.existsSync(file)) continue
     hash.update(`${f}\n`)
-    hash.update(fs.readFileSync(file))
+    updateHashFromFile(hash, file, chunkBytes)
   }
   return hash.digest('hex')
 }

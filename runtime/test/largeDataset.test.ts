@@ -35,3 +35,39 @@ test('jsonChunks 는 한 문자열로 만들 수 없는 객체도 원소 단위�
   }
 })
 
+
+test('jsonChunks 는 배열과 최상위 객체를 통째로 직렬화하지 않는다(큰 배열을 한 문자열로 만들지 않는다)', () => {
+  const v = { format: 'x', at: new Date(0), rows: [{ a: 1 }, { b: [1, 2] }, null], nested: { list: [3] } }
+  const expected = JSON.stringify(v, null, 1) + '\n'
+  const original = JSON.stringify
+  const seen: unknown[] = []
+  JSON.stringify = ((value: unknown, ...rest: any[]) => { seen.push(value); return original(value, ...rest) }) as typeof JSON.stringify
+  let out: string
+  try { out = [...jsonChunks(v, 8)].join('') } finally { JSON.stringify = original }
+  assert.equal(out, expected)
+  assert.ok(!seen.includes(v), '최상위 객체를 통째로 직렬화했다')
+  assert.ok(!seen.includes(v.rows), '배열을 통째로 직렬화했다')
+  assert.ok(!seen.includes(v.nested.list), '안쪽 배열을 통째로 직렬화했다')
+})
+
+test('jsonChunks 는 들여쓰기를 넣다가 한도를 넘어도 원소 단위로 나눠 같은 바이트를 낸다', () => {
+  const v = { rows: [{ big: { a: [1, 2], b: 'x' } }] }
+  const expected = JSON.stringify(v, null, 1) + '\n'
+  const original = String.prototype.replaceAll
+  const stringify = JSON.stringify
+  // 최상위와 rows 는 한 번에 만들 수 없고, rows 의 원소는 직렬화는 되지만 들여쓰기를 넣은 문자열이 한도를 넘는 경우를 흉내 낸다
+  JSON.stringify = ((value: unknown, ...rest: any[]) => {
+    if (value === v || value === v.rows) throw new RangeError('Invalid string length')
+    return stringify(value, ...rest)
+  }) as typeof JSON.stringify
+  String.prototype.replaceAll = function (this: string, ...args: any[]) {
+    if (this.includes('"big"')) throw new RangeError('Invalid string length')
+    return (original as any).apply(this, args)
+  } as typeof original
+  try {
+    assert.equal([...jsonChunks(v, 8)].join(''), expected)
+  } finally {
+    String.prototype.replaceAll = original
+    JSON.stringify = stringify
+  }
+})

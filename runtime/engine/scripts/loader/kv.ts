@@ -6,7 +6,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
-import { OPTIONAL_FILES, REQUIRED_FILES } from './engine.ts'
+import { OPTIONAL_FILES, readJsonFile, REQUIRED_FILES, updateHashFromFile } from './engine.ts'
 
 /** scripts/lineage/run.ts 의 LINEAGE_SOURCE_FILES, sourceDigest 와 같다 */
 const LINEAGE_SOURCE_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links']
@@ -17,13 +17,13 @@ export function bundleFromFiles(dir: string, publishedAt: string): Record<string
   const bundle: Record<string, any> = { format: 'aegi-measured-bundle/v1', variant: 'v2', published_at: publishedAt }
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
-    if (fs.existsSync(file)) bundle[f] = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (fs.existsSync(file)) bundle[f] = readJsonFile(file)
   }
   if (!Array.isArray(bundle.objects) || !bundle.objects.length) throw new Error('objects.json 이 비어 있다')
   // 계보는 정규화 결과에서 만든다. 만든 데이터의 지문이 지금 파일과 다르면 예전 데이터의 계보다
   if (bundle.lineage_events) {
     const hash = crypto.createHash('sha256')
-    for (const f of LINEAGE_SOURCE_FILES) hash.update(fs.readFileSync(path.join(dir, `${f}.json`)))
+    for (const f of LINEAGE_SOURCE_FILES) updateHashFromFile(hash, path.join(dir, `${f}.json`))
     if (bundle.lineage_events.source_sha256 !== hash.digest('hex')) throw new Error('lineage_events.json 이 지금 데이터와 다른 정규화에서 나왔다. npm run lineage 를 다시 돌린다')
   }
   return bundle
