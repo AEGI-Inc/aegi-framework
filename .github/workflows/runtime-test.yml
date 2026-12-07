@@ -1,0 +1,59 @@
+name: Runtime tests
+
+# 고객은 Windows 에서 zip 으로 받아 돌린다. PR 을 Linux(에이전트, 클라우드)에서만 시험하면
+# Windows 에서만 깨지는 코드(경로, 줄바꿈 등)가 안 보이므로 두 OS 에서 같이 돌린다.
+
+on:
+  pull_request:
+    paths:
+      - 'runtime/**'
+      - 'framework/**'
+      - '.github/workflows/runtime-test.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'runtime/**'
+      - 'framework/**'
+      - '.github/workflows/runtime-test.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: [22, 26]
+    defaults:
+      run:
+        working-directory: runtime
+    steps:
+      # zip 으로 받은 것과 같게 LF 그대로 받는다
+      - name: Keep LF line endings
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Runtime tests
+        run: npm test
+
+      - name: Engine tests
+        run: node --import tsx --test "engine/**/*.test.ts"
