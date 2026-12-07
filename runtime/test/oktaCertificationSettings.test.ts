@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 // @ts-expect-error untyped verifier module
 import { verifyDataset } from '../engine/scripts/collect/profile-binding/runner/verify-output.mjs'
 
@@ -21,7 +22,7 @@ function verifyEmptyType(type: string, quarantinedFields: string[] = []) {
     evidence_links: [],
     report: { counts: { rejected_identity: 0 }, relation_rules: { unsupported: [] }, per_profile: [] },
     manifest: { source_runs: ['test'], object_model: { version: 'V3.2' } },
-    modelDir: new URL('../../framework/schema/im-model/model/v3.2/', import.meta.url).pathname,
+    modelDir: fileURLToPath(new URL('../../framework/schema/im-model/model/v3.2/', import.meta.url)),
     declarations: new Map(),
   })
 }
