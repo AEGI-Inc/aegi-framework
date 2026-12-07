@@ -70,7 +70,7 @@ SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 
 - 다시 수집할 때마다 처음부터 전부 읽는다. 지난 수집 이후 바뀐 것만 읽는 증분 수집은 없다.
 - 감사 로그처럼 기간이 있는 호출은 `AEGI_COLLECT_DAYS`(기본 30)일 전부터 읽는다. 시작 시각을 고정하려면 `AEGI_COLLECT_SINCE`(예: `2026-11-01T00:00:00Z`)를 두세요.
-- 수집 시간은 사용자·그룹 수에 비례한다(Okta 사용자 4,700·그룹 6,500 규모에서 약 3시간). `AEGI_COLLECT_TIME_LIMIT_MINUTES` 또는 `AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER>`(예: `AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA`)로 시간 상한을 두고, `AEGI_COLLECT_RESUME_HOURS`(기본 72시간, 0이면 끔) 동안 다음 수집에서 이어 받을 수 있다.
+- 수집 시간은 사용자·그룹 수에 비례한다(Okta 사용자 4,700·그룹 6,500 규모에서 약 3시간). `AEGI_COLLECT_TIME_LIMIT_MINUTES` 또는 `AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER>`(예: `AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA`)로 시간 상한을 두고, `AEGI_COLLECT_RESUME_HOURS`(기본 72시간, 0이면 끔) 동안 요청이 동일한 페이지는 다음 수집에서 재사용할 수 있다. 수집 기간이 달라진 감사 로그 요청은 새로 실행한다.
 - 이어 받기는 원래 수집 시각이 허용 시간 안이고 현재 요청과 인증 정보가 같은 페이지에 적용된다. 인증 정보가 바뀌거나 원본이 만료되면 새로 받는다. 테넌트 확인 호출도 항상 새로 받는다.
 - 큰 테넌트에서 양을 제한하려면 `AEGI_COLLECT_FANOUT_LIMIT`(fanout 부모 수 상한), `AEGI_COLLECT_MAX_PAGES`(호출당 최대 쪽 수 상한)를 둔다(비거나 0이면 상한 없음).
 - 끝나면 새 스냅샷을 게시한다. 열려 있는 화면은 새로 고치면 새 스냅샷을 읽는다.

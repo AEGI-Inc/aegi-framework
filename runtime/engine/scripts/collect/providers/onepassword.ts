@@ -194,6 +194,7 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
         const auth = bearerAuth('CRED-OP-02', creds.require('ONEPASSWORD_EVENTS_TOKEN'))
         const start = streamStart(api, 'onepassword:auditevents', api.period.since)
         let token: string | undefined
+        const seenTokens = new Set<string>()
         let pages = 0
         // 이벤트 시각을 모으지 않고 최댓값만 둔다
         let last: string | null = null
@@ -203,6 +204,11 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
           if (!body) break
           last = maxIso([last, ...(body.audit_events ?? []).map((e: any) => e?.insert_time ?? e?.create_time)])
           token = body.next_page_token || undefined
+          if (token && seenTokens.has(token)) {
+            api.partial('pagination_loop')
+            return
+          }
+          if (token) seenTokens.add(token)
           pages++
           const maxPages = ONEPASSWORD_MAX_PAGES ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES')
           if (token && maxPages && pages >= maxPages) {

@@ -513,6 +513,7 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
       const until = api.period.until
       const filter = `timestamp >= "${since}" AND timestamp < "${until}" AND ${GEMINI_LOG_FILTER}`
       let pageToken: string | undefined
+      const seenTokens = new Set<string>()
       let pages = 0
       let maxTs: string | null = null
       let maxMs = -Infinity
@@ -543,6 +544,11 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
         }
         pageToken = typeof body.nextPageToken === 'string' && body.nextPageToken ? body.nextPageToken : undefined
         if (!pageToken) break
+        if (pageToken && seenTokens.has(pageToken)) {
+          api.partial('pagination_loop')
+          return
+        }
+        if (pageToken) seenTokens.add(pageToken)
         const logMaxPages = GCP_LOG_MAX_PAGES ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES')
         if (logMaxPages && pages >= logMaxPages) {
           api.partial(`limit:max_pages=${logMaxPages}`)
