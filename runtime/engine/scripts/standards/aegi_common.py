@@ -27,7 +27,8 @@ def load(prov, call, raw=None):
 
 def collected_at(envs):
     """판정 기준 시각. 원본 수집 시각(가장 늦은 것)이라 같은 원본이면 언제 돌려도 같다"""
-    return max(parse_time(e.get("collected_at")) for e in envs)
+    times = [t for e in envs if (t := parse_time(e.get("collected_at"))) is not None]
+    return max(times) if times else datetime.datetime.now(datetime.timezone.utc)
 
 
 def parse_time(v):

@@ -17,8 +17,6 @@ users = R.users
 S = lambda **k: k
 RULE = lambda src, field, cond="", comb="": {"source": src, "field": field, "condition": cond, "combine": comb}
 
-_c = json.load(open(os.path.join(R.gw, "GW-03-0001.json"), encoding="utf-8"))
-NOW = datetime.datetime.fromisoformat(_c["collected_at"].replace("Z", "+00:00"))
 
 
 def nc(iid, source, field, note, cond=""):

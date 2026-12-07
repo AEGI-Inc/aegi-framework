@@ -16,6 +16,7 @@ KINDS = os.path.join(DEFS, "kinds_bottomup.json")
 
 SHORT = {"DISA Okta IDaaS STIG V1R2": "DISA Okta STIG V1R2", "CISA SCuBA Google Workspace Baseline 0.6": "CISA SCuBA GWS 0.6",
          "CIS Google Workspace Foundations Benchmark 1.4.0": "CIS GWS 1.4.0",
+         "CIS Amazon Web Services Foundations Benchmark v3.0.0": "CIS AWS 3.0.0",
          "Salesforce Health Check 기본 기준선 (SecurityHealthCheckRisks StandardValue)": "Salesforce Health Check",
          "CIS GitHub Benchmark 1.2.0": "CIS GitHub 1.2.0",
          "GSA CIO-IT Security-11-62 Rev 3 (2023-03-01)": "GSA 11-62 Rev3 (Salesforce)",
@@ -108,7 +109,7 @@ def fill_empty_fail_targets(it, provider, tenants):
     return targets
 
 
-CALL_ID = re.compile(r"\b[A-Z]{2,3}-\d{2,3}\b")  # GH-33, GHS-03, SFS-01, GW-24 ...
+CALL_ID = re.compile(r"\b(?:[A-Z]{2,3}-\d{2,3}|RG-[A-Z]{2,3}-[A-Za-z0-9_.]+)\b")  # GH-33, GHS-03, SFS-01, GW-24, RG-GW-* ...
 
 
 def load_call_states(paths):

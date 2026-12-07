@@ -152,7 +152,7 @@ export interface OktaAppConfig {
 }
 
 export function normalizeOktaOrgUrl(url: string): string {
-  return url.replace(/\/$/, '').replace(/-admin\.okta(preview)?\.com$/, '.okta$1.com')
+  return url.trim().replace(/\/+$/, '').replace(/-admin\.okta(preview)?\.com$/, '.okta$1.com')
 }
 
 /** Okta SSWS API 토큰 (Security > API > Tokens). 발급한 관리자의 읽기 범위로 동작한다 */
