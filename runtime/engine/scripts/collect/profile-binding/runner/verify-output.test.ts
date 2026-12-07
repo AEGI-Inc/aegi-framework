@@ -111,3 +111,16 @@ test('Existing jwks.keys and WebKey public key cases continue to pass', () => {
   ])
   assert.equal(chk.ok, true)
 })
+
+test('JWK public fields still reject non-Okta token patterns like Slack or GitHub tokens', () => {
+  const chk = runVerify([
+    makeObj('okta:UserFactor:uf1', 'UserFactor', {
+      profile: {
+        keys: [{ kty: 'EC', crv: 'P-256', x: 'xoxb-1234567890-fake-token', y: 'ghp_1234567890abcdefghij12345' }],
+      },
+    }),
+  ])
+  assert.equal(chk.ok, false)
+  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].x'))
+  assert.ok(chk.detail.includes('okta:UserFactor:uf1.profile.keys[0].y'))
+})

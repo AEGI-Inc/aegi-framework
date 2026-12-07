@@ -191,12 +191,22 @@ export interface CollectPublishHooks {
   pruneSnapshots?: typeof pruneSnapshots
 }
 
+export interface FailedPublishProvider {
+  provider: string
+  stage: 'config' | 'log'
+  reason: string
+}
+
+export type CollectPublishResult = PublishResult & {
+  failedProviders?: FailedPublishProvider[]
+}
+
 export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
   log: Log,
   opts: { only?: string; signal?: AbortSignal; hooks?: CollectPublishHooks } = {},
-): Promise<PublishResult> {
+): Promise<CollectPublishResult> {
   if (opts.signal?.aborted) throw new CollectionCancelledError()
 
   const lockFile = path.join(DATA_DIR, 'collect.lock')
@@ -312,13 +322,18 @@ export async function collectAndPublish(
     } else {
       res = await normPub(local, sessionMerged.root, sessionMerged.runId, log, 2, opts.signal, true)
     }
-    if (lastPublishedSnapId && lastPublishedSnapId !== res.snapshotId) {
-      await delSnap(local, lastPublishedSnapId, preHead?.snapshot_id ?? null)
-    }
-    await pruneSnaps(local.exec)
+    const prevSnapId = lastPublishedSnapId
     lastPublishedSnapId = res.snapshotId
     lastResult = res
     log(`${stageLabel} ${providerName} 게시 완료 (${res.snapshotId})`)
+    try {
+      if (prevSnapId && prevSnapId !== res.snapshotId) {
+        await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
+      }
+      await pruneSnaps(local.exec)
+    } catch (err) {
+      log(`경고: 스냅샷 정리 실패 (${err instanceof Error ? err.message : String(err)}) — 게시 결과(${res.snapshotId})는 유지됩니다`)
+    }
   }
 
   const runStagePerProvider = async (
@@ -370,7 +385,7 @@ export async function collectAndPublish(
           if (idx >= 0) sessionRuns.splice(idx, 1)
           for (const c of pRun.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
         } else {
-          log(`경고: ${p} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다`)
+          log(`경고: ${p} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${p} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
           failedPublishProviders.set(p, msg)
           completedConfigProviders.delete(p)
           for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
@@ -391,25 +406,25 @@ export async function collectAndPublish(
   const logProviders = targetProviders.filter(p => (plan.logCallsByProvider[p]?.length ?? 0) > 0)
   await runStagePerProvider('2단계', '로그 수집', '감사 로그 — 오래 걸릴 수 있음', logProviders, plan.logCallsByProvider)
 
-  const failedEntries: Array<[string, string]> = [
-    ...[...failedPublishProviders.entries()],
-    ...[...failedLogPublishProviders.entries()].map(([p, reason]): [string, string] => [`${p}(로그)`, reason]),
+  const failedProviders: FailedPublishProvider[] = [
+    ...[...failedPublishProviders.entries()].map(([provider, reason]): FailedPublishProvider => ({ provider, stage: 'config', reason })),
+    ...[...failedLogPublishProviders.entries()].map(([provider, reason]): FailedPublishProvider => ({ provider, stage: 'log', reason })),
   ]
-  const failedSummary = failedEntries
-    .map(([p, reason]) => `${p}(${reason.replace(/\r?\n/g, ' ').trim()})`)
+  const failedSummary = failedProviders
+    .map(f => `${f.stage === 'log' ? `${f.provider}(로그)` : f.provider}(${f.reason.replace(/\r?\n/g, ' ').trim()})`)
     .join(', ')
-  if (failedEntries.length > 0) {
+  if (failedProviders.length > 0) {
     log(`게시하지 못한 SaaS: ${failedSummary}`)
     log('수집 원본은 data/collected 에 남아 있어 문제를 고친 뒤 `aegi import --raw` 로 다시 게시할 수 있습니다')
   }
 
   if (!lastResult) {
-    if (failedEntries.length > 0) {
+    if (failedProviders.length > 0) {
       throw new Error(`모든 SaaS 의 정규화·게시에 실패했습니다: ${failedSummary}`)
     }
     throw new Error('받은 호출이 없다. `aegi doctor` 로 자격증명과 식별값을 확인한다')
   }
-  return lastResult
+  return failedProviders.length > 0 ? { ...lastResult, failedProviders } : lastResult
   } finally {
     fs.rmSync(lockFile, { force: true })
   }

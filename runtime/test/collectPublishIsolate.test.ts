@@ -127,8 +127,10 @@ test('collectAndPublish continues to second SaaS when first SaaS publishSession 
   assert.equal(slackPublishEntry[1].some(c => c.startsWith('okta:')), false, 'okta calls must not be in slack publish')
 
   assert.ok(logs.some(l => l.includes('경고: okta 정규화·게시 실패 (IM Profile validation failed: no_secret_values) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다')))
+  assert.ok(logs.some(l => l.includes('이전 실행의 okta 데이터도 이번 스냅샷 병합에서 제외')))
   assert.ok(logs.some(l => l.includes('게시하지 못한 SaaS: okta(IM Profile validation failed: no_secret_values)')))
   assert.ok(logs.some(l => l.includes('aegi import --raw')))
+  assert.deepEqual(result.failedProviders, [{ provider: 'okta', stage: 'config', reason: 'IM Profile validation failed: no_secret_values' }])
 
   // cleanup check
   assert.ok(path.resolve(DATA_DIR).startsWith(path.resolve(os.tmpdir()) + path.sep))
@@ -239,4 +241,57 @@ test('collectAndPublish throws publish failure reason instead of empty-calls err
     }),
     /boom-normalize/,
   )
+})
+
+test('collectAndPublish treats publish as succeeded even if post-publish snapshot cleanup throws', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+  }
+
+  let runSeq = 0
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, env, msg => logs.push(msg), {
+    only: 'okta',
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        runSeq++
+        const runId = `run-cleanup-${runSeq}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) {
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ provider: p, call_id: c }))
+        }
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: '2026-12-07T06:00:00Z',
+          finished_at: '2026-12-07T06:00:10Z',
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, _rawDir, runId) => ({
+        snapshotId: `snap-${runId}`,
+        reused: false,
+        findings: 2,
+        accessGaps: 0,
+        blast: 0,
+      }),
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => { throw new Error('sqlite busy delete') },
+      pruneSnapshots: async () => { throw new Error('sqlite busy prune') },
+    },
+  })
+
+  assert.ok(result.snapshotId.startsWith('snap-'))
+  assert.equal(result.failedProviders, undefined)
+  assert.ok(logs.some(l => l.includes('스냅샷 정리 실패')))
+  assert.equal(logs.some(l => l.includes('정규화·게시 실패')), false)
 })
