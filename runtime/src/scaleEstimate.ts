@@ -8,9 +8,8 @@ export const OKTA_COLLECT_SECONDS_MIN_PER_USER = 1.5
 export const OKTA_COLLECT_SECONDS_MAX_PER_USER = 3.0
 
 /**
- * 분석 메모리 근거: 2026-12-07 합성 실측.
- * Okta 사용자 4,700, 그룹 멤버 35만, 앱 배정 11만(멤버+배정 46만 건)에서 정규화·판정 자식 약 3.7GB
- * → 멤버+배정 1건당 약 8KB, 사용자 수만 알 때는 사용자 1명당 약 0.8MB.
+ * 합성 Okta 데이터의 정규화·판정 실측을 바탕으로 한 대략적인 계수다.
+ * 그룹 멤버십·앱 배정 건수를 우선 사용하고, 사용자 수만 알면 사용자당 계수를 쓴다.
  */
 export const ANALYSIS_MEM_KB_PER_LINK_RECORD = 8
 export const ANALYSIS_MEM_MB_PER_USER = 0.8
