@@ -1,7 +1,7 @@
 import type { RunRecord } from '../engine/scripts/collect/lib/store.ts'
 
 /**
- * Okta 설정 수집 시간 근거: 고객 실측 사용자 4,700명에 약 3시간 → 사용자 1명당 약 2.3초(범위 1.5~3초).
+ * Okta 설정 수집 시간 근거: Okta 사용자 4,700명 규모에서 약 3시간 → 사용자 1명당 약 2.3초(범위 1.5~3초).
  */
 export const OKTA_COLLECT_SECONDS_PER_USER = 2.3
 export const OKTA_COLLECT_SECONDS_MIN_PER_USER = 1.5

@@ -25,8 +25,7 @@ const SKIP_PATH_SEGMENTS = ['/perf/', '/apiWatch/', '/fixtures/']
 const DATASET_FILE_RE = /\b(objects|relations|links|observations|evidence_links|activities|effective_access|lineage_events)\.json\b/
 
 /**
- * (다) 규칙은 다른 작업(AGY_FW_LARGE_OKTA_2)에서 같은 곳을 고치는 중이므로
- * 현재 걸리는 알려진 곳은 수정·예외 주석 없이 이 목록으로만 통과시킨다. 합칠 때 지운다.
+ * 단독 CLI 커버리지 도구는 대상 데이터셋 파일을 1회 직접 읽으므로 예외 목록으로 관리한다.
  */
 const KNOWN_WHOLE_DATASET_READS = new Set([
   'engine/scripts/collect/coverage/run.ts:main',
