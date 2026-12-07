@@ -125,7 +125,7 @@ export function scanLargeDataPatterns(file: string, sourceText: string): Pattern
       if (hasSpread && ts.isPropertyAccessExpression(expr)) {
         const method = expr.name.text
         const obj = expr.expression.getText(sf)
-        if (method === 'push' || method === 'unshift' || method === 'splice') {
+        if (method === 'push' || method === 'unshift' || method === 'splice' || method === 'concat' || (obj === 'Object' && method === 'assign')) {
           record(node, `${expr.getText(sf)}(...a)`)
         } else if (obj === 'Math' && (method === 'max' || method === 'min')) {
           record(node, `Math.${method}(...a)`)
@@ -136,15 +136,10 @@ export function scanLargeDataPatterns(file: string, sourceText: string): Pattern
       if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'apply' && node.arguments.length >= 2) {
         record(node, `${expr.getText(sf)}(thisArg, arr)`)
       }
-      if (
-        ts.isPropertyAccessExpression(expr) &&
-        expr.expression.getText(sf) === 'JSON' &&
-        expr.name.text === 'parse'
-      ) {
-        const text = node.getText(sf)
-        if (text.includes('readFileSync(') && DATASET_FILE_RE.test(text)) {
-          record(node, 'JSON.parse(readFileSync(<dataset>.json))', true)
-        }
+      const name = ts.isPropertyAccessExpression(expr) ? expr.name.text : ts.isIdentifier(expr) ? expr.text : ''
+      const fileArg = node.arguments[0]
+      if ((name === 'readFileSync' || name === 'readFile') && fileArg && DATASET_FILE_RE.test(fileArg.getText(sf))) {
+        record(node, 'readFile(<dataset>.json)', true)
       }
     }
     ts.forEachChild(node, visit)
@@ -160,10 +155,13 @@ test('자체 시험: 금지 모양 탐지, 예외 주석 통과, 빈 이유 주�
     'const x: number[] = []; x.unshift(...items)',
     'const x: number[] = []; x.splice(0, 0, ...items)',
     'const m = Math.max(...nums)',
+    'const x = [].concat(...lists)',
+    'const x = Object.assign({}, ...rows)',
     'const m = Math.min(...nums)',
     'const s = String.fromCharCode(...codes)',
     'fn.apply(null, args)',
     "const objs = JSON.parse(fs.readFileSync(path.join(dir, 'objects.json'), 'utf8'))",
+    "const raw = await fs.promises.readFile(path.join(dir, 'relations.json'), 'utf8'); const relations = JSON.parse(raw)",
   ]
   for (const sample of badSamples) {
     const hits = scanLargeDataPatterns('sample.ts', sample)
