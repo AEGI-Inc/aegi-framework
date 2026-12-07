@@ -57,7 +57,7 @@ async function verify(target: ReturnType<typeof parseTarget>, exec: Awaited<Retu
 
   const rows = snapshotRows(computed)
   const rowProblems = await verifySnapshotRows(exec, head.snapshot_id, rows)
-  problems.push(...rowProblems)
+  for (const p of rowProblems) problems.push(p)
   if (!rowProblems.length) ok(`스냅샷 표 ${Object.keys(rows).length}개 행 일치 (객체 ${rows.snap_objects.rows.length}, 관계 ${rows.snap_relations.rows.length}, 위협 ${rows.snap_findings.rows.length}, 피해 범위 ${rows.snap_blast_radius.rows.length})`)
 
   const publishedAt = new Date().toISOString()

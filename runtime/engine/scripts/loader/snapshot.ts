@@ -198,7 +198,9 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
   const statements: Statement[] = []
   for (const table of SNAPSHOT_TABLES) {
     const { columns, rows: values } = rows[table]
-    statements.push(...insertStatements(table, ['snapshot_id', ...columns], values.map(v => [id, ...v])))
+    for (const s of insertStatements(table, ['snapshot_id', ...columns], values.map(v => [id, ...v]))) {
+      statements.push(s)
+    }
   }
 
   const existing = await getSnapshot(exec, id)

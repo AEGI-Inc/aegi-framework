@@ -400,6 +400,7 @@ export function githubCalls(ctx: ProviderContext): CallDef[] {
           for (const p of paths) {
             const got = await a.list({ ...base, url: url(p, { per_page: 100 }), auth: app(), paginate: { kind: 'link' }, items: itemsOf(key), params: { probe: catalogName, path: p }, maxPages: 3 })
             seen = true
+            // large-data-ok: maxPages 3(최대 300건)으로 크기가 작게 고정
             all.push(...got)
           }
           return seen ? all : null

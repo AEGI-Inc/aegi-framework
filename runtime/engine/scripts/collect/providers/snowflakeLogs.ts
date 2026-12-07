@@ -140,7 +140,7 @@ export function snowflakeLogCalls(ctx: ProviderContext, now: () => number = Date
       }
       isPending = false
       const records = rowsToRecords(rowType, Array.isArray(body.data) ? body.data : [])
-      allRecords.push(...records)
+      for (const r of records) allRecords.push(r)
       return { records }
     }
 

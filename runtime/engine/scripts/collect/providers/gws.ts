@@ -428,6 +428,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         catalogName, needs: S(scope),
         fetch: async a => {
           const all: unknown[] = []
+          // large-data-ok: maxPages 3(최대 600건)으로 크기가 작게 고정
           for (const u of typeof url === 'string' ? [url] : url()) all.push(...await list(a, admin(S(scope)), u, b => b?.[key] ?? [], { probe: catalogName }, { maxPages: 3 }))
           return all
         },
