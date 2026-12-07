@@ -28,7 +28,28 @@ import urllib.parse
 
 from ontology import match
 
-TRANSFORMS = ("strip_suffix", "require_suffix", "map", "email_domain", "path_segment_after", "url_host", "email_address")
+TRANSFORMS = (
+    "strip_suffix",
+    "require_suffix",
+    "map",
+    "const",
+    "email_domain",
+    "path_segment_after",
+    "url_host",
+    "email_address",
+    "oidc_github_repo",
+    "arn_account",
+    "s3_bucket",
+    "okta_aws_group_role",
+    "salesforce_org_15",
+    "lambda_url_host",
+    "s3_bucket_host",
+    "github_repo_url",
+    "slack_webhook_team",
+    "aws_identity_store_id",
+    "aws_saml_role_arn",
+    "aws_signin_account",
+)
 
 
 # Link 단계의 세기 — 앞일수록 세다 (identity.yaml link_levels 에서 different 를 뺀 순서). level_cap 이 쓴다
@@ -104,6 +125,9 @@ def normalize(value, transform, same):
         elif isinstance(t, dict) and "map" in t:
             # 표에 있는 값만 그 짝 이름으로, 없으면 빈 값
             v = str(t["map"].get(v, ""))
+        elif isinstance(t, dict) and "const" in t:
+            # 값이 있는 객체를 고정 키 이름으로 투영 (전역 API 호스트 · 커넥터 데이터 소스 대조용)
+            v = str(t["const"])
         elif isinstance(t, dict) and "require_suffix" in t:
             # 끝이 그 글자면 떼고, 아니면 빈 값 (그 칸이 이 종류의 값이 아니다)
             v = v[:-len(t["require_suffix"])] if v.lower().endswith(t["require_suffix"].lower()) else ""
@@ -117,6 +141,58 @@ def normalize(value, transform, same):
                 v = urllib.parse.urlsplit(v).hostname or ""
             except ValueError:
                 v = ""
+        elif t == "oidc_github_repo":
+            m = re.match(r"^repo:([^:]+):", v, re.IGNORECASE)
+            v = m.group(1) if m else ""
+        elif t == "arn_account":
+            # ARN `arn:<partition>:<service>:<region>:<account>:...` 의 다섯 번째 조각, 12자리 숫자가 아니면 빈 값
+            parts = v.split(":")
+            v = parts[4] if parts[0] == "arn" and len(parts) >= 6 and re.fullmatch(r"\d{12}", parts[4], re.ASCII) else ""
+        elif t == "s3_bucket":
+            # `s3://` 뒤 첫 조각 (버킷 이름). `s3://` 로 시작하지 않거나 비어 있으면 빈 값
+            m = re.match(r"^s3://([^/]+)", v.strip(), re.IGNORECASE)
+            v = m.group(1) if m else ""
+        elif t == "okta_aws_group_role":
+            # Okta AWS 앱 그룹 이름 → `<계정>:<역할>`. 두 형식을 읽는다:
+            # `aws#<라벨>#<역할>#<계정>`, Okta AWS Account Federation 앱 기본 Group Filter `aws_<계정>_<역할>`
+            m = re.fullmatch(r"aws#[^#]+#([^#]+)#(\d{12})", v.strip(), re.IGNORECASE | re.ASCII)
+            if m:
+                v = "%s:%s" % (m.group(2), m.group(1))
+            else:
+                m = re.fullmatch(r"aws_(\d{12})_([A-Za-z0-9+=,.@_-]+)", v.strip(), re.IGNORECASE | re.ASCII)
+                v = "%s:%s" % (m.group(1), m.group(2)) if m else ""
+        elif t == "salesforce_org_15":
+            # Salesforce 15/18자리 조직 ID(`00D...`) 앞 15자리
+            s = v.strip()
+            v = s[:15] if re.fullmatch(r"00D[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?", s) else ""
+        elif t == "lambda_url_host":
+            # AWS Lambda Function URL 호스트(`*.lambda-url.<region>.on.aws`)만 통과
+            s = v.strip().lower()
+            v = s if re.fullmatch(r"[a-z0-9-]+\.lambda-url\.[a-z0-9-]+\.on\.aws", s) else ""
+        elif t == "s3_bucket_host":
+            # `<bucket>.s3.amazonaws.com` 또는 `<bucket>.s3.<region>.amazonaws.com` → `<bucket>`
+            m = re.fullmatch(r"([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\.s3(?:\.[a-z0-9-]+)?\.amazonaws\.com", v.strip(), re.IGNORECASE)
+            v = m.group(1) if m else ""
+        elif t == "github_repo_url":
+            # `https://github.com/<owner>/<repo>(.git)?(/...)` 또는 `git@github.com:<owner>/<repo>(.git)?` → `<owner>/<repo>`
+            m = re.fullmatch(r"(?:https?://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:/.*)?", v.strip(), re.IGNORECASE)
+            v = m.group(1) if m else ""
+        elif t == "slack_webhook_team":
+            # `https://hooks.slack.com/services/<T...>/...` → `<T...>`
+            m = re.match(r"^https?://hooks\.slack\.com/services/(T[A-Z0-9]+)(?:/|$)", v.strip(), re.IGNORECASE)
+            v = m.group(1) if m else ""
+        elif t == "aws_identity_store_id":
+            # Entra loginUrl 안의 AWS Identity Store ID (`d-[a-z0-9]{10}`)
+            m = re.search(r"d-[a-z0-9]{10}", v)
+            v = m.group(0) if m else ""
+        elif t == "aws_saml_role_arn":
+            # `arn:aws:iam::<account>:role/<name>,arn:aws:iam::<account>:saml-provider/<name>` (순서 무관)에서 IAM 역할 ARN 추출
+            m = re.search(r"arn:aws:iam::\d{12}:role/[\w+=.@\-/]+", v, re.IGNORECASE | re.ASCII)
+            v = m.group(0) if m else ""
+        elif t == "aws_signin_account":
+            # `https://<12자리>.signin.aws.amazon.com/...` → 12자리 계정 ID (별칭 주소 제외)
+            m = re.match(r"^https?://(\d{12})\.signin\.aws\.amazon\.com(?:/|$)", v.strip(), re.IGNORECASE | re.ASCII)
+            v = m.group(1) if m else ""
         elif isinstance(t, dict) and "path_segment_after" in t:
             parts = v.split("/")
             i = parts.index(t["path_segment_after"]) if t["path_segment_after"] in parts else len(parts)
