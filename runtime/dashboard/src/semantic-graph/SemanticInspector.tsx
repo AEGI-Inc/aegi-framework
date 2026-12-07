@@ -23,6 +23,7 @@ import { relationLabel } from './edgeExplain'
 import { shownKind, typeNoun } from '../utils/objectPhrase'
 import { formatKst, utcTitle } from '../utils/time'
 import { openInSaasLink } from '../links/openInSaas'
+import { useObjectDetail } from '../data/detail'
 import OpenInSaasButton from '../links/OpenInSaasButton'
 import { COLLECTION_STATE_LABEL, daysAgoText, type ProviderCollection } from '../model/collectionFreshness'
 import {
@@ -447,8 +448,10 @@ interface BodyProps extends SemanticInspectorProps {
 // ---------------------------------------------------------------------------
 
 function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, security, onShowFindings, v2Findings = [], eaRows = [], onOpenThreat, onDrillToEvidence, onOpenExplorer, onOpenEvents, onExpandNeighbors, hasNeighbors, remainingCandidateCount, onOpenEa, onOpenBlastRadius, onPathEnd, pathEnds, evidenceOnly = false }: BodyProps) {
-  const rawObj = node.rawObject ?? activeGraph.objectsByKey.get(node.id)
-  const key = rawObj?.fixture_key ?? node.id
+  const baseRawObj = node.rawObject ?? activeGraph.objectsByKey.get(node.id)
+  const key = baseRawObj?.fixture_key ?? node.id
+  const { detail: objDetail, loading: objDetailLoading, error: objDetailError } = useObjectDetail(key, baseRawObj)
+  const rawObj = objDetail?.object ?? baseRawObj
   const relatedEvents = useRelatedEventCount(onOpenEvents ? [key] : [])
   const description = useMemo(() => describeObject(activeGraph, key), [activeGraph, key])
   const connections = useMemo(() => connectionsOf(activeGraph, key, v2Findings), [activeGraph, key, v2Findings])
@@ -456,9 +459,9 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
   // service 원에 든 객체의 tenantKey 에는 service 표시가 붙어 있다. 조직 객체는 표시를 뗀 키로 찾는다
   const tenantObjKey = node.tenantKey ? tenantObjectKey(node.tenantKey) : undefined
   const tenantObj = tenantObjKey ? activeGraph.objectsByKey.get(tenantObjKey) : undefined
-  const observation = rawObj?.canonical.source.observations?.[0]
-  const api = observation?.api ?? rawObj?.canonical.source.api
-  const collectedAt = observation?.collected_at ?? rawObj?.canonical.source.collected_at
+  const observation = rawObj?.canonical.source?.observations?.[0]
+  const api = observation?.api ?? rawObj?.canonical.source?.api
+  const collectedAt = observation?.collected_at ?? rawObj?.canonical.source?.collected_at
   /* 설명이 「AppUser (배정)」처럼 SaaS 용어와 유형을 되풀이할 뿐인지 */
   const term = rawObj?.catalog_ref?.provider_term ?? node.objectType
   const repeatsType = !!description && node.interfaces.some(i => description.summary === `${term} (${INTERFACE_COPY[i]?.label ?? i})`)
@@ -537,6 +540,8 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
 
       {activeTab === 'data' && (
         <div className="sz-tab-content sz-tab-data szi-section-stack">
+          {objDetailLoading && <div className="szi-empty-line">불러오는 중…</div>}
+          {objDetailError && <div className="szi-empty-line">상세를 불러오지 못했습니다</div>}
           <dl className="szi-kv">
             <dt>SaaS</dt><dd>{providerLabel(node.provider)}</dd>
             <dt>SaaS 용어</dt><dd>{rawObj?.catalog_ref?.provider_term ?? node.objectType ?? '—'}</dd>

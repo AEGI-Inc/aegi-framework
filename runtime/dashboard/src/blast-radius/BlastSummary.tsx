@@ -4,16 +4,16 @@ import type { BlastMode, BlastRadius } from '../detection/v2/blastRadius'
 import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId, providerName } from '../findings/providers'
-import { CERTAINTY_LABEL, MODE_LABEL, NO_REACH_LABEL, headline, providerRank, reachedNodes } from './blastLabels'
+import { CERTAINTY_LABEL, MODE_LABEL, NO_REACH_LABEL, headline, reachedCountOf, reachedProvidersOf } from './blastLabels'
 import { blastFor } from './useBlastRadii'
 
 function Row({ mode, radius, graph }: { mode: BlastMode; radius: BlastRadius; graph: GraphStoreV2 }) {
-  const reached = reachedNodes(radius)
-  const providers = [...new Set(reached.map(n => n.provider))].sort((a, b) => providerRank(a) - providerRank(b))
+  const count = reachedCountOf(radius)
+  const providers = reachedProvidersOf(radius)
   return (
     <div className="br-summary-row">
       <span>{MODE_LABEL[mode]}</span>
-      {reached.length === 0 ? (
+      {count === 0 ? (
         <span>{NO_REACH_LABEL}</span>
       ) : (
         <span className="br-reach">
@@ -25,7 +25,7 @@ function Row({ mode, radius, graph }: { mode: BlastMode; radius: BlastRadius; gr
             {providers.map(p => (
               <span key={p} className="lst-logo" title={providerName(p)}><ProviderLogo provider={providerLogoId(p)} /></span>
             ))}
-            <span>{reached.length}개</span>
+            <span>{count}개</span>
           </span>
         </span>
       )}

@@ -89,7 +89,7 @@ function objectData(graph: GraphStoreV2, key: string) {
   // 목록 밖 속성은 규칙으로 넘긴다 (propertyRules.ts). 뺀 값 수는 propertiesOmitted 로 알려 「없음」으로 읽지 않게 한다
   const extra = modelProperties(Object.fromEntries(Object.entries(o.canonical.properties).filter(([k]) => !safeProperties.includes(k))), EXTRA_PROPERTIES)
   return { provider: o.canonical.provider, type: o.canonical.object_type, interfaces: o.canonical.interfaces, properties: { ...properties, ...extra.properties }, ...(extra.omitted ? { propertiesOmitted: extra.omitted } : {}), ...(account ? { account } : {}),
-    collectedAt: (o.canonical.source.observations ?? []).map(o => o.collected_at).filter(Boolean).slice(0, 4) }
+    collectedAt: (o.canonical.source?.observations ?? []).map(o => o.collected_at).filter(Boolean).slice(0, 4) }
 }
 /** 출력 상한용 짧은 객체 사실: 고정 목록 속성과 계정 상태만 남기고 줄인 규칙 속성 수를 propertiesTrimmed 로 적는다. 줄일 것이 없으면 undefined */
 function trimObjectFact(f: Omit<KgFact, 'id'>): Omit<KgFact, 'id'> | undefined {

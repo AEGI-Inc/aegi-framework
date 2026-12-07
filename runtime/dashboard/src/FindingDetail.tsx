@@ -716,7 +716,7 @@ function EvidenceGroupBlock({ group }: { group: EvidenceGroup }) {
           {group.common.map(field => (
             <div key={field}>
               <dt>{evidenceFieldLabel(field)}</dt>
-              <dd><code>{evidenceFieldValue(group.items[0].attributes[field])}</code></dd>
+              <dd><code>{evidenceFieldValue(group.items[0].attributes?.[field])}</code></dd>
             </div>
           ))}
           {single && (
@@ -763,7 +763,7 @@ function EvidenceGroupBlock({ group }: { group: EvidenceGroup }) {
               >
                 <td>{index + 1}</td>
                 <td><b>{obs.title || obs.id}</b></td>
-                {varying.map(field => <td key={field}><code>{evidenceFieldValue(obs.attributes[field])}</code></td>)}
+                {varying.map(field => <td key={field}><code>{evidenceFieldValue(obs.attributes?.[field])}</code></td>)}
                 <td>{obs.provenance.record === 'measured' ? '실측' : '합성'}</td>
                 <td className="fd-evidence-toggle">{open === obs.id ? '원문 닫기' : '원문'}</td>
               </tr>
@@ -784,7 +784,7 @@ function EvidenceGroupBlock({ group }: { group: EvidenceGroup }) {
 /** 수집 원문. 어두운 상자와 복사 단추는 예전 증적 카드 그대로다 */
 function EvidenceRaw({ observation }: { observation: EvidenceObservation }) {
   const [copied, setCopied] = useState(false)
-  const body = JSON.stringify(observation.attributes, null, 2)
+  const body = JSON.stringify(observation.attributes ?? {}, null, 2)
 
   // 되돌리기 타이머는 원문이 닫히면 같이 정리한다.
   useEffect(() => {

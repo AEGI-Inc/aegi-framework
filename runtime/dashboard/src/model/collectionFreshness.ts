@@ -35,8 +35,16 @@ export interface ProviderCollection {
   callStats?: CallStats
 }
 
+const precomputedLatest = new WeakMap<GraphStoreV2, Record<string, string>>()
+
+export function registerLatestCollected(graph: GraphStoreV2, map: Record<string, string>): void {
+  precomputedLatest.set(graph, map)
+}
+
 /** SaaS별 가장 늦은 수집 시각 */
 export function latestCollectedByProvider(graph: GraphStoreV2): Map<string, string> {
+  const pre = precomputedLatest.get(graph)
+  if (pre) return new Map(Object.entries(pre))
   const latest = new Map<string, string>()
   const bump = (provider: string | undefined, at: string | undefined) => {
     if (!provider || !at) return
@@ -102,4 +110,72 @@ export function collectionState(latest: string, now: Date, calls: CoverageCall[]
 export function daysAgoText(days: number | null): string {
   if (days === null) return ''
   return days === 0 ? '오늘' : `${days}일 전`
+}
+
+export type PartialReasonCategory = 'stopped' | 'timeLimit' | 'limit' | 'network' | 'rateLimit'
+
+export interface PartialCallEntry {
+  provider: string
+  callId: string
+  completeness: 'failed' | 'partial' | 'best_effort'
+  reasons: string[]
+  categories: PartialReasonCategory[]
+}
+
+export interface PartialCollectionSummary {
+  total: number
+  counts: Record<PartialReasonCategory, number>
+  calls: PartialCallEntry[]
+}
+
+/** 수집 호출의 덜 받은 사유 문자열을 5가지 분류로 나눈다(새·옛 접두어 모두 지원). */
+export function classifyCollectionReason(reason: string): PartialReasonCategory | null {
+  if (reason === 'stopped' || reason.startsWith('stopped:') || reason === 'interrupted_run' || reason.startsWith('interrupted_run:')) {
+    return 'stopped'
+  }
+  if (reason.startsWith('time_limit:')) return 'timeLimit'
+  if (
+    reason.startsWith('limit:fanout=') ||
+    reason.startsWith('limit:max_pages=') ||
+    reason === 'fanout_limit' ||
+    reason.startsWith('fanout_limit:') ||
+    reason.startsWith('max_pages:') ||
+    reason.includes(':max_pages:')
+  ) {
+    return 'limit'
+  }
+  if (reason === 'network_interrupted' || reason.startsWith('network_interrupted:')) return 'network'
+  if (reason.startsWith('audit_rate_limited:')) return 'rateLimit'
+  return null
+}
+
+/** SaaS별 수집 상태에서 일부만 받은 호출과 사유별 건수를 집계한다. */
+export function summarizePartialCalls(collection: Map<string, ProviderCollection>): PartialCollectionSummary {
+  const counts: Record<PartialReasonCategory, number> = {
+    stopped: 0,
+    timeLimit: 0,
+    limit: 0,
+    network: 0,
+    rateLimit: 0,
+  }
+  const calls: PartialCallEntry[] = []
+  for (const [provider, info] of collection.entries()) {
+    for (const c of info.missedCalls) {
+      const cats = new Set<PartialReasonCategory>()
+      for (const r of c.reasons) {
+        const cat = classifyCollectionReason(r)
+        if (cat) cats.add(cat)
+      }
+      if (cats.size === 0) continue
+      for (const cat of cats) counts[cat]++
+      calls.push({
+        provider,
+        callId: c.callId,
+        completeness: c.completeness,
+        reasons: c.reasons,
+        categories: [...cats],
+      })
+    }
+  }
+  return { total: calls.length, counts, calls }
 }

@@ -36,7 +36,7 @@ export class EvidenceBuilder {
     const o = this.source.objectsByKey.get(key)
     if (!o) return
     if (!this.graph.objectKeys.includes(key)) this.graph.objectKeys.push(key)
-    this.add('object', key, objectLabel(this.source, key), `${providerLabel(o.canonical.provider)}, ${o.canonical.object_type}\n${(o.canonical.source.observations ?? []).map(x => `${x.api}, ${x.collected_at}`).join('\n') || '수집 출처가 저장되지 않았습니다.'}`)
+    this.add('object', key, objectLabel(this.source, key), `${providerLabel(o.canonical.provider)}, ${o.canonical.object_type}\n${(o.canonical.source?.observations ?? []).map(x => `${x.api}, ${x.collected_at}`).join('\n') || '수집 출처가 저장되지 않았습니다.'}`)
   }
   relation(key: string) {
     const r = this.source.relationsByKey.get(key)
@@ -52,7 +52,7 @@ export class EvidenceBuilder {
     if (!this.graph.linkIds.includes(edge.linkId)) this.graph.linkIds.push(edge.linkId)
     this.object(edge.from); this.object(edge.to)
     this.add('identity_link', `${edge.linkId}:${edge.from}:${edge.to}`, `${objectLabel(this.source, edge.from)} ↔ ${objectLabel(this.source, edge.to)}`,
-      `${edge.level}\n${this.source.linksById.get(edge.linkId)?.source.basis ?? ''}`, ['resolved', 'disclosed_relation', 'different'].includes(edge.level) ? 'confirmed' : 'inferred')
+      `${edge.level}\n${this.source.linksById.get(edge.linkId)?.source?.basis ?? ''}`, ['resolved', 'disclosed_relation', 'different'].includes(edge.level) ? 'confirmed' : 'inferred')
   }
   result(answer: string, focus?: AssistantFocus): AssistantResult { return { answer, evidence: this.evidence, graph: this.graph, focus } }
 }

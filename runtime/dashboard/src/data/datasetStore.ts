@@ -14,6 +14,7 @@ import { setDisplayText } from './displayTextStore'
 import { setAccessTable } from './accessTableStore'
 import { kstMonthDayTime } from '../utils/time'
 import { readableObservationTitle } from '../findings/observationKind'
+import { registerLatestCollected } from '../model/collectionFreshness'
 
 /** 데이터셋 manifest.json. 화면은 수집 시각과 SaaS 목록만 읽는다 */
 export interface DatasetManifest {
@@ -219,6 +220,8 @@ export interface RawDataset {
   events?: unknown
   /** 선택. 이벤트 연결 (adapter-engine `npm run events:link`). Event Timeline 행위 흐름이 쓴다 */
   event_links?: unknown
+  /** 선택. 서버 view/manifest 가 미리 계산한 SaaS별 최신 수집 시각 */
+  latest_collected_by_provider?: Record<string, string>
 }
 
 let datasetOverride: RawDataset | null = null
@@ -265,6 +268,7 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
   setDisplayText(derivedRaw?.display_text ?? src.display_text)
   setAccessTable(derivedRaw?.access_table)
   const graph = buildGraphStoreV2(objects, relations, links)
+  if (src.latest_collected_by_provider) registerLatestCollected(graph, src.latest_collected_by_provider)
   const evidenceStore = buildEvidenceStore(observations, evidenceLinks)
 
   cachedData = {

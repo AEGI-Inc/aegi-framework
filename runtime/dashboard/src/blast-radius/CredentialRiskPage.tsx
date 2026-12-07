@@ -10,8 +10,9 @@ import BlastRadiusGraph from './BlastRadiusGraph'
 import { credentialDetailHash } from '../appRouting'
 import {
   CERTAINTY_LABEL, LEVEL_LABEL, MODE_LABEL, NO_REACH_LABEL, levelLabel, viaKind, headline, hopEnds, hopKindLabel, hopSentence, noteSentence,
-  objectIdLabel, objectLabel, objectTypeLabel, providerRank, reachLabel, reachedNodes,
+  objectIdLabel, objectLabel, objectTypeLabel, providerRank, reachLabel, reachedCountOf, reachedNodes, reachedProvidersOf,
 } from './blastLabels'
+import { useBlastRadius } from '../data/detail'
 import type { CredentialBlast } from './useBlastRadii'
 import { backOr, isListHash } from '../ui/backNav'
 import { hopsPath } from '../semantic-graph/chainPath'
@@ -55,7 +56,7 @@ function score(r: BlastRadius): number {
 }
 
 function sortKey(c: CredentialBlast): number[] {
-  return [score(c.token), score(c.account), reachedNodes(c.token).length, reachedNodes(c.account).length]
+  return [score(c.token), score(c.account), reachedCountOf(c.token), reachedCountOf(c.account)]
 }
 
 function compare(a: CredentialBlast, b: CredentialBlast): number {
@@ -74,7 +75,7 @@ function tierOf(r: BlastRadius): Tier {
   const h = r.highest
   if (h?.level === 'admin') return h.tenantWide ? 'org' : 'admin'
   if (h?.level === 'write' || h?.level === 'read') return h.level
-  return reachedNodes(r).length ? 'use' : 'none'
+  return reachedCountOf(r) ? 'use' : 'none'
 }
 
 /** 목록은 토큰 유출 최고 권한으로 묶는다. 묶음 안은 compare 순서 그대로이고, 상세의 이전, 다음도 이 순서를 따른다 */
@@ -130,9 +131,9 @@ function Logo({ provider }: { provider: Provider }) {
 
 /* 최고 권한 한 칸: 단계 색 네모와 권한 글자, 추정 배지. 아래 줄은 영향 SaaS 로고와 영향 대상 수 */
 function ReachCell({ radius, graph }: { radius: BlastRadius; graph: GraphStoreV2 }) {
-  const reached = reachedNodes(radius)
-  if (!reached.length) return <span className="br-reach"><span className="br-reach-top"><TierSquare tier="none" /><span className="br-none">{NO_REACH_LABEL}</span></span></span>
-  const providers = [...new Set(reached.map(n => n.provider))].sort((a, b) => providerRank(a) - providerRank(b))
+  const count = reachedCountOf(radius)
+  if (!count) return <span className="br-reach"><span className="br-reach-top"><TierSquare tier="none" /><span className="br-none">{NO_REACH_LABEL}</span></span></span>
+  const providers = reachedProvidersOf(radius)
   return (
     <span className="br-reach">
       <span className="br-reach-top">
@@ -142,7 +143,7 @@ function ReachCell({ radius, graph }: { radius: BlastRadius; graph: GraphStoreV2
       </span>
       <span className="br-reach-sub">
         {providers.map(p => <Logo key={p} provider={p} />)}
-        <span>{reached.length}개</span>
+        <span>{count}개</span>
       </span>
     </span>
   )
@@ -181,6 +182,7 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
     (view === 'all' || (view === 'cross' ? isCross(c) : isAdmin(c))) &&
     (!providers.length || providers.includes(c.provider)))
   const opened = openKey ? credentials.find(c => c.key === openKey) : undefined
+  const { blast: detailBlast, loading: detailLoading, error: detailError } = useBlastRadius(opened?.key, opened)
 
   useLayoutEffect(() => {
     if (opened) {
@@ -237,14 +239,20 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
           onPrev={prev ? () => open(prev.key, mode, true) : undefined}
           onNext={next ? () => open(next.key, mode, true) : undefined}
         />
-        <BlastDetail
-          key={`${opened.key}-${mode}`}
-          credential={opened}
-          mode={mode}
-          graph={graph}
-          onMode={m => open(opened.key, m, true)}
-          onSelectObject={onSelectObject}
-        />
+        {detailLoading ? (
+          <section className="lst-panel br-panel"><p className="lst-empty">불러오는 중…</p></section>
+        ) : detailError ? (
+          <section className="lst-panel br-panel"><p className="lst-empty">상세를 불러오지 못했습니다</p></section>
+        ) : (
+          <BlastDetail
+            key={`${opened.key}-${mode}`}
+            credential={detailBlast ?? opened}
+            mode={mode}
+            graph={graph}
+            onMode={m => open(opened.key, m, true)}
+            onSelectObject={onSelectObject}
+          />
+        )}
       </main>
     )
   }

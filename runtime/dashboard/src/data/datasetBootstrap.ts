@@ -30,7 +30,9 @@ export const activeDataset: DatasetKind =
 
 const selectedLocal = activeDataset === "measured-im" && measuredImLocal ? measuredImLocal : measuredV2Local
 export const measuredV2Source = selectedLocal ? "local" : "remote"
-const session = createDatasetSession(selectedLocal, registerDatasetOverride, (...args) => fetch(...args))
+let progressListener: ((text: string) => void) | undefined
+export const onDatasetProgress = (fn: ((text: string) => void) | undefined) => { progressListener = fn }
+const session = createDatasetSession(selectedLocal, registerDatasetOverride, (...args) => fetch(...args), text => progressListener?.(text))
 export const bootstrapDataset = () => session.bootstrap()
 export const loginMeasured = (password: string) => session.login(password)
 export const datasetProblem = () => session.problem

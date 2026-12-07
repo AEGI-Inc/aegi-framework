@@ -28,7 +28,7 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
     const object = graph.objectsByKey.get(key)
     if (!object) { add({ kind: 'object', ref: key, label: key, state: 'unknown', detail: '관련 객체를 현재 데이터에서 찾을 수 없습니다.' }); return }
     selection.objectKeys.push(key)
-    const observations = object.canonical.source.observations ?? []
+    const observations = object.canonical.source?.observations ?? []
     add({ kind: 'object', ref: key, label: objectLabel(graph, key), detail: `${providerLabel(object.canonical.provider)}, ${object.canonical.object_type}\n${observations.map(o => `${o.api}, ${o.collected_at}`).join('\n') || '수집 출처가 저장되지 않았습니다.'}` })
   }
   const addIdentity = (edge: IdentityEvidenceEdge) => {
@@ -37,7 +37,7 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
     if (!selection.linkIds.includes(edge.linkId)) selection.linkIds.push(edge.linkId)
     addObject(edge.from); addObject(edge.to)
     const link = graph.linksById.get(edge.linkId)!
-    add({ kind: 'identity_link', ref: edge.linkId, label: `${objectLabel(graph, edge.from)} ↔ ${objectLabel(graph, edge.to)}`, state: edge.level === 'different' || levelGrade(edge.level) === 'strong' ? 'confirmed' : 'inferred', detail: `${edge.level}\n${link.source.basis}\n${Array.isArray(link.meta?.edges) ? '간선별 동일인 연결' : '신원 집합의 연결 표현'}` })
+    add({ kind: 'identity_link', ref: edge.linkId, label: `${objectLabel(graph, edge.from)} ↔ ${objectLabel(graph, edge.to)}`, state: edge.level === 'different' || levelGrade(edge.level) === 'strong' ? 'confirmed' : 'inferred', detail: `${edge.level}\n${link.source?.basis ?? ''}\n${Array.isArray(link.meta?.edges) ? '간선별 동일인 연결' : '신원 집합의 연결 표현'}` })
   }
   if (plan.intent === 'finding_explain') {
     const finding = findings.find(f => f.id === (plan.findingId ?? options.focus?.findingId))
@@ -57,7 +57,7 @@ export function runAssistantQuery(graph: GraphStoreV2, store: EvidenceStore, fin
       if (link) {
         const edges = identityEvidenceEdges(graph, link, 'all')
         edges.forEach(addIdentity)
-        if (!edges.length) add({ kind: 'identity_link', ref: id, label: '동일인 연결 근거', state: 'unknown', detail: `${link.source.basis}\n표시할 계정 간선을 확인할 수 없습니다.` })
+        if (!edges.length) add({ kind: 'identity_link', ref: id, label: '동일인 연결 근거', state: 'unknown', detail: `${link.source?.basis ?? ''}\n표시할 계정 간선을 확인할 수 없습니다.` })
       } else add({ kind: 'identity_link', ref: id, label: id, state: 'unknown', detail: '관련 동일인 연결을 현재 데이터에서 찾을 수 없습니다.' })
     }
     for (const id of finding.evidenceObservationIds) {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import ProviderLogo from '../ProviderLogo'
 import { scenarioTag, findingTagKey, findingGroupKey, tagClass, tagOptions, type ThreatGroupKey } from '../findings/scenarioTags'
 import { sortThreats } from '../findings/threatOrder'
@@ -10,7 +10,7 @@ import { BASE_PROVIDERS, providerLogoId, providerName, sortProviders } from '../
 import HomeEcosystemGraph from './HomeEcosystemGraph'
 import { projectSemanticGraph } from '../semantic-graph/projectGraph'
 import { formatKst, utcTitle } from '../utils/time'
-import { COLLECTION_STATE_LABEL, collectionState, type ProviderCollection } from '../model/collectionFreshness'
+import { COLLECTION_STATE_LABEL, collectionState, summarizePartialCalls, type ProviderCollection } from '../model/collectionFreshness'
 import './homeDashboard.css'
 
 type HomeDashboardProps = {
@@ -126,6 +126,8 @@ export default function HomeDashboard({
   /* 수집이 정상인 SaaS. 전에는 객체가 하나라도 있으면 「연결됨」으로 셌다 */
   const okCount = PROVIDERS.filter(provider => collection.get(provider)?.state === 'ok').length
   const overall = collectionState(collectedAt, now)
+  const partialSummary = useMemo(() => summarizePartialCalls(collection), [collection])
+  const [partialOpen, setPartialOpen] = useState(false)
 
   const topFindings = useMemo(() => sortThreats(findings).slice(0, TOP_COUNT), [findings])
 
@@ -167,6 +169,27 @@ export default function HomeDashboard({
           </span>
         </button>
       </section>
+
+      {partialSummary.total > 0 && (
+        <section className="hp-partial-warn" aria-label="일부만 받은 수집 경고" style={{ margin: '0 0 12px', padding: '10px 14px', borderRadius: '8px', border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: '13px' }}>
+          <button
+            type="button"
+            onClick={() => setPartialOpen(v => !v)}
+            style={{ background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', width: '100%' }}
+          >
+            일부만 받은 수집 호출 {partialSummary.total}개 — 중지 {partialSummary.counts.stopped}, 시간 상한 {partialSummary.counts.timeLimit}, 수집 상한 {partialSummary.counts.limit}, 연결 끊김 {partialSummary.counts.network}, 한도 {partialSummary.counts.rateLimit}. 이 데이터에 기댄 결과는 실제보다 적을 수 있습니다.
+          </button>
+          {partialOpen && (
+            <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '12px' }}>
+              {partialSummary.calls.map(c => (
+                <li key={`${c.provider}-${c.callId}`}>
+                  <b>{providerName(c.provider)}</b> · <code>{c.callId}</code> — {c.reasons.length ? c.reasons.join(', ') : c.completeness}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* 왼쪽은 SaaS가 어떻게 이어져 있는지 보는 그림, 오른쪽은 위협과 Cross-SaaS 영향 경로 */}
       <section className="hp-layout">

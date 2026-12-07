@@ -88,16 +88,30 @@ export function reachLabel(node: BlastNode, graph: GraphStoreV2): string {
 
 /** 결과 요약 한 줄 — 가장 센 권한 */
 export function headline(radius: BlastRadius, graph: GraphStoreV2): string {
-  const reached = reachedNodes(radius)
-  if (!reached.length) return NO_REACH_LABEL
+  const count = reachedCountOf(radius)
+  if (!count) return NO_REACH_LABEL
   // 권한 수준을 말할 수 있는 곳이 없으면(로그인, 앱 제어뿐) 처음 닿은 곳과 얻는 것을 적는다. 전에는 「n개 객체 사용」이었다
-  if (!radius.highest) return `${reachLabel(reached[0], graph)}${reached.length > 1 ? ` 외 ${reached.length - 1}개` : ''}`
+  if (!radius.highest) {
+    const first = radius.firstReached ?? reachedNodes(radius)[0]
+    return first ? `${reachLabel(first, graph)}${count > 1 ? ` 외 ${count - 1}개` : ''}` : `${count}개`
+  }
   return reachLabel(radius.highest, graph)
 }
 
 /** 시작 자격증명을 뺀, 닿은 객체 (권한을 얻었거나 그 계정으로 행동하는 것) */
 export function reachedNodes(radius: BlastRadius): BlastNode[] {
   return radius.nodes.filter(n => n.key !== radius.credentialKey && (n.controlled || n.level !== undefined))
+}
+
+export function reachedCountOf(radius: BlastRadius): number {
+  return radius.reachedCount ?? reachedNodes(radius).length
+}
+
+export function reachedProvidersOf(radius: BlastRadius): Provider[] {
+  const list = radius.nodes.length
+    ? [...new Set(reachedNodes(radius).map(n => n.provider))]
+    : radius.providers.map(p => p.provider)
+  return list.sort((a, b) => providerRank(a) - providerRank(b))
 }
 
 export function linkLevelLabel(level: string | undefined): string {
