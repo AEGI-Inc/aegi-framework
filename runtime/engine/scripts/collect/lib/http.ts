@@ -14,6 +14,8 @@ export { fetchTransport, parseNextLink, redact, type HttpRequest, type HttpRespo
 export interface Auth {
   /** 자격증명 ID (CRED-GH-01 등). 원본 봉투에 이것만 남긴다 */
   ref: string
+  /** 토큰을 실행마다 새로 받는 자격 증명이 주는 고정 지문. 있으면 이어 받기 열쇠에 인증 헤더 대신 이것을 쓴다 */
+  replayIdentity?: string
   headers(method: string, url: string, body?: string, reqHeaders?: Record<string, string>): Promise<Record<string, string>>
   /** 응답을 보고 한 번 더 보내야 하면 true (Okta DPoP nonce 갱신) */
   retryAfterResponse?(res: HttpResponse): boolean

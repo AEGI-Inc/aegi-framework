@@ -45,9 +45,15 @@ function readReplayHeader(filePath: string): { requestKey: string; collectedAt: 
   }
 }
 
+const REPLAY_AUTH_HEADERS = new Set(['authorization', 'dpop'])
+
 function computeRequestKey(secret: Buffer, call: CallDef, opts: GetOptions, req: HttpRequest): string {
-  const headers = Object.entries(req.headers).sort(([a], [b]) => a.localeCompare(b))
-  const request = [call.provider, call.id, call.credential, opts.auth?.ref, opts.params, req.method, req.url, req.body, headers]
+  // 토큰을 실행마다 새로 받는 자격 증명은 인증 헤더가 매번 달라 재생이 한 쪽도 안 된다. 그런 자격 증명은 고정 지문으로 견준다
+  const identity = opts.auth?.replayIdentity
+  const headers = Object.entries(req.headers)
+    .filter(([name]) => !identity || !REPLAY_AUTH_HEADERS.has(name.toLowerCase()))
+    .sort(([a], [b]) => a.localeCompare(b))
+  const request = [call.provider, call.id, call.credential, opts.auth?.ref, identity ?? null, opts.params, req.method, req.url, req.body, headers]
   return `v2:${createHmac('sha256', secret).update(JSON.stringify(request)).digest('hex')}`
 }
 

@@ -19,6 +19,14 @@ function signRs256(ref: string, header: object, claims: object, privateKeyPem: s
   return `${unsigned}.${b64url(sig)}`
 }
 
+/**
+ * 이어 받기에서 "같은 자격 증명인가"를 가리는 값. 실행마다 새로 받는 토큰 대신, 토큰을 받는 데 쓰는 고정 값으로 만든다.
+ * 해시만 남기므로 값 자체는 어디에도 적히지 않는다.
+ */
+function replayIdentity(kind: string, ...parts: string[]): string {
+  return crypto.createHash('sha256').update(JSON.stringify([kind, ...parts])).digest('hex')
+}
+
 export class TokenError extends Error {
   name = 'TokenError'
 }
@@ -54,7 +62,7 @@ export function githubAppAuth(opts: { ref: string; appId: string; installationId
     cached = { token: body.token, exp: body.expires_at ? Date.parse(body.expires_at) : now() + 3_600_000 }
     return cached.token
   }
-  return { ref: opts.ref, headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
+  return { ref: opts.ref, replayIdentity: replayIdentity('github-app', opts.appId, opts.installationId), headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
 }
 
 export const GITHUB_HEADERS = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
@@ -81,7 +89,7 @@ export function salesforceClientCredentialsAuth(opts: { ref: string; instanceUrl
     cached = { token: b.access_token, exp: now() + 10 * 60_000 }
     return cached.token
   }
-  return { ref: opts.ref, headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
+  return { ref: opts.ref, replayIdentity: replayIdentity('salesforce-cc', normalizeSalesforceUrl(opts.instanceUrl), opts.clientId), headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
 }
 
 // ---------------------------------------------------------------------------
@@ -120,7 +128,7 @@ export function m365ClientCredentialsAuth(opts: {
     cached = { token: b.access_token, exp: now() + (b.expires_in ?? 3600) * 1000 }
     return cached.token
   }
-  return { ref: opts.ref, headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
+  return { ref: opts.ref, replayIdentity: replayIdentity('m365-cc', opts.tenantId, opts.clientId, opts.scope ?? ''), headers: async () => ({ Authorization: `Bearer ${await token()}` }) }
 }
 
 // ---------------------------------------------------------------------------
@@ -207,6 +215,7 @@ export function oktaDpopAuth(cfg: OktaAppConfig): Auth & { grantedScopes(): Prom
 
   return {
     ref: cfg.ref,
+    replayIdentity: replayIdentity('okta-dpop', orgUrl, cfg.clientId),
     async headers(method, url) {
       const t = await token()
       return { Authorization: `DPoP ${t.token}`, DPoP: proof(method, url, t.token) }
@@ -276,6 +285,7 @@ export function googleDwdAuthFactory(opts: { ref: string; key: GoogleKey; transp
     const auth = exchange(subject, scopes)
     return {
       ref: auth.ref,
+      replayIdentity: replayIdentity('google-dwd', opts.key.client_email, subject, scopes.join(' ')),
       headers() {
         let p = pending.get(key)
         if (!p) {
@@ -353,6 +363,7 @@ export function oauthRefreshTokenAuth(cfg: OAuthRefreshConfig): Auth & { granted
 
   return {
     ref: cfg.ref,
+    replayIdentity: replayIdentity('oauth-refresh', cfg.tokenUrl, cfg.clientId, cfg.refreshToken),
     async headers() {
       const t = await refresh()
       return { Authorization: `Bearer ${t.token}` }
