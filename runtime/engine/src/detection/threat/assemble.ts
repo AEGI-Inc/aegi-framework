@@ -247,7 +247,7 @@ function viaMembership(start: string, hit: (k: string) => JudgeEdge[], outOf: Ma
     if (found.length) {
       const out: JudgeEdge[] = []
       for (const k of found) {
-        out.push(...hit(k))
+        for (const e of hit(k)) out.push(e)
         for (let e = prev.get(k); e; e = prev.get(e.from)) out.push(e)
       }
       return out

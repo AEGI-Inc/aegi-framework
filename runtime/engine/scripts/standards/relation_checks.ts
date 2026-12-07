@@ -1165,7 +1165,7 @@ export function evaluateRelationChecks(
 
           const hasEdges = reachableGEdges.length > 0
           const definedRanks = ranks.filter((r): r is number => r !== undefined)
-          const maxRank = definedRanks.length > 0 ? Math.max(...definedRanks) : (hasEdges ? undefined : 0)
+          const maxRank = definedRanks.length > 0 ? definedRanks.reduce((m, v) => (v > m ? v : m), -Infinity) : (hasEdges ? undefined : 0)
 
           let status = 'pass'
           let value = '정상 연동 권한'

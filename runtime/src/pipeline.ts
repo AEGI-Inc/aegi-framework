@@ -183,12 +183,30 @@ function acquireCollectLock(lockFile: string): void {
   throw new Error(`수집 잠금 파일을 만들 수 없습니다: ${lockFile}`)
 }
 
+export interface CollectPublishHooks {
+  runCollector?: typeof runCollector
+  normalizeAndPublish?: typeof normalizeAndPublish
+  getHead?: typeof getHead
+  deleteIntermediateSnapshot?: typeof deleteIntermediateSnapshot
+  pruneSnapshots?: typeof pruneSnapshots
+}
+
+export interface FailedPublishProvider {
+  provider: string
+  stage: 'config' | 'log'
+  reason: string
+}
+
+export type CollectPublishResult = PublishResult & {
+  failedProviders?: FailedPublishProvider[]
+}
+
 export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
   log: Log,
-  opts: { only?: string; signal?: AbortSignal } = {},
-): Promise<PublishResult> {
+  opts: { only?: string; signal?: AbortSignal; hooks?: CollectPublishHooks } = {},
+): Promise<CollectPublishResult> {
   if (opts.signal?.aborted) throw new CollectionCancelledError()
 
   const lockFile = path.join(DATA_DIR, 'collect.lock')
@@ -260,17 +278,26 @@ export async function collectAndPublish(
     throw new Error('받은 호출이 없다. `aegi doctor` 로 자격증명과 식별값을 확인한다')
   }
 
+  const runCol = opts.hooks?.runCollector ?? runCollector
+  const normPub = opts.hooks?.normalizeAndPublish ?? normalizeAndPublish
+  const readHead = opts.hooks?.getHead ?? getHead
+  const delSnap = opts.hooks?.deleteIntermediateSnapshot ?? deleteIntermediateSnapshot
+  const pruneSnaps = opts.hooks?.pruneSnapshots ?? pruneSnapshots
+
   const targetProviders = plan.providers
   const countDone = (r: RunRecord) => r.calls.filter(c => c.completeness !== 'skipped' && c.completeness !== 'failed').length
-  const preHead = await getHead(local.exec)
+  const preHead = await readHead(local.exec)
 
   const sessionRuns: RunRecord[] = []
   const completedConfigProviders = new Set<string>()
+  const failedPublishProviders = new Map<string, string>()
+  const failedLogPublishProviders = new Map<string, string>()
+  const failedLogCalls = new Set<string>()
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
 
   const publishSession = async (stageLabel: string, providerName: string): Promise<void> => {
-    const isFullCoverage = !opts.only && targetProviders.every(p => completedConfigProviders.has(p))
+    const isFullCoverage = !opts.only && failedPublishProviders.size === 0 && targetProviders.every(p => completedConfigProviders.has(p))
     const coveredProviders = [...new Set(sessionRuns.flatMap(r => r.calls.map(c => c.provider)))]
     const sessionMerged = mergeSessionRuns(
       COLLECTED_DIR,
@@ -278,21 +305,35 @@ export async function collectAndPublish(
       path.join(DATA_DIR, 'merged-session'),
       { only: isFullCoverage ? undefined : coveredProviders },
     )
-    const latestMerged = mergeLatestRuns(COLLECTED_DIR, sessionMerged.run, path.join(DATA_DIR, 'merged'), sessionMerged.root)
+    const latestMerged = mergeLatestRuns(
+      COLLECTED_DIR,
+      sessionMerged.run,
+      path.join(DATA_DIR, 'merged'),
+      sessionMerged.root,
+      {
+        excludeProviders: failedPublishProviders.size ? new Set(failedPublishProviders.keys()) : undefined,
+        excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
+      },
+    )
     let res: PublishResult
     if (latestMerged) {
       log(`이전 수집 호출을 함께 게시: ${latestMerged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
-      res = await normalizeAndPublish(local, latestMerged.root, latestMerged.runId, log, 2, opts.signal, true)
+      res = await normPub(local, latestMerged.root, latestMerged.runId, log, 2, opts.signal, true)
     } else {
-      res = await normalizeAndPublish(local, sessionMerged.root, sessionMerged.runId, log, 2, opts.signal, true)
+      res = await normPub(local, sessionMerged.root, sessionMerged.runId, log, 2, opts.signal, true)
     }
-    if (lastPublishedSnapId && lastPublishedSnapId !== res.snapshotId) {
-      await deleteIntermediateSnapshot(local, lastPublishedSnapId, preHead?.snapshot_id ?? null)
-    }
-    await pruneSnapshots(local.exec)
+    const prevSnapId = lastPublishedSnapId
     lastPublishedSnapId = res.snapshotId
     lastResult = res
     log(`${stageLabel} ${providerName} 게시 완료 (${res.snapshotId})`)
+    try {
+      if (prevSnapId && prevSnapId !== res.snapshotId) {
+        await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
+      }
+      await pruneSnaps(local.exec)
+    } catch (err) {
+      log(`경고: 스냅샷 정리 실패 (${err instanceof Error ? err.message : String(err)}) — 게시 결과(${res.snapshotId})는 유지됩니다`)
+    }
   }
 
   const runStagePerProvider = async (
@@ -305,13 +346,14 @@ export async function collectAndPublish(
   ): Promise<void> => {
     for (let i = 0; i < providers.length; i++) {
       const p = providers[i]!
+      if (failedPublishProviders.has(p)) continue
       const pCalls = callsByProvider[p] ?? []
       if (!pCalls.length) continue
       if (opts.signal?.aborted) throw new CollectionCancelledError()
       log(`1/4 ${stepPrefix} [${i + 1}/${providers.length}] ${p} (${stepSuffix})`)
       const before = new Set(readRuns().map(r => r.run_id))
       try {
-        await runCollector(
+        await runCol(
           ['--config', configFile, '--env', ENV_FILE, '--out', COLLECTED_DIR, '--full', '--only', p, '--calls', pCalls.join(',')],
           log,
           extraEnv,
@@ -331,7 +373,26 @@ export async function collectAndPublish(
       if (countDone(pRun) === 0) continue
       sessionRuns.push(pRun)
       onProviderDone?.(p)
-      await publishSession(stageLabel, p)
+      try {
+        await publishSession(stageLabel, p)
+      } catch (err) {
+        if (err instanceof CollectionCancelledError || opts.signal?.aborted) throw new CollectionCancelledError()
+        const msg = err instanceof Error ? err.message : String(err)
+        if (stageLabel === '2단계' && completedConfigProviders.has(p)) {
+          log(`경고: ${p} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
+          failedLogPublishProviders.set(p, msg)
+          const idx = sessionRuns.lastIndexOf(pRun)
+          if (idx >= 0) sessionRuns.splice(idx, 1)
+          for (const c of pRun.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
+        } else {
+          log(`경고: ${p} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${p} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
+          failedPublishProviders.set(p, msg)
+          completedConfigProviders.delete(p)
+          for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
+            if (sessionRuns[idx]!.calls.every(c => c.provider === p)) sessionRuns.splice(idx, 1)
+          }
+        }
+      }
     }
   }
 
@@ -345,10 +406,25 @@ export async function collectAndPublish(
   const logProviders = targetProviders.filter(p => (plan.logCallsByProvider[p]?.length ?? 0) > 0)
   await runStagePerProvider('2단계', '로그 수집', '감사 로그 — 오래 걸릴 수 있음', logProviders, plan.logCallsByProvider)
 
+  const failedProviders: FailedPublishProvider[] = [
+    ...[...failedPublishProviders.entries()].map(([provider, reason]): FailedPublishProvider => ({ provider, stage: 'config', reason })),
+    ...[...failedLogPublishProviders.entries()].map(([provider, reason]): FailedPublishProvider => ({ provider, stage: 'log', reason })),
+  ]
+  const failedSummary = failedProviders
+    .map(f => `${f.stage === 'log' ? `${f.provider}(로그)` : f.provider}(${f.reason.replace(/\r?\n/g, ' ').trim()})`)
+    .join(', ')
+  if (failedProviders.length > 0) {
+    log(`게시하지 못한 SaaS: ${failedSummary}`)
+    log('수집 원본은 data/collected 에 남아 있어 문제를 고친 뒤 `aegi import --raw` 로 다시 게시할 수 있습니다')
+  }
+
   if (!lastResult) {
+    if (failedProviders.length > 0) {
+      throw new Error(`모든 SaaS 의 정규화·게시에 실패했습니다: ${failedSummary}`)
+    }
     throw new Error('받은 호출이 없다. `aegi doctor` 로 자격증명과 식별값을 확인한다')
   }
-  return lastResult
+  return failedProviders.length > 0 ? { ...lastResult, failedProviders } : lastResult
   } finally {
     fs.rmSync(lockFile, { force: true })
   }
@@ -433,13 +509,20 @@ export function mergeLatestRuns(
   run: RunRecord,
   mergedDir: string,
   runSourceDir = collectedDir,
+  opts: { excludeProviders?: ReadonlySet<string> | string[]; excludeCalls?: ReadonlySet<string> | string[] } = {},
 ): { root: string; runId: string; added: Array<{ provider: string; runId: string }> } | null {
+  const excluded = opts.excludeProviders instanceof Set
+    ? opts.excludeProviders
+    : new Set(opts.excludeProviders ?? [])
+  const excludedCalls = opts.excludeCalls instanceof Set
+    ? opts.excludeCalls
+    : new Set(opts.excludeCalls ?? [])
   const usable = (c: RunRecord['calls'][number]) => c.completeness === 'full' || c.completeness === 'partial'
   const callKey = (provider: string, callId: string) => `${provider}\0${callId}`
 
   const covered = new Set(run.calls.map(c => callKey(c.provider, c.call_id)))
   // 이번 실행에 이미 SL-11 이 있으면 SL-13·SL-15 도 같은 실행 기준이므로 이전 실행에서 가져오지 않는다
-  if (covered.has(callKey('slack', 'SL-11'))) {
+  if (covered.has(callKey('slack', 'SL-11')) || excludedCalls.has('slack:SL-11')) {
     covered.add(callKey('slack', 'SL-13'))
     covered.add(callKey('slack', 'SL-15'))
   }
@@ -458,7 +541,7 @@ export function mergeLatestRuns(
   let slackAuditRunId: string | null = null
 
   // 1) SL-11 이 아직 없으면 SL-11 의 가장 최근 완료 실행을 먼저 결정해 SL-13·SL-15 와 같은 실행으로 묶는다
-  if (!covered.has(callKey('slack', 'SL-11'))) {
+  if (!excluded.has('slack') && !excludedCalls.has('slack:SL-11') && !covered.has(callKey('slack', 'SL-11'))) {
     for (const older of finishedRuns) {
       const sl11 = older.calls.find(c => c.provider === 'slack' && c.call_id === 'SL-11' && usable(c))
       if (!sl11 || !hasCallRaw(older.run_id, 'slack', 'SL-11')) continue
@@ -485,7 +568,7 @@ export function mergeLatestRuns(
   for (const older of finishedRuns) {
     for (const c of older.calls) {
       const key = callKey(c.provider, c.call_id)
-      if (covered.has(key) || !usable(c)) continue
+      if (excluded.has(c.provider) || excludedCalls.has(`${c.provider}:${c.call_id}`) || covered.has(key) || !usable(c)) continue
       if (!hasCallRaw(older.run_id, c.provider, c.call_id)) continue
       covered.add(key)
       picked.push({ provider: c.provider, call: c, run: older })

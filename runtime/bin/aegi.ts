@@ -106,7 +106,14 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
     const filled = c.keys.filter(k => k.set).length
     if (!filled) { console.log(`  · ${c.id}: 없음`); continue }
     const callable = c.calls.filter(x => !x.unavailable).length
-    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (호출 ${callable}/${c.calls.length} 가능)` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
+    const afterPrev = c.calls.filter(x => x.unavailable?.startsWith('depends_on:')).length
+    const blocked = c.calls.length - callable - afterPrev
+    const detail = blocked > 0
+      ? `즉시 호출 ${callable}/${c.calls.length}, 선행 호출 뒤 ${afterPrev}개, 제한 ${blocked}개`
+      : afterPrev > 0
+        ? `바로 부를 수 있는 호출 ${callable}/${c.calls.length}, 나머지는 앞 호출 결과로 부름`
+        : `호출 ${callable}/${c.calls.length} 가능`
+    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (${detail})` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
   }
   for (const m of missingIdentifiers(env)) console.log(`  ✗ 식별값 없음: ${m}`)
   if (status.callsProblem) console.log(`  ✗ ${status.callsProblem}`)
