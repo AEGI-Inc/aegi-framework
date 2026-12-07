@@ -103,7 +103,7 @@ test('예상 분석 메모리가 힙 한도를 넘으면 경고 줄을 만든다
     collectMaxHours: est.collectMaxHours,
   })
   assert.ok(warnLines.some(l => l.startsWith('  ✗ 예상 분석 메모리 ') && l.includes('가 한도 2.0GB 보다 큽니다. AEGI_MAX_HEAP_MB 를 늘리거나 메모리가 큰 PC 에서 실행하세요')))
-  assert.ok(warnLines.some(l => l.startsWith('  · Okta 설정 수집만 약 ') && l.includes('시간 걸릴 수 있습니다(사용자별 조회 호출 때문). 수집 중 화면을 닫지 마세요')))
+  assert.ok(warnLines.some(l => l.startsWith('  · Okta 설정 수집만 약 ') && l.includes('시간 걸릴 수 있습니다(동시 호출 적용 전 실측 기준). 수집 중 화면을 닫지 마세요')))
 })
 
 test('예상 메모리와 수집 시간이 기준 이하이면 경고를 내지 않는다', () => {

@@ -20,8 +20,7 @@ export async function processOne(db: SqlExecutor, workspace: string, evaluate: (
     const objects: unknown[] = []
     for (let offset = 0; ; offset += 100) {
       const rows = await db.query<{detail:string}>('SELECT detail FROM snap_objects WHERE snapshot_id = ? ORDER BY ord LIMIT 100 OFFSET ?', [job.snapshot_id, offset])
-      // large-data-ok: SQL LIMIT 100으로 한 번에 최대 100건만 추가
-      objects.push(...rows.map(r => JSON.parse(r.detail)))
+      for (const row of rows) objects.push(JSON.parse(row.detail))
       if (rows.length < 100) break
     }
     const output = await evaluate(job.check_id, objects, JSON.parse(job.policy))

@@ -1,7 +1,7 @@
 import type { RunRecord } from '../engine/scripts/collect/lib/store.ts'
 
 /**
- * Okta 설정 수집 시간 근거: Okta 사용자 4,700명 규모에서 약 3시간 → 사용자 1명당 약 2.3초(범위 1.5~3초).
+ * 동시 호출 도입 전 Okta 설정 수집 실측을 바탕으로 한 사용자당 시간 범위.
  */
 export const OKTA_COLLECT_SECONDS_PER_USER = 2.3
 export const OKTA_COLLECT_SECONDS_MIN_PER_USER = 1.5
@@ -141,7 +141,7 @@ export function formatEstimateWarnings(input: {
     const a = (input.collectMinHours ?? input.collectMidHours).toFixed(1)
     const b = (input.collectMaxHours ?? input.collectMidHours).toFixed(1)
     lines.push(
-      `  · Okta 설정 수집만 약 ${a}~${b}시간 걸릴 수 있습니다(사용자별 조회 호출 때문). 수집 중 화면을 닫지 마세요`,
+      `  · Okta 설정 수집만 약 ${a}~${b}시간 걸릴 수 있습니다(동시 호출 적용 전 실측 기준). 수집 중 화면을 닫지 마세요`,
     )
   }
   return lines

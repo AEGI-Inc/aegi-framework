@@ -49,7 +49,9 @@ export function resolveMaxHeapMb(opts?: HeapResolveOptions): number | null {
   const raw = env.AEGI_MAX_HEAP_MB ?? process.env.AEGI_MAX_HEAP_MB
   if (raw !== undefined) {
     const trimmed = raw.trim()
-    if (/^[1-9]\d*$/.test(trimmed)) return Number(trimmed)
+    const parsed = Number(trimmed)
+    if (/^[1-9]\d*$/.test(trimmed) && Number.isSafeInteger(parsed)) return parsed
+    if (trimmed) process.emitWarning('AEGI_MAX_HEAP_MB에는 양의 정수(MB)를 지정하세요. 자동 힙 한도를 사용합니다.', { code: 'AEGI_INVALID_HEAP_LIMIT' })
   }
 
   const totalMemBytes = totalMemoryBytes(opts)
