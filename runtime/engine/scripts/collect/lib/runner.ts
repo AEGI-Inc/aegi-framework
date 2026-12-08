@@ -179,6 +179,8 @@ export interface ListOptions extends GetOptions {
   /** 페이지 응답에서 항목 배열을 꺼낸다 */
   items: (body: any) => any[]
   maxPages?: number
+  /** 받은 쪽의 항목을 보고 뒤 쪽이 더 필요 없으면 true (예: 갱신 시각 내림차순 목록에서 수집 기간보다 앞선 항목). 받은 만큼으로 full 이다 */
+  stopWhen?: (items: any[]) => boolean
 }
 
 export interface CallApi {
@@ -648,6 +650,10 @@ export class Runner {
         onItems(items)
         rec.record_count += items.length
         pages++
+        if (opts.stopWhen?.(items)) {
+          rec.next_cursor = null
+          break
+        }
         const next = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
         rec.next_cursor = next ?? null
         if (next) {

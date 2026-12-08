@@ -15,6 +15,7 @@ import { slackCalls } from './providers/slack'
 import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
 import { mapLimit } from './lib/concurrency'
 import { gwsCalls } from './providers/gws'
+import { githubCalls } from './providers/github'
 import * as crypto from 'node:crypto'
 import type { ProviderContext } from './providers/common'
 
@@ -469,4 +470,59 @@ test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 �
   assert.deepEqual(gw05.reasons, ['tokens:u3@test:rate_limited'])
   // 토큰 교환은 범위마다 한 번(GW-03, GW-05). 동시에 도는 사용자 3명이 같은 관리자 토큰을 겹쳐 받지 않는다
   assert.equal(tokenPosts, 2)
+})
+
+function githubPulls(config: CollectorConfig = CONFIG) {
+  // repo-a 의 PR 을 갱신 시각 내림차순으로 2개씩 준다. 3쪽은 기간보다 앞선 PR 뿐이다
+  const pulls = [
+    { number: 5, updated_at: '2026-09-25T00:00:00Z' },
+    { number: 4, updated_at: '2026-09-20T00:00:00Z' },
+    { number: 3, updated_at: '2026-09-18T00:00:00Z' },
+    { number: 2, updated_at: '2026-09-01T00:00:00Z' },
+    { number: 1, updated_at: '2026-08-01T00:00:00Z' },
+    { number: 0, updated_at: '2026-07-01T00:00:00Z' },
+  ]
+  const urls: string[] = []
+  const transport: Transport = async req => {
+    urls.push(req.url)
+    const u = new URL(req.url)
+    if (u.pathname === '/orgs/test-org/repos') return json(200, [{ name: 'repo-a', default_branch: 'main' }])
+    if (u.pathname === '/repos/test-org/repo-a') return json(200, { name: 'repo-a', default_branch: 'main' })
+    if (u.pathname === '/repos/test-org/repo-a/pulls') {
+      const page = Number(u.searchParams.get('page') ?? '1')
+      const next = page < 3 ? { link: `<${u.origin}${u.pathname}?state=all&sort=updated&direction=desc&per_page=2&page=${page + 1}>; rel="next"` } : {}
+      return json(200, pulls.slice((page - 1) * 2, page * 2), next)
+    }
+    if (/^\/repos\/test-org\/repo-a\/pulls\/\d+$/.test(u.pathname)) return json(200, { number: Number(u.pathname.split('/').pop()) })
+    if (/\/(reviews|timeline)$/.test(u.pathname)) return json(200, [])
+    return json(404, {})
+  }
+  const run = async (store = new CollectStore(null, 'run-gh-12')) => {
+    const ctx: ProviderContext = { config, creds: new Credentials({ GITHUB_COLLECTOR_OAUTH_TOKEN: 'ghp_fake' }, '/'), transport }
+    const runner = new Runner({ store, http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: config.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    return runner.runAll(githubCalls(ctx).filter(c => c.id === 'GH-05' || c.id === 'GH-12'), {})
+  }
+  const detailed = () => urls.map(x => /\/pulls\/(\d+)$/.exec(new URL(x).pathname)?.[1]).filter(Boolean).map(Number)
+  return { urls, run, detailed }
+}
+
+test('GH-12: PR 을 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나온 쪽에서 멈추고, 기간 안 PR 만 상세를 받는다', async () => {
+  const f = githubPulls()
+  const run = await f.run()
+  const rec = run.calls.find(c => c.call_id === 'GH-12')!
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  const lists = f.urls.filter(x => new URL(x).pathname === '/repos/test-org/repo-a/pulls')
+  assert.equal(lists.length, 2)
+  assert.equal(new URL(lists[0]).searchParams.get('sort'), 'updated')
+  assert.equal(new URL(lists[0]).searchParams.get('direction'), 'desc')
+  assert.deepEqual(f.detailed(), [5, 4, 3])
+})
+
+test('GH-12: 기간 안 PR 이 저장소당 상한(maxPullDetails)을 넘으면 최근 것만 상세를 받고 partial 로 남긴다', async () => {
+  const f = githubPulls({ ...CONFIG, github: { ...CONFIG.github, maxPullDetails: 2 } })
+  const run = await f.run()
+  const rec = run.calls.find(c => c.call_id === 'GH-12')!
+  assert.equal(rec.completeness, 'partial')
+  assert.ok(rec.reasons.includes('pull_details_capped:repo-a:2/3'), rec.reasons.join('; '))
+  assert.deepEqual(f.detailed(), [5, 4])
 })

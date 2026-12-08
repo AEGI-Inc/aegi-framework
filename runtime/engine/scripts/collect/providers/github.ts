@@ -239,9 +239,17 @@ export function githubCalls(ctx: ProviderContext): CallDef[] {
       }
     }, needRepos),
     call('GH-12', 'Pull Request (상세·리뷰·타임라인)', async api => {
+      // 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나오면 멈춘다. 상세·리뷰·타임라인은 기간 안 PR 만, 저장소당 상한까지
+      const since = Date.parse(config.since)
+      const inPeriod = (p: any) => !(Date.parse(p?.updated_at) < since)
+      const max = config.github.maxPullDetails ?? config.github.maxCommitDetails ?? 200
       for (const r of repoList()) {
-        const pulls = await list(api, `/repos/${org}/${r.name}/pulls`, { state: 'all' }, { repo: r.name })
-        for (const p of pulls) {
+        const all = await list(api, `/repos/${org}/${r.name}/pulls`, { state: 'all', sort: 'updated', direction: 'desc' }, { repo: r.name }, b => b, {
+          stopWhen: (items: any[]) => items.some(p => !inPeriod(p)),
+        })
+        const pulls = all.filter(inPeriod)
+        if (pulls.length > max) api.partial(`pull_details_capped:${r.name}:${max}/${pulls.length}`)
+        for (const p of pulls.slice(0, max)) {
           const ref = { repo: r.name, number: p.number }
           await get(api, `/repos/${org}/${r.name}/pulls/${p.number}`, ref)
           await list(api, `/repos/${org}/${r.name}/pulls/${p.number}/reviews`, {}, ref)
