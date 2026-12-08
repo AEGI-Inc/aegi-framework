@@ -177,21 +177,6 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
       state.usersDone = true
     }),
 
-    call('M365-03', 'User details (licenseDetails, manager, authentication methods)', async api => {
-      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
-      await mapLimit(targets, M365_FANOUT_CONCURRENCY, async u => {
-        if (!u?.id) return
-        const uid = encodeURIComponent(u.id)
-        await api.optional(`licenseDetails:${u.id}`, () => list(api, `/users/${uid}/licenseDetails`, { user: u.id, kind: 'licenseDetails' }))
-        await api.optional(`manager:${u.id}`, () => get(api, `/users/${uid}/manager?$select=id`, { user: u.id, kind: 'manager' }))
-      })
-      // 인증 수단은 한도가 10초에 5 요청이라 한 번에 하나씩 보낸다
-      for (const u of targets) {
-        if (!u?.id) continue
-        await api.optional(`authMethods:${u.id}`, () => list(api, `/users/${encodeURIComponent(u.id)}/authentication/methods`, { user: u.id, kind: 'authentication_methods' }))
-      }
-    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
-
     call('M365-04', 'Groups (members, owners)', async api => {
       const groups = await list(api, '/groups?$top=999', { kind: 'groups' })
       await mapLimit(groups, M365_FANOUT_CONCURRENCY, async g => {
@@ -293,47 +278,6 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
       })
       state.teamIds = teamIds
       state.teamsDone = true
-    }),
-
-    call('M365-15', 'Drive items and sharing permissions', async api => {
-      const maxItems = config.microsoft?.maxDriveItems ?? DEFAULT_MAX_DRIVE_ITEMS
-      const driveIds = new Set<string>(state.siteDriveIds)
-
-      for (const u of state.users) {
-        if (!u?.id) continue
-        const drive = await api.optional(`user_drive:${u.id}`, () => get(api, `/users/${encodeURIComponent(u.id)}/drive`, { user: u.id, kind: 'user_drive' }))
-        if (drive?.id) driveIds.add(drive.id)
-      }
-
-      let totalItems = 0
-      let limitHit = false
-
-      const walk = async (driveId: string, childrenPath: string, depth: number): Promise<void> => {
-        if (limitHit) return
-        const items = await api.optional(`drive_children:${driveId}:${depth}`, () => list(api, childrenPath, { drive: driveId, depth, kind: 'children' }))
-        if (!items) return
-        for (const item of items) {
-          if (maxItems && totalItems >= maxItems) {
-            limitHit = true
-            api.partial('drive_item_limit')
-            return
-          }
-          totalItems++
-          if (!item?.id) continue
-          await api.optional(`item_permissions:${driveId}:${item.id}`, () =>
-            list(api, `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(item.id)}/permissions`, { drive: driveId, item: item.id, kind: 'permissions' }),
-          )
-          if (item.folder && depth < DRIVE_DEPTH_LIMIT) {
-            await walk(driveId, `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(item.id)}/children`, depth + 1)
-            if (limitHit) return
-          }
-        }
-      }
-
-      for (const driveId of driveIds) {
-        if (limitHit) break
-        await walk(driveId, `/drives/${encodeURIComponent(driveId)}/root/children`, 1)
-      }
     }),
 
     call('M365-16', 'SignIn logs', async api => {
@@ -462,27 +406,6 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
     call('M365-28', 'SharePoint tenant settings', async api => {
       await api.optional('sharepointSettings', () => get(api, '/admin/sharepoint/settings', { kind: 'sharepointSettings' }))
     }),
-
-    call('M365-29', 'Mailbox rules and settings', async api => {
-      const mailboxClassify: Classifier = res => {
-        const code = (res.body as any)?.error?.code
-        if (code === 'MailboxNotEnabledForRESTAPI' || res.status === 404) {
-          return { kind: 'not_found', code: code ?? 'http_404' }
-        }
-        return httpClassifier(res)
-      }
-      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
-      for (const u of targets) {
-        if (!u?.id) continue
-        const uid = encodeURIComponent(u.id)
-        await api.optional(`messageRules:${u.id}`, () =>
-          list(api, `/users/${uid}/mailFolders/inbox/messageRules`, { user: u.id, kind: 'messageRules' }, { classify: mailboxClassify }),
-        )
-        await api.optional(`mailboxSettings:${u.id}`, () =>
-          get(api, `/users/${uid}/mailboxSettings`, { user: u.id, kind: 'mailboxSettings' }, { classify: mailboxClassify }),
-        )
-      }
-    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
 
     call('M365-30', 'Directory group settings', async api => {
       await api.optional('groupSettings', () => list(api, '/groupSettings', { kind: 'groupSettings' }))
@@ -687,5 +610,85 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         }
       }
     }, () => (state.domainsDone ? null : 'depends_on:M365-10')),
+
+    // 사용자(또는 드라이브)마다 차례로 도는 무거운 호출은 설정 호출의 맨 뒤에 둔다. 수집기는 호출을 차례로 돌고
+    // 시간 상한이나 중지에 닿으면 남은 호출을 건너뛰므로, 앞에 두면 그룹, 앱, 서비스 주체, OAuth 동의, 정책을 못 받는다.
+    // 가장 느린 M365-03(인증 수단이 10초에 5 요청이라 사용자 수천 명이면 몇 시간)을 마지막에 둔다
+    call('M365-15', 'Drive items and sharing permissions', async api => {
+      const maxItems = config.microsoft?.maxDriveItems ?? DEFAULT_MAX_DRIVE_ITEMS
+      const driveIds = new Set<string>(state.siteDriveIds)
+
+      for (const u of state.users) {
+        if (!u?.id) continue
+        const drive = await api.optional(`user_drive:${u.id}`, () => get(api, `/users/${encodeURIComponent(u.id)}/drive`, { user: u.id, kind: 'user_drive' }))
+        if (drive?.id) driveIds.add(drive.id)
+      }
+
+      let totalItems = 0
+      let limitHit = false
+
+      const walk = async (driveId: string, childrenPath: string, depth: number): Promise<void> => {
+        if (limitHit) return
+        const items = await api.optional(`drive_children:${driveId}:${depth}`, () => list(api, childrenPath, { drive: driveId, depth, kind: 'children' }))
+        if (!items) return
+        for (const item of items) {
+          if (maxItems && totalItems >= maxItems) {
+            limitHit = true
+            api.partial('drive_item_limit')
+            return
+          }
+          totalItems++
+          if (!item?.id) continue
+          await api.optional(`item_permissions:${driveId}:${item.id}`, () =>
+            list(api, `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(item.id)}/permissions`, { drive: driveId, item: item.id, kind: 'permissions' }),
+          )
+          if (item.folder && depth < DRIVE_DEPTH_LIMIT) {
+            await walk(driveId, `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(item.id)}/children`, depth + 1)
+            if (limitHit) return
+          }
+        }
+      }
+
+      for (const driveId of driveIds) {
+        if (limitHit) break
+        await walk(driveId, `/drives/${encodeURIComponent(driveId)}/root/children`, 1)
+      }
+    }),
+
+    call('M365-29', 'Mailbox rules and settings', async api => {
+      const mailboxClassify: Classifier = res => {
+        const code = (res.body as any)?.error?.code
+        if (code === 'MailboxNotEnabledForRESTAPI' || res.status === 404) {
+          return { kind: 'not_found', code: code ?? 'http_404' }
+        }
+        return httpClassifier(res)
+      }
+      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
+      for (const u of targets) {
+        if (!u?.id) continue
+        const uid = encodeURIComponent(u.id)
+        await api.optional(`messageRules:${u.id}`, () =>
+          list(api, `/users/${uid}/mailFolders/inbox/messageRules`, { user: u.id, kind: 'messageRules' }, { classify: mailboxClassify }),
+        )
+        await api.optional(`mailboxSettings:${u.id}`, () =>
+          get(api, `/users/${uid}/mailboxSettings`, { user: u.id, kind: 'mailboxSettings' }, { classify: mailboxClassify }),
+        )
+      }
+    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
+
+    call('M365-03', 'User details (licenseDetails, manager, authentication methods)', async api => {
+      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
+      await mapLimit(targets, M365_FANOUT_CONCURRENCY, async u => {
+        if (!u?.id) return
+        const uid = encodeURIComponent(u.id)
+        await api.optional(`licenseDetails:${u.id}`, () => list(api, `/users/${uid}/licenseDetails`, { user: u.id, kind: 'licenseDetails' }))
+        await api.optional(`manager:${u.id}`, () => get(api, `/users/${uid}/manager?$select=id`, { user: u.id, kind: 'manager' }))
+      })
+      // 인증 수단은 한도가 10초에 5 요청이라 한 번에 하나씩 보낸다
+      for (const u of targets) {
+        if (!u?.id) continue
+        await api.optional(`authMethods:${u.id}`, () => list(api, `/users/${encodeURIComponent(u.id)}/authentication/methods`, { user: u.id, kind: 'authentication_methods' }))
+      }
+    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
   ]
 }
