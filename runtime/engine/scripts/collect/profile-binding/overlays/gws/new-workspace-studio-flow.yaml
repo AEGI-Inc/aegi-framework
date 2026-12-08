@@ -85,6 +85,12 @@ runtime_rules:
           all:
             - {path: $item.name, eq: end_flow_step}
             - {path: $item.account, truthy: true}
+    # 로그 기간 안에 지운 흐름은 만들지 않는다. 문서의 「Delete flow」 이벤트(https://knowledge.workspace.google.com/admin/reports/workspace-studio-log-events).
+    # API 이벤트 이름은 원본에 사례가 없어 delete 로 시작하는 이름으로 본다
+    require:
+      not:
+        path: {op: some, of: $vars.events, where: {path: {op: regex, of: $item.name, pattern: "^(delete)"}, truthy: true}}
+        truthy: true
     id_expr: $vars.flow_id
     properties:
       flow_name: $vars.flow_name

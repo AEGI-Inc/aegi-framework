@@ -80,9 +80,10 @@ runtime_rules:
           path: {op: regex, of: $item, pattern: "^(push|pull_request|pull_request_target|pull_request_review|pull_request_review_comment|issues|issue_comment|release|create|delete|fork|discussion|discussion_comment|label|milestone|gollum|check_run|check_suite|status|deployment|deployment_status|branch_protection_rule|merge_group|registry_package|watch|public)$"}
           truthy: true
     relations:
+      # GitHub 비밀 이름은 대소문자를 가리지 않고 API 는 대문자로 준다. 파일의 참조를 대문자로 맞춘다
       - each:
           any:
-            - workflow_definition.secret_refs
+            - {op: map_each, of: workflow_definition.secret_refs, value: {op: upper, of: $item}}
           empty_as: []
         type: runs_as
         source: {type: workflow, id: $req.workflow}

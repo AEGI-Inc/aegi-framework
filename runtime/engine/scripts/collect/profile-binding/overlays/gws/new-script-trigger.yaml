@@ -3,7 +3,7 @@ provider: gws
 object_type: ScriptTrigger
 # Apps Script 설치형 트리거. 트리거 목록 API 가 없어(https://developers.google.com/apps-script/api/reference/rest) Reports API Drive 감사 로그(GW-10 drive)의
 # create_script_trigger 로 만든다. 트리거는 자기 id(script_trigger_id)가 있어 객체다(오브젝트 모델 v1 1단계 누락 조사 12절 R0).
-# 만든 때의 로그가 수집 기간 안에 있어야 생긴다. 지운 트리거를 가리는 이벤트는 원본에 사례가 없어 다루지 않는다.
+# 만든 때의 로그가 수집 기간 안에 있어야 생긴다. 같은 트리거 id 에 delete 로 시작하는 이벤트가 있으면 만들지 않는다(원본에 사례가 없어 이름은 추정).
 # 실행 신원은 Project runs_as(GW-09 processes)가 이미 잇는다. 이 객체는 실행 전에도 트리거가 있다는 것과 그 종류를 남긴다.
 interfaces: [Automation]
 scope: additive_runtime_projection
@@ -25,7 +25,7 @@ runtime_rules:
         request: {application: drive}
         items: items
         where:
-          path: {op: some, of: events, where: {path: $item.name, eq: create_script_trigger}}
+          path: {op: some, of: events, where: {path: {op: regex, of: $item.name, pattern: "(script_trigger)"}, truthy: true}}
           truthy: true
     group_by:
       op: str
@@ -36,18 +36,28 @@ runtime_rules:
           field: value
           of:
             op: filter
-            of: {op: flatten, of: {op: pluck, of: {op: filter, of: events, where: {path: $item.name, eq: create_script_trigger}}, field: parameters}}
+            of: {op: flatten, of: {op: pluck, of: {op: filter, of: events, where: {path: {op: regex, of: $item.name, pattern: "(script_trigger)"}, truthy: true}}, field: parameters}}
             where: {path: $item.name, eq: script_trigger_id}
     group_sort:
       op: str
       of: id.time
     obs: first
     vars:
-      first: {op: first, of: $group}
+      # 만든 이벤트가 있는 행
+      first:
+        op: find
+        of: $group
+        where:
+          path: {op: some, of: $item.r.events, where: {path: $item.name, eq: create_script_trigger}}
+          truthy: true
       event:
         op: find
         of: $vars.first.r.events
         where: {path: $item.name, eq: create_script_trigger}
+      deleted:
+        op: some
+        of: {op: flatten, of: {op: map_each, of: $group, as: g, value: {op: pluck, of: $vars.g.r.events, field: name}}}
+        where: {path: {op: regex, of: $item, pattern: "^(delete)"}, truthy: true}
       params:
         op: group
         of: $vars.event.parameters
@@ -57,6 +67,10 @@ runtime_rules:
       trigger_id: {op: str, of: $vars.params.script_trigger_id}
       # 설치형 트리거는 만든 사람 권한으로 돈다. owner 칸은 문서 주인이라 만든 사람과 다를 수 있어 행위자를 쓴다
       creator: {op: lower, of: $vars.first.r.actor.email}
+    require:
+      all:
+        - {path: $vars.event, present: true}
+        - {not: {path: $vars.deleted, truthy: true}}
     id_expr: $vars.trigger_id
     properties:
       trigger_type: $vars.params.script_trigger_type
