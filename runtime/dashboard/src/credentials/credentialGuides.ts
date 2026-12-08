@@ -452,6 +452,7 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     summary: '선택(1순위 권장): 위임할 읽기 전용 IAM 역할 ARN (sts:AssumeRole)',
     steps: [
       'IAM → 역할 → 역할 만들기에서 [최소 권한 정책 복사]의 읽기 정책과 [신뢰 정책 복사]의 신뢰 정책을 적용해 생성한 역할 ARN을 입력하세요. 호출자 IAM 사용자에는 [호출 주체 정책 복사]의 sts:AssumeRole 정책만 붙입니다.',
+      '수집기가 역할을 1시간짜리 임시 자격증명으로 위임받고 만료 5분 전에 다시 위임받으므로, 수집이 1시간을 넘어도 이어집니다. 호출자 키는 만료되지 않는 IAM 사용자 장기 키를 쓰세요.',
     ],
     sources: [{ title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' }],
   },
