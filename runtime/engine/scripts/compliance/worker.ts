@@ -1,5 +1,6 @@
 /** Single-workspace D1 queue worker. No SaaS collection is performed here. */
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -32,11 +33,56 @@ export async function processOne(db: SqlExecutor, workspace: string, evaluate: (
   }
   return true
 }
+/** 검사 하나를 기다리는 최대 시간. 서버를 막지 않으므로 Python 이 수백 MB 를 읽을 여유를 두되, processOne 의 작업 임대(5분) 안에서 끝낸다 */
+export const CHECK_TIMEOUT_MS = 4 * 60_000
+const STDIN_CHUNK_CHARS = 1 << 20
+
+/**
+ * checks.py 를 비동기로 돌린다. 입력({check, policy, objects})을 한 문자열로 만들지 않고 객체마다 이어 써서 stdin 으로 흘린다.
+ * 객체 JSON 이 수백 MB 인 테넌트에서 V8 문자열 한도(약 512MB, RangeError: Invalid string length)와
+ * spawnSync 의 결과 크기 한도, 서버 이벤트 루프 멈춤을 피한다. 실패 내용은 수집 데이터가 섞일 수 있어 밖으로 내지 않는다.
+ */
+export async function runPythonCheck(python: string, script: string, check: string, objects: unknown[], policy: unknown, opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<unknown> {
+  const child = spawn(python, [script], { env: { ...(opts.env ?? process.env), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const out: Buffer[] = []
+  child.stdout.on('data', (c: Buffer) => out.push(c))
+  child.stderr.resume()
+  child.stdin.on('error', () => {})
+  const exited = new Promise<number | null>(resolve => {
+    child.on('error', () => resolve(null))
+    child.on('close', code => resolve(code))
+  })
+  const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? CHECK_TIMEOUT_MS)
+  let alive = true
+  void exited.then(() => { alive = false })
+  try {
+    let buf = `{"check":${JSON.stringify(check)},"policy":${JSON.stringify(policy ?? null)},"objects":[`
+    const flush = async () => {
+      if (!alive) return
+      const ok = child.stdin.write(buf)
+      buf = ''
+      if (!ok) await Promise.race([once(child.stdin, 'drain'), exited])
+    }
+    for (let i = 0; i < objects.length && alive; i++) {
+      buf += (i ? ',' : '') + JSON.stringify(objects[i] ?? null)
+      if (buf.length >= STDIN_CHUNK_CHARS) await flush()
+    }
+    buf += ']}'
+    await flush()
+    if (alive) child.stdin.end()
+    const code = await exited
+    if (code !== 0) throw new Error('evaluation_failed')
+    const parsed = JSON.parse(Buffer.concat(out).toString('utf8')) as { check_version: string; result: unknown }
+    return { ...(parsed.result as object), check_version: parsed.check_version }
+  } catch {
+    throw new Error('evaluation_failed')
+  } finally {
+    clearTimeout(timer)
+    if (alive) child.kill()
+  }
+}
 export async function pythonEvaluate(check:string, objects:unknown[], policy:unknown): Promise<unknown> {
-  const proc = spawnSync(process.env.AEGI_PYTHON || 'python', [process.env.AEGI_COMPLIANCE_CHECKS_PATH || path.join(ROOT, 'scripts/compliance/checks.py')], {input:JSON.stringify({check,objects,policy}), encoding:'utf8', env:{...process.env, PYTHONUTF8:'1'}, maxBuffer:20*1024*1024, timeout:120_000, windowsHide:true})
-  if (proc.status !== 0 || proc.error) throw new Error('evaluation_failed')
-  const parsed = JSON.parse(proc.stdout) as {check_version:string;result:unknown}
-  return {...(parsed.result as object), check_version:parsed.check_version}
+  return runPythonCheck(process.env.AEGI_PYTHON || 'python', process.env.AEGI_COMPLIANCE_CHECKS_PATH || path.join(ROOT, 'scripts/compliance/checks.py'), check, objects, policy)
 }
 async function main() {
   const env = process.argv[2] as TargetEnv, workspace = process.env.AEGI_COMPLIANCE_WORKSPACE || ''
