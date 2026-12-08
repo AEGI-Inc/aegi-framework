@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url'
 import { atlassianBasicAuth, bearerAuth, githubAppAuth, googleDwdAuthFactory, normalizeAtlassianSiteUrl, normalizeOktaOrgUrl, normalizeSalesforceUrl, type GoogleKey } from '../lib/auth'
 import { salesforceAuth } from './salesforce'
 import type { Auth } from '../lib/http'
-import { buildUrl, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
+import { applyFanoutLimit, buildUrl, envPositiveInt, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { missingCredential } from '../config'
 import type { ApiListEntry } from '../api-list/build'
 import { fanoutTuples } from '../api-list/params'
@@ -27,11 +27,11 @@ import type { ProviderContext } from './common'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const API_LIST_FILE = path.join(HERE, '../api-list/api-list.jsonl')
-/** fanout 부모 수 상한. 넘으면 앞에서 자르고 partial(fanout_limit) */
-export const FANOUT_LIMIT = 200
-/** Atlassian 대형 테넌트는 프로젝트·보드·화면이 수백 개, 사용자가 수천 명에 이르므로 상한을 따로 둔다 */
-export const ATLASSIAN_FANOUT_LIMIT = 5000
-export const ATLASSIAN_MAX_PAGES = 500
+/** fanout 부모 수 상한. 기본값 없음 (AEGI_COLLECT_FANOUT_LIMIT 으로 설정 가능) */
+export const FANOUT_LIMIT: number | undefined = undefined
+/** Atlassian fanout 부모 수 및 페이지 상한. 기본값 없음 */
+export const ATLASSIAN_FANOUT_LIMIT: number | undefined = undefined
+export const ATLASSIAN_MAX_PAGES: number | undefined = undefined
 /** GWS DWD 에 기본으로 허용한 scope. 나머지는 config.gws.grantedScopes 에 있어야 한다 (providers/gws.ts 와 같은 규칙) */
 const GATED_GWS = new Set(['drive.readonly', 'script.deployments.readonly', 'gmail.settings.basic', 'apps.groups.settings', 'apps.licensing'])
 
@@ -264,7 +264,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
         operation: { id: entry.operation_id, path_template: entry.path_template, registry_id: entry.id },
       }
       if (isGetOne) await api.get(opts)
-      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: spec.provider === 'atlassian' ? ATLASSIAN_MAX_PAGES : 50 })
+      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: spec.provider === 'atlassian' ? ATLASSIAN_MAX_PAGES : undefined })
     }
 
     const call: CallDef = {
@@ -283,9 +283,8 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
           // 묶음 하나 = 이 경로의 fanout 변수 전부 (마지막은 부모 항목, 앞은 부모 요청 값)
           const parents = fanoutTuples(api.collected(spec.provider, fanout.from.call), fanout.from, fanout.param)
           if (!parents.length) { api.partial(`no_parent_values:${fanout.from.call}`); return }
-          const fanoutLimit = spec.provider === 'atlassian' ? ATLASSIAN_FANOUT_LIMIT : FANOUT_LIMIT
-          if (parents.length > fanoutLimit) api.partial(`fanout_limit:${fanoutLimit}`)
-          for (const tuple of parents.slice(0, fanoutLimit)) {
+          const fanoutLimit = (spec.provider === 'atlassian' ? ATLASSIAN_FANOUT_LIMIT : FANOUT_LIMIT) ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT')
+          for (const tuple of applyFanoutLimit(api, parents, fanoutLimit)) {
             // 성공 없이 인증 오류만 이어지면 이 operation 이 게이트에 막힌 것이다. 남은 부모를 부르지 않는다
             if (!seen.ok && seen.auth + seen.gate >= AUTH_STRIKE_LIMIT) { api.partial(`auth_failures:${AUTH_STRIKE_LIMIT}`); return }
             // 요청 값에 묶음 전부를 남긴다. 이 호출을 부모로 쓰는 자식이 앞 변수를 여기서 이어받는다

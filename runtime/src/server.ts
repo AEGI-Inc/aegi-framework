@@ -19,7 +19,7 @@ import { fetchAiModels, runAiTest } from './aiTest.ts'
 import { WORKSPACE_ID, createLogServices, type LogServices } from './logs.ts'
 import { handleOAuthCallback, issueGithubSetupState, listGitHubOrganizations, renderCallbackHtml, revokeAndDisconnectProvider, startOAuth, testCredentialConnection, type OAuthProvider } from './oauth.ts'
 import { ENGINE_DIR, WEB_DIR } from './paths.ts'
-import { CollectionCancelledError, collectAndPublish, publishSample } from './pipeline.ts'
+import { CollectionCancelledError, CollectStopController, collectAndPublish, publishSample } from './pipeline.ts'
 import { findPython } from './standards.ts'
 import { collectorStatus } from './status.ts'
 import { checkSplunk, ensureSplunkSourcesFile } from './splunk.ts'
@@ -80,7 +80,7 @@ export interface ServerOptions {
   /** 테스트 주입용 OAuth/자격증명 점검 HTTP 전송 계층 */
   oauthTransport?: Transport
   /** 테스트 주입용 수집 실행기 */
-  collectRunner?: (provider?: string, log?: (line: string) => void, signal?: AbortSignal) => Promise<unknown>
+  collectRunner?: (provider?: string, log?: (line: string) => void, signal?: AbortSignal, stopController?: CollectStopController) => Promise<unknown>
   /** 테스트 주입용 Splunk wire */
   splunkWire?: Wire
   /** 테스트 주입용 AI fetch */
@@ -222,7 +222,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
   }
 
   let collecting = false
-  let collectAbortController: AbortController | null = null
+  let collectStopController: CollectStopController | null = null
   let lastAiTest: AiTestRecord | null = null
   const collectStatus: CollectStatus = {
     state: 'idle',
@@ -539,9 +539,10 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
         }
         const body = await readJsonBody(req)
         const provider = typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim() : undefined
+        const resume = body.resume !== false
         const jobId = randomBytes(8).toString('hex')
-        const abortController = new AbortController()
-        collectAbortController = abortController
+        const stopController = new CollectStopController()
+        collectStopController = stopController
         collecting = true
         collectStatus.state = 'running'
         collectStatus.phase = 'collecting'
@@ -577,15 +578,15 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
           }
         }
 
-        const runFn = o.collectRunner ?? (async (only?: string, log?: (line: string) => void, signal?: AbortSignal) => collectAndPublish(o.local, o.env, log ?? (() => undefined), { only, signal }))
+        const runFn = o.collectRunner ?? (async (only?: string, log?: (line: string) => void, signal?: AbortSignal, sc?: CollectStopController) => collectAndPublish(o.local, o.env, log ?? (() => undefined), { only, resume, signal, stopController: sc ?? stopController }))
 
         void Promise.resolve()
-          .then(() => runFn(provider, onLog, abortController.signal))
+          .then(() => runFn(provider, onLog, stopController.signal, stopController))
           .then(result => {
-            if (abortController.signal.aborted) {
+            if (stopController.aborted || stopController.softStopped) {
               collectStatus.state = 'cancelled'
               collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
-              collectStatus.result = null
+              collectStatus.result = stopController.aborted ? null : (result ?? null)
               collectStatus.error = null
               return
             }
@@ -594,7 +595,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             collectStatus.result = result ?? null
           })
           .catch(err => {
-            if (abortController.signal.aborted || err instanceof CollectionCancelledError) {
+            if (stopController.aborted || err instanceof CollectionCancelledError) {
               collectStatus.state = 'cancelled'
               collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
               collectStatus.result = null
@@ -606,7 +607,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             collectStatus.error = err instanceof Error ? err.message : String(err)
           })
           .finally(() => {
-            if (collectAbortController === abortController) collectAbortController = null
+            if (collectStopController === stopController) collectStopController = null
             collectStatus.phase = null
             reloadEnvFromDisk(o.env)
             collecting = false
@@ -619,19 +620,20 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
         if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
         if (req.method !== 'POST') return send(res, 405, '{"error":"method_not_allowed"}', TYPES['.json']!)
         if (!isAllowedOrigin(req)) return send(res, 403, '{"error":"bad_origin"}', TYPES['.json']!)
-        if (!collecting || !collectAbortController) {
+        if (!collecting || !collectStopController) {
           return send(res, 409, JSON.stringify({ error: 'not_running', detail: '실행 중인 수집이 없습니다.' }), TYPES['.json']!)
         }
         if (collectStatus.phase === 'publishing') {
           return send(res, 409, JSON.stringify({ error: 'publishing', detail: '게시 중이라 중지할 수 없습니다.' }), TYPES['.json']!)
         }
-        collectAbortController.abort()
         collectStatus.state = 'cancelling'
         collectStatus.error = null
         if (collectStatus.phase === 'normalizing') {
+          collectStopController.abort()
           collectStatus.lines.push('정규화가 끝난 뒤 게시하지 않고 중지합니다.')
         } else {
-          collectStatus.lines.push('사용자가 수집 중지를 요청했습니다.')
+          collectStopController.requestSoftStop()
+          collectStatus.lines.push('사용자가 수집 중지를 요청했습니다. 받은 데까지 게시합니다.')
         }
         if (collectStatus.lines.length > 200) collectStatus.lines.shift()
         return send(res, 200, JSON.stringify({ ok: true, state: collectStatus.state, jobId: collectStatus.jobId }), TYPES['.json']!)

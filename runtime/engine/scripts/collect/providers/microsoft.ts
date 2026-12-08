@@ -1,4 +1,4 @@
-import { buildUrl, CallError, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
+import { applyFanoutLimit, buildUrl, CallError, envPositiveInt, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { m365ClientCredentialsAuth, TokenError } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
@@ -32,10 +32,11 @@ const USER_SELECT_FIELDS = [
   'signInActivity',
 ]
 
-const USER_CAP = 200
-const SP_CAP = 200
-const DRIVE_DEPTH_LIMIT = 3
-const DEFAULT_MAX_DRIVE_ITEMS = 2000
+const USER_CAP: number | undefined = undefined
+const SP_CAP: number | undefined = undefined
+/** Drive 폴더 순환·심볼릭 링크 무한 재귀 방지용 깊이 상한 */
+const DRIVE_DEPTH_LIMIT = 100
+const DEFAULT_MAX_DRIVE_ITEMS: number | undefined = undefined
 
 interface M365CredentialJson {
   tenantId?: string
@@ -167,8 +168,7 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
     }),
 
     call('M365-03', 'User details (licenseDetails, manager, authentication methods)', async api => {
-      const targets = state.users.slice(0, USER_CAP)
-      if (state.users.length > USER_CAP) api.partial(`users_capped:${USER_CAP}`)
+      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
       for (const u of targets) {
         if (!u?.id) continue
         const uid = encodeURIComponent(u.id)
@@ -201,7 +201,8 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
     call('M365-06', 'ServicePrincipals (appRoleAssignedTo, appRoleAssignments)', async api => {
       const sps = await list(api, '/servicePrincipals?$top=999', { kind: 'servicePrincipals' })
       const tenantId = config.microsoft?.tenantId
-      const prioritized = [...sps]
+      const spCap = SP_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT')
+      const sortedSps = [...sps]
         .sort((a, b) => {
           const aOwn = a?.appOwnerOrganizationId === tenantId ? 0 : 1
           const bOwn = b?.appOwnerOrganizationId === tenantId ? 0 : 1
@@ -210,8 +211,7 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
           const bHas = Array.isArray(b?.appRoleAssignedTo) && b.appRoleAssignedTo.length > 0 ? 0 : 1
           return aHas - bHas
         })
-        .slice(0, SP_CAP)
-      if (sps.length > SP_CAP) api.note(`servicePrincipals_capped:${SP_CAP}/${sps.length}`)
+      const prioritized = applyFanoutLimit(api, sortedSps, spCap)
       for (const sp of prioritized) {
         if (!sp?.id) continue
         const spid = encodeURIComponent(sp.id)
@@ -300,7 +300,7 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         const items = await api.optional(`drive_children:${driveId}:${depth}`, () => list(api, childrenPath, { drive: driveId, depth, kind: 'children' }))
         if (!items) return
         for (const item of items) {
-          if (totalItems >= maxItems) {
+          if (maxItems && totalItems >= maxItems) {
             limitHit = true
             api.partial('drive_item_limit')
             return
@@ -458,8 +458,7 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         }
         return httpClassifier(res)
       }
-      const targets = state.users.slice(0, USER_CAP)
-      if (state.users.length > USER_CAP) api.partial(`users_capped:${USER_CAP}`)
+      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
       for (const u of targets) {
         if (!u?.id) continue
         const uid = encodeURIComponent(u.id)

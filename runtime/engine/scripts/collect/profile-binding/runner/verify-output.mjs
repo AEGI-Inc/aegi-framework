@@ -194,7 +194,8 @@ check('model_version_matches_input',manifest.object_model.version===modelFreeze.
 
 // 비밀값: 토큰 모양 문자열과 비밀 잎 이름이 properties 에 남지 않았다
 // Okta API 토큰(00 + base64url 40자)이 16진수 글자만으로 될 확률은 약 3e-19 다. 「00」으로 시작하는 git SHA 같은 16진수 값은 칸 이름과 상관없이 토큰으로 보지 않는다
-const OKTA_TOKEN = /^00(?![0-9A-Fa-f]+$)[A-Za-z0-9_-]{38,}$/
+// Okta API 토큰은 「00」 + base64url 40자(총 42자)다. 43자 이상 base64url(WebAuthn credentialId, x5t#S256, kid 등)이 걸리지 않게 정확히 42자만 검사하고, 16진수 git SHA 등도 제외한다
+const OKTA_TOKEN = /^00(?![0-9A-Fa-f]+$)[A-Za-z0-9_-]{40}$/
 const OTHER_TOKEN = [/^xox[abposr]-/, /hooks\.slack\.com\/services\//, /^gh[pousr]_[A-Za-z0-9]{20,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/]
 const SECRET_LEAF = new Set(['access_token', 'refresh_token', 'client_secret', 'signing_secret', 'verification_token', 'bot_access_token', 'app_token', 'api_token', 'sharedSecret', 'privateKeyData', 'password', 'passwordHash', 'passwordSalt'])
 const JWK_PUBLIC_FIELDS = new Set(['n', 'e', 'x', 'y'])
@@ -224,9 +225,23 @@ const scan = (v, where, parent, key) => {
     }
   }
 }
-for (const o of objects) scan(o.canonical.properties, o.fixture_key)
+for (const o of objects) scan(o.canonical.properties, `${o.canonical.provider}:${o.canonical.object_type}:<id>`)
 scan(relations,'relations');scan(links,'links');scan(observations,'observations');scan(evidenceLinks,'evidence_links')
-check('no_secret_values', leaks.length === 0, leaks.slice(0, 10))
+const normalizeLeakPath = p =>
+  p.replace(/\[\d+\]/g, '[n]')
+const summarizeLeaks = list => {
+  if (list.length === 0) return []
+  const byShape = new Map()
+  for (const p of list) {
+    const shape = normalizeLeakPath(p)
+    const entry = byShape.get(shape)
+    if (entry) entry.count++
+    else byShape.set(shape, { shape, count: 1 })
+  }
+  const shapes = [...byShape.values()].sort((a, b) => b.count - a.count || a.shape.localeCompare(b.shape))
+  return `총 ${list.length}건 (모양 ${shapes.length}개): ${shapes.map(s => `${s.shape} (${s.count}건)`).join('; ')}`
+}
+check('no_secret_values', leaks.length === 0, summarizeLeaks(leaks))
 
 const summary = {
   run: manifest.source_runs[0], status: checks.every(c => c.ok) ? 'passed' : 'failed', warnings,

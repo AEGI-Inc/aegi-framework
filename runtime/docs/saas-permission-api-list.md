@@ -3,7 +3,7 @@
 [saas-adapter-scopes.md](saas-adapter-scopes.md) 의 표를 권한 기준으로 다시 묶은 목록이다. 연결 방법, 권한의 출처, 확인하지 못한 항목은 그 문서에 있다.
 
 - 권한 하나에 그 권한으로 부르는 호출과 API 를 모았다. 「카탈로그」는 `api-list.jsonl` 승인 항목(`RG-`) 호출이다.
-- ✏️ 는 쓰기도 허용하는 권한이다. 수집기는 읽기 호출만 보낸다.
+- ✏️ 는 쓰기가 포함된 권한이다. 수집기는 GET 과 허용된 읽기용 POST 만 보낸다.
 - 주소 앞의 `GET` 은 뺐다. GET 이 아닌 것만 방식을 적었다.
 - 설명 열은 그 호출들이 읽는 것이다. 카탈로그 API 는 `api-list.jsonl` 의 객체 종류 이름(`object_types`)이다. 그 값이 이름이 아니면 응답 필드 이름이나 주소 끝 마디를 적었다.
 
@@ -220,6 +220,8 @@
 
 ## Google Workspace
 
+기본 위임 범위(`DEFAULT_GWS_GRANTED_SCOPES`) 중 `admin.directory.user.security`, `apps.alerts`, `apps.groups.settings`, `apps.licensing`, `gmail.labels`, `gmail.settings.basic` 6개는 쓰기가 포함된 범위다(수집기는 GET 과 허용된 읽기용 POST 만 보낸다).
+
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
 | `admin.chrome.printers.readonly` | 카탈로그 | `https://admin.googleapis.com/admin/directory/v1/customers/{customersId}/chrome/printServers`<br>`https://admin.googleapis.com/admin/directory/v1/customers/{customersId}/chrome/printers` | PrintServer, Printer |
@@ -322,7 +324,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 ## Gemini Enterprise
 
-인증 방법은 두 가지다. 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)를 쓰는 것이고, 키 생성이 조직 정책(`iam.disableServiceAccountKeyCreation` 등)으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope, `GCP_COLLECTOR_REFRESH_TOKEN`)을 쓴다. 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할이 정한다.
+인증 방법은 두 가지다. 기본 방법은 서비스 계정 JSON 키(`GCP_COLLECTOR_SA_KEY`)를 쓰는 것이고, 키 생성이 조직 정책(`iam.disableServiceAccountKeyCreation` 등)으로 막힌 조직만 대안으로 OAuth 2.0 갱신 토큰(`cloud-platform` scope, `GCP_COLLECTOR_REFRESH_TOKEN`)을 쓴다. `cloud-platform` 범위 자체는 쓰기를 포함하며, 두 방법 모두 실제로 읽히는 범위는 서비스 계정 또는 동의 계정의 읽기 전용 IAM 역할이 정한다(수집기는 GET 과 허용된 읽기용 POST 인 `GCP-07` 만 보낸다).
 
 **수집 전에 할 일**
 

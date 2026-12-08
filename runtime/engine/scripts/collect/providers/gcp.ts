@@ -15,7 +15,7 @@
  *   남의 노트북(listRecentlyViewed 는 호출한 계정이 최근 본 것만 준다). 각 호출 notes 에 적는다.
  * - Discovery Engine 은 Discovery 문서에 호스트가 있는 위치(global, us)만 받는다. 다른 위치의 호스트 규칙은 확인하지 않았다.
  */
-import { CallError, type CallApi, type CallDef, buildUrl } from '../lib/runner'
+import { applyFanoutLimit, CallError, type CallApi, type CallDef, buildUrl, envPositiveInt } from '../lib/runner'
 import { googleDwdAuthFactory, oauthRefreshTokenAuth, type GoogleKey } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
@@ -34,12 +34,12 @@ const aiplatform = (region: string) => `https://${region}-aiplatform.googleapis.
 const CRM_FULL = '//cloudresourcemanager.googleapis.com/'
 
 export const GCP_SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
-/** fan-out 부모 수 상한. 넘으면 앞에서 자르고 partial(fanout_limit) */
-export const GCP_FANOUT_LIMIT = 200
-/** 양이 많을 수 있는 목록(세션·문서·기억)의 페이지 상한. 넘으면 partial(max_pages) */
-export const GCP_MAX_PAGES = 5
+/** fan-out 부모 수 상한. 기본값 없음 (AEGI_COLLECT_FANOUT_LIMIT 으로 설정 가능) */
+export const GCP_FANOUT_LIMIT: number | undefined = undefined
+/** 목록 페이지 상한. 기본값 없음 (AEGI_COLLECT_MAX_PAGES 로 설정 가능) */
+export const GCP_MAX_PAGES: number | undefined = undefined
 const LOGGING_URL = 'https://logging.googleapis.com/v2/entries:list'
-const GCP_LOG_MAX_PAGES = 20
+const GCP_LOG_MAX_PAGES: number | undefined = undefined
 /** Cloud Logging 은 항목이 늦게 들어올 수 있다. 커서보다 이만큼 앞부터 다시 읽고, 겹친 항목은 전송 장부가 거른다 */
 const GCP_LOG_LOOKBACK_MS = 15 * 60_000
 
@@ -238,10 +238,8 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     reasoningEngines: new Set<string>(),
   }
   const rules = (extra: string[] = []) => ({ dropKeys: [...GCP_DROP_KEYS, ...extra] })
-  const limited = <T,>(api: CallApi, label: string, list: T[]): T[] => {
-    if (list.length <= GCP_FANOUT_LIMIT) return list
-    api.partial(`fanout_limit:${label}`)
-    return list.slice(0, GCP_FANOUT_LIMIT)
+  const limited = <T,>(api: CallApi, _label: string, list: T[]): T[] => {
+    return applyFanoutLimit(api, list, GCP_FANOUT_LIMIT ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
   }
   const noteRoles = (bindings: any[] | undefined) => { for (const b of bindings ?? []) if (typeof b?.role === 'string') state.roles.add(b.role) }
 
@@ -515,6 +513,7 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
       const until = api.period.until
       const filter = `timestamp >= "${since}" AND timestamp < "${until}" AND ${GEMINI_LOG_FILTER}`
       let pageToken: string | undefined
+      const seenTokens = new Set<string>()
       let pages = 0
       let maxTs: string | null = null
       let maxMs = -Infinity
@@ -545,8 +544,14 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
         }
         pageToken = typeof body.nextPageToken === 'string' && body.nextPageToken ? body.nextPageToken : undefined
         if (!pageToken) break
-        if (pages >= GCP_LOG_MAX_PAGES) {
-          api.partial(`max_pages:${GCP_LOG_MAX_PAGES}`)
+        if (pageToken && seenTokens.has(pageToken)) {
+          api.partial('pagination_loop')
+          return
+        }
+        if (pageToken) seenTokens.add(pageToken)
+        const logMaxPages = GCP_LOG_MAX_PAGES ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES')
+        if (logMaxPages && pages >= logMaxPages) {
+          api.partial(`limit:max_pages=${logMaxPages}`)
           break
         }
       }
