@@ -11,7 +11,7 @@ import { composeDisplayText } from '../engine/scripts/displayText/compose.ts'
 import { loadCanonical, readCache } from '../engine/scripts/displayText/files.ts'
 import { effectiveAccessDrift, refreshEffectiveAccess } from '../engine/scripts/loader/fromCurrent.ts'
 import { bundleFromFiles, sameBundle } from '../engine/scripts/loader/kv.ts'
-import { bundleFromSnapshot, getHead, loadSnapshot, pruneSnapshots, setHead } from '../engine/scripts/loader/snapshot.ts'
+import { bundleFromSnapshot, bundleWithoutObjects, getHead, loadSnapshot, pruneSnapshots, setHead } from '../engine/scripts/loader/snapshot.ts'
 import type { SqlExecutor } from '../engine/scripts/loader/sql.ts'
 import { readApprovals } from '../engine/scripts/loader/approvalRows.ts'
 import { gapSummary } from '../engine/src/detection/threat/threatGap.ts'
@@ -99,7 +99,8 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
         evidence_links: [],
       }
     : bundleFromFiles(datasetDir, publishedAt)
-  if (!sameBundle(bundle, fileBundle)) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
+  for (const d of loaded.droppedObjects) log(`행 한도를 넘어 게시에서 뺀 객체: ${d.id} (${d.bytes}바이트)`)
+  if (!sameBundle(bundle, bundleWithoutObjects(fileBundle, loaded.droppedObjects))) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
   if (head?.snapshot_id !== loaded.id) await setHead(exec, loaded.id, 'publish', undefined, head?.snapshot_id ?? null)
   if (!opts.skipPrune) await pruneSnapshots(exec)
   log(`스냅샷 ${loaded.id} ${loaded.reused ? '(이미 있음)' : '적재'} → current`)

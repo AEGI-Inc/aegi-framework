@@ -17,7 +17,7 @@ import { computeSnapshot } from './engine.ts'
 import { effectiveAccessDrift, exportCurrentDataset, refreshExported, type ExportedDataset } from './fromCurrent.ts'
 import { linkStalenessWarning } from './linkStaleness'
 import { bundleFromFiles, sameBundle } from './kv.ts'
-import { bundleFromSnapshot, getHead, getSnapshot, loadSnapshot, pruneSnapshots, setHead } from './snapshot.ts'
+import { bundleFromSnapshot, bundleWithoutObjects, getHead, getSnapshot, loadSnapshot, pruneSnapshots, setHead } from './snapshot.ts'
 import { publishComplianceScope } from '../compliance-scope/publishScope.ts'
 import { connect } from './connect.ts'
 import type { SqlExecutor } from './sql.ts'
@@ -108,7 +108,7 @@ async function publish(target: ReturnType<typeof parseTarget>, exec: SqlExecutor
   // D1 스냅샷에서 호환 포맷의 번들을 다시 만든다(KV에 게시하지 않는다). 파일에서 만든 번들과 다르면 D1 에 빠진 자료가 있다는 뜻이라 멈춘다
   const publishedAt = new Date().toISOString()
   const bundle = await bundleFromSnapshot(exec, loaded.id, publishedAt)
-  if (!sameBundle(bundle, bundleFromFiles(target.datasetDir, publishedAt))) throw new Error('D1 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. 포인터를 바꾸지 않는다')
+  if (!sameBundle(bundle, bundleWithoutObjects(bundleFromFiles(target.datasetDir, publishedAt), loaded.droppedObjects))) throw new Error('D1 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. 포인터를 바꾸지 않는다')
 
   const newHead = await setHead(exec, loaded.id, 'publish', undefined, head?.snapshot_id ?? null)
   console.log(`current: ${newHead.snapshot_id} (이전 ${newHead.previous_snapshot_id ?? '없음'})`)

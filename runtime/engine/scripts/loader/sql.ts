@@ -27,7 +27,7 @@ export const D1_MAX_PARAMS = 100
 /** 한 문장의 SQL 텍스트 상한. D1 문장 길이 한도(100KB) 아래로 둔다 */
 const MAX_SQL_BYTES = 90_000
 /** 한 행의 바인딩 값 크기 합의 상한. D1 행 크기 한도(2MB) 아래로 둔다 */
-const MAX_ROW_BYTES = 1_000_000
+export const MAX_ROW_BYTES = 1_000_000
 /** 한 HTTP 요청에 싣는 문장 수와 크기. 여러 행 문장 하나의 바인딩 값 합도 이 크기 안으로 나눈다 */
 const MAX_BATCH_STATEMENTS = 40
 const MAX_BATCH_BYTES = 900_000
@@ -47,6 +47,8 @@ export function d1Executor(dbUuid: string): SqlExecutor {
 }
 
 const sizeOf = (v: unknown) => (typeof v === 'string' ? Buffer.byteLength(v) : 16)
+/** 한 행의 바인딩 값 크기 합. MAX_ROW_BYTES 와 견준다 */
+export const rowBytes = (row: unknown[]) => row.reduce<number>((n, v) => n + sizeOf(v), 0)
 
 /**
  * 여러 행을 넣는 INSERT 문장들. 바인딩 수, SQL 텍스트 길이, 바인딩 값 크기 합에 맞춰 나눈다.
@@ -71,7 +73,7 @@ export function insertStatements(table: string, columns: string[], rows: unknown
   for (const row of rows) {
     if (row.length !== columns.length) throw new Error(`${table}: 열 ${columns.length}개인데 값이 ${row.length}개다`)
     const rowSql = perRow.length + 2
-    const rowValues = row.reduce<number>((n, v) => n + sizeOf(v), 0)
+    const rowValues = rowBytes(row)
     if (rowValues > MAX_ROW_BYTES) throw new Error(`${table}: 한 행의 값이 ${rowValues}바이트로 행 한도 ${MAX_ROW_BYTES}를 넘는다`)
     if ((chunk.length + 1) * columns.length > maxParams || sqlBytes + rowSql > MAX_SQL_BYTES || valueBytes + rowValues > MAX_BATCH_BYTES) flush()
     chunk.push(row)
