@@ -141,7 +141,7 @@ clone한 폴더는 `node --import tsx bin/aegi.ts <명령>`(또는 `npm run aegi
 | `start [--port 5199] [--no-open]` | 대시보드를 연다. 게시된 데이터가 없으면 빈 데이터셋을 올린다 |
 | `collect [--only github,okta] [--serve]` | `.env`의 SaaS를 읽기 전용으로 수집한 뒤 정규화, 판정, 게시 |
 | `import --raw <수집 폴더> [--run <id>]` | 다른 PC에서 수집한 원본(`runs/`, `raw/`)을 가져와 같은 과정을 거친다. `--run` 이 없으면 폴더 안 완료 실행들을 호출별 최신으로 합쳐 가져온다 |
-| `doctor` | 설치와 연결 상태 점검 |
+| `doctor [--estimate]` | 설치와 연결 상태 점검 (`--estimate`: Okta 사용자 수만 임시로 읽어 수집 시간·분석 메모리 예측) |
 | `splunk` | Splunk 인증, 인증서, 출처별 최근 7일 이벤트 수만 점검 |
 | `sample` | 합성 샘플을 올린다 |
 | `reset --yes` | `data/`를 지운다(`.env`는 남긴다) |
@@ -154,6 +154,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
   - `aegi.sqlite`: 그래프 스냅샷, 판정, 예외, 조치, 로그 캐시
   - `collected/`: 수집 원본
   - `datasets/`: 정규화 결과
+- 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다. 비우면 Node.js가 확인한 메모리 한도의 60%(2048~16384MB)를 쓴다. 컨테이너 한도를 Node.js가 확인하지 못하면 `AEGI_MAX_HEAP_MB`를 직접 지정한다.
 
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.

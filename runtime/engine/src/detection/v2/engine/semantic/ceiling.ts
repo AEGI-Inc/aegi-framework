@@ -47,6 +47,7 @@ export function needOf(cap: 'read' | 'write' | 'admin'): Need {
 
 /** 이 능력을 묻는 데 필요한 가장 낮은 세기(상위 범위 상속 문턱 inheritCap 과 견줄 때) */
 export function needRank(need: Need): number {
+  // large-data-ok: NEED_CAPS[cap] 상수(1~3개)만 계산
   return typeof need === 'number' ? need : Math.min(...need.map(capRank))
 }
 

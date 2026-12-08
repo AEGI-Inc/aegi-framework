@@ -7,6 +7,7 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { Credentials } from '../engine/scripts/collect/config.ts'
 import { saveEnvValues } from './env.ts'
+import { buildNormalizeChildArgv, formatHeapLimitLog } from './heap.ts'
 import { fetchTransport } from '../engine/scripts/collect/lib/http.ts'
 import { selectCalls } from '../engine/scripts/collect/run.ts'
 import { getHead, pruneSnapshots, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
@@ -214,7 +215,7 @@ export function planTwoPhaseCalls(env: Record<string, string>, only?: string): {
 }
 
 /** 수집은 엔진 CLI 를 자식 프로세스로 돌린다. 배포 zip 에는 미리 묶은 dist/collect.mjs 가 있고, 저장소에서는 engine 원본을 tsx 로 돌린다 */
-async function runCollector(
+export async function runCollector(
   args: string[],
   log: Log,
   extraEnv: Record<string, string> = {},
@@ -224,7 +225,10 @@ async function runCollector(
   if (signal?.aborted || stopController?.aborted) throw new CollectionCancelledError()
   const bundled = path.join(HOME, 'dist', 'collect.mjs')
   const source = path.join(ENGINE_DIR, 'scripts', 'collect', 'run.ts')
-  const argv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
+  const baseArgv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
+  const heap = buildNormalizeChildArgv(baseArgv)
+  log(formatHeapLimitLog(heap))
+  const argv = heap.argv
   return new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: HOME, env: { ...process.env, ...extraEnv, AEGI_HOME: HOME } })
     let cancelled = false
@@ -1013,7 +1017,10 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
   const bundled = path.join(HOME, 'dist', 'aegi.mjs')
   const source = path.join(HOME, 'bin', 'aegi.ts')
   const args = ['normalize-publish', '--raw', rawDir, '--run', runId, '--step', String(step), ...(skipPrune ? ['--no-prune'] : [])]
-  const argv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
+  const baseArgv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
+  const heap = buildNormalizeChildArgv(baseArgv)
+  log(formatHeapLimitLog(heap))
+  const argv = heap.argv
   return new Promise<PublishResult>((resolve, reject) => {
     const child = spawn(process.execPath, argv, {
       stdio: ['ignore', 'pipe', 'pipe'],

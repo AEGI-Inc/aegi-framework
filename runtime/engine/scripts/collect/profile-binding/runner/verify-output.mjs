@@ -74,12 +74,22 @@ check('no_api_path_object_types', pathTypes.length === 0, pathTypes.slice(0, 10)
 const propsByType = new Map()
 for (const o of objects) {
   if (o.fixture_meta?.stub) continue
-  const t = typeName(o), r = propsByType.get(t) ?? { objects: 0, empty: 0 }
+  const t = typeName(o), r = propsByType.get(t) ?? { objects: 0, empty: 0, quarantined: false }
   r.objects++
+  r.quarantined ||= Boolean(o.fixture_meta?.im_profile?.quarantined_fields?.length)
   if (!o.canonical.properties || Object.keys(o.canonical.properties).length === 0) r.empty++
   propsByType.set(t, r)
 }
-const emptyTypes = [...propsByType].filter(([, r]) => r.empty === r.objects).map(([t, r]) => `${t} (${r.objects})`)
+const emptyTypes = []
+const emptyCertSettings = []
+for (const [type, counts] of propsByType) {
+  if (counts.empty !== counts.objects) continue
+  const detail = `${type} (${counts.objects})`
+  // Okta IGA 설정의 유일한 속성 integrations는 선택이다. 버린 필드가 있으면 기존 오류를 유지한다.
+  if (type === 'okta:org-certification-settings' && !counts.quarantined) emptyCertSettings.push(detail)
+  else emptyTypes.push(detail)
+}
+warn('empty_okta_certification_settings', emptyCertSettings.length === 0, emptyCertSettings)
 check('no_property_less_types', emptyTypes.length === 0, emptyTypes.slice(0, 10))
 
 // 버린 필드: 객체마다 fixture_meta.im_profile.quarantined_fields(그 객체를 만든 Profile 전부를 합친 것)를 본다.

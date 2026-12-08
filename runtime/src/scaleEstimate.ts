@@ -1,0 +1,147 @@
+import type { RunRecord } from '../engine/scripts/collect/lib/store.ts'
+
+/**
+ * 동시 호출 도입 전 Okta 설정 수집 실측을 바탕으로 한 사용자당 시간 범위.
+ */
+export const OKTA_COLLECT_SECONDS_PER_USER = 2.3
+export const OKTA_COLLECT_SECONDS_MIN_PER_USER = 1.5
+export const OKTA_COLLECT_SECONDS_MAX_PER_USER = 3.0
+
+/**
+ * 합성 Okta 데이터의 정규화·판정 실측을 바탕으로 한 대략적인 계수다.
+ * 그룹 멤버십·앱 배정 건수를 우선 사용하고, 사용자 수만 알면 사용자당 계수를 쓴다.
+ */
+export const ANALYSIS_MEM_KB_PER_LINK_RECORD = 8
+export const ANALYSIS_MEM_MB_PER_USER = 0.8
+
+const KB_PER_MB = 1024
+const MB_PER_GB = 1024
+
+export interface ProviderScaleSummary {
+  provider: string
+  runId: string
+  recordCount: number
+  durationMs: number
+}
+
+export interface OktaBreakdown {
+  users: number | null
+  groupMembers: number | null
+  appAssignments: number | null
+}
+
+export interface CollectedScaleSummary {
+  providers: ProviderScaleSummary[]
+  okta: OktaBreakdown | null
+  estimatedMemoryMb: number
+}
+
+export interface OktaUserEstimate {
+  users: number
+  collectMinHours: number
+  collectMidHours: number
+  collectMaxHours: number
+  estimatedMemoryMb: number
+}
+
+function callDurationMs(startedAt?: string, finishedAt?: string): number {
+  if (!startedAt || !finishedAt) return 0
+  const s = Date.parse(startedAt)
+  const f = Date.parse(finishedAt)
+  if (!Number.isFinite(s) || !Number.isFinite(f) || f <= s) return 0
+  return f - s
+}
+
+/**
+ * 설정과 감사 로그는 별도 실행이다. 완료된 실행에서 호출별 최신 수집 기록을 골라 합친다.
+ */
+export function summarizeCollectedScale(runs: RunRecord[]): CollectedScaleSummary {
+  const latestByProvider = new Map<string, ProviderScaleSummary>()
+  const seenCalls = new Set<string>()
+  const oktaSettings = new Map<string, number>()
+
+  for (const run of runs.slice().reverse()) {
+    if (!run.finished_at) continue
+    for (const c of run.calls) {
+      if (c.completeness !== 'full' && c.completeness !== 'partial') continue
+      const key = `${c.provider}:${c.call_id}`
+      if (seenCalls.has(key)) continue
+      seenCalls.add(key)
+      const summary = latestByProvider.get(c.provider) ?? {
+        provider: c.provider, runId: run.run_id, recordCount: 0, durationMs: 0,
+      }
+      summary.recordCount += c.record_count ?? 0
+      summary.durationMs += callDurationMs(c.started_at, c.finished_at)
+      latestByProvider.set(c.provider, summary)
+      if (c.provider === 'okta' && c.completeness === 'full' && ['OK-02', 'OK-03', 'OK-07'].includes(c.call_id)) {
+        oktaSettings.set(c.call_id, c.record_count)
+      }
+    }
+  }
+
+  const okta: OktaBreakdown | null = oktaSettings.size ? {
+    users: oktaSettings.get('OK-02') ?? null,
+    groupMembers: oktaSettings.get('OK-03') ?? null,
+    appAssignments: oktaSettings.get('OK-07') ?? null,
+  } : null
+  let estimatedMemoryMb = 0
+  if (okta) {
+    const linkRecords = (okta.groupMembers ?? 0) + (okta.appAssignments ?? 0)
+    estimatedMemoryMb =
+      linkRecords > 0
+        ? (linkRecords * ANALYSIS_MEM_KB_PER_LINK_RECORD) / KB_PER_MB
+        : (okta.users ?? 0) * ANALYSIS_MEM_MB_PER_USER
+  }
+
+  const providers = [...latestByProvider.values()].sort((a, b) => a.provider.localeCompare(b.provider))
+  return { providers, okta, estimatedMemoryMb }
+}
+
+/** Okta 사용자 수(`OK-02`)만으로 설정 수집 예상 시간(범위)과 예상 분석 메모리를 계산한다. */
+export function estimateFromOktaUserCount(users: number): OktaUserEstimate {
+  const count = Math.max(0, users)
+  return {
+    users: count,
+    collectMinHours: (count * OKTA_COLLECT_SECONDS_MIN_PER_USER) / 3600,
+    collectMidHours: (count * OKTA_COLLECT_SECONDS_PER_USER) / 3600,
+    collectMaxHours: (count * OKTA_COLLECT_SECONDS_MAX_PER_USER) / 3600,
+    estimatedMemoryMb: count * ANALYSIS_MEM_MB_PER_USER,
+  }
+}
+
+export function formatDurationCompact(ms: number): string {
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 60) return `${totalSec}초`
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  if (mins < 60) return secs > 0 ? `${mins}분 ${secs}초` : `${mins}분`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hours}시간 ${remMins}분` : `${hours}시간`
+}
+
+/** 예상 분석 메모리 및 Okta 수집 시간 경고 줄을 만든다(기존 doctor 서식). */
+export function formatEstimateWarnings(input: {
+  estimatedMemoryMb: number
+  heapLimitMb: number
+  collectMinHours?: number
+  collectMidHours?: number
+  collectMaxHours?: number
+}): string[] {
+  const lines: string[] = []
+  if (input.estimatedMemoryMb > input.heapLimitMb) {
+    const estGb = (input.estimatedMemoryMb / MB_PER_GB).toFixed(1)
+    const limitGb = (input.heapLimitMb / MB_PER_GB).toFixed(1)
+    lines.push(
+      `  ✗ 예상 분석 메모리 ${estGb}GB 가 한도 ${limitGb}GB 보다 큽니다. AEGI_MAX_HEAP_MB 를 늘리거나 메모리가 큰 PC 에서 실행하세요`,
+    )
+  }
+  if (input.collectMidHours !== undefined && input.collectMidHours > 1) {
+    const a = (input.collectMinHours ?? input.collectMidHours).toFixed(1)
+    const b = (input.collectMaxHours ?? input.collectMidHours).toFixed(1)
+    lines.push(
+      `  · Okta 설정 수집만 약 ${a}~${b}시간 걸릴 수 있습니다(동시 호출 적용 전 실측 기준). 수집 중 화면을 닫지 마세요`,
+    )
+  }
+  return lines
+}

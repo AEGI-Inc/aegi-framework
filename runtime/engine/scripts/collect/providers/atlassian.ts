@@ -114,6 +114,7 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
       const o = config.atlassian!.orgAudit!
       const stream = 'atlassian.org_audit'
       const last = api.cursor(stream)?.last_event_at
+      // large-data-ok: 설정 시작 시각 후보(최대 3개)만 계산
       const from = Math.max(...[config.since, o.since].filter((v): v is string => !!v).map(v => Date.parse(v)),
         last ? Date.parse(last) - ORG_AUDIT_OVERLAP_MS : -Infinity)
       // 조직 감사 로그는 모으지 않고 쪽마다 마지막 시각만 갱신한다

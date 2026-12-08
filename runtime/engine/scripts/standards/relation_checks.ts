@@ -1428,6 +1428,7 @@ export function evaluateRelationChecks(
           if (hasScopeArray) {
             const reach = scopeReach(provider, rawScopes.map(String))
             if (reach && reach.grants.length > 0) {
+              // large-data-ok: 단일 객체의 OAuth scope 부여 목록으로 크기가 작게 고정
               maxScopeRank = Math.max(...reach.grants.map(g => g.rank))
             } else if (reach && reach.unmapped.length === 0) {
               maxScopeRank = 0
@@ -1551,6 +1552,7 @@ export function evaluateRelationChecks(
               const reach = scopesList.length > 0 ? scopeReach(provider, scopesList) : undefined
               let tokenRank: number | undefined
               if (reach && reach.grants.length > 0) {
+                // large-data-ok: 단일 객체의 OAuth scope 부여 목록으로 크기가 작게 고정
                 tokenRank = Math.max(...reach.grants.map(g => g.rank))
               } else if (scopesList.length === 0 || (reach && reach.unmapped.length === 0)) {
                 tokenRank = 0
@@ -1837,6 +1839,7 @@ export function evaluateRelationChecks(
         while (remainingSpecs.length > 0) {
           const idx = remainingSpecs.findIndex(ts => [...(depsBySpec.get(ts) ?? [])].every(d => doneTypes.has(d)))
           if (idx === -1) {
+            // large-data-ok: provider별 명세 대상 타입 수로 크기가 작게 고정
             orderedSpecs.push(...remainingSpecs)
             break
           }
