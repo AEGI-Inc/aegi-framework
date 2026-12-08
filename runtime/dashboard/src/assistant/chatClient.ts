@@ -104,7 +104,7 @@ export async function runKgConversation(question: string, history: KgHistory[], 
     const base = executions.length
     const ran = calls.map((call, i) => LOG_TOOLS.has(call!.function.name) ? logToolExecution(context, call!.function.name, base + i + 1, event.results?.[call!.id]) : event.executions[call!.id])
     if (!ran.every(usableExecution)) throw new ChatFailure('invalid_plan')
-    executions.push(...ran)
+    for (const item of ran) executions.push(item)
     rounds.push({ calls: calls as NonNullable<ReturnType<typeof parseKgCall>>[], outputs: ran.map(execution => execution.output) })
     pending = 0
   }
@@ -167,7 +167,7 @@ export async function runKgConversation(question: string, history: KgHistory[], 
       const base = executions.length
       let done = 0
       const ran = await Promise.all(calls.map((call, i) => execute(call!, base + i + 1).then(execution => { options.onProgress?.(base + ++done); return execution })))
-      executions.push(...ran)
+      for (const item of ran) executions.push(item)
       const outputs = ran.map(execution => execution.output)
       rounds.push({ calls: calls as NonNullable<ReturnType<typeof parseKgCall>>[], outputs })
       pending = 0

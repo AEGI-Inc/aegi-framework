@@ -49,7 +49,7 @@ export default function BlastRadiusGraph({ radius, graph, selectedKey, onSelect 
       maxRows = Math.max(maxRows, list.length)
       list.forEach((n, i) => placedMap.set(n.key, { node: n, x: PAD_X + depth * COL_W, y: PAD_Y + i * ROW_H }))
     }
-    const maxDepth = Math.max(...shown.map(n => n.depth))
+    const maxDepth = shown.map(n => n.depth).reduce((m, v) => Math.max(m, v), -Infinity)
     return { placed: placedMap, width: PAD_X * 2 + maxDepth * COL_W + NODE_W, height: PAD_Y * 2 + (maxRows - 1) * ROW_H + NODE_H }
   }, [radius, graph])
 

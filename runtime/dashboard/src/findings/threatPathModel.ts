@@ -678,7 +678,7 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     link(id, into, 'possible', firsts.length === 1 ? (hop ? hopLabel(hop) : rest[0].entry) : undefined, virtual(rest[0].person).ref, 1)
   }
   // point 다음 단계 번호는 가장 긴 사람 쪽 길 다음부터. 같은 곳에서 묶인 대상마다 갈라지는(또는 모이는) 같은 종류 선은 한 단계다
-  const leadSteps = Math.max(1, ...shown.map(s => leadOf(s).length))
+  const leadSteps = Math.max(1, shown.map(s => leadOf(s).length).reduce((m, v) => Math.max(m, v), -Infinity))
   let step = leadSteps
   let lenderLinked = false
   path.hops.forEach((hop, index) => {
@@ -891,7 +891,7 @@ function placeOnce(
   const nodes: ThreatPathNode[] = []
   for (const laneId of laneIds) {
     const heights = usedColumns.map(column => cellHeight(cells.get(`${laneId}|${column}`) ?? []))
-    const height = Math.max(...heights) + LANE_PAD * 2 + LANE_HEAD
+    const height = heights.reduce((m, v) => Math.max(m, v), -Infinity) + LANE_PAD * 2 + LANE_HEAD
     lanes.push({ id: laneId, provider: laneId === 'external' ? undefined : (laneId as Provider), label: laneId === 'external' ? '조직 외부' : laneId, top, height })
     for (const column of usedColumns) {
       const list = cells.get(`${laneId}|${column}`) ?? []

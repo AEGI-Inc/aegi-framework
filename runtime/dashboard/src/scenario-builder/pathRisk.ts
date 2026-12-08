@@ -28,7 +28,7 @@ export function lookAhead(sg: ScenarioGraph, hop: string, exclude: Set<string>, 
   memo.set(hop, 0)
   const seen = new Set([...exclude, hop])
   const next = sg.nextFromHop(hop, seen)
-  let best = Math.max(0, ...next.impacts.map(l => impactPreview(sg, l)))
+  let best = Math.max(0, next.impacts.map(l => impactPreview(sg, l)).reduce((m, v) => Math.max(m, v), -Infinity))
   if (depth > 1) for (const l of next.hops) best = Math.max(best, lookAhead(sg, l.to, seen, depth - 1, memo))
   memo.set(hop, best)
   return best
@@ -61,7 +61,7 @@ export const finalGrade = (s: number): Grade => (s >= 24 ? 'High' : s >= 12 ? 'M
 /** 도착에서의 점수: 출발 범위 × riskScore 의 종류 × 자산. 엔진이 진입점의 격차를 확인하지 못하면 점수 없음 */
 export function finalScore(sg: ScenarioGraph, path: PathStep[]): { scope: ReturnType<typeof scopeOf>; base: number; total: number; grade: Grade } | null {
   // 진입점 격차 점수(riskScore)가 없어도 원본을 못 보는 사람이 사본을 보면 읽기 4 × 원본 자산 점수
-  const base = scorePath(sg, path).total || Math.max(0, ...exposures(sg, path).map(x => 4 * assetScore(sg, x.origin).score))
+  const base = scorePath(sg, path).total || Math.max(0, exposures(sg, path).map(x => 4 * assetScore(sg, x.origin).score).reduce((m, v) => Math.max(m, v), -Infinity))
   if (!base) return null
   const scope = scopeOf(sg, path[1].key)
   const total = scope.score * base

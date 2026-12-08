@@ -111,7 +111,7 @@ export function slotsOf(chain: Level[]): Slot[] {
   const tSaas = chain.find(l => l.k === 'targetSaas') as Extract<Level, { k: 'targetSaas' }> | undefined
   const result = chain.find(l => l.k === 'result') as Extract<Level, { k: 'result' }> | undefined
   const firstVia = [at('via'), at('pickTarget')].filter(i => i >= 0)
-  const viaFrom = firstVia.length ? Math.min(...firstVia) : chain.length
+  const viaFrom = firstVia.length ? firstVia.reduce((m, v) => Math.min(m, v), Infinity) : chain.length
   const picking = !start || !saas ? 0 : at('pickTarget') < 0 ? 1 : !target || (target.asset !== 'outside' && !tSaas) ? 2 : !result ? 3 : -1
   return [
     { q: '누가', value: start ? `${saas ? `${where(saas.saas)} ` : ''}${WHO[start.kind]}` : null, from: 0, current: picking === 0 },

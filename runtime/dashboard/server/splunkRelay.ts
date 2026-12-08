@@ -66,7 +66,7 @@ export class ConnectorBroker implements Relay {
 
   /** Puts undelivered requests back at the front, unless they already timed out. */
   requeue(items: RelayItem[]) {
-    this.queue.unshift(...items.filter(item => this.waiting.has(item.id)))
+    this.queue = [...items.filter(item => this.waiting.has(item.id)), ...this.queue]
     this.flush()
   }
 

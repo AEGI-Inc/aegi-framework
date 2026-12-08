@@ -273,7 +273,7 @@ export async function readLogEvents(apiBase: string, query: URLSearchParams, opt
 
       const rawLinks = r.body.links ?? []
       const matching = rawLinks.filter((l: EventLink) => (!l.from || keptKeys.has(l.from)) && (!l.to || keptKeys.has(l.to)))
-      links.push(...matching)
+      for (const item of matching) links.push(item)
 
       if (links.length >= MAX_LINKS) {
         links = links.slice(0, MAX_LINKS)

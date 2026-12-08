@@ -515,7 +515,7 @@ export function layoutNested(
       centers = placeProviders(plan, reach, Math.max(PROVIDER_GAP, zoom ? 24 / zoom : 0))
       const xs = providerBlocks.flatMap(block => [centers.get(block.provider)!.x - reach.get(block.provider)!.l, centers.get(block.provider)!.x + reach.get(block.provider)!.r])
       const ys = providerBlocks.flatMap(block => [centers.get(block.provider)!.y - reach.get(block.provider)!.t, centers.get(block.provider)!.y + reach.get(block.provider)!.b])
-      const next = Math.min(MIN_FIT_CANVAS.width / Math.max(Math.max(...xs) - Math.min(...xs), 1), MIN_FIT_CANVAS.height / Math.max(Math.max(...ys) - Math.min(...ys), 1))
+      const next = Math.min(MIN_FIT_CANVAS.width / Math.max(xs.reduce((m, v) => Math.max(m, v), -Infinity) - xs.reduce((m, v) => Math.min(m, v), Infinity), 1), MIN_FIT_CANVAS.height / Math.max(ys.reduce((m, v) => Math.max(m, v), -Infinity) - ys.reduce((m, v) => Math.min(m, v), Infinity), 1))
       if (zoom && Math.abs(next - zoom) / zoom < 0.02) break
       zoom = next
     }
@@ -529,8 +529,8 @@ export function layoutNested(
   // 격자에 없는 SaaS(Atlassian 등)는 아래에 두 개씩 줄을 더한다(providerRows). 전에는 자리를 받지 못해
   // 그 SaaS 칸이 모두 한 점에 겹쳤다.
   const grid = providerRows(byProvider.keys()).map(row => row.map(provider => byProvider.get(provider)))
-  const columnWidths = [0, 1].map(column => Math.max(0, ...grid.map(row => row[column]?.width ?? 0)))
-  const rowHeights = grid.map(row => Math.max(0, ...row.map(block => block?.height ?? 0)))
+  const columnWidths = [0, 1].map(column => Math.max(0, grid.map(row => row[column]?.width ?? 0).reduce((m, v) => Math.max(m, v), -Infinity)))
+  const rowHeights = grid.map(row => Math.max(0, row.map(block => block?.height ?? 0).reduce((m, v) => Math.max(m, v), -Infinity)))
   // 위아래 줄 사이 틈은 멀리서 볼 때 아랫줄 SaaS 이름표가 들어갈 만큼(labelSafeRowGap).
   const totalWidth = columnWidths.reduce((sum, width) => sum + width, 0) + PROVIDER_GAP
   const rowGap = labelSafeRowGap(PROVIDER_GAP, totalWidth, rowHeights.reduce((a, b) => a + b, 0),

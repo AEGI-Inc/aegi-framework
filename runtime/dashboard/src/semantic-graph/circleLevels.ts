@@ -136,9 +136,9 @@ export function providerPlan(present: Iterable<string>, links: ProviderLink[], s
   }
   const xs = [...at.values()].map(p => p.x)
   const ys = [...at.values()].map(p => p.y)
-  const columnX = Math.max(...xs) + 1.05
-  const top = Math.min(...ys, -0.6)
-  const bottom = Math.max(...ys, 0.6)
+  const columnX = xs.reduce((m, v) => Math.max(m, v), -Infinity) + 1.05
+  const top = Math.min(ys.reduce((m, v) => Math.min(m, v), Infinity), -0.6)
+  const bottom = Math.max(ys.reduce((m, v) => Math.max(m, v), -Infinity), 0.6)
   alone.forEach((provider, i) => {
     const y = alone.length === 1 ? (top + bottom) / 2 : top + ((bottom - top) * i) / (alone.length - 1)
     at.set(provider, { x: columnX, y })
@@ -315,7 +315,7 @@ function orbitLayout(children: SemanticNode[], px: number, hubName: Reach, hubLp
     })
   }
   // 둘레 몫은 호 길이라 현(두 원 사이 곧은 거리)보다 조금 길다. 그만큼 더 벌린다
-  let orbit = Math.max(hubRadius + Math.max(0, ...radii) + 24 * px, n > 1 ? (total / (2 * Math.PI)) * 1.05 : 0)
+  let orbit = Math.max(hubRadius + Math.max(0, radii.reduce((m, v) => Math.max(m, v), -Infinity)) + 24 * px, n > 1 ? (total / (2 * Math.PI)) * 1.05 : 0)
   // SaaS 이름 글자 상자와 겹치는 원은 이름 위나 아래, 옆으로 밀어낸다(셋 중 가장 덜 미는 쪽)
   const clear = 6 * hubLp
   const top = -hubName.t, bottom = hubName.b, half = hubName.r
@@ -423,11 +423,11 @@ export function placeProviders(plan: ProviderPlan, reach: ReadonlyMap<string, Re
     return spread
   }
   const centers = ring.length > 1 ? spreadPlan(new Map(ring.map(id => [id, plan.at.get(id)!])), reach, gap, pairGap) : new Map([[ring[0], { x: 0, y: 0 }]])
-  const ringRight = Math.max(...ring.map(id => centers.get(id)!.x + reach.get(id)!.r))
-  const ringTop = Math.min(...ring.map(id => centers.get(id)!.y - reach.get(id)!.t))
-  const ringBottom = Math.max(...ring.map(id => centers.get(id)!.y + reach.get(id)!.b))
+  const ringRight = ring.map(id => centers.get(id)!.x + reach.get(id)!.r).reduce((m, v) => Math.max(m, v), -Infinity)
+  const ringTop = ring.map(id => centers.get(id)!.y - reach.get(id)!.t).reduce((m, v) => Math.min(m, v), Infinity)
+  const ringBottom = ring.map(id => centers.get(id)!.y + reach.get(id)!.b).reduce((m, v) => Math.max(m, v), -Infinity)
   const total = column.reduce((sum, id) => sum + reach.get(id)!.t + reach.get(id)!.b, 0) + gap * (column.length - 1)
-  const x = ringRight + gap + Math.max(...column.map(id => reach.get(id)!.l))
+  const x = ringRight + gap + column.map(id => reach.get(id)!.l).reduce((m, v) => Math.max(m, v), -Infinity)
   let y = (ringTop + ringBottom) / 2 - total / 2
   for (const id of column) {
     const r = reach.get(id)!
@@ -505,10 +505,10 @@ function pullTogether(centers: Map<string, Point>, reach: ReadonlyMap<string, Re
       }
       if (unit !== column) continue
       // 오른쪽 줄: 이어진 묶음 위끝부터 아래끝까지 높이를 바꿔 보며 그 높이에서 왼쪽으로 붙이고, 가장 나은 자리로 옮긴다
-      const top = (ids: string[]) => Math.min(...ids.map(id => centers.get(id)!.y - reach.get(id)!.t))
-      const bottom = (ids: string[]) => Math.max(...ids.map(id => centers.get(id)!.y + reach.get(id)!.b))
+      const top = (ids: string[]) => ids.map(id => centers.get(id)!.y - reach.get(id)!.t).reduce((m, v) => Math.min(m, v), Infinity)
+      const bottom = (ids: string[]) => ids.map(id => centers.get(id)!.y + reach.get(id)!.b).reduce((m, v) => Math.max(m, v), -Infinity)
       const upMost = top(ring) - top(unit), downMost = bottom(ring) - bottom(unit)
-      const left = { x: Math.min(...ring.map(id => centers.get(id)!.x)) - mx, y: 0 }
+      const left = { x: ring.map(id => centers.get(id)!.x).reduce((m, v) => Math.min(m, v), Infinity) - mx, y: 0 }
       let best: Point | null = null, bestScore = score()
       for (let k = 0; k <= 48; k++) {
         const dy = upMost + (downMost - upMost) * (k / 48)

@@ -127,7 +127,7 @@ export default function DemoTutorial({ page, graphEntry, findings, onAsk, onOpen
   const keysFor = (prompt: TutorialPrompt) => prompt.select === 'asset' ? useCase.targets.assetKeys.slice(0, 1) : prompt.select === 'outside' ? outsideKeys(view, useCase).slice(0, 1) : []
   // onBoard: Event Board 에서는 보드의 AI 창으로 보낸다(App askAssistant 와 같은 사건). 단계 함수는 화면을 옮기기 전 렌더의 onAsk 를 쥐고 있어 직접 보낸다
   const askAndWait = async (prompt: TutorialPrompt, onBoard = false) => {
-    const before = getConversation(), last = Math.max(0, ...before.turns.map(t => t.id))
+    const before = getConversation(), last = Math.max(0, before.turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity))
     const keys = keysFor(prompt)
     if (onBoard) window.dispatchEvent(new CustomEvent('aegi:event-board-ai', { detail: { question: prompt.question } }))
     else onAsk(prompt.question, keys.length ? keys : undefined)

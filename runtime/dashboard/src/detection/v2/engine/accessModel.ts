@@ -96,7 +96,7 @@ function scopeRank(provider: string, role: FixtureObject | undefined): number | 
   const raw = role?.canonical.properties.scopes
   const scopes = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : undefined
   if (!table || !scopes) return undefined
-  return Math.max(0, ...scopes.flatMap(s => table.filter(row => new RegExp(row.match).test(s)).map(row => row.rank)))
+  return Math.max(0, scopes.flatMap(s => table.filter(row => new RegExp(row.match).test(s)).map(row => row.rank)).reduce((m, v) => Math.max(m, v), -Infinity))
 }
 
 /** provider 별 역할 이름 → 세기 (capabilities.yaml role_name_rank). Jira 권한 키, Confluence 동작:대상, Salesforce OAuth 승인 */
@@ -114,7 +114,7 @@ function flagRank(provider: string, role: FixtureObject | undefined): number | u
   if (!table || !props) return undefined
   const seen = table.filter(row => row.field.replace(/^properties\./, '') in props)
   if (!seen.length) return undefined
-  return Math.max(0, ...seen.filter(row => props[row.field.replace(/^properties\./, '')] === true).map(row => row.rank))
+  return Math.max(0, seen.filter(row => props[row.field.replace(/^properties\./, '')] === true).map(row => row.rank).reduce((m, v) => Math.max(m, v), -Infinity))
 }
 
 /** 역할 객체 종류 → 세기 (capabilities.yaml role_type_rank). Salesforce 역할 계층 자리(UserRole) 0 */
@@ -135,7 +135,7 @@ export interface RoleContext {
 function grantsRank(provider: string, role: FixtureObject | undefined, context: RoleContext | undefined): number | undefined {
   if (!role || !onto.ROLE_RANK_FROM_GRANTS[provider]?.includes(role.canonical.object_type)) return undefined
   const known = (context?.grantRanks?.() ?? []).filter((r): r is number => r !== undefined)
-  return known.length ? Math.max(...known) : undefined
+  return known.length ? known.reduce((m, v) => Math.max(m, v), -Infinity) : undefined
 }
 
 /** 이름 → 세기. Okta 표준 역할 → Okta 앱 배정 → provider 표 → 이름 순위표(access.ts roleRank) → 권한 요약 문자열 */

@@ -54,7 +54,7 @@ function evaluateOktaPolicy(rules: Norm[]): Record<string, unknown> {
   if (rules.some(r => !(['ACTIVE', 'INACTIVE'] as unknown[]).includes(r.properties.status))) return { status: 'unknown', message: '규칙 활성 상태를 확인할 수 없습니다.', sources: SOURCES.okta }
   const active = rules.filter(r => r.properties.status === 'ACTIVE')
   if (!active.length || active.some(r => !isInt(r.properties.priority))) return { status: 'unknown', message: '활성 규칙 또는 우선순위를 확인할 수 없습니다.', sources: SOURCES.okta }
-  const priority = Math.min(...active.map(r => r.properties.priority as number))
+  const priority = active.map(r => r.properties.priority as number).reduce((m, v) => Math.min(m, v), Infinity)
   const selected = active.filter(r => r.properties.priority === priority)
   if (selected.length !== 1) return { status: 'unknown', message: '최우선 규칙이 여러 개입니다.', sources: SOURCES.okta }
   const r = selected[0]

@@ -51,10 +51,10 @@ export function startsOf(sg: ScenarioGraph, def: ScenarioDef): string[] {
   const out: string[] = []
   for (const [p, slot] of sg.entries()) {
     if (def.start.saas !== ANY && p !== def.start.saas) continue
-    if (def.start.kind === 'person') out.push(...slot.people)
-    if (def.start.kind === 'bot') out.push(...slot.bots)
-    if (def.start.kind === 'group') out.push(...slot.groups.filter(k => k !== EVERYONE && !ix.isTenant(k)))
-    if (def.start.kind === 'everyone') out.push(...slot.groups.filter(k => k === EVERYONE || ix.isTenant(k)))
+    if (def.start.kind === 'person') for (const item of slot.people) out.push(item)
+    if (def.start.kind === 'bot') for (const item of slot.bots) out.push(item)
+    if (def.start.kind === 'group') for (const item of slot.groups.filter(k => k !== EVERYONE && !ix.isTenant(k))) out.push(item)
+    if (def.start.kind === 'everyone') for (const item of slot.groups.filter(k => k === EVERYONE || ix.isTenant(k))) out.push(item)
   }
   return [...new Set(out)]
 }
