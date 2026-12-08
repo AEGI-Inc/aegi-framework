@@ -13,7 +13,11 @@ export interface ServicePath {
   source_relation_keys:string[]
   conditions:{execution_status:string;workspace?:string;channel?:string}
 }
+const servicePathsCache = new WeakMap<GraphStore | GraphStoreV2, ServicePath[]>()
+
 export function persistedServicePaths(graph:GraphStore|GraphStoreV2):ServicePath[]{
+  const cached=servicePathsCache.get(graph)
+  if(cached)return cached
   const paths:ServicePath[]=[],seen=new Set<string>()
   for(const o of graph.objectsByKey.values()){
     if(o.canonical.properties.presentation_role!=='intermediary')continue
@@ -24,5 +28,6 @@ export function persistedServicePaths(graph:GraphStore|GraphStoreV2):ServicePath
       paths.push(p as ServicePath);seen.add(p.id)
     }
   }
+  servicePathsCache.set(graph,paths)
   return paths
 }
