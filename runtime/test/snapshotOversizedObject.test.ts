@@ -77,7 +77,7 @@ test('관찰 기록이 쌓여 넘친 객체는 빼지 않고 기록을 줄여 �
   const stored = JSON.parse(String(row.at(-1)))
   const obs = stored.canonical.source.observations as Array<{ collected_at: string; record: string }>
   assert.equal(stored.canonical.source.observations_omitted, t.omitted)
-  // 수집 시각마다 하나는 남는다(시각이 하나뿐인지 보는 판정이 바뀌지 않게). 오래된 시각의 기록은 하나뿐이었다
+  // 가장 이른 기록이 남아 시각 두 개가 모두 남는다(시각이 하나뿐인지 보는 판정이 바뀌지 않게). 오래된 시각의 기록은 하나뿐이었다
   assert.deepEqual([...new Set(obs.map(o => o.collected_at))].sort(), ['2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z'])
   // 원래 순서를 지킨다
   const idx = obs.map(o => Number(o.record.slice(5)))
@@ -88,6 +88,34 @@ test('관찰 기록이 쌓여 넘친 객체는 빼지 않고 기록을 줄여 �
   const bundle = bundleWithoutObjects({ objects: [small, obj, big] }, dropped, trimmed) as { objects: any[] }
   assert.deepEqual(bundle.objects.map(o => o.fixture_key), ['microsoft:ServicePrincipal:small', 'atlassian:Group:everyone'])
   assert.deepEqual(bundle.objects[1], stored)
+})
+
+test('기록마다 수집 시각이 달라도(응답 쪽마다 찍힘) 줄여서 남기고, 최신 시각과 「시각이 여럿」은 그대로다', () => {
+  // 수집기는 응답 쪽마다 collected_at 을 찍는다(collect/lib/runner.ts 의 self.now()). 그래서 실제 기록은 시각이 거의 다 다르다.
+  // 시각 순서를 원래 순서와 어긋나게 섞는다
+  const base = Date.parse('2026-12-08T00:00:00Z')
+  const obj = crowded(6000)
+  obj.canonical.source.observations.forEach((o, i) => { o.collected_at = new Date(base + ((i * 7919) % 6000) * 1000 + i % 1000).toISOString() })
+  const all = obj.canonical.source.observations.map(o => o.collected_at)
+  const c = { ...computed(), files: { ...computed().files, objects: [obj] } } as unknown as ComputedSnapshot
+  const rows = snapshotRows(c)
+  const { dropped, trimmed } = fitOversizedObjects(rows, 's')
+  assert.deepEqual(dropped, [])
+  assert.equal(trimmed.length, 1)
+  assert.ok(trimmed[0]!.kept > 100 && trimmed[0]!.omitted > 0)
+  const stored = JSON.parse(String(rows.snap_objects.rows[0]!.at(-1)))
+  const obs = stored.canonical.source.observations as Array<{ collected_at: string; record: string }>
+  const times = obs.map(o => o.collected_at)
+  // 최신 수집 시각(최댓값을 읽는 곳)과 가장 이른 시각이 남는다. 그래서 「시각이 하나뿐인가」도 그대로 「아니오」다
+  assert.equal(times.reduce((a, b) => a > b ? a : b), all.reduce((a, b) => a > b ? a : b))
+  assert.equal(times.reduce((a, b) => a < b ? a : b), all.reduce((a, b) => a < b ? a : b))
+  // 맨 앞 기록(observations[0] 을 읽는 곳)도 그대로다
+  assert.equal(obs[0]!.record, 'acct-0')
+  // 남긴 나머지는 늦은 기록들이다: 뺀 기록 중 어떤 것도 남긴 기록(꼭 남기는 셋 말고)보다 늦지 않다
+  const keptSet = new Set(obs.map(o => o.record))
+  const omittedMax = obj.canonical.source.observations.filter(o => !keptSet.has(o.record)).map(o => o.collected_at).reduce((a, b) => a > b ? a : b)
+  const keptSorted = [...times].sort()
+  assert.ok(keptSorted[2]! >= omittedMax)
 })
 
 test('관찰 기록을 줄인 객체도 게시가 끝까지 가고 번들 비교를 지난다', async () => {

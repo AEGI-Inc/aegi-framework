@@ -203,26 +203,26 @@ export interface TrimmedObject { id: string; bytes: number; kept: number; omitte
 /**
  * 관찰 기록(canonical.source.observations)을 줄여 행을 한도 안에 넣는다. 같은 객체가 호출 인자만 다른 응답마다 한 건씩 붙어
  * 상한 없이 쌓이므로(예: 모든 계정이 속한 그룹), 객체를 통째로 빼는 대신 최근 기록만 남긴다.
- * 남기는 것: collected_at 이 늦은 순서로 들어가는 만큼, 그리고 수집 시각마다 하나씩(시각이 하나뿐인지 보는 판정이 바뀌지 않게).
+ * 꼭 남기는 것: 가장 늦은 기록(최신 수집 시각), 가장 이른 기록(시각이 하나뿐인지 보는 판정이 바뀌지 않게), 맨 앞 기록(observations[0] 을 읽는 곳).
+ * 수집 시각은 응답 쪽마다 찍혀 기록마다 다른 것이 보통이라, 시각마다 하나씩 남기면 줄일 수 없다. 나머지는 늦은 순서로 들어가는 만큼 남긴다.
  * 남긴 기록은 원래 순서를 지킨다. 뺀 건수는 canonical.source.observations_omitted 에 둔다. 줄여도 넘으면 null
  */
 function trimObservations(o: any, snapshotId: string, row: unknown[]): { row: unknown[]; kept: number; omitted: number; object: any } | null {
   const obs = o?.canonical?.source?.observations
   if (!Array.isArray(obs) || obs.length < 2) return null
   const order = obs.map((x: any, i: number) => i).sort((a: number, b: number) => String(obs[b]?.collected_at ?? '').localeCompare(String(obs[a]?.collected_at ?? '')) || a - b)
-  const perTime = new Map<string, number>()
-  for (const i of order) { const t = String(obs[i]?.collected_at ?? ''); if (!perTime.has(t)) perTime.set(t, i) }
+  const must = new Set<number>([order[0], order[order.length - 1], 0])
   const build = (k: number) => {
-    const keep = new Set<number>(perTime.values())
-    for (const i of order) { if (keep.size >= Math.max(k, perTime.size)) break; keep.add(i) }
+    const keep = new Set<number>(must)
+    for (const i of order) { if (keep.size >= Math.max(k, must.size)) break; keep.add(i) }
     const kept = obs.filter((_: unknown, i: number) => keep.has(i))
     const object = { ...o, canonical: { ...o.canonical, source: { ...o.canonical.source, observations: kept, observations_omitted: obs.length - kept.length } } }
     const next = [...row]; next[next.length - 1] = JSON.stringify(object)
     return { row: next, kept: kept.length, omitted: obs.length - kept.length, object }
   }
   const fits = (r: unknown[]) => rowBytes([snapshotId, ...r]) <= MAX_ROW_BYTES
-  if (!fits(build(perTime.size).row)) return null
-  let lo = perTime.size, hi = obs.length - 1
+  if (!fits(build(must.size).row)) return null
+  let lo = must.size, hi = obs.length - 1
   while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(build(mid).row)) lo = mid; else hi = mid - 1 }
   return build(lo)
 }
