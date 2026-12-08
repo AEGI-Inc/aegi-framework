@@ -409,6 +409,30 @@ function hasAdminRole(key: string, graph: GraphStoreV2): boolean {
   }))
 }
 
+interface HumanPrincipal { obj: FixtureObject; tenant: string | undefined; admin: () => boolean }
+const humanPrincipalCache = new WeakMap<GraphStoreV2, Map<string, HumanPrincipal[]>>()
+
+/**
+ * SaaS 하나의 사람 계정 목록(순서는 objectsByProvider 그대로). 그래프마다 한 번만 만든다.
+ * 관리자 차지(expandTakeover)가 자격증명·역할마다 객체 전체를 다시 훑으면 큰 테넌트에서 관리자 자격증명 하나에 수십 초가 걸린다
+ */
+function humanPrincipals(graph: GraphStoreV2, provider: Provider): HumanPrincipal[] {
+  let byProvider = humanPrincipalCache.get(graph)
+  if (!byProvider) humanPrincipalCache.set(graph, byProvider = new Map())
+  let list = byProvider.get(provider)
+  if (!list) {
+    list = []
+    for (const obj of graph.objectsByProvider.get(provider) ?? []) {
+      if (!obj.canonical.interfaces.includes('Principal')) continue
+      if (principalKind(obj) !== 'human') continue
+      let admin: boolean | undefined
+      list.push({ obj, tenant: tenantOf(obj), admin: () => admin ??= hasAdminRole(obj.fixture_key, graph) })
+    }
+    byProvider.set(provider, list)
+  }
+  return list
+}
+
 /** 자격증명의 주인. 계정(authenticates_with) → 앱(owned_by) 순으로 본다 */
 export function credentialOwner(credKey: string, graph: GraphStoreV2): { key: string; kind: 'holder' | 'owner_app'; relationKey?: string } | null {
   const holder = (graph.incomingRelationsByObject.get(credKey) ?? []).find(r => r.relationType === 'authenticates_with')
@@ -504,6 +528,9 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   const expanded = new Map<string, State>()
   const queue: State[] = []
   let truncated = false
+  // 같은 컨테이너를 같은 확실성·수준·깊이로 다시 펼쳐도 더 나은 경로가 나오지 않아 노드가 바뀌지 않는다(reach 의 better).
+  // 차지한 계정 수백 개가 같은 앱·조직을 받았을 때 그 아래 전체를 계정마다 다시 걷지 않게 한다
+  const expandedContents = new Set<string>()
 
   if (!isActiveCredential(cred)) notes.push({ code: 'credential_inactive', objectKey: credKey })
 
@@ -731,6 +758,9 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
 
   /** 폴더 권한은 안의 파일로 내려간다 */
   function expandContents(containerKey: string, level: BlastLevel, certainty: BlastCertainty, depth: number, viaRelation: string) {
+    const memo = `${containerKey} ${certainty} ${level} ${depth}`
+    if (expandedContents.has(memo)) return
+    expandedContents.add(memo)
     const stack: Array<[string, number]> = [[containerKey, depth]]
     const seen = new Set<string>([containerKey])
     while (stack.length) {
@@ -781,15 +811,15 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   /** 조직 관리자 역할로 다른 계정을 초기화해 차지한다 */
   function expandTakeover(adminKey: string, tenant: FixtureObject, scope: 'all' | 'non_admin', viaRel: ResolvedRelation, state: State) {
     const provider = tenant.canonical.provider
-    for (const obj of graph.objectsByProvider.get(provider) ?? []) {
-      if (obj.fixture_key === adminKey || obj.fixture_key === state.key) continue
-      if (!obj.canonical.interfaces.includes('Principal')) continue
-      if (principalKind(obj) !== 'human') continue
-      const t = tenantOf(obj)
-      if (t && t !== tenant.fixture_key) continue
-      if (scope === 'non_admin' && hasAdminRole(obj.fixture_key, graph)) continue
-      if (reach({ from: adminKey, to: obj.fixture_key, kind: 'takeover', certainty: state.certainty, level: 'use', throughKey: tenant.fixture_key, relationKeys: [viaRel.relationKey] }, state.depth + 2, true)) {
-        control({ key: obj.fixture_key, cap: FULL, certainty: state.certainty, weak: state.weak, depth: state.depth + 2 })
+    for (const h of humanPrincipals(graph, provider)) {
+      const key = h.obj.fixture_key
+      // 노드 상한이 찬 뒤에는 새 노드를 더하지 못한다. 이미 닿은 노드만 본다
+      if (truncated && !nodes.has(key)) continue
+      if (key === adminKey || key === state.key) continue
+      if (h.tenant && h.tenant !== tenant.fixture_key) continue
+      if (scope === 'non_admin' && h.admin()) continue
+      if (reach({ from: adminKey, to: key, kind: 'takeover', certainty: state.certainty, level: 'use', throughKey: tenant.fixture_key, relationKeys: [viaRel.relationKey] }, state.depth + 2, true)) {
+        control({ key, cap: FULL, certainty: state.certainty, weak: state.weak, depth: state.depth + 2 })
       }
     }
   }
