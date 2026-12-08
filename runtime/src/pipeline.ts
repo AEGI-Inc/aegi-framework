@@ -477,6 +477,22 @@ export async function collectAndPublish(
   const failedPublishProviders = new Map<string, string>()
   const failedLogPublishProviders = new Map<string, string>()
   const failedLogCalls = new Set<string>()
+  // 이전 세션에서 검증 오류로 게시를 막았던 실행. 다시 시작한 뒤에도 그 실행은 합치지 않는다
+  const blockedRunCalls = new Set<string>()
+  for (const f of readPublishFailures()) for (const id of f.call_ids) blockedRunCalls.add(failedRunCallKey(f.run_id, f.provider, id))
+  // 직전 게시에 함께 합쳤던 이전 실행. 검증 오류의 원인이 이번 수집인지 이전 실행인지 가를 때 쓴다
+  let lastMergedOlder: Array<{ provider: string; runId: string }> = []
+  // 게시에 성공한 적이 있는 실행. 원인 후보에서 뺀다
+  const publishedRuns = new Set(readPublishedRuns().map(r => publishedRunKey(r.run_id, r.provider)))
+  const rememberFailure = (run: RunRecord, provider: string, stage: PublishFailureRecord['stage'], reason: string): void => {
+    const callIds = run.calls.filter(c => c.provider === provider).map(c => c.call_id)
+    for (const id of callIds) blockedRunCalls.add(failedRunCallKey(run.run_id, provider, id))
+    try {
+      recordPublishFailure({ run_id: run.run_id, provider, call_ids: callIds, stage, reason, recorded_at: new Date().toISOString() })
+    } catch (err) {
+      log(`경고: 게시 실패 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
+    }
+  }
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
 
@@ -498,9 +514,11 @@ export async function collectAndPublish(
       {
         excludeProviders: failedPublishProviders.size ? new Set(failedPublishProviders.keys()) : undefined,
         excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
+        excludeRunCalls: blockedRunCalls.size ? blockedRunCalls : undefined,
         excludeRunIds: pendingRunIds,
       },
     )
+    lastMergedOlder = latestMerged?.added ?? []
     let res: PublishResult
     let publishedRunId: string
     if (latestMerged) {
@@ -515,6 +533,18 @@ export async function collectAndPublish(
     lastPublishedSnapId = res.snapshotId
     lastResult = res
     log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
+    const nowPublished = [
+      ...sessionRuns.flatMap(r => [...new Set(r.calls.map(c => c.provider))].map(provider => ({ run_id: r.run_id, provider }))),
+      ...lastMergedOlder.map(o => ({ run_id: o.runId, provider: o.provider })),
+    ].filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
+    if (nowPublished.length) {
+      for (const r of nowPublished) publishedRuns.add(publishedRunKey(r.run_id, r.provider))
+      try {
+        recordPublishedRuns(nowPublished)
+      } catch (err) {
+        log(`경고: 게시 성공 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
+      }
+    }
     try {
       if (prevSnapId && prevSnapId !== res.snapshotId) {
         await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
@@ -608,6 +638,44 @@ export async function collectAndPublish(
     return stageCollected
   }
 
+  /**
+   * 검증 오류로 SaaS 하나의 게시가 막혔을 때 원인 실행을 가린다. 함께 합친 이전 실행이 없거나 모두 게시된 적이 있으면
+   * 이번 수집을 원인으로 기록하고 false. 게시된 적이 없는 이전 실행이 있으면 빼고 한 번 더 게시해, 되면 true
+   */
+  const retryWithoutOlder = async (
+    stageLabel: '1단계' | '2단계',
+    provider: string,
+    run: RunRecord,
+    msg: string,
+    pendingRunIds?: ReadonlySet<string>,
+  ): Promise<boolean> => {
+    if (!isValidationFailure(msg)) return false
+    // 게시에 성공한 적이 있는 이전 실행은 원인 후보가 아니다
+    const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
+    if (!older.length) {
+      rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
+      return false
+    }
+    // 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
+    const all = readRuns()
+    const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
+      .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
+      .filter(k => !blockedRunCalls.has(k))
+    for (const k of keys) blockedRunCalls.add(k)
+    try {
+      log(`${provider} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
+      await publishSession(stageLabel, provider, pendingRunIds)
+      // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
+      const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
+      if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
+      return true
+    } catch (retryErr) {
+      if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+      for (const k of keys) blockedRunCalls.delete(k)
+      return false
+    }
+  }
+
   const publishStageBatch = async (
     stageLabel: '1단계' | '2단계',
     stageCollected: Array<{ provider: string; run: RunRecord }>,
@@ -623,6 +691,7 @@ export async function collectAndPublish(
       if (stageCollected.length === 1) {
         const onlyItem = stageCollected[0]!
         const msg = err instanceof Error ? err.message : String(err)
+        if (await retryWithoutOlder(stageLabel, onlyItem.provider, onlyItem.run, msg)) return
         if (stageLabel === '2단계' && completedConfigProviders.has(onlyItem.provider)) {
           log(`경고: ${onlyItem.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
           failedLogPublishProviders.set(onlyItem.provider, msg)
@@ -656,6 +725,7 @@ export async function collectAndPublish(
       } catch (err) {
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
         const msg = err instanceof Error ? err.message : String(err)
+        if (await retryWithoutOlder(stageLabel, item.provider, item.run, msg, pendingRunIds)) continue
         if (stageLabel === '2단계' && completedConfigProviders.has(item.provider)) {
           log(`경고: ${item.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
           failedLogPublishProviders.set(item.provider, msg)
@@ -804,6 +874,70 @@ export function mergePhaseRuns(
 
 const SLACK_AUDIT_DEPENDENT_CALLS = new Set(['SL-13', 'SL-15'])
 
+/** 검증 오류로 게시를 막은 수집 실행의 기록. 프로세스를 다시 시작해도 그 실행의 해당 호출은 다음 게시에 합치지 않는다 */
+export interface PublishFailureRecord {
+  run_id: string
+  provider: string
+  call_ids: string[]
+  stage: 'config' | 'log' | 'older'
+  reason: string
+  recorded_at: string
+}
+
+const publishFailuresFile = () => path.join(DATA_DIR, 'publish-failures.json')
+export const failedRunCallKey = (runId: string, provider: string, callId: string) => `${runId}\0${provider}\0${callId}`
+/** 정규화 검증 단계가 던지는 오류(`IM Profile validation failed`·`Lineage validation failed`)만 기록한다. 그 밖의 게시 오류는 다음 수집에서 다시 시도한다 */
+const isValidationFailure = (msg: string) => /validation failed/i.test(msg)
+
+/** 저장된 게시 실패 기록. 원본 실행 기록이 지워진 것은 버린다. 파일이 없거나 깨졌으면 빈 목록 */
+export function readPublishFailures(): PublishFailureRecord[] {
+  let list: unknown
+  try {
+    list = JSON.parse(fs.readFileSync(publishFailuresFile(), 'utf8'))?.failures
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list.filter((f): f is PublishFailureRecord =>
+    typeof f?.run_id === 'string' && typeof f?.provider === 'string' && Array.isArray(f?.call_ids) &&
+    fs.existsSync(path.join(COLLECTED_DIR, 'runs', `${f.run_id}.json`)))
+}
+
+const publishedRunKey = (runId: string, provider: string) => `${runId}\0${provider}`
+
+/** 게시에 성공한 적이 있는 실행(실행 ID·SaaS). 검증 오류가 났을 때 원인 후보에서 뺀다 */
+function readPublishedRuns(): Array<{ run_id: string; provider: string }> {
+  let list: unknown
+  try {
+    list = JSON.parse(fs.readFileSync(publishFailuresFile(), 'utf8'))?.published
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list.filter((f): f is { run_id: string; provider: string } =>
+    typeof f?.run_id === 'string' && typeof f?.provider === 'string' &&
+    fs.existsSync(path.join(COLLECTED_DIR, 'runs', `${f.run_id}.json`)))
+}
+
+function writePublishState(failures: PublishFailureRecord[], published: Array<{ run_id: string; provider: string }>): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.writeFileSync(publishFailuresFile(), JSON.stringify({ version: 1, failures, published }, null, 2))
+}
+
+function recordPublishFailure(rec: PublishFailureRecord): void {
+  const failures = [...readPublishFailures().filter(f => !(f.run_id === rec.run_id && f.provider === rec.provider)), rec]
+  writePublishState(failures, readPublishedRuns())
+}
+
+function recordPublishedRuns(runs: Array<{ run_id: string; provider: string }>): void {
+  const seen = new Set<string>()
+  const published = [...readPublishedRuns(), ...runs].filter(r => {
+    const k = publishedRunKey(r.run_id, r.provider)
+    return seen.has(k) ? false : (seen.add(k), true)
+  })
+  writePublishState(readPublishFailures(), published)
+}
+
 /**
  * 이번에 받지 못한 호출은 이전 실행에서 보완한다. 중단된 설정 수집은 이전의 완료된 설정을 덮지 않는다.
  * - 완료된 실행을 우선하고, 비정상 종료된 실행은 기록된 원본이 있는 호출만 가져온다.
@@ -818,6 +952,8 @@ export function mergeLatestRuns(
   opts: {
     excludeProviders?: ReadonlySet<string> | string[]
     excludeCalls?: ReadonlySet<string> | string[]
+    /** 게시를 막았던 실행의 호출(`failedRunCallKey`). 그 실행에서는 고르지 않고 더 이전 실행을 찾는다 */
+    excludeRunCalls?: ReadonlySet<string>
     excludeRunIds?: ReadonlySet<string>
   } = {},
 ): { root: string; runId: string; added: Array<{ provider: string; runId: string }> } | null {
@@ -829,6 +965,7 @@ export function mergeLatestRuns(
     : new Set(opts.excludeCalls ?? [])
   const usable = (c: RunRecord['calls'][number]) => c.completeness === 'full' || c.completeness === 'partial'
   const callKey = (provider: string, callId: string) => `${provider}\0${callId}`
+  const blocked = (runId: string, provider: string, callId: string) => Boolean(opts.excludeRunCalls?.has(failedRunCallKey(runId, provider, callId)))
 
   const interruptedSettings = new Set(run.calls.filter(c => (c.completeness === 'partial' || c.completeness === 'skipped') &&
     !AUDIT_LOG_CALL_IDS.has(c.call_id) && c.reasons?.some(reason =>
@@ -872,14 +1009,14 @@ export function mergeLatestRuns(
   if (!excluded.has('slack') && !excludedCalls.has('slack:SL-11') && !covered.has(callKey('slack', 'SL-11'))) {
     for (const older of candidateRuns) {
       const sl11 = older.calls.find(c => c.provider === 'slack' && c.call_id === 'SL-11' && usable(c))
-      if (!sl11 || !hasCallRaw(older.run_id, 'slack', 'SL-11')) continue
+      if (!sl11 || blocked(older.run_id, 'slack', 'SL-11') || !hasCallRaw(older.run_id, 'slack', 'SL-11')) continue
       slackAuditRunId = older.run_id
       covered.add(callKey('slack', 'SL-11'))
       picked.push({ provider: 'slack', call: addInterrupted(sl11, older), run: older })
       for (const depId of SLACK_AUDIT_DEPENDENT_CALLS) {
         covered.add(callKey('slack', depId))
         const dep = older.calls.find(c => c.provider === 'slack' && c.call_id === depId && usable(c))
-        if (dep && hasCallRaw(older.run_id, 'slack', depId)) {
+        if (dep && !blocked(older.run_id, 'slack', depId) && hasCallRaw(older.run_id, 'slack', depId)) {
           picked.push({ provider: 'slack', call: addInterrupted(dep, older), run: older })
         }
       }
@@ -898,7 +1035,7 @@ export function mergeLatestRuns(
       const key = callKey(c.provider, c.call_id)
       if (excluded.has(c.provider) || excludedCalls.has(`${c.provider}:${c.call_id}`) || covered.has(key) || !usable(c)) continue
       if (interruptedSettings.has(key) && (c.completeness !== 'full' || !older.finished_at)) continue
-      if (!hasCallRaw(older.run_id, c.provider, c.call_id)) continue
+      if (blocked(older.run_id, c.provider, c.call_id) || !hasCallRaw(older.run_id, c.provider, c.call_id)) continue
       covered.add(key)
       picked.push({ provider: c.provider, call: addInterrupted(c, older), run: older })
     }
