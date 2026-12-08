@@ -416,7 +416,7 @@ test('M365-03·04: 사용자·그룹별 조회를 M365_FANOUT_CONCURRENCY 개씩
   assert.equal(new Set(seen.urls).size, seen.urls.length)
 })
 
-test('M365: 사용자별 조회(M365-03)는 맨 뒤에 돌아서, 시간 상한에 걸려도 그룹, 앱, 서비스 주체는 먼저 받는다', async () => {
+test('M365: 사용자마다 도는 무거운 호출(15, 29, 03)은 맨 뒤에 돌아서, 시간 상한에 걸려도 관계와 정책 호출은 먼저 받는다', async () => {
   // 인증 수단 조회 하나가 10분 걸리는 것처럼 시계를 돌린다. 상한은 30분
   let nowMs = Date.UTC(2026, 8, 27, 0, 0, 0)
   const deadline = new Date(nowMs + 30 * 60_000)
@@ -433,14 +433,16 @@ test('M365: 사용자별 조회(M365-03)는 맨 뒤에 돌아서, 시간 상한�
     creds: new Credentials({ M365_TENANT_ID: 'tenant-1', M365_CLIENT_ID: 'client-1', M365_CLIENT_SECRET: 'fake-secret' }, '/'),
     transport,
   }
-  const ids = ['M365-02', 'M365-03', 'M365-04', 'M365-05', 'M365-06']
+  // 호출은 정의 순서대로 돈다. 로그 호출(src/pipeline.ts 의 AUDIT_LOG_CALL_IDS)을 뺀 설정 호출 목록 전체에서 무거운 호출 셋이 맨 뒤여야 한다
+  const LOG = new Set(['M365-16', 'M365-17'])
+  const configIds = microsoftCalls(ctx).map(c => c.id).filter(id => !LOG.has(id))
+  assert.deepEqual(configIds.slice(-3), ['M365-15', 'M365-29', 'M365-03'])
+  const ids = ['M365-02', 'M365-03', 'M365-04', 'M365-05', 'M365-06', 'M365-07', 'M365-08', 'M365-11', 'M365-14']
   const calls = microsoftCalls(ctx).filter(c => ids.includes(c.id))
-  // 호출은 정의 순서대로 돈다. M365-03 이 고른 호출 가운데 마지막이어야 한다
-  assert.equal(calls.at(-1)!.id, 'M365-03')
   const runner = new Runner({ store: new CollectStore(null, 'run-m365-order'), http: new HttpLayer({ transport, retryDelayMs: 0, now: () => nowMs }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date(nowMs), deadline, timeLimitMinutes: 30 })
   const run = await runner.runAll(calls, {})
   const byId = new Map(run.calls.map(c => [c.call_id, c]))
-  for (const id of ['M365-02', 'M365-04', 'M365-05', 'M365-06']) assert.equal(byId.get(id)?.completeness, 'full', `${id}: ${byId.get(id)?.reasons.join('; ')}`)
+  for (const id of ['M365-02', 'M365-04', 'M365-05', 'M365-06', 'M365-07', 'M365-08', 'M365-11', 'M365-14']) assert.equal(byId.get(id)?.completeness, 'full', `${id}: ${byId.get(id)?.reasons.join('; ')}`)
   const m03 = byId.get('M365-03')!
   assert.notEqual(m03.completeness, 'full')
   assert.ok(m03.reasons.some(r => r.startsWith('time_limit:')), m03.reasons.join('; '))
