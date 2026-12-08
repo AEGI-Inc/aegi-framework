@@ -92,6 +92,8 @@ runtime_rules:
         require: [source, target]
         properties:
           secret_name: $item
+          # 잡에 environment 가 있으면 같은 이름의 환경 비밀이 저장소 비밀보다 먼저 쓰인다. 어느 쪽인지 정의만으로 모른다
+          environments: workflow_definition.environments
           via:
             const: github.workflow_definition.secret_refs
       - type: triggered_by
