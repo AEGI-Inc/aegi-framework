@@ -116,8 +116,33 @@ const isGoogleRequest = (req: HttpRequest): boolean => /^https:\/\/[^/]*\.google
 
 export const NETWORK_RETRY_DELAYS_SECONDS = [1, 2, 4, 8, 16, 30] as const
 
+const hostOf = (url: string): string => { try { return new URL(url).host } catch { return url } }
+
 export class HttpLayer {
+  /**
+   * 호스트마다 이 시각(ms)까지 보내지 않는다. 한 요청이 한도 응답(429 등)을 받으면 같은 호스트로 가는 다른 요청도 그때까지 기다린다.
+   * 한도는 앱·테넌트 단위라, 동시에 보내는 요청이 각자 따로 기다리면 나머지가 계속 보내 같은 한도에 다시 걸리고 재시도 횟수를 다 쓴다
+   */
+  private holdUntil = new Map<string, number>()
+
   constructor(private opts: HttpLayerOptions) {}
+
+  /** 한도 응답을 받은 호스트를 ms 동안 막는다. 이미 더 늦게까지 막혀 있으면 그대로 둔다 */
+  private hold(url: string, ms: number): void {
+    const host = hostOf(url)
+    const until = Date.now() + ms
+    if (until > (this.holdUntil.get(host) ?? 0)) this.holdUntil.set(host, until)
+  }
+
+  /** 호스트가 막혀 있으면 풀릴 때까지 기다린다 */
+  private async ready(url: string): Promise<void> {
+    const host = hostOf(url)
+    for (;;) {
+      const ms = (this.holdUntil.get(host) ?? 0) - Date.now()
+      if (ms <= 0) return
+      await sleep(ms)
+    }
+  }
 
   async send(url: string, auth: Auth | null, options: SendOptions = {}): Promise<HttpResponse> {
     const method = options.method ?? 'GET'
@@ -131,6 +156,7 @@ export class HttpLayer {
     for (;;) {
       let req: HttpRequest
       let res: HttpResponse
+      await this.ready(url)
       try {
         // 토큰 교환도 auth.headers() 안에서 일어난다. 그 연결 끊김도 같이 다시 시도한다
         const baseHeaders: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
@@ -153,14 +179,14 @@ export class HttpLayer {
       // Google 의 한도 403 은 429 처럼 기다렸다 다시 보낸다 (헤더가 없어 지수 백오프)
       if (isGoogleRequest(req) && isGoogleRateLimitResponse(res) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
-        await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
+        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue
       }
       const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
       const is403RateLimit = res.status === 403 && (res.headers['x-ratelimit-remaining'] === '0' || res.headers['retry-after'] !== undefined)
       if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (options.maxRetry429 ?? this.opts.maxRetry429 ?? 8)) {
         rateRetries++
-        await sleep(rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
+        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
         continue
       }
       if (res.status >= 500 && !awsThrottle && serverRetries < 3) {

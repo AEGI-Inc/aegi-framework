@@ -416,6 +416,38 @@ test('M365-03·04: 사용자·그룹별 조회를 M365_FANOUT_CONCURRENCY 개씩
   assert.equal(new Set(seen.urls).size, seen.urls.length)
 })
 
+test('한도 응답(429)을 받으면 같은 호스트로 가는 다른 요청도 풀릴 때까지 기다린다', async () => {
+  // a.test 는 다섯 번째 요청부터 60ms 동안 오는 요청에 바로 429 를 준다. Retry-After 1 은 retryDelayMs 100 이라 100ms 다.
+  // 응답 시간을 요청마다 달리해 네 작업이 서로 엇갈려 보내게 한다
+  let n = 0
+  let closedUntil = 0
+  let limited = 0
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (u.host !== 'a.test') return json(200, { ok: true })
+    const arrived = Date.now()
+    if (++n === 5) closedUntil = arrived + 60
+    if (arrived < closedUntil) { limited++; return json(429, {}, { 'retry-after': '1' }) }
+    await new Promise(r => setTimeout(r, 4 + (Number(u.pathname.split('/').pop()) % 4) * 6))
+    return json(200, { ok: true })
+  }
+  const http = new HttpLayer({ transport, retryDelayMs: 100 })
+  const done: number[] = []
+  const other: number[] = []
+  const started = Date.now()
+  let otherDoneAt = 0
+  await Promise.all([
+    mapLimit(Array.from({ length: 20 }, (_, i) => i), 4, async i => { const res = await http.send(`https://a.test/items/${i}`, null); if (res.status === 200) done.push(i) }),
+    // 다른 호스트는 막히지 않는다
+    mapLimit(Array.from({ length: 8 }, (_, i) => i), 4, async i => { const res = await http.send(`https://b.test/items/${i}`, null); if (res.status === 200) other.push(i) }).then(() => { otherDoneAt = Date.now() }),
+  ])
+  assert.equal(done.length, 20)
+  assert.equal(other.length, 8)
+  assert.ok(otherDoneAt - started < 60, `다른 호스트가 같이 기다렸다: ${otherDoneAt - started}ms`)
+  // 따로 기다리면 나머지 작업이 닫힌 동안 계속 보내 429 를 더 받는다
+  assert.equal(limited, 1)
+})
+
 test('M365: 사용자마다 도는 무거운 호출(15, 29, 03)은 맨 뒤에 돌아서, 시간 상한에 걸려도 관계와 정책 호출은 먼저 받는다', async () => {
   // 인증 수단 조회 하나가 10분 걸리는 것처럼 시계를 돌린다. 상한은 30분
   let nowMs = Date.UTC(2026, 8, 27, 0, 0, 0)
