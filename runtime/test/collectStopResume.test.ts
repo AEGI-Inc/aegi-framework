@@ -1079,3 +1079,51 @@ test('15. replayable: (가) transform 호출 재요청, (나) 내용 키 지문�
   assert.equal(c03.record_count, 3)
   assert.ok(c03.notes.includes('replayed:2'))
 })
+
+test('16. 재생과 새로 받는 토큰: 고정 지문(replayIdentity)이 있으면 토큰이 바뀌어도 자기 쪽을 재생하고, 지문이 다르면 재생하지 않는다', async () => {
+  const outDir = fs.mkdtempSync(path.join(tmpRoot, 't16-'))
+  const URL_ME = 'https://gmail.example.test/users/me/settings'
+  const users = ['u1@test', 'u2@test', 'u3@test', 'u4@test']
+  let gen = 1
+  let tenant = 'tenant-a'
+  // 실행마다 토큰 값이 달라지고(gen), 지문은 테넌트와 사용자로만 정해진다
+  const as = (u: string) => ({
+    ref: 'CRED-T-01',
+    replayIdentity: `${tenant}|${u}`,
+    headers: async () => ({ Authorization: `Bearer tok:${u}:${gen}` }),
+  })
+  const live: string[] = []
+  const transport = async (req: HttpRequest): Promise<HttpResponse> => {
+    const u = String(req.headers.Authorization).replace('Bearer tok:', '').split(':')[0]!
+    live.push(u)
+    // 응답이 요청 순서와 다르게 도착한다
+    await new Promise(r => setTimeout(r, u === 'u1@test' ? 40 : 2))
+    return { status: 200, headers: {}, body: { owner: u } }
+  }
+  let stop = false
+  const got = new Map<string, any>()
+  const calls = (): CallDef[] => [
+    { id: 'T-01', provider: 'gws', title: '사용자별 설정', credential: 'CRED-T-01', run: async api => {
+      await Promise.all(users.map(async u => { got.set(u, await api.get({ url: URL_ME, auth: as(u), params: { user: u } })) }))
+    } },
+    { id: 'T-02', provider: 'gws', title: '뒤 호출', credential: 'CRED-T-01', run: async api => { stop = true; await api.get({ url: 'https://example.test/after', auth: as('u1@test') }) } },
+  ] as CallDef[]
+  const period = { since: '2026-12-01T00:00:00Z', until: '2026-12-07T00:00:00Z' }
+  const run = (id: string, resumeFromRunId?: string) => new Runner({
+    store: new CollectStore(outDir, id), http: new HttpLayer({ transport, retryDelayMs: 0 }), period, shouldStop: () => id === 'run-1' && stop, resumeFromRunId,
+  }).runAll(calls(), {})
+
+  const r1 = await run('run-1')
+  assert.equal(r1.ended, 'stopped')
+
+  // 2차: 토큰만 새로 받음 → 네 사용자 모두 재생, 각자 자기 응답
+  stop = false; gen = 2; live.length = 0; got.clear()
+  await run('run-2', 'run-1')
+  for (const u of users) assert.equal(got.get(u)?.owner, u, `${u} 가 받은 응답`)
+  assert.deepEqual(live, ['u1@test'], '사용자별 호출은 다시 보내지 않고 뒤 호출만 보낸다')
+
+  // 3차: 지문이 다른 자격 증명(다른 테넌트) → 재생 없음
+  gen = 3; tenant = 'tenant-b'; live.length = 0; got.clear()
+  await run('run-3', 'run-2')
+  assert.equal(live.filter(u => users.includes(u)).length >= users.length, true, '다른 자격 증명이면 모두 새로 받는다')
+})
