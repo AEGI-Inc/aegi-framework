@@ -244,7 +244,8 @@ export function authorityScopes(objectKey: string, graph: GraphStoreV2, depth = 
       out.push(key)
       const obj = objectOf(key, graph)
       for (const rel of graph.outgoingRelationsByObject.get(key) ?? []) if (rel.relationType === 'contained_in') next.push(rel.targetKey)
-      next.push(...refValues(obj, 'parent'), ...refValues(obj, 'tenant'))
+      for (const item of refValues(obj, 'parent')) next.push(item)
+      for (const item of refValues(obj, 'tenant')) next.push(item)
     }
     frontier = next
   }

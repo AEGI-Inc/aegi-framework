@@ -55,7 +55,7 @@ export default function ComplianceDemoTour({ graph }: { graph: GraphStoreV2 }) {
         }
         setInput(el, DEMO_QUESTION); run.done = true
         // 보내고 답(또는 오류)이 올 때까지 기다린다
-        const before = getConversation(), last = Math.max(0, ...before.turns.map(t => t.id))
+        const before = getConversation(), last = Math.max(0, before.turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity))
         assistant?.ask(undefined, DEMO_QUESTION, undefined, true)
         failed.current = false
         let turn: ReturnType<typeof getConversation>['turns'][number] | undefined

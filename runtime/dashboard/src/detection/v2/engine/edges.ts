@@ -226,7 +226,7 @@ export class EdgeIndex {
   /** 이 노드로 들어오는 소속·권한 목록이 열렸나 */
   openReasons(family: CoverageFamily, key: string): string[] {
     const reasons = [...(this.coverageOpen.get(`${family}|${this.provider(key)}|${this.type(key)}`) ?? [])]
-    if (family === 'grants') reasons.push(...(this.extraOpen.get(key) ?? []))
+    if (family === 'grants') for (const item of (this.extraOpen.get(key) ?? [])) reasons.push(item)
     // 멤버가 하나도 없는 그룹: 멤버 목록 호출이 끝까지 받았으면 정말 빈 그룹이고, 아니면 못 받은 것일 수 있다
     const closed = this.coverageClosed.has(`members|${this.provider(key)}|${this.type(key)}`) && !(this.coverageOpen.get(`members|${this.provider(key)}|${this.type(key)}`) ?? []).length
     if (family === 'members' && key !== EVERYONE && !this.isTenant(key) && this.obj(key) && !this.inOf(key, 'M').length && !closed) reasons.push(`group_members_empty:${key}`)

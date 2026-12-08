@@ -71,7 +71,7 @@ export default function AiRemediation({ finding, context, remote, onContinue }: 
       if (reply.fixture || !reply.result) { setMessage(NO_MODEL); return }
       // AI 창도 같은 대화에 이 답을 둔다. 번호는 저장된 대화의 마지막 번호 다음
       const result = reply.result
-      const id = Math.max(0, ...getConversation().turns.map(t => t.id)) + 1
+      const id = Math.max(0, getConversation().turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity)) + 1
       updateTurns(previous => [...previous, { id, task: 'remediation', question, plan: reply.plan ?? { intent: 'conversation' }, contextFocus: focus, workspace, fixture: false, answer: result.answer, result, focus: result.focus }])
       setActiveTurnId(id)
     } catch (failure) {

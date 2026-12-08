@@ -119,7 +119,7 @@ export function checkRemediation(answer: string, facts: Facts, task: boolean, co
     } else if (numbers.length) {
       rowProblems.push(`row ${n} (${name}) gives a people count without a rechecked remediation candidate; write ${notRechecked} in that cell`)
     }
-    if (rowProblems.length) { problems.push(...rowProblems); badLines.push(row.line) }
+    if (rowProblems.length) { for (const item of rowProblems) problems.push(item); badLines.push(row.line) }
   })
   if (noBold) problems.push(boldProblem)
   return { problems, badLines, noTable: false }

@@ -60,7 +60,7 @@ export function requirementMatches(
     const wanted = new Set(extraIds)
     for (const f of results.findings) {
       if (!wanted.has(f.id)) continue
-      list.push(...findingMatches(f))
+      for (const item of findingMatches(f)) list.push(item)
     }
   }
   return unique(list)

@@ -117,7 +117,7 @@ export function eventExecution(context: KgContext, call: KgCall, index: number, 
   // Leave room for metadata and citation IDs before finishKgExecution's strict output cap.
   const append = (packet: Fact[]) => {
     if (JSON.stringify([...facts, ...packet]).length > 13_000) return false
-    facts.push(...packet); return true
+    for (const item of packet) facts.push(item); return true
   }
   if (query.available && name === 'event_connections') {
     const seed = events.get(String(args.eventKey))

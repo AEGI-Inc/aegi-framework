@@ -38,7 +38,7 @@ export function gapViews(findings: readonly FindingV2[]): GapView[] {
 }
 
 export function markOf(view: TutorialView): StepMark {
-  return { conversationId: view.conversationId, turnId: Math.max(0, ...view.turns.map(t => t.id)), graphEntryKey: view.graphEntry.key }
+  return { conversationId: view.conversationId, turnId: Math.max(0, view.turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity)), graphEntryKey: view.graphEntry.key }
 }
 
 /** 표시 시점 뒤에 답을 받은 질문. 새 대화를 열었으면 그 대화의 질문은 모두 뒤에 생긴 것이다 */

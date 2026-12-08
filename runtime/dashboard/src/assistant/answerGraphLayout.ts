@@ -58,7 +58,7 @@ export function answerGraphLayout(graph: GraphStoreV2, cited: readonly Assistant
   for (const key of keys) {
     if (grouped.edges.some(e => e.to === key)) continue
     const targets = grouped.edges.filter(e => e.from === key).map(e => column.get(e.to)!)
-    if (targets.length) column.set(key, Math.max(column.get(key)!, Math.min(...targets) - 1))
+    if (targets.length) column.set(key, Math.max(column.get(key)!, targets.reduce((m, v) => Math.min(m, v), Infinity) - 1))
   }
   const used = [...new Set(column.values())].sort((a, b) => a - b)
   const providerOf = (key: string) => String(graph.objectsByKey.get(grouped.members.get(key)?.[0] ?? key)!.canonical.provider)
@@ -88,7 +88,7 @@ export function answerGraphLayout(graph: GraphStoreV2, cited: readonly Assistant
   })
   let top = 0
   const lanes = providers.map(provider => {
-    const rows = Math.max(...placed.filter(n => n.provider === provider).map(n => n.row + 1))
+    const rows = placed.filter(n => n.provider === provider).map(n => n.row + 1).reduce((m, v) => Math.max(m, v), -Infinity)
     // 마지막 줄 이름이 줄 아래 선에 닿지 않게 조금 띄운다
     const lane = { provider, top, height: rows * ROW + 8 }
     top += lane.height

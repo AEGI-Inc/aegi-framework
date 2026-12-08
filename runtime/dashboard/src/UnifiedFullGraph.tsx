@@ -1610,10 +1610,10 @@ export default function UnifiedFullGraph({
     const scale = Math.max(zoom, CAMERA_MIN_ZOOM)
     const wanted = semanticLevel !== 'ecosystem' && zoom < CLUSTER_LABEL_ZOOM ? Math.max(CLUSTER_HEADER, 36 / scale) : CLUSTER_HEADER
     for (const frame of clusterFrames) {
-      const gapAbove = Math.min(Infinity, ...clusterFrames
+      const gapAbove = Math.min(Infinity, clusterFrames
         .filter(other => other !== frame && other.x < frame.x + frame.width && frame.x < other.x + other.width &&
           other.y + other.height <= frame.y)
-        .map(other => frame.y - (other.y + other.height)))
+        .map(other => frame.y - (other.y + other.height)).reduce((m, v) => Math.min(m, v), Infinity))
       strips.set(frame.provider, Math.max(CLUSTER_HEADER, Math.min(wanted, CLUSTER_HEADER + gapAbove - 6 / scale)))
     }
     return strips

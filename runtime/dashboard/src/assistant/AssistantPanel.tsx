@@ -166,7 +166,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   const focusRevision = useRef(0)
   const requestFocusRevision = useRef(0)
   const [activeFocus, setActiveFocus] = useState<AssistantFocus>(focus.current)
-  const turnId = useRef(Math.max(0, ...getConversation().turns.map(t => t.id)))
+  const turnId = useRef(Math.max(0, getConversation().turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity)))
   const [activeTurn, setActiveTurnState] = useState(() => getConversation().activeTurn)
   const setActiveTurn = (id: number) => { setActiveTurnState(id); setActiveTurnId(id) }
   const [busy, setBusy] = useState(false)
@@ -308,7 +308,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     if (snapshot.findingId && !scopedFindings.some(f => f.id === snapshot.findingId)) delete snapshot.findingId
     const history = turns.filter(t => t.id <= activeTurn && t.answer && !t.error).slice(-HISTORY_LIMIT).map(t => ({ question: t.question, answer: t.answer!.slice(0, 4000) }))
     // 위협 상세 AI 조치 칸도 같은 대화에 질문을 더한다. 번호가 겹치지 않게 저장된 대화의 마지막 번호 다음을 쓴다
-    const id = turnId.current = Math.max(turnId.current, ...getConversation().turns.map(t => t.id)) + 1
+    const id = turnId.current = Math.max(turnId.current, getConversation().turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity)) + 1
     setActiveTurn(id); setActiveFocus(snapshot)
     setBusy(true); setCopyNotice(undefined); setPlan(null); setChatResult(null); setPathPlan(undefined); setToolProgress([]); setCitedId(''); setCitedFromGraph(false); setSelectedKey(undefined); setTargetKey(undefined); setCredentialKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
     setQuestion(''); saveDraft(''); setImages([]); setAttachmentError('')
@@ -387,7 +387,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     resetView()
     const opened = openConversation(id)
     if (!opened) return
-    turnId.current = Math.max(turnId.current, ...opened.turns.map(t => t.id))
+    turnId.current = Math.max(turnId.current, opened.turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity))
     const last = opened.turns.find(t => t.id === opened.activeTurn) ?? opened.turns[opened.turns.length - 1]
     if (last) reopenTurn(last)
   }

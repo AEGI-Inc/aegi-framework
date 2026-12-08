@@ -46,7 +46,7 @@ export function fakeD1(): { d1: D1Like; db: DatabaseSync } {
     const plain = sql.replace(/\?(\d+)/g, (_, n: string) => { numbered.push(values[Number(n) - 1]); return '?' })
     const params = (plain === sql ? values : numbered) as never[]
     // 쓰지 않는 값이 묶이면 SQLite 처럼 거절한다. 번호를 풀며 남는 값을 버리면 실제 실행에서만 깨진다
-    const highest = Math.max(0, ...[...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1])))
+    const highest = Math.max(0, [...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1])).reduce((m, v) => Math.max(m, v), -Infinity))
     const checked = () => { if (plain !== sql && values.length > highest) throw new Error(`column index out of range: ${values.length} values for ?${highest}`) }
     return {
       bind: (...next: unknown[]) => stmt(sql, next),

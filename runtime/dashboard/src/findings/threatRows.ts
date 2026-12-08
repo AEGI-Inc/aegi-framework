@@ -133,7 +133,7 @@ export function groupRowsByPath(rows: ThreatRow[]): ThreatPathGroup[] {
     for (const p of row.providers) if (!group.providers.includes(p)) group.providers.push(p)
   }
   const groups = [...byKey.values()]
-  const best = (g: ThreatPathGroup) => Math.min(...g.rows.map(r => groupRank(r.group)))
+  const best = (g: ThreatPathGroup) => g.rows.map(r => groupRank(r.group)).reduce((m, v) => Math.min(m, v), Infinity)
   for (const g of groups) {
     g.rows = g.rows.map((r, i) => [r, i] as const).sort((a, b) => groupRank(a[0].group) - groupRank(b[0].group) || a[1] - b[1]).map(([r]) => r)
     const counts = new Map<ThreatGroupKey | 'other', number>()

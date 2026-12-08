@@ -254,7 +254,7 @@ export function chainsAcross(sg: ScenarioGraph, segments: Array<{ hops: Hop[]; p
           next.push({ at: h.to, inner: [...inner, h] })
         }
       }
-      found.push(...next)
+      for (const item of next) found.push(item)
       frontier = next
     }
     return found

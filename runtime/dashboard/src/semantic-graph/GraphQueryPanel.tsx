@@ -107,7 +107,7 @@ export default function GraphQueryPanel({ graph, onQuery, onReset, onFocusScope,
     const relationTypes = pathLens === 'all' ? undefined : new Set([...ALLOWED_RELATION_TYPES].filter(type => relationMatchesLens(type, pathLens)))
     let nextPaths: InvestigationPath[] = []
     for (const source of from.slice(0, PATH_ENDS)) {
-      for (const goal of to.slice(0, PATH_ENDS)) nextPaths.push(...findInvestigationPaths(graph, source, goal, { maxHops, directed, includeIdentityLinks: includeIdentity, relationTypes }, 4))
+      for (const goal of to.slice(0, PATH_ENDS)) for (const item of findInvestigationPaths(graph, source, goal, { maxHops, directed, includeIdentityLinks: includeIdentity, relationTypes }, 4)) nextPaths.push(item)
       if (nextPaths.length >= PATH_ENDS) break
     }
     const seen = new Set<string>()

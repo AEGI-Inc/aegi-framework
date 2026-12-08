@@ -105,7 +105,7 @@ export async function handleGraphRequest(
       const idArray = Array.from(neighborIds)
       const placeholders = idArray.map(() => '?').join(',')
       const res = await (await selectRows(db, 'detail', 'objects', [`id IN (${placeholders})`], idArray)).all<Row>()
-      neighborRows.push(...res.results)
+      for (const item of res.results) neighborRows.push(item)
     }
 
     return json(200, {
