@@ -249,18 +249,20 @@ export function automationHasScope(automation: FixtureObject | undefined): boole
 }
 
 /** 대상에서 below 관계(contained_in)를 따라 올라간 객체들(자기 자신 포함). 그래프마다 메모 */
-const containersMemo = new WeakMap<object, Map<string, string[]>>()
+const containersMemo = new WeakMap<object, Map<string, Map<string, string[]>>>()
 function containers(graph: GraphStoreV2, key: string, relation: string): string[] {
-  let memo = containersMemo.get(graph)
-  if (!memo) containersMemo.set(graph, (memo = new Map()))
-  const k = `${relation}|${key}`
-  const hit = memo.get(k)
+  let byRelation = containersMemo.get(graph)
+  if (!byRelation) containersMemo.set(graph, (byRelation = new Map()))
+  // 관계 → 대상 두 단. 조회마다 문자열 키를 새로 만들지 않는다
+  let memo = byRelation.get(relation)
+  if (!memo) byRelation.set(relation, (memo = new Map()))
+  const hit = memo.get(key)
   if (hit) return hit
   const out = [key]
   for (let i = 0; i < out.length && out.length < 64; i++) {
     for (const r of graph.outgoingRelationsByObject.get(out[i]) ?? []) if (r.relationType === relation && !out.includes(r.targetKey)) out.push(r.targetKey)
   }
-  memo.set(k, out)
+  memo.set(key, out)
   return out
 }
 

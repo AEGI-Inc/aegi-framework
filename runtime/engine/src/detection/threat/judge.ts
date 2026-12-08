@@ -350,8 +350,9 @@ export const HIDDEN = '아래 내용 읽기'
 export const ADMIN = '관리'
 
 export class Index {
-  readonly out = new Map<string, JudgeEdge[]>()
-  readonly inn = new Map<string, JudgeEdge[]>()
+  /** 종류 → 시작(끝) 노드 → 간선. 조회마다 문자열 키를 새로 만들지 않게 두 단으로 둔다 */
+  readonly out = new Map<string, Map<string, JudgeEdge[]>>()
+  readonly inn = new Map<string, Map<string, JudgeEdge[]>>()
   readonly scopeChildren = new Map<string, string[]>()
   readonly scopeParents = new Map<string, string[]>()
   readonly byKind = new Map<EdgeName, JudgeEdge[]>()
@@ -405,8 +406,12 @@ export class Index {
     this.reachCache = direct?.reachCache ?? new Map()
     if (direct) this.srcCache = direct.src
     for (const e of g.edges) {
-      push(this.out, `${e.kind}|${e.from}`, e)
-      push(this.inn, `${e.kind}|${e.to}`, e)
+      let o = this.out.get(e.kind)
+      if (!o) this.out.set(e.kind, (o = new Map()))
+      push(o, e.from, e)
+      let i = this.inn.get(e.kind)
+      if (!i) this.inn.set(e.kind, (i = new Map()))
+      push(i, e.to, e)
       push(this.byKind, e.kind, e)
       if (e.kind === '범위') {
         push(this.scopeChildren, e.to, e.from)
@@ -416,11 +421,11 @@ export class Index {
   }
 
   outOf(kind: EdgeName, from: string): JudgeEdge[] {
-    return this.out.get(`${kind}|${from}`) ?? []
+    return this.out.get(kind)?.get(from) ?? []
   }
 
   inOf(kind: EdgeName, to: string): JudgeEdge[] {
-    return this.inn.get(`${kind}|${to}`) ?? []
+    return this.inn.get(kind)?.get(to) ?? []
   }
 
   of(kind: EdgeName): JudgeEdge[] {
