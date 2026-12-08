@@ -10,11 +10,18 @@
 import { buildUrl, CallError, type CallApi, type CallDef } from '../lib/runner'
 import { atlassianBasicAuth, bearerAuth, normalizeAtlassianSiteUrl, oauthRefreshTokenAuth, TokenError } from '../lib/auth'
 import type { Auth } from '../lib/http'
+import { mapLimit } from '../lib/concurrency'
 import { missingCredential } from '../config'
 import { summarizeAutomationRule } from '../lib/external-definition'
 import { maxIso, type ProviderContext } from './common'
 
 const PAGE = 50
+/**
+ * Jira·Confluence 에서 항목마다 도는 조회를 한 번에 몇 개 보낼지. 요청 수는 그대로다.
+ * 한도는 엔드포인트마다 초당 요청 수이고 GET 기본값이 초당 100 이다(Atlassian 「Rate limiting」 Burst API Rate Limit Thresholds).
+ * 한도를 넘으면 429 와 Retry-After 가 오고 HTTP 층이 기다렸다 다시 보낸다
+ */
+export const ATLASSIAN_FANOUT_CONCURRENCY = 4
 /** AT-90 은 지난 실행의 마지막 기록보다 이만큼 앞부터 다시 읽는다(늦게 잡히는 기록). 겹친 것은 ship 장부가 거른다 */
 const ORG_AUDIT_OVERLAP_MS = 30 * 60_000
 /** AT-90 한 쪽 건수. 기본 30, 허용 1~500(2026-11-19 실측: 1000 이면 400 ADMIN-400-17 "Limit must be in the range [1, 500]") */
@@ -185,31 +192,31 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
     }),
     call('JI-03', '그룹과 회원', 'jira', async api => {
       state.groups = await jiraPage(api, '/rest/api/3/group/bulk')
-      for (const g of state.groups) await jiraPage(api, '/rest/api/3/group/member', { groupId: g.groupId, includeInactiveUsers: true }, { group: g.groupId })
+      await mapLimit(state.groups, ATLASSIAN_FANOUT_CONCURRENCY, async g => { await jiraPage(api, '/rest/api/3/group/member', { groupId: g.groupId, includeInactiveUsers: true }, { group: g.groupId }) })
     }),
     call('JI-04', '프로젝트', 'jira', async api => {
       state.projects = await jiraPage(api, '/rest/api/3/project/search', { expand: 'lead' })
     }),
     // 역할 목록은 이름 → 주소 맵이다. 주소 끝의 역할 id 로 구성원을 읽는다
     call('JI-05', '프로젝트 역할과 구성원', 'jira', async api => {
-      for (const p of state.projects) {
+      await mapLimit(state.projects, ATLASSIAN_FANOUT_CONCURRENCY, async p => {
         const roles = await api.optional(`project_roles:${p.id}`, () => get(api, `/rest/api/3/project/${p.id}/role`, { project: p.id, kind: 'role_map' }))
         for (const href of Object.values(roles ?? {})) {
           const roleId = /\/role\/(\d+)$/.exec(String(href))?.[1]
           if (roleId) await api.optional(`project_role:${p.id}:${roleId}`, () => get(api, `/rest/api/3/project/${p.id}/role/${roleId}`, { project: p.id, role: roleId }))
         }
-      }
+      })
     }, () => (state.projects.length ? null : 'depends_on:JI-04')),
     call('JI-06', '권한 스킴과 프로젝트별 스킴', 'jira', async api => {
       await get(api, '/rest/api/3/permissionscheme', { kind: 'schemes' }, { expand: 'permissions,user,group,projectRole' })
-      for (const p of state.projects) await api.optional(`project_scheme:${p.id}`, () => get(api, `/rest/api/3/project/${p.id}/permissionscheme`, { project: p.id }))
+      await mapLimit(state.projects, ATLASSIAN_FANOUT_CONCURRENCY, async p => { await api.optional(`project_scheme:${p.id}`, () => get(api, `/rest/api/3/project/${p.id}/permissionscheme`, { project: p.id })) })
     }),
     // 워크플로 id 를 쿼리 인자로 받는다. 인자 없이 부르면 400 "워크플로 ID를 제공하거나 프로젝트 및 이슈 유형 ID를 모두 제공해야 합니다" (2026-11-19 실측)
     call('JI-11', '워크플로와 워크플로별 편집 규칙', 'jira', async api => {
       const flows = await jiraPage(api, '/rest/api/3/workflow/search')
-      for (const id of new Set<string>(flows.map((w: any) => w?.id?.entityId).filter((v: unknown): v is string => typeof v === 'string'))) {
+      await mapLimit([...new Set<string>(flows.map((w: any) => w?.id?.entityId).filter((v: unknown): v is string => typeof v === 'string'))], ATLASSIAN_FANOUT_CONCURRENCY, async id => {
         await api.optional(`workflow_capabilities:${id}`, () => get(api, '/rest/api/3/workflows/capabilities', { workflow: id }, { workflowId: id }))
-      }
+      })
     }),
     call('JI-07', '필터와 공유', 'jira', async api => {
       await jiraPage(api, '/rest/api/3/filter/search', { expand: 'sharePermissions,editPermissions,owner' })
@@ -230,11 +237,11 @@ export function atlassianCalls(ctx: ProviderContext): CallDef[] {
       state.spaces = await wikiPage(api, '/wiki/api/v2/spaces')
     }),
     call('CF-02', 'Confluence 스페이스 권한', 'confluence', async api => {
-      for (const s of state.spaces) await api.optional(`space_permissions:${s.id}`, () => wikiPage(api, `/wiki/api/v2/spaces/${s.id}/permissions`, { space: s.id }))
+      await mapLimit(state.spaces, ATLASSIAN_FANOUT_CONCURRENCY, async s => { await api.optional(`space_permissions:${s.id}`, () => wikiPage(api, `/wiki/api/v2/spaces/${s.id}/permissions`, { space: s.id })) })
     }, () => (state.spaces.length ? null : 'depends_on:CF-01')),
     // 계정 id 를 쿼리 인자로 받는다. 인자 없이 부르면 400 "Username/Userkey are not accepted as parameters" (2026-11-19 실측)
     call('CF-03', 'Confluence 사용자별 소속 그룹', 'confluence', async api => {
-      for (const id of state.accounts) await api.optional(`memberof:${id}`, () => wikiPage(api, '/wiki/rest/api/user/memberof', { account: id }, { accountId: id }))
+      await mapLimit(state.accounts, ATLASSIAN_FANOUT_CONCURRENCY, async id => { await api.optional(`memberof:${id}`, () => wikiPage(api, '/wiki/rest/api/user/memberof', { account: id }, { accountId: id })) })
     }, () => (state.accounts.length ? null : 'depends_on:JI-02')),
     // Confluence 감사 기록(CF-90). Free 는 403 이므로 optional 로 넘긴다.
     // 응답에 isLast·total 이 없어 offset 방식으로는 첫 쪽에서 멈춘다. _links.next 를 따라 넘기고, 다음 쪽을 못 받으면 partial(runner 'confluence-v1')
