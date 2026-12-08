@@ -126,6 +126,19 @@ export function maskSecrets(line: string): string {
     .replace(/-----BEGIN[^\r\n]*/gi, '-----BEGIN***')
 }
 
+/** 수집 결과를 화면에 넘기기 전에 게시 실패 사유의 비밀값을 가린다(로그 줄과 같은 규칙). 사유는 정규화 오류 원문이라 토큰이 섞일 수 있다 */
+export function maskCollectResult<T>(result: T): T {
+  if (!result || typeof result !== 'object') return result
+  const failed = (result as { failedProviders?: unknown }).failedProviders
+  if (!Array.isArray(failed)) return result
+  return {
+    ...result,
+    failedProviders: failed.map(f => (f && typeof f === 'object' && typeof (f as { reason?: unknown }).reason === 'string')
+      ? { ...f, reason: maskSecrets((f as { reason: string }).reason) }
+      : f),
+  }
+}
+
 export interface CollectStatus {
   state: 'idle' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
   phase: 'collecting' | 'normalizing' | 'publishing' | null
@@ -586,13 +599,13 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             if (stopController.aborted || stopController.softStopped) {
               collectStatus.state = 'cancelled'
               collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
-              collectStatus.result = stopController.aborted ? null : (result ?? null)
+              collectStatus.result = stopController.aborted ? null : maskCollectResult(result ?? null)
               collectStatus.error = null
               return
             }
             collectStatus.state = 'done'
             collectStatus.finishedAt = new Date().toISOString()
-            collectStatus.result = result ?? null
+            collectStatus.result = maskCollectResult(result ?? null)
           })
           .catch(err => {
             if (stopController.aborted || err instanceof CollectionCancelledError) {
@@ -604,7 +617,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             }
             collectStatus.state = 'failed'
             collectStatus.finishedAt = new Date().toISOString()
-            collectStatus.error = err instanceof Error ? err.message : String(err)
+            collectStatus.error = maskSecrets(err instanceof Error ? err.message : String(err))
           })
           .finally(() => {
             if (collectStopController === stopController) collectStopController = null

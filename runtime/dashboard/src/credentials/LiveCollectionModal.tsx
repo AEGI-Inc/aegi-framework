@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, RefreshCw, Square, TriangleAlert, X, Zap } from 'lucide-react'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId } from '../findings/providers'
+import { failedPublishLines, type FailedPublishEntry } from './collectProgress'
 
 const COLLECT_ENDPOINT = '/__aegi/collect'
 const COLLECT_CANCEL_ENDPOINT = '/__aegi/collect-cancel'
@@ -25,6 +26,7 @@ export interface LiveCollectStatus {
     findings?: number
     accessGaps?: number
     blast?: number
+    failedProviders?: FailedPublishEntry[]
   } | null
   error?: string | null
 }
@@ -281,6 +283,8 @@ export default function LiveCollectionModal({
   const isDone = status.state === 'done'
   const isFailed = status.state === 'failed'
   const isCancelled = status.state === 'cancelled'
+  const failedLines = failedPublishLines(status.result?.failedProviders, p => PROVIDER_NAMES[p] || p)
+  const hasFailedPublish = (isDone || isCancelled) && failedLines.length > 0
 
   const activeProvider = isRunning ? (status.provider || selectedProvider) : selectedProvider
 
@@ -409,7 +413,7 @@ export default function LiveCollectionModal({
         <div>
           <div className="sc-live-title-row">
             <h2>{targetLabel} 데이터 수집 및 분석</h2>
-            <span className={`sc-live-badge is-${status.state}`}>
+            <span className={`sc-live-badge is-${hasFailedPublish && isDone ? 'failed' : status.state}`}>
               {isRunning && !isCancellingState && (
                 <>
                   <span className="sc-stepper-spinner" aria-hidden="true" />
@@ -428,8 +432,8 @@ export default function LiveCollectionModal({
               )}
               {isDone && (
                 <>
-                  <Check size={13} strokeWidth={2.5} />
-                  수집 및 분석 완료 ({timeText})
+                  {hasFailedPublish ? <TriangleAlert size={13} strokeWidth={2.5} /> : <Check size={13} strokeWidth={2.5} />}
+                  {hasFailedPublish ? '완료, 일부 SaaS 게시 실패' : '수집 및 분석 완료'} ({timeText})
                 </>
               )}
               {isFailed && (
@@ -453,7 +457,9 @@ export default function LiveCollectionModal({
               : isRunning
                 ? '수집 엔진이 API를 호출하고 객체·권한 관계를 정규화하여 그래프를 생성하고 있습니다.'
                 : isDone
-                  ? '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.'
+                  ? (hasFailedPublish
+                    ? '일부 SaaS 는 게시하지 못했습니다. 그 SaaS 는 대시보드에 직전 게시가 그대로 남아 있습니다.'
+                    : '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.')
                   : isCancelled
                     ? (status.phase1PublishedAt
                       ? '멈추기 전까지 끝난 SaaS는 대시보드에 반영된 채로 남았습니다. 중지된 SaaS는 게시에 포함되지 않았습니다.'
@@ -599,6 +605,17 @@ export default function LiveCollectionModal({
             <span>
               수집 및 판정이 완료되어 대시보드에 자동 반영됩니다…
             </span>
+          </div>
+        )}
+        {hasFailedPublish && (
+          <div className="sc-live-status-desc is-bad sc-live-failed-publish" role="alert">
+            <TriangleAlert size={16} />
+            <div>
+              <div>게시하지 못한 SaaS {failedLines.length}개 (수집 원본은 data/collected 에 남아 있어, 고친 뒤 `aegi import --raw` 로 다시 게시할 수 있습니다)</div>
+              <ul>
+                {failedLines.map(line => <li key={line}>{line}</li>)}
+              </ul>
+            </div>
           </div>
         )}
         {isCancelled && (
