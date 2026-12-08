@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { LocalDb } from './db.ts'
 import { DATA_DIR, ENGINE_DIR } from './paths.ts'
+import { nodeOptionsWithHeap } from './heap.ts'
 import { publishAssessment } from '../engine/scripts/standards/history.ts'
 
 const RUN_ALL = path.join(ENGINE_DIR, 'scripts', 'standards', 'run_all.py')
@@ -38,10 +39,12 @@ export async function judgeStandards(local: LocalDb, rawDir: string, runId: stri
   if (!python) return { state: 'skipped', reason: 'Python 3 이 없다 (설치하거나 AEGI_PYTHON 으로 경로를 준다)' }
   const out = path.join(DATA_DIR, 'standards', runId)
   fs.rmSync(out, { recursive: true, force: true })
+  const nodeOptions = nodeOptionsWithHeap()
   const r = (options?.run ?? spawnSync)(python, [RUN_ALL, '--raw', path.join(rawDir, 'raw', runId), '--dataset', datasetDir, '--out', out], {
     encoding: 'utf8',
     maxBuffer: 20 * 1024 * 1024,
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+    // run_all.py 가 relation_checks.ts 를 Node 로 다시 띄운다. 그 Node 도 분석 프로세스와 같은 힙 한도를 쓰게 환경으로 넘긴다
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1', ...(nodeOptions ? { NODE_OPTIONS: nodeOptions } : {}) },
   })
   const file = path.join(out, 'standard_results.json')
   // run_all 은 판정기 일부가 실패하면 0 이 아닌 코드로 끝나지만 성공분은 묶어 둔다. 묶음이 없을 때만 건너뛴다

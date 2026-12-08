@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildNormalizeChildArgv, effectiveMaxHeapMb, formatHeapLimitLog, resolveMaxHeapMb } from '../src/heap.ts'
+import { spawnSync } from 'node:child_process'
+import { buildNormalizeChildArgv, effectiveMaxHeapMb, formatHeapLimitLog, nodeOptionsWithHeap, resolveMaxHeapMb } from '../src/heap.ts'
 
 const GB = 1024 * 1024 * 1024
 
@@ -61,4 +62,27 @@ test('메모리 한도 로그: 8GB 이상은 일반 문구, 8GB 미만은 경고
     formatHeapLimitLog(low),
     '분석 프로세스 메모리 한도 2458MB (PC 메모리 4GB) — PC 메모리가 작아 큰 테넌트는 분석 중 멈출 수 있습니다',
   )
+})
+
+test('NODE_OPTIONS 로 넘기는 힙 한도: 자동값·명시값은 덧붙이고, 기존 옵션과 사용자가 준 힙 한도는 그대로 둔다', () => {
+  assert.equal(nodeOptionsWithHeap({ env: {}, nodeOptions: '', totalMemBytes: 16 * GB }), '--max-old-space-size=9830')
+  assert.equal(nodeOptionsWithHeap({ env: { AEGI_MAX_HEAP_MB: '6144' }, nodeOptions: '', totalMemBytes: 16 * GB }), '--max-old-space-size=6144')
+  assert.equal(nodeOptionsWithHeap({ env: {}, nodeOptions: '--trace-warnings', totalMemBytes: 16 * GB }), '--trace-warnings --max-old-space-size=9830')
+  assert.equal(nodeOptionsWithHeap({ env: { AEGI_MAX_HEAP_MB: '6144' }, nodeOptions: '--trace-warnings --max-old-space-size=4096', totalMemBytes: 16 * GB }), '--trace-warnings --max-old-space-size=4096')
+})
+
+test('NODE_OPTIONS 로 넘긴 힙 한도가 손자 Node 프로세스에 실제로 적용된다', () => {
+  // Python 판정기가 Node 를 다시 띄우는 것과 같은 모양: 부모는 환경만 넘기고, 자식이 다시 Node 를 띄운다
+  const limitOf = (nodeOptions: string | undefined) => {
+    const env = { ...process.env }
+    delete env.NODE_OPTIONS
+    if (nodeOptions) env.NODE_OPTIONS = nodeOptions
+    const grandchild = `require('node:child_process').spawnSync(process.execPath, ['-e', "console.log(Math.round(require('node:v8').getHeapStatistics().heap_size_limit / 1048576))"], { stdio: 'inherit' })`
+    const r = spawnSync(process.execPath, ['-e', grandchild], { encoding: 'utf8', env })
+    return Number(r.stdout.trim())
+  }
+  const near = (got: number, want: number) => assert.ok(Math.abs(got - want) <= want * 0.1, `힙 한도 ${got}MB (기대 약 ${want}MB)`)
+  near(limitOf(nodeOptionsWithHeap({ env: {}, nodeOptions: '', totalMemBytes: 8 * GB })), 4915)
+  near(limitOf(nodeOptionsWithHeap({ env: { AEGI_MAX_HEAP_MB: '3000' }, nodeOptions: '', totalMemBytes: 8 * GB })), 3000)
+  near(limitOf(nodeOptionsWithHeap({ env: { AEGI_MAX_HEAP_MB: '3000' }, nodeOptions: '--no-warnings --max-old-space-size=2500', totalMemBytes: 8 * GB })), 2500)
 })
