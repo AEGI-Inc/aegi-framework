@@ -16,7 +16,7 @@ import { computeSnapshot } from './engine.ts'
 import { readApprovals } from './approvalRows.ts'
 import { exportCurrentDataset, refreshExported, type ExportedDataset } from './fromCurrent.ts'
 import { bundleFromFiles, sameBundle } from './kv.ts'
-import { bundleFromSnapshot, getHead, getSnapshot, snapshotIdOf, snapshotRows, verifySnapshotRows } from './snapshot.ts'
+import { accessTargetsOf, bundleFromSnapshot, getHead, getSnapshot, snapshotIdOf, snapshotRows, verifySnapshotRows } from './snapshot.ts'
 import { describeTarget, parseTarget, readDatasetSummary } from './target.ts'
 
 async function main() {
@@ -56,7 +56,7 @@ async function verify(target: ReturnType<typeof parseTarget>, exec: Awaited<Retu
   else ok('지금 판정 코드로 만든 스냅샷')
 
   const rows = snapshotRows(computed)
-  const rowProblems = await verifySnapshotRows(exec, head.snapshot_id, rows)
+  const rowProblems = await verifySnapshotRows(exec, head.snapshot_id, rows, accessTargetsOf(computed))
   for (const p of rowProblems) problems.push(p)
   if (!rowProblems.length) ok(`스냅샷 표 ${Object.keys(rows).length}개 행 일치 (객체 ${rows.snap_objects.rows.length}, 관계 ${rows.snap_relations.rows.length}, 위협 ${rows.snap_findings.rows.length}, 피해 범위 ${rows.snap_blast_radius.rows.length})`)
 
