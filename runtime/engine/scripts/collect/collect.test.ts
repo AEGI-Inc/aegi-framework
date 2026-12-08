@@ -13,6 +13,7 @@ import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner, type CallDef } from './lib/runner'
 import { slackCalls } from './providers/slack'
 import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
+import { atlassianCalls, ATLASSIAN_FANOUT_CONCURRENCY } from './providers/atlassian'
 import { mapLimit } from './lib/concurrency'
 import { fanoutReadsPage } from './api-list/params'
 import { gwsCalls } from './providers/gws'
@@ -342,6 +343,40 @@ test('8. parseEnvFile 과 atomicUpdateEnvFile 은 줄 앞 export KEY=값 을 허
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('JI-03: 그룹 구성원 조회를 ATLASSIAN_FANOUT_CONCURRENCY 개씩 보내고, 받는 요청과 쪽은 차례로 보낼 때와 같다', async () => {
+  let inFlight = 0
+  const seen = { max: 0, urls: [] as string[] }
+  const transport: Transport = async req => {
+    seen.urls.push(req.url)
+    inFlight++
+    seen.max = Math.max(seen.max, inFlight)
+    await new Promise(r => setTimeout(r, 5))
+    inFlight--
+    const u = new URL(req.url)
+    const startAt = Number(u.searchParams.get('startAt') ?? 0)
+    if (u.pathname === '/rest/api/3/group/bulk') return json(200, { values: Array.from({ length: 20 }, (_, i) => ({ groupId: `g${i}` })), isLast: true })
+    if (u.pathname !== '/rest/api/3/group/member') return json(404, {})
+    // 그룹마다 구성원 두 쪽
+    const g = u.searchParams.get('groupId')
+    return json(200, { values: Array.from({ length: startAt ? 1 : 50 }, (_, i) => ({ accountId: `${g}-u${startAt + i}` })), startAt, maxResults: 50, total: 51, isLast: startAt > 0 })
+  }
+  const ctx: ProviderContext = {
+    config: { ...CONFIG, atlassian: { jira: true, confluence: false, audit: false } } as ProviderContext['config'],
+    creds: new Credentials({ ATLASSIAN_SITE_URL: 'https://site.atlassian.test', ATLASSIAN_COLLECTOR_EMAIL: 'c@example.test', ATLASSIAN_COLLECTOR_API_TOKEN: 'fake-token' }, '/'),
+    transport,
+  }
+  const runner = new Runner({ store: new CollectStore(null, 'run-atlassian-fanout'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+  const run = await runner.runAll(atlassianCalls(ctx).filter(c => c.id === 'JI-03'), {})
+  const rec = run.calls[0]
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(seen.max, ATLASSIAN_FANOUT_CONCURRENCY)
+  // 그룹 목록 1 + 그룹 20개 × 구성원 2쪽
+  assert.equal(seen.urls.length, 41)
+  assert.equal(new Set(seen.urls).size, 41)
+  assert.equal(rec.pages, 41)
+  assert.equal(rec.record_count, 20 + 20 * 51)
 })
 
 /** 응답이 늦는 가짜 Okta. 그룹 n 개, 그룹마다 구성원 두 쪽. 동시에 떠 있는 요청 수의 최댓값을 잰다 */
