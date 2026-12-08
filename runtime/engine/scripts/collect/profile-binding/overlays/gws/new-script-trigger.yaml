@@ -5,6 +5,8 @@ object_type: ScriptTrigger
 # create_script_trigger 로 만든다. 트리거는 자기 id(script_trigger_id)가 있어 객체다(오브젝트 모델 v1 1단계 누락 조사 12절 R0).
 # 만든 때의 로그가 수집 기간 안에 있어야 생긴다. 같은 트리거 id 에 delete_script_trigger 가 있으면 만들지 않는다(Drive 이벤트 목록 https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive).
 # 실행 신원은 Project runs_as(GW-09 processes)가 이미 잇는다. 이 객체는 실행 전에도 트리거가 있다는 것과 그 종류를 남긴다.
+# 5회차 원본에서 Drive 감사 로그는 독립 스크립트의 트리거만 적었다. 문서·시트·폼에 묶인 스크립트가 코드로 만든 트리거 4건은 로그에 없었다(묶인 스크립트는 원래 안 적히는지 문서 미확인).
+# 묶인 스크립트는 GW-16 실행 이력의 목록에 없는 Project(unlisted)와 실행 사용자 runs_as 로 잡힌다. 그 트리거는 이 객체로 생기지 않는다.
 interfaces: [Automation]
 scope: additive_runtime_projection
 model:
