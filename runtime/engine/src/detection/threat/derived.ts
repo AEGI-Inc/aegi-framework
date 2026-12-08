@@ -89,10 +89,10 @@ export const stepOf = (f: Set<string> | undefined): Step | undefined => (f ? met
  * 묶음은 여러 사람, 여러 대상이 같이 쓰므로 읽기만 한다(판정은 새 Set 을 만들어 이유를 더한다).
  * 이유 이름이 같아도 단계(실행 신원 간선, 자격증명)가 다르면 다른 묶음이다. 같은 수준이면 키가 작은 단계가 남아 계산 차례와 상관없다
  */
-type FlagSets = (flags: readonly string[], point: string, step?: Step) => Set<string>
+type FlagSets = ((flags: readonly string[], point: string, step?: Step) => Set<string>) & { all(): Iterable<Set<string>>; count(): number }
 function flagSets(): FlagSets {
   const interned = new Map<string, Set<string>>()
-  return (flags, point, step) => {
+  return Object.assign((flags: readonly string[], point: string, step?: Step) => {
     const key = `${[...flags].sort().join('\u0001')}\u0002${point}\u0003${step?.id ?? ''}`
     let s = interned.get(key)
     if (!s) {
@@ -102,7 +102,7 @@ function flagSets(): FlagSets {
       interned.set(key, s)
     }
     return s
-  }
+  }, { all: () => interned.values(), count: () => interned.size })
 }
 
 /**
@@ -449,6 +449,56 @@ export function derivedAccess(input: DerivedInput): Derived {
    * 접는 차례가 달라도 수준은 최대, 이유는 setFlags 순서라 한 번에 넣은 것과 같다. live 대상은 이미 바로 넣었다
    */
   let lastTables: [string, Tables] | undefined
+  /** 대상 번호. 접는 동안 대상마다 칸을 배열로 쥐려고 매긴다 */
+  const tIdx = new Map<string, number>()
+  const tNames: string[] = []
+  const idxOf = (t: string): number => {
+    let i = tIdx.get(t)
+    if (i === undefined) { tIdx.set(t, (i = tNames.length)); tNames.push(t) }
+    return i
+  }
+  /** 실행 신원 권한 표를 배열로 편 것: 대상 번호, 읽기 수준, 쓰기 수준, live 여부. 표는 사람끼리 같이 쓰므로 표마다 한 번 편다 */
+  interface Flat { idx: Int32Array; l0: Uint8Array; l1: Uint8Array; live: Uint8Array }
+  const flatMemo = new Map<AccMap, Flat>()
+  const flatOf = (gr: AccMap): Flat => {
+    let f = flatMemo.get(gr)
+    if (!f) {
+      f = { idx: new Int32Array(gr.size), l0: new Uint8Array(gr.size), l1: new Uint8Array(gr.size), live: new Uint8Array(gr.size) }
+      let k = 0
+      for (const [t, l] of gr) { f.idx[k] = idxOf(t); f.l0[k] = l[0]; f.l1[k] = l[1]; f.live[k] = live.has(t) ? 1 : 0; k++ }
+      flatMemo.set(gr, f)
+    }
+    return f
+  }
+  /**
+   * 이유 묶음의 순위. 같은 수준에서 이기는 차례(winsMeta)대로 매겨, 접는 동안 묶음끼리 비교를 수 비교 하나로 한다.
+   * 묶음이 새로 생겼으면(차용이 늦게 만든다) 다시 매긴다
+   */
+  let ranked = -1
+  let byRank: Set<string>[] = []
+  const rankOf = new Map<Set<string>, number>()
+  const rank = (f: Set<string>): number => {
+    if (ranked !== fs.count()) {
+      byRank = [...fs.all()].sort((a, b) => (a === b ? 0 : winsMeta(metaOf.get(a)!, metaOf.get(b)!) ? 1 : -1))
+      rankOf.clear()
+      byRank.forEach((x, i) => rankOf.set(x, i))
+      ranked = fs.count()
+    }
+    return rankOf.get(f)!
+  }
+  /** 접는 칸: 대상 번호마다 전체 표와 확정 표의 읽기, 쓰기 수준과 그 수준을 준 이유의 순위. mark 가 지금 차례(turn)인 칸만 이번 사람 것이다 */
+  let cap = 0
+  let mark = new Int32Array(0)
+  let turn = 0
+  let v0 = new Uint8Array(0), v1 = new Uint8Array(0), s0 = new Uint8Array(0), s1 = new Uint8Array(0)
+  let r0 = new Int32Array(0), r1 = new Int32Array(0), q0 = new Int32Array(0), q1 = new Int32Array(0)
+  const grow = () => {
+    if (tNames.length <= cap) return
+    cap = Math.max(tNames.length, cap * 2)
+    const u8 = (a: Uint8Array) => { const b = new Uint8Array(cap); b.set(a); return b }
+    const i32 = (a: Int32Array) => { const b = new Int32Array(cap); b.set(a); return b }
+    mark = i32(mark); v0 = u8(v0); v1 = u8(v1); s0 = u8(s0); s1 = u8(s1); r0 = i32(r0); r1 = i32(r1); q0 = i32(q0); q1 = i32(q1)
+  }
   const tables = (p: string): Tables | undefined => {
     if (lastTables?.[0] === p) return lastTables[1]
     const s = STATE.get(p)
@@ -456,16 +506,75 @@ export function derivedAccess(input: DerivedInput): Derived {
     let out = s.tb
     if (s.bundles.length) {
       out = newTables()
-      for (const ev of s.events) {
-        if (typeof ev === 'string') { if (!out.dv.has(ev)) out.dv.set(ev, Z) } else eachPut(ev, (t, l) => { if ((l[0] > 0 || l[1] > 0) && !out.dv.has(t)) out.dv.set(t, Z) })
+      // 수준은 최대, 같은 수준의 이유는 순위가 앞선 쪽. putInto 와 같은 규칙이고, 대상마다 칸을 배열로 쥐어 묶음 × 대상 걸음마다 표를 찾지 않는다
+      for (const b of s.bundles) if ('gr' in b) flatOf(b.gr)
+      for (const ev of s.events) if (typeof ev === 'string') idxOf(ev); else if (!('gr' in ev)) for (const t of ev.snap.top.keys()) idxOf(t)
+      grow()
+      turn++
+      const order: number[] = []
+      const see = (i: number) => {
+        if (mark[i] === turn) return
+        mark[i] = turn
+        v0[i] = 0; v1[i] = 0; s0[i] = 0; s1[i] = 0
+        order.push(i)
       }
-      for (const [t, l] of s.tb.dv) out.dv.set(t, l)
-      for (const [t, l] of s.tb.dvs) out.dvs.set(t, l)
-      for (const [t, f] of s.tb.fl.r) out.fl.r.set(t, f)
-      for (const [t, f] of s.tb.fl.w) out.fl.w.set(t, f)
-      for (const [t, f] of s.tb.fls.r) out.fls.r.set(t, f)
-      for (const [t, f] of s.tb.fls.w) out.fls.w.set(t, f)
-      for (const b of s.bundles) eachPut(b, (t, l, f) => { if (!live.has(t)) putInto(out, t, l, f) })
+      /** 대상 칸에 수준과 이유(순위 rk)를 접는다. sure 면 확정 표에도 */
+      const fold = (i: number, a: number, w: number, rk: number, sure: boolean) => {
+        if (a > 0 && (a > v0[i] || (a === v0[i] && rk < r0[i]))) { v0[i] = a; r0[i] = rk }
+        if (w > 0 && (w > v1[i] || (w === v1[i] && rk < r1[i]))) { v1[i] = w; r1[i] = rk }
+        if (!sure) return
+        if (a > 0 && (a > s0[i] || (a === s0[i] && rk < q0[i]))) { s0[i] = a; q0[i] = rk }
+        if (w > 0 && (w > s1[i] || (w === s1[i] && rk < q1[i]))) { s1[i] = w; q1[i] = rk }
+      }
+      // 처음 들어간 차례대로 대상을 세우면서 묶음을 접는다. live 대상은 차례만 세운다(값은 바로 넣은 표에 있다)
+      for (const ev of s.events) {
+        if (typeof ev === 'string') { see(tIdx.get(ev)!); continue }
+        if ('gr' in ev) {
+          const f = flatOf(ev.gr)
+          const plain = rank(ev.fp.plain), post = rank(ev.fp.post)
+          const sure = !ev.mp.plain.unsure
+          const n = f.idx.length
+          for (let k = 0; k < n; k++) {
+            const a = f.l0[k], w = f.l1[k]
+            if (ev.writeOnly ? !w : !a && !w) continue
+            const i = f.idx[k]
+            see(i)
+            if (f.live[k]) continue
+            // 게시 전용은 줄이기 전 수준으로 가린다(contribution 과 같다)
+            fold(i, ev.writeOnly ? 0 : a, w, a === 0 && w === 2 ? post : plain, sure)
+          }
+        } else {
+          const rk = rank(ev.flags)
+          eachPut(ev, (t, l) => {
+            if (!l[0] && !l[1]) return
+            const i = tIdx.get(t)!
+            see(i)
+            if (!live.has(t)) fold(i, l[0], l[1], rk, !ev.meta.unsure)
+          })
+        }
+      }
+      // 바로 넣은 값을 같은 규칙으로 접는다
+      for (const [t, l] of s.tb.dv) {
+        const i = tIdx.get(t)!
+        const fr = s.tb.fl.r.get(t), fw = s.tb.fl.w.get(t)
+        if (l[0] > 0 && fr && (l[0] > v0[i] || (l[0] === v0[i] && rank(fr) < r0[i]))) { v0[i] = l[0]; r0[i] = rank(fr) }
+        if (l[1] > 0 && fw && (l[1] > v1[i] || (l[1] === v1[i] && rank(fw) < r1[i]))) { v1[i] = l[1]; r1[i] = rank(fw) }
+      }
+      for (const [t, l] of s.tb.dvs) {
+        const i = tIdx.get(t)!
+        const fr = s.tb.fls.r.get(t), fw = s.tb.fls.w.get(t)
+        if (l[0] > 0 && fr && (l[0] > s0[i] || (l[0] === s0[i] && rank(fr) < q0[i]))) { s0[i] = l[0]; q0[i] = rank(fr) }
+        if (l[1] > 0 && fw && (l[1] > s1[i] || (l[1] === s1[i] && rank(fw) < q1[i]))) { s1[i] = l[1]; q1[i] = rank(fw) }
+      }
+      for (const i of order) {
+        const t = tNames[i]
+        out.dv.set(t, v0[i] || v1[i] ? acc(v0[i], v1[i]) : Z)
+        if (v0[i]) out.fl.r.set(t, byRank[r0[i]])
+        if (v1[i]) out.fl.w.set(t, byRank[r1[i]])
+        if (s0[i] || s1[i]) out.dvs.set(t, acc(s0[i], s1[i]))
+        if (s0[i]) out.fls.r.set(t, byRank[q0[i]])
+        if (s1[i]) out.fls.w.set(t, byRank[q1[i]])
+      }
     }
     lastTables = [p, out]
     return out
