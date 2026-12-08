@@ -9,7 +9,7 @@ import { insertStatements, MAX_ROW_BYTES, rowBytes, type SqlExecutor, type State
 
 export const SNAPSHOT_TABLES = [
   'snap_objects', 'snap_relations', 'snap_links', 'snap_observations', 'snap_evidence_links', 'snap_findings',
-  'snap_expected_findings', 'snap_effective_access', 'snap_blast_radius', 'snap_aggregates', 'snap_documents',
+  'snap_expected_findings', 'snap_effective_access', 'snap_blast_radius', 'snap_aggregates', 'snap_documents', 'snap_observation_keys',
 ] as const
 export type SnapshotTable = typeof SNAPSHOT_TABLES[number]
 
@@ -89,6 +89,16 @@ const str = (v: unknown) => (v === undefined || v === null ? null : String(v))
 const endpointKey = (v: unknown) => str(v !== null && typeof v === 'object' ? (v as { id?: unknown }).id : v)
 
 /** 스냅샷 한 개의 표별 행. snapshot_id 열은 적재할 때 앞에 붙인다 */
+/** 관찰이 가리키는 객체 키마다 한 행(관찰 안에서 겹치는 키는 한 번). 객체 상세가 키로 관찰을 찾는 색인이다 */
+function observationKeyRows(observations: any[]): unknown[][] {
+  const rows: unknown[][] = []
+  for (const o of observations) {
+    if (!Array.isArray(o.objectKeys)) continue
+    for (const key of new Set<unknown>(o.objectKeys)) if (typeof key === 'string') rows.push([String(rows.length), rows.length, key, String(o.id)])
+  }
+  return rows
+}
+
 export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRows> {
   const f = c.files
   const relKey = (r: any) => r.fixture_key ?? r.id
@@ -111,6 +121,10 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
     snap_observations: {
       columns: ['id', 'ord', 'kind', 'detail'],
       rows: f.observations.map((o: any, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
+    },
+    snap_observation_keys: {
+      columns: ['id', 'ord', 'object_key', 'observation_id'],
+      rows: observationKeyRows(f.observations),
     },
     snap_evidence_links: {
       columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],

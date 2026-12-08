@@ -464,12 +464,15 @@ export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: 
   const objRows = await rowsById(db, snapshotId, 'snap_objects', keys)
   const objects = objRows.map(r => JSON.parse(r.detail) as FixtureObject)
 
+  const keyed = (await db.prepare("SELECT json_extract(counts, '$.snap_observation_keys') AS n FROM graph_snapshots WHERE id = ?").bind(snapshotId).all<{ n: number | null }>()).results[0]?.n != null
   const [obsRows, evRows] = await Promise.all([
     inChunks(keys, async chunk => {
       const ph = chunk.map(() => '?').join(', ')
-      return (await db.prepare(
-        `SELECT DISTINCT id, ord, detail FROM snap_observations WHERE snapshot_id = ? AND EXISTS (SELECT 1 FROM json_each(detail, '$.objectKeys') k WHERE k.value IN (${ph}))`,
-      ).bind(snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
+      // 키 색인(snap_observation_keys)이 있는 스냅샷은 키로 찾는다. 색인 전에 게시한 스냅샷은 관찰 전체를 훑는다
+      const sql = keyed
+        ? `SELECT DISTINCT o.id, o.ord, o.detail FROM snap_observation_keys k JOIN snap_observations o ON o.snapshot_id = k.snapshot_id AND o.id = k.observation_id WHERE k.snapshot_id = ? AND k.object_key IN (${ph})`
+        : `SELECT DISTINCT id, ord, detail FROM snap_observations WHERE snapshot_id = ? AND EXISTS (SELECT 1 FROM json_each(detail, '$.objectKeys') k WHERE k.value IN (${ph}))`
+      return (await db.prepare(sql).bind(snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
     }),
     inChunks(keys, async chunk => {
       const ph = chunk.map(() => '?').join(', ')

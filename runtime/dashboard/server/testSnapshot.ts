@@ -35,6 +35,8 @@ CREATE TABLE snap_blast_radius (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord
   detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_aggregates (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_documents (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
+CREATE TABLE snap_observation_keys (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, object_key TEXT NOT NULL, observation_id TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
+CREATE INDEX idx_sobk_key ON snap_observation_keys(snapshot_id, object_key);
 `
 
 export function fakeD1(): { d1: D1Like; db: DatabaseSync } {
