@@ -86,7 +86,7 @@ test('ScriptTrigger: 만든 트리거만 객체가 되고, 같은 id 에 delete_
     created('kept', '2026-01-01T00:00:00Z'),
     created('gone', '2026-01-01T00:00:00Z'),
     row('2026-01-02T00:00:00Z', 'owner@example.test', 'delete_script_trigger', { script_trigger_id: 'gone' }),
-    // 이름이 비슷해도 다른 이벤트는 받지 않는다
+    // 만든 이벤트가 없는 id 는 객체가 되지 않는다
     row('2026-01-03T00:00:00Z', 'owner@example.test', 'edit_script_trigger_note', { script_trigger_id: 'other' }),
   ])])
   assert.deepEqual(objects.map(o => o.canonical.identifiers.id.value), ['kept'])
@@ -94,11 +94,11 @@ test('ScriptTrigger: 만든 트리거만 객체가 되고, 같은 id 에 delete_
   assert.equal(objects[0].canonical.properties.trigger_type, 'ON_FORM_SUBMIT')
 })
 
-test('WorkspaceStudioFlow: last_run_at 은 로그 순서와 무관하게 연동 단계의 가장 늦은 시각이다', async () => {
+test('WorkspaceStudioFlow: 최신순 로그에서도 last_run_at 은 연동 단계의 가장 늦은 시각이다', async () => {
   const step = (time, account) => row(time, 'builder@example.test', 'end_flow_step', {
     flow_id: 'f1', flow_name: 'Flow', step_type: 'action', step_name: 'Post', step_app: 'Slack Connector', integration_account_email: account,
   })
-  // Reports API 처럼 최신순으로 넣는다(group_sort 가 행을 시각순으로 맞추고, last_run_at 은 max 라 순서에 기대지 않는다)
+  // Reports API 처럼 최신순으로 넣는다. group_sort 가 시각순으로 맞추므로 이 입력은 op: last 와 max 를 가르지 않는다
   const objects = await run('new-workspace-studio-flow.yaml', 'WorkspaceStudioFlow', 'audit', [page('workspace_studio', [
     step('2026-01-03T00:00:00Z', 'Bot@example.test'),
     step('2026-01-02T00:00:00Z', 'bot@example.test'),
