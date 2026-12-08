@@ -136,7 +136,7 @@ runtime_rules:
         of: {op: pluck, field: account, of: {op: filter, of: $vars.connected_steps, where: {path: {op: regex, of: $item.step_app, pattern: "^(Slack) Connector"}, truthy: true}}}
       # 연동 단계가 마지막으로 돈 시각. run_accounts_* 는 이 기간 안에 그 계정으로 돌았다는 기록이지 지금 연결이 아니다
       last_run_at:
-        op: last
+        op: max
         of: {op: pluck, of: $vars.connected_steps, field: time}
       source:
         const: reports.workspace_studio
