@@ -9,8 +9,13 @@ import type { RawSet } from './raw'
 
 export function buildCoverage(raw: RawSet, generatedAt: string | null): CoverageFile {
   const calls = new Map<string, { provider: string; call_id: string }>()
-  for (const r of raw.runs) for (const c of r.record.calls) calls.set(`${c.provider}|${c.call_id}`, { provider: c.provider, call_id: c.call_id })
-  return {
+  const interrupted = new Set<string>()
+  for (const r of raw.runs) {
+    if (!r.record.finished_at) interrupted.add(r.record.run_id)
+    for (const id of (r.record as { interrupted_runs?: string[] }).interrupted_runs ?? []) interrupted.add(id)
+    for (const c of r.record.calls) calls.set(`${c.provider}|${c.call_id}`, { provider: c.provider, call_id: c.call_id })
+  }
+  const out: CoverageFile = {
     format: 'aegi-coverage/v1',
     generated_at: generatedAt,
     calls: [...calls.values()]
@@ -20,4 +25,6 @@ export function buildCoverage(raw: RawSet, generatedAt: string | null): Coverage
         return { provider: c.provider, call_id: c.call_id, completeness: st?.completeness ?? 'unknown', reasons: st?.reasons ?? [], run_id: st?.run_id }
       }),
   }
+  if (interrupted.size > 0) out.interrupted_runs = [...interrupted].sort()
+  return out
 }

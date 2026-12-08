@@ -23,7 +23,7 @@ export function findPython(env: Record<string, string | undefined> = process.env
 }
 
 export type StandardsResult = { state: 'published'; id: string; standards: number; findings: number } | { state: 'skipped'; reason: string }
-type RunAll = (python: string, args: string[], options: { encoding: 'utf8'; env: NodeJS.ProcessEnv }) => { status: number | null; stdout?: string | null }
+type RunAll = (python: string, args: string[], options: { encoding: 'utf8'; maxBuffer?: number; env: NodeJS.ProcessEnv }) => { status: number | null; stdout?: string | null }
 export type JudgeStandardsOptions = { /** 테스트에서 Python 실행을 대체한다. */ python?: string | null; run?: RunAll }
 
 /** 엔진이 standard_results.json 에 남긴 실패 판정기 이름. 옛 vendor 결과에는 이 칸이 없다 */
@@ -39,7 +39,9 @@ export async function judgeStandards(local: LocalDb, rawDir: string, runId: stri
   const out = path.join(DATA_DIR, 'standards', runId)
   fs.rmSync(out, { recursive: true, force: true })
   const r = (options?.run ?? spawnSync)(python, [RUN_ALL, '--raw', path.join(rawDir, 'raw', runId), '--dataset', datasetDir, '--out', out], {
-    encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
   })
   const file = path.join(out, 'standard_results.json')
   // run_all 은 판정기 일부가 실패하면 0 이 아닌 코드로 끝나지만 성공분은 묶어 둔다. 묶음이 없을 때만 건너뛴다
