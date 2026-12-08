@@ -467,6 +467,15 @@ methods:
     a: gws Reports workspace_studio 행의 actor.email (흐름 소유자)
     b: atlassian 조직 감사 audit_log_installation_created 의 actor.email
     check: a 와 b 가 같다
+  - tier: log_id
+    a: gws Reports workspace_studio 의 end_flow_step (step_app 「Jira Connector [Beta]」) 파라미터 integration_instance (「URL: https://<사이트>.atlassian.net」)
+    b: atlassian 사이트 주소
+    check: a 의 호스트와 b 가 같다
+  - tier: log_id
+    a: gws Reports workspace_studio 의 end_flow_step (step_app 「Jira Connector [Beta]」) 파라미터 integration_account_email
+    b: atlassian User.emailAddress (연결한 Atlassian 계정)
+    check: a 와 b 가 같다(대소문자 무시). 위 사이트로 계정이 속한 사이트를 좁힌다
+    note: 2026-12-08 5회차 실측 「GT E18 mail」 integration_instance 「URL: https://aegi-r5.atlassian.net」, integration_account_email dev.junsik@aegi.site
   - tier: log_time
     a: gws Reports workspace_studio 의 start_flow_step·end_flow_step (step_app 「Jira Connector [Beta]」, step_name 「Create issue comment」) 시각
     b: jira 이슈 댓글의 created (작성자는 연결한 Atlassian 계정)
