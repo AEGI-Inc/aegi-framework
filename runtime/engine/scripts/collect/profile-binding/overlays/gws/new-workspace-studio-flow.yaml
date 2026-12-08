@@ -1,0 +1,162 @@
+format: im-pilot-profile/1
+provider: gws
+object_type: WorkspaceStudioFlow
+# Workspace Studio 흐름. 읽기 API 가 없어(공개 API 는 triggers.fire 하나) Reports API applicationName workspace_studio 감사 로그(GW-10)로 만든다.
+# 흐름은 자기 id(flow_id)가 있어 객체다(오브젝트 모델 v1 1단계 누락 조사 12절 R0). 목록 없이 로그로 객체를 만드는 모양은 Slack team.integrationLogs 웹훅 규칙과 같다.
+# 로그 보존 기간 안에 이벤트가 있었던 흐름만 생긴다. 단계가 쓰는 대상(채널·프로젝트·레코드)은 로그에 없어 관계를 만들지 않는다.
+# 주인은 흐름을 고칠 수 있다(공유는 사본을 준다 https://support.google.com/a/users/answer/16431116). Apps Script Project 와 같이 Resource 이기도 하다(owned_by Resource>Principal 이 주인에게 관리 권한을 낸다)
+interfaces: [Resource, Automation]
+scope: additive_runtime_projection
+model:
+  runtime_type_id: workspace-studio-audit/1:gws:WorkspaceStudioFlow
+  source: https://knowledge.workspace.google.com/admin/reports/workspace-studio-log-events
+identity:
+  primary:
+    - {name: id, expr: $vars.flow_id, stability: stable}
+  scope: tenant
+fields: {}
+runtime_key: GWS-STUDIO-FLOW-{id}
+runtime_identifiers: {primary: [id], id: {stability: stable}}
+runtime_rules:
+  - id: audit
+    kind: object
+    sources:
+      - call: GW-10
+        request: {application: workspace_studio}
+        items: items
+    # 행 하나의 flow_id. 이벤트 파라미터는 {name, value} 목록이다
+    group_by:
+      op: str
+      of:
+        op: first
+        of:
+          op: pluck
+          field: value
+          of:
+            op: filter
+            of: {op: flatten, of: {op: pluck, of: events, field: parameters}}
+            where: {path: $item.name, eq: flow_id}
+    group_sort:
+      op: str
+      of: id.time
+    obs: last
+    vars:
+      first: {op: first, of: $group}
+      last: {op: last, of: $group}
+      # 행마다 이벤트를 {name, actor, time, 파라미터} 한 줄로 편다
+      events:
+        op: flatten
+        of:
+          op: map_each
+          of: $group
+          as: g
+          value:
+            op: map_each
+            of: $vars.g.r.events
+            as: ev
+            value:
+              object:
+                name: $vars.ev.name
+                actor: $vars.g.r.actor.email
+                time: $vars.g.r.id.time
+                flow_id: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: flow_id}}}}
+                flow_name: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: flow_name}}}}
+                step_type: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: step_type}}}}
+                step_name: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: step_name}}}}
+                step_app: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: step_app}}}}
+                step_app_provider: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: step_app_provider}}}}
+                account: {op: lower, of: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: integration_account_email}}}}}
+                instance: {op: first, of: {op: pluck, field: value, of: {op: filter, of: $vars.ev.parameters, where: {path: $item.name, eq: integration_instance}}}}
+      flow_id:
+        op: str
+        of: {op: first, of: {op: pluck, of: $vars.events, field: flow_id}}
+      flow_name:
+        op: last
+        of: {op: pluck, of: $vars.events, field: flow_name}
+      # 흐름을 만든 사람. create_flow 가 로그 기간 밖이면 비운다(다른 이벤트의 행위자로 짐작하지 않는다)
+      creator:
+        op: lower
+        of: {op: first, of: {op: pluck, field: actor, of: {op: filter, of: $vars.events, where: {path: $item.name, eq: create_flow}}}}
+      # 외부 연동 단계를 실행한 기록(end_flow_step 의 integration_account_email). 단계 앱 이름으로 SaaS 를 가른다
+      connected_steps:
+        op: filter
+        of: $vars.events
+        where:
+          all:
+            - {path: $item.name, eq: end_flow_step}
+            - {path: $item.account, truthy: true}
+    # 로그 기간 안에 지운 흐름은 만들지 않는다. 문서의 「Delete flow」 이벤트(https://knowledge.workspace.google.com/admin/reports/workspace-studio-log-events).
+    # API 이벤트 이름은 원본에 사례가 없어 delete 로 시작하는 이름으로 본다
+    require:
+      not:
+        path: {op: some, of: $vars.events, where: {path: {op: regex, of: $item.name, pattern: "^(delete)"}, truthy: true}}
+        truthy: true
+    id_expr: $vars.flow_id
+    properties:
+      flow_name: $vars.flow_name
+      creator: $vars.creator
+      actors: {op: uniq_sorted, of: {op: map_each, of: {op: pluck, of: $vars.events, field: actor}, value: {op: lower, of: $item}}}
+      event_counts: {op: group, of: $vars.events, key: $item.name}
+      published: {op: some, of: $vars.events, where: {path: $item.name, eq: publish_flow}}
+      first_seen_at: $vars.first.r.id.time
+      last_seen_at: $vars.last.r.id.time
+      last_event:
+        op: last
+        of: {op: pluck, of: $vars.events, field: name}
+      starters:
+        op: uniq_sorted
+        of:
+          op: map_each
+          of: {op: filter, of: $vars.events, where: {path: $item.step_type, eq: starter}}
+          value: {template: "{$item.step_app}: {$item.step_name}"}
+      steps:
+        op: uniq_sorted
+        of:
+          op: map_each
+          of: {op: filter, of: $vars.events, where: {all: [{path: $item.name, eq: end_flow_step}, {path: $item.step_type, eq: action}]}}
+          value: {template: "{$item.step_app}: {$item.step_name}"}
+      # 연동 단계가 어느 계정으로 돌았나. instance 는 Jira 처럼 로그가 사이트를 적어 줄 때만 찬다
+      connections:
+        op: uniq_sorted
+        of:
+          op: map_each
+          of: $vars.connected_steps
+          value: {template: "{$item.step_app}|{$item.account}|{$item.instance}"}
+      run_accounts_salesforce:
+        op: uniq_sorted
+        of: {op: pluck, field: account, of: {op: filter, of: $vars.connected_steps, where: {path: {op: regex, of: $item.step_app, pattern: "^(Salesforce) Connector"}, truthy: true}}}
+      run_accounts_jira:
+        op: uniq_sorted
+        of: {op: pluck, field: account, of: {op: filter, of: $vars.connected_steps, where: {path: {op: regex, of: $item.step_app, pattern: "^(Jira|Confluence) Connector"}, truthy: true}}}
+      run_sites_atlassian:
+        op: uniq_sorted
+        of:
+          op: map_each
+          of: {op: filter, of: $vars.connected_steps, where: {path: {op: regex, of: $item.step_app, pattern: "^(Jira|Confluence) Connector"}, truthy: true}}
+          value: {op: url_host, of: {op: strip_prefix, of: $item.instance, prefix: "URL: "}}
+      run_accounts_slack:
+        op: uniq_sorted
+        of: {op: pluck, field: account, of: {op: filter, of: $vars.connected_steps, where: {path: {op: regex, of: $item.step_app, pattern: "^(Slack) Connector"}, truthy: true}}}
+      source:
+        const: reports.workspace_studio
+    display:
+      template: "Studio 흐름 {$vars.flow_name|$vars.flow_id}"
+    relations:
+      # create_flow 의 행위자가 흐름 주인이다(벤더 감사 로그가 적어 준 값)
+      - type: owned_by
+        when:
+          path: $vars.creator
+          truthy: true
+        source: $self
+        target:
+          type: User
+          lookup:
+            - primaryEmail
+            - aliases
+          value: $vars.creator
+          ci: true
+        basis: stated
+        require: [target]
+        properties:
+          via:
+            const: reports.workspace_studio.create_flow

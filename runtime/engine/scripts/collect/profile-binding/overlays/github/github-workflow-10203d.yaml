@@ -57,6 +57,55 @@ runtime_rules:
       definition_blob_sha: sha
       definition_ref: $req.ref
     relations: []
+  # 워크플로 파일(GH-10 /contents/)에 적힌 비밀 참조와 트리거 이벤트로 관계를 잇는다. 수집기가 파일을 파싱해 workflow_definition 에 넣는다(scripts/collect/lib/github-actions.ts)
+  # 비밀은 같은 저장소의 Actions 비밀만 잇는다(키 GH-SECRET-actions-<저장소 id>-<이름>). 같은 이름이 조직·환경 비밀이면 대상이 없어 만들지 않는다
+  - id: definition_refs
+    kind: relation
+    sources:
+      - call: GH-10
+        endpoint: /contents/
+        items: (root)
+    vars:
+      repo_id:
+        ref:
+          type: Repository
+          lookup: name
+          value: $req.repo
+        prop: $id
+      # 저장소에서 일어나는 이벤트만. workflow_dispatch·schedule·repository_dispatch·workflow_call·workflow_run 은 저장소 객체가 시작점이 아니라 뺀다
+      repo_events:
+        op: filter
+        of: workflow_definition.trigger_events
+        where:
+          path: {op: regex, of: $item, pattern: "^(push|pull_request|pull_request_target|pull_request_review|pull_request_review_comment|issues|issue_comment|release|create|delete|fork|discussion|discussion_comment|label|milestone|gollum|check_run|check_suite|status|deployment|deployment_status|branch_protection_rule|merge_group|registry_package|watch|public)$"}
+          truthy: true
+    relations:
+      # GitHub 비밀 이름은 대소문자를 가리지 않고 API 는 대문자로 준다. 파일의 참조를 대문자로 맞춘다
+      - each:
+          any:
+            - {op: map_each, of: workflow_definition.secret_refs, value: {op: upper, of: $item}}
+          empty_as: []
+        type: runs_as
+        source: {type: workflow, id: $req.workflow}
+        target: {key: {template: "GH-SECRET-actions-{$vars.repo_id}-{$item}"}}
+        basis: stated
+        require: [source, target]
+        properties:
+          secret_name: $item
+          via:
+            const: github.workflow_definition.secret_refs
+      - type: triggered_by
+        when:
+          path: {op: first, of: $vars.repo_events}
+          truthy: true
+        source: {type: workflow, id: $req.workflow}
+        target: {type: Repository, lookup: name, value: $req.repo}
+        basis: stated
+        require: [source, target]
+        properties:
+          events: $vars.repo_events
+          via:
+            const: github.workflow_definition.trigger_events
 runtime_stub: null
 runtime_key: GH-WF-{id}
 runtime_identifiers:
