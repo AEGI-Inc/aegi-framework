@@ -1145,3 +1145,14 @@
   box-shadow: none;
 }
 
+
+.sc-live-failed-publish {
+  align-items: flex-start;
+}
+
+.sc-live-failed-publish ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-weight: var(--font-weight-regular, 400);
+  word-break: break-word;
+}
