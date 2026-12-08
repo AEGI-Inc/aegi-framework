@@ -10,7 +10,7 @@ import type { SqlExecutor } from '../loader/sql.ts'
 
 type Job = {id:string; workspace:string; check_id:string; snapshot_id:string; policy:string}
 const workspacePattern = /^[a-zA-Z0-9_-]{1,80}$/
-export async function processOne(db: SqlExecutor, workspace: string, evaluate: (check:string, objects:unknown[], policy:unknown) => Promise<unknown>, now = new Date()): Promise<boolean> {
+export async function processOne(db: SqlExecutor, workspace: string, evaluate: Evaluate, now = new Date()): Promise<boolean> {
   if (!workspacePattern.test(workspace)) throw new Error('workspace_not_configured')
   const stamp = now.toISOString(), leaseUntil = new Date(now.getTime() + 5 * 60_000).toISOString(), token = randomUUID()
   const [job] = await db.query<Job>(`UPDATE compliance_runs SET status='running', updated_at=?, lease_token=?, lease_until=? WHERE id=(SELECT id FROM compliance_runs WHERE workspace=? AND (status='pending' OR (status='running' AND lease_until < ?)) ORDER BY created_at LIMIT 1) RETURNING id, workspace, check_id, snapshot_id, policy`, [stamp, token, leaseUntil, workspace, stamp])
@@ -18,13 +18,7 @@ export async function processOne(db: SqlExecutor, workspace: string, evaluate: (
   try {
     const [snapshot] = await db.query<{id:string}>('SELECT id FROM graph_snapshots WHERE id = ?', [job.snapshot_id])
     if (!snapshot) throw new Error('snapshot_not_found')
-    const objects: unknown[] = []
-    for (let offset = 0; ; offset += 100) {
-      const rows = await db.query<{detail:string}>('SELECT detail FROM snap_objects WHERE snapshot_id = ? ORDER BY ord LIMIT 100 OFFSET ?', [job.snapshot_id, offset])
-      for (const row of rows) objects.push(JSON.parse(row.detail))
-      if (rows.length < 100) break
-    }
-    const output = await evaluate(job.check_id, objects, JSON.parse(job.policy))
+    const output = await evaluate(job.check_id, { jsonLines: snapshotObjectLines(db, job.snapshot_id) }, JSON.parse(job.policy))
     const completed = new Date().toISOString()
     await db.query("UPDATE compliance_runs SET status='completed', result=?, error=NULL, updated_at=?, lease_token=NULL, lease_until=NULL WHERE id=? AND workspace=? AND lease_token=? RETURNING id", [JSON.stringify(output), completed, job.id, workspace, token])
   } catch {
@@ -33,6 +27,25 @@ export async function processOne(db: SqlExecutor, workspace: string, evaluate: (
   }
   return true
 }
+/**
+ * 검사에 넘길 객체. 배열이거나, 객체 JSON 문자열을 하나씩 내는 것(스냅샷 detail 을 파싱하지 않고 그대로 넘길 때).
+ * 큰 테넌트(토스 Okta 객체 16만, 526MB)에서 서버가 객체 전부를 들고 있지 않게 한다.
+ */
+export type CheckObjects = unknown[] | { jsonLines: AsyncIterable<string> | Iterable<string> }
+export type Evaluate = (check: string, objects: CheckObjects, policy: unknown) => Promise<unknown>
+
+const PAGE = 1000
+/** 스냅샷 객체를 ord 커서로 1000개씩 읽어 detail 문자열을 그대로 낸다(OFFSET 은 뒤로 갈수록 느려진다) */
+export async function* snapshotObjectLines(db: SqlExecutor, snapshotId: string): AsyncIterable<string> {
+  let after = -1
+  for (;;) {
+    const rows = await db.query<{ ord: number; detail: string }>('SELECT ord, detail FROM snap_objects WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?', [snapshotId, after, PAGE])
+    for (const row of rows) yield row.detail
+    if (rows.length < PAGE) return
+    after = rows[rows.length - 1].ord
+  }
+}
+
 /** 검사 하나를 기다리는 최대 시간. 서버를 막지 않으므로 Python 이 수백 MB 를 읽을 여유를 두되, processOne 의 작업 임대(5분) 안에서 끝낸다 */
 export const CHECK_TIMEOUT_MS = 4 * 60_000
 const STDIN_CHUNK_CHARS = 1 << 20
@@ -42,7 +55,7 @@ const STDIN_CHUNK_CHARS = 1 << 20
  * 객체 JSON 이 수백 MB 인 테넌트에서 V8 문자열 한도(약 512MB, RangeError: Invalid string length)와
  * spawnSync 의 결과 크기 한도, 서버 이벤트 루프 멈춤을 피한다. 실패 내용은 수집 데이터가 섞일 수 있어 밖으로 내지 않는다.
  */
-export async function runPythonCheck(python: string, script: string, check: string, objects: unknown[], policy: unknown, opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<unknown> {
+export async function runPythonCheck(python: string, script: string, check: string, objects: CheckObjects, policy: unknown, opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<unknown> {
   const child = spawn(python, [script], { env: { ...(opts.env ?? process.env), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const out: Buffer[] = []
   child.stdout.on('data', (c: Buffer) => out.push(c))
@@ -56,15 +69,19 @@ export async function runPythonCheck(python: string, script: string, check: stri
   let alive = true
   void exited.then(() => { alive = false })
   try {
-    let buf = `{"check":${JSON.stringify(check)},"policy":${JSON.stringify(policy ?? null)},"objects":[`
+    // 객체마다 줄을 바꾼다(JSON 으로는 공백). checks.py 가 한 줄씩 읽으며 검사에 필요한 객체만 남길 수 있다
+    let buf = `{"check":${JSON.stringify(check)},"policy":${JSON.stringify(policy ?? null)},"objects":[\n`
     const flush = async () => {
       if (!alive) return
       const ok = child.stdin.write(buf)
       buf = ''
       if (!ok) await Promise.race([once(child.stdin, 'drain'), exited])
     }
-    for (let i = 0; i < objects.length && alive; i++) {
-      buf += (i ? ',' : '') + JSON.stringify(objects[i] ?? null)
+    let i = 0
+    const items = Array.isArray(objects) ? (function* () { for (const o of objects) yield JSON.stringify(o ?? null) })() : objects.jsonLines
+    for await (const line of items) {
+      if (!alive) break
+      buf += (i++ ? ',' : '') + line + '\n'
       if (buf.length >= STDIN_CHUNK_CHARS) await flush()
     }
     buf += ']}'
@@ -81,7 +98,7 @@ export async function runPythonCheck(python: string, script: string, check: stri
     if (alive) child.kill()
   }
 }
-export async function pythonEvaluate(check:string, objects:unknown[], policy:unknown): Promise<unknown> {
+export async function pythonEvaluate(check:string, objects:CheckObjects, policy:unknown): Promise<unknown> {
   return runPythonCheck(process.env.AEGI_PYTHON || 'python', process.env.AEGI_COMPLIANCE_CHECKS_PATH || path.join(ROOT, 'scripts/compliance/checks.py'), check, objects, policy)
 }
 async function main() {

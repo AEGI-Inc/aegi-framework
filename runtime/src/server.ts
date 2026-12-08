@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { AUTH_KEY, handleMeasured, issueSession, pbkdf2, SESSION_COOKIE, SESSION_TTL_S, type KvLike, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import type { Transport } from '../engine/scripts/collect/lib/http.ts'
 import { AWS_SCOPE_BUNDLES, awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from '../engine/scripts/collect/providers/awsScope.ts'
-import { processOne, runPythonCheck } from '../engine/scripts/compliance/worker.ts'
+import { processOne, runPythonCheck, type Evaluate } from '../engine/scripts/compliance/worker.ts'
 import type { LocalDb } from './db.ts'
 import { accessPassword, assistantEnv, localTokenStatus, reloadEnvFromDisk, saveEnvValues, type AiTestRecord } from './env.ts'
 import { fetchAiModels, runAiTest } from './aiTest.ts'
@@ -158,7 +158,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
   // 엔진 pythonEvaluate 와 같은 일을 하되, Python 은 설치판의 findPython(AEGI_PYTHON 우선)으로 찾는다
   const CHECKS_PY = path.join(ENGINE_DIR, 'scripts', 'compliance', 'checks.py')
 
-  const evaluate = async (check: string, objects: unknown[], policy: unknown): Promise<unknown> => {
+  const evaluate: Evaluate = async (check, objects, policy) => {
     const python = findPython({ ...process.env, ...o.env })
     if (!python) {
       console.log('Python 3을 찾을 수 없어 Compliance 검사를 실패 처리합니다.')
