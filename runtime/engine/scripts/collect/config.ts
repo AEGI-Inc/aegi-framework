@@ -21,6 +21,8 @@ export interface CollectorConfig {
     repos?: string[]
     /** 커밋 상세(GH-11)를 받을 최대 커밋 수 (저장소마다) */
     maxCommitDetails?: number
+    /** GH-12 저장소당 상세·리뷰·타임라인을 받을 PR 수 상한. 없으면 maxCommitDetails */
+    maxPullDetails?: number
   }
   okta: {
     /** 수집 앱에 실제로 허용된 scope. 여기 없는 scope 가 필요한 호출은 skipped(scope_not_granted) */
