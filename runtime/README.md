@@ -8,11 +8,13 @@
 
 화면과 판정은 `runtime/dashboard/`, `runtime/engine/`에서 직접 관리한다.
 
-수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 밖으로 나가는 요청은 넷뿐이다.
-- 각 SaaS의 읽기 API(조회 호출만)
-- Splunk를 연결한 경우 그 Splunk의 검색 REST
-- AI 키를 넣은 경우 그 AI 회사 API. 질문과 함께, AI 가 답하려고 조회한 그래프·감사 로그 결과(계정, 이메일, 권한, 이벤트 등)도 간다. 자격증명은 가지 않는다.
-- 브라우저가 화면 글꼴을 `cdn.jsdelivr.net` 에서 받는다. 수집 데이터는 담기지 않는다. 막힌 망에서는 글꼴만 OS 기본 글꼴로 바뀐다.
+수집한 데이터와 자격증명은 그 PC의 `data/`와 `.env`에만 남는다. 자격증명(토큰, Client Secret, 개인키)은 `.env`에 암호화하지 않은 평문으로 저장된다. 디스크 암호화(Windows BitLocker, macOS FileVault 등)를 켜고, `.env`와 `data/`는 실행 계정만 읽을 수 있게 둔다. 수집 대상 SaaS API 외에 밖으로 나가는 요청은 없으며, 예외는 사용자가 직접 켠 기능(Splunk 연결, AI 비서)뿐이다.
+- **수집 대상 SaaS API**: 조회 호출(GET과 허용된 읽기용 POST)만 보낸다.
+- **Splunk 연결**(설정한 경우): 사용자가 지정한 `SPLUNK_URL`의 검색 REST(`/services/search/jobs`)로만 조회한다.
+- **AI 비서**(`AEGI_ASSISTANT_API_KEY`를 넣고 비서를 쓸 때만):
+  - 전송 대상: 선택한 제공자 호스트 — Anthropic(`https://api.anthropic.com`), Gemini(`https://generativelanguage.googleapis.com/v1beta/openai`), OpenAI(`https://api.openai.com/v1`), 또는 `AEGI_ASSISTANT_BASE_URL`로 지정한 HTTPS 주소.
+  - 전송 데이터: 질문(첨부 이미지 포함), 대화 맥락(대화 이력, 화면 초점, 작업 공간 정보), 그리고 AI가 답하려고 조회한 그래프·위협·감사 로그 결과(객체 키, 이름, 이메일, 권한, 로그 이벤트 등). SaaS 자격증명은 가지 않는다. Adapters의 연결 시험은 합성 문장만 보내고 그래프 데이터는 보내지 않는다.
+  - 끄는 방법: Adapters의 「AI 연결」 카드나 `.env`에서 `AEGI_ASSISTANT_API_KEY`를 비우면 요청 전에 차단되어 꺼진다.
 
 ## 필요한 것
 
@@ -68,6 +70,9 @@ SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 
 - 다시 수집할 때마다 처음부터 전부 읽는다. 지난 수집 이후 바뀐 것만 읽는 증분 수집은 없다.
 - 감사 로그처럼 기간이 있는 호출은 `AEGI_COLLECT_DAYS`(기본 30)일 전부터 읽는다. 시작 시각을 고정하려면 `AEGI_COLLECT_SINCE`(예: `2026-11-01T00:00:00Z`)를 두세요.
+- 수집 시간은 사용자·그룹 수에 비례한다(Okta 사용자 4,700·그룹 6,500 규모에서 약 3시간). `AEGI_COLLECT_TIME_LIMIT_MINUTES` 또는 `AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER>`(예: `AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA`)로 시간 상한을 두고, `AEGI_COLLECT_RESUME_HOURS`(기본 72시간, 0이면 끔) 동안 요청이 동일한 페이지는 다음 수집에서 재사용할 수 있다. 수집 기간이 달라진 감사 로그 요청은 새로 실행한다.
+- 이어 받기는 원래 수집 시각이 허용 시간 안이고 현재 요청과 인증 정보가 같은 페이지에 적용된다. 인증 정보가 바뀌거나 원본이 만료되면 새로 받는다. 테넌트 확인 호출도 항상 새로 받는다.
+- 큰 테넌트에서 양을 제한하려면 `AEGI_COLLECT_FANOUT_LIMIT`(fanout 부모 수 상한), `AEGI_COLLECT_MAX_PAGES`(호출당 최대 쪽 수 상한)를 둔다(비거나 0이면 상한 없음).
 - 끝나면 새 스냅샷을 게시한다. 열려 있는 화면은 새로 고치면 새 스냅샷을 읽는다.
 - 스냅샷은 최근 3개만 남긴다. 위협과 컴플라이언스 예외와 조치 진행 상태는 스냅샷과 따로 저장돼 다시 수집해도 남는다.
 - Splunk 로그 조회 캐시는 비운다. 객체 키가 바뀔 수 있기 때문이다.
@@ -136,7 +141,7 @@ clone한 폴더는 `node --import tsx bin/aegi.ts <명령>`(또는 `npm run aegi
 | `start [--port 5199] [--no-open]` | 대시보드를 연다. 게시된 데이터가 없으면 빈 데이터셋을 올린다 |
 | `collect [--only github,okta] [--serve]` | `.env`의 SaaS를 읽기 전용으로 수집한 뒤 정규화, 판정, 게시 |
 | `import --raw <수집 폴더> [--run <id>]` | 다른 PC에서 수집한 원본(`runs/`, `raw/`)을 가져와 같은 과정을 거친다. `--run` 이 없으면 폴더 안 완료 실행들을 호출별 최신으로 합쳐 가져온다 |
-| `doctor` | 설치와 연결 상태 점검 |
+| `doctor [--estimate]` | 설치와 연결 상태 점검 (`--estimate`: Okta 사용자 수만 임시로 읽어 수집 시간·분석 메모리 예측) |
 | `splunk` | Splunk 인증, 인증서, 출처별 최근 7일 이벤트 수만 점검 |
 | `sample` | 합성 샘플을 올린다 |
 | `reset --yes` | `data/`를 지운다(`.env`는 남긴다) |
@@ -149,6 +154,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
   - `aegi.sqlite`: 그래프 스냅샷, 판정, 예외, 조치, 로그 캐시
   - `collected/`: 수집 원본
   - `datasets/`: 정규화 결과
+- 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다. 비우면 Node.js가 확인한 메모리 한도의 60%(2048~16384MB)를 쓴다. 컨테이너 한도를 Node.js가 확인하지 못하면 `AEGI_MAX_HEAP_MB`를 직접 지정한다.
 
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.

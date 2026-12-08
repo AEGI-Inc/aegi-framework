@@ -55,6 +55,29 @@ test('붙일 다른 SaaS 가 없으면 null', () => {
   assert.equal(mergeLatestRuns(only, record as any, path.join(only, 'merged')), null)
 })
 
+test('중단된 설정 호출의 쪽과 기록을 이전의 완료된 설정으로 함께 교체한다', () => {
+  const oldRun = run('preserve-full-1', '2026-12-01T10:00:00Z', [
+    ['okta', 'OK-03', 'full'], ['okta', 'OK-04', 'full'],
+  ])
+  run('preserve-full-2', '2026-12-01T10:30:00Z', [['okta', 'OK-04', 'partial']])
+  const latest = run('preserve-full-3', '2026-12-01T11:00:00Z', [
+    ['okta', 'OK-03', 'partial'], ['okta', 'OK-04', 'skipped'],
+  ])
+  for (const c of latest.calls) c.reasons = ['stopped']
+  const oldRaw = path.join(collected, 'raw', oldRun.run_id, 'okta')
+  const latestRaw = path.join(collected, 'raw', latest.run_id, 'okta')
+  fs.writeFileSync(path.join(oldRaw, 'OK-03-0001.json'), 'previous full result')
+  fs.writeFileSync(path.join(latestRaw, 'OK-03-0002.json'), 'discarded partial page')
+
+  const merged = mergeLatestRuns(collected, latest, path.join(root, 'merged-preserve-full'))
+  assert.ok(merged)
+  const record = JSON.parse(fs.readFileSync(path.join(merged.root, 'runs', `${merged.runId}.json`), 'utf8'))
+  assert.deepEqual(record.calls.filter((c: Call) => ['OK-03', 'OK-04'].includes(c.call_id)), oldRun.calls)
+  const raw = path.join(merged.root, 'raw', merged.runId, 'okta')
+  assert.equal(fs.readFileSync(path.join(raw, 'OK-03-0001.json'), 'utf8'), 'previous full result')
+  assert.equal(fs.existsSync(path.join(raw, 'OK-03-0002.json')), false)
+})
+
 // Slack 감사 로그(SL-11)를 받다 수집기가 메모리 초과로 죽은 실행이 남아 있으면, 다음 수집의 병합이
 // 그 실행을 붙이고 기록에 없는 SL-11 원본까지 복사해 정규화가 "Raw page does not match run record" 로 멈췄다.
 // 수집기는 호출이 끝날 때마다 실행 기록을 쓰므로 죽은 실행은 finished_at 이 없고, 받던 호출은 원본 쪽만 남는다.
@@ -91,12 +114,17 @@ function unrecordedPages(root: string, runId: string): string[] {
   return out
 }
 
-test('죽은/중지된 수집 실행(finished_at 없음): 어느 경우에도 게시에 합치지 않는다', () => {
+test('죽은/중지된 수집 실행(finished_at 없음): 기록된 끝난 호출은 interrupted_run 으로 살리고 미기록 호출은 쓰지 않는다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-solution-merge-crash-'))
   crashedRun(dir, 'c1', '2026-12-02T09:00:00Z', ['SL-00', 'SL-01'], ['SL-11'])
   const latest = finishedRun(dir, 'c2', '2026-12-03T09:00:00Z', [['atlassian', 'AT-01']])
-  const merged = mergeLatestRuns(dir, latest, path.join(dir, 'merged'))
-  assert.equal(merged, null)
+  const merged = mergeLatestRuns(dir, latest, path.join(dir, 'merged'))!
+  assert.ok(merged)
+  const record = JSON.parse(fs.readFileSync(path.join(merged.root, 'runs', `${merged.runId}.json`), 'utf8'))
+  const sl = record.calls.filter((c: any) => c.provider === 'slack')
+  assert.deepEqual(sl.map((c: any) => c.call_id).sort(), ['SL-00', 'SL-01'])
+  assert.ok(sl.every((c: any) => c.reasons.includes('interrupted_run')))
+  assert.deepEqual(unrecordedPages(merged.root, merged.runId), [])
 })
 
 test('죽은 수집 실행: 같은 SaaS 를 끝까지 받은 실행이 있으면 그보다 새로운 죽은 실행보다 그것을 붙인다', () => {
@@ -247,9 +275,12 @@ test('호출 단위 병합 (가·나·다·라·바): 새 로그 전 지난 로�
   assert.ok(m1)
   assert.deepEqual(unrecordedPages(m1.root, m1.runId), [])
   assert.deepEqual(fs.readdirSync(path.join(m1.root, 'raw', m1.runId, 'okta')).sort(), ['OK-01-0001.json', 'OK-12-0001.json'])
-  assert.deepEqual(fs.readdirSync(path.join(m1.root, 'raw', m1.runId, 'slack')).sort(), ['SL-01-0001.json', 'SL-11-0001.json', 'SL-13-0001.json', 'SL-15-0001.json'])
+  assert.deepEqual(fs.readdirSync(path.join(m1.root, 'raw', m1.runId, 'slack')).sort(), ['SL-00-0001.json', 'SL-01-0001.json', 'SL-11-0001.json', 'SL-13-0001.json', 'SL-15-0001.json'])
   assert.deepEqual(fs.readdirSync(path.join(m1.root, 'raw', m1.runId, 'github')).sort(), ['GH-01-0001.json', 'GH-17-0001.json'])
   const m1Rec = JSON.parse(fs.readFileSync(path.join(m1.root, 'runs', `${m1.runId}.json`), 'utf8'))
+  const m1Sl00 = m1Rec.calls.find((c: Call) => c.call_id === 'SL-00')
+  assert.equal(m1Sl00.run_id, 'r1-p1-abort')
+  assert.ok(m1Sl00.reasons.includes('interrupted_run'))
   const m1Sl11 = m1Rec.calls.find((c: Call) => c.call_id === 'SL-11')
   const m1Sl13 = m1Rec.calls.find((c: Call) => c.call_id === 'SL-13')
   const m1Sl15 = m1Rec.calls.find((c: Call) => c.call_id === 'SL-15')
@@ -263,7 +294,7 @@ test('호출 단위 병합 (가·나·다·라·바): 새 로그 전 지난 로�
   assert.ok(mOnlyGh)
   assert.deepEqual(unrecordedPages(mOnlyGh.root, mOnlyGh.runId), [])
   assert.deepEqual(fs.readdirSync(path.join(mOnlyGh.root, 'raw', mOnlyGh.runId, 'okta')).sort(), ['OK-01-0001.json', 'OK-12-0001.json'])
-  assert.deepEqual(fs.readdirSync(path.join(mOnlyGh.root, 'raw', mOnlyGh.runId, 'slack')).sort(), ['SL-01-0001.json', 'SL-11-0001.json', 'SL-13-0001.json', 'SL-15-0001.json'])
+  assert.deepEqual(fs.readdirSync(path.join(mOnlyGh.root, 'raw', mOnlyGh.runId, 'slack')).sort(), ['SL-00-0001.json', 'SL-01-0001.json', 'SL-11-0001.json', 'SL-13-0001.json', 'SL-15-0001.json'])
 
   // (나·바) 2단계 도중 중지 반복 후 다시 전체 수집 끝까지 -> 중지 없이 돈 전체 수집과 호출/파일 100% 동일
   crashedRun(col, 'r3-p2-abort1', '2026-12-06T03:00:00Z', ['SL-11'], ['SL-13'])
@@ -277,7 +308,12 @@ test('호출 단위 병합 (가·나·다·라·바): 새 로그 전 지난 로�
   const fGh2 = finishedRun(col, 'r4-p2-gh', '2026-12-06T04:05:00Z', [['github', 'GH-17']])
 
   const sFinal = mergeSessionRuns(col, [fOk1, fSl1, fGh1, fOk2, fSl2, fGh2], path.join(dir, 'ms-final'))
-  assert.equal(mergeLatestRuns(col, sFinal.run, path.join(dir, 'm-final'), sFinal.root), null, '모든 호출이 이번 전체 수집에 있으면 이전 호출을 붙이지 않는다')
+  const mFinal = mergeLatestRuns(col, sFinal.run, path.join(dir, 'm-final'), sFinal.root)!
+  assert.ok(mFinal)
+  const mFinalRec = JSON.parse(fs.readFileSync(path.join(mFinal.root, 'runs', `${mFinal.runId}.json`), 'utf8'))
+  const mFinalSl00 = mFinalRec.calls.find((c: Call) => c.call_id === 'SL-00')
+  assert.equal(mFinalSl00.run_id, 'r1-p1-abort')
+  assert.ok(mFinalSl00.reasons.includes('interrupted_run'))
   assert.equal(sFinal.run.args?.only, undefined)
   assert.deepEqual(unrecordedPages(sFinal.root, sFinal.runId), [])
   assert.deepEqual(sFinal.run.calls.map(c => `${c.provider}/${c.call_id}`).sort(), [

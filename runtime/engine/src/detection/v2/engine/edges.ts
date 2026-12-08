@@ -263,6 +263,7 @@ export class EdgeIndex {
   /** 이 노드로 들어오는 소속·권한 목록이 열렸나 */
   openReasons(family: CoverageFamily, key: string): string[] {
     const reasons = [...(this.coverageOpen.get(`${family}|${this.provider(key)}|${this.type(key)}`) ?? [])]
+    // large-data-ok: 단일 키의 누락 사유 목록으로 크기가 작게 고정
     if (family === 'grants') reasons.push(...(this.extraOpen.get(key) ?? []))
     // 멤버가 하나도 없는 그룹: 멤버 목록 호출이 끝까지 받았으면 정말 빈 그룹이고, 아니면 못 받은 것일 수 있다
     const closed = this.coverageClosed.has(`members|${this.provider(key)}|${this.type(key)}`) && !(this.coverageOpen.get(`members|${this.provider(key)}|${this.type(key)}`) ?? []).length

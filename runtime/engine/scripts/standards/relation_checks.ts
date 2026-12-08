@@ -16,6 +16,7 @@ import { writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine, EVERYONE } from '../../src/detection/v2/engine/index.ts'
 import type { CoverageFile, Edge } from '../../src/detection/v2/engine/types.ts'
+import type { EdgeIndex } from '../../src/detection/v2/engine/edges.ts'
 import type { GraphStoreV2 } from '../../src/model/graph.ts'
 import type { FixtureObject } from '../../src/model/object.ts'
 import { principalKind } from '../../src/detection/v2/identity.ts'
@@ -477,6 +478,300 @@ export function buildAccountInactiveChecker(
   }
 }
 
+export interface R6Indexes {
+  firstTenantPolicy: { key: string; order: number } | undefined
+  policiesByDirectTarget: Map<string, { key: string; order: number }>
+  providerObjectTypes: Set<string>
+  idpMfaEmailsByProvider: Map<string, Set<string>>
+  linkedMfaIdpProviders: Map<string, Set<string>>
+}
+
+function findActiveMfaFactorKey(
+  personKey: string,
+  graph: GraphStoreV2,
+  mfaFactors: any[]
+): string | undefined {
+  for (const rel of graph.outgoingRelationsByObject.get(personKey) ?? []) {
+    if (rel.relationType !== 'authenticates_with') continue
+    const tgt = graph.objectsByKey.get(rel.targetKey)
+    if (!tgt) continue
+    for (const mf of mfaFactors) {
+      if (tgt.canonical?.provider === mf.provider && tgt.canonical?.object_type === mf.object_type) {
+        const st = String(getProp(tgt, mf.status_path) ?? '')
+        if (Array.isArray(mf.status_ok) && mf.status_ok.includes(st)) {
+          return tgt.fixture_key
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+/** R6 판정 전에 전체 그래프·연결을 한 번만 훑어 색인을 만든다. */
+export function buildR6Indexes(
+  graph: GraphStoreV2,
+  ix: EdgeIndex,
+  files: Pick<DatasetFiles, 'links'>,
+  rules: any
+): R6Indexes {
+  const mfaPolicies = (rules.tables?.mfa_policies ?? []) as any[]
+  const mfaFactors = (rules.tables?.mfa_factors ?? []) as any[]
+  const ssoDelegations = (rules.tables?.sso_delegation ?? []) as any[]
+  const ssoIdpProviders = new Set<string>(ssoDelegations.map(s => s.idp).filter(Boolean))
+
+  let firstTenantPolicy: { key: string; order: number } | undefined
+  const policiesByDirectTarget = new Map<string, { key: string; order: number }>()
+  const providerObjectTypes = new Set<string>()
+  const idpMfaPassedPersons = new Map<string, string>() // personKey -> provider
+  const idpMfaEmailsByProvider = new Map<string, Set<string>>()
+
+  let polOrder = 0
+  for (const obj of graph.objectsByKey.values()) {
+    const prov = obj.canonical?.provider
+    const objType = obj.canonical?.object_type
+    if (prov && objType) {
+      providerObjectTypes.add(`${prov}\0${objType}`)
+    }
+
+    // mfa_policies 색인: 원본 objectsByKey 순회 순서(polOrder)를 유지해 첫 일치 정책을 고른다
+    for (const mpol of mfaPolicies) {
+      if (prov === mpol.provider && objType === mpol.object_type) {
+        const val = String(getProp(obj, mpol.path) ?? '')
+        if (Array.isArray(mpol.values) && mpol.values.includes(val)) {
+          const order = polOrder++
+          for (const rel of graph.outgoingRelationsByObject.get(obj.fixture_key) ?? []) {
+            if (rel.relationType !== 'applies_to') continue
+            if (ix.isTenant(rel.targetKey)) {
+              if (!firstTenantPolicy) {
+                firstTenantPolicy = { key: obj.fixture_key, order }
+              }
+            } else if (!policiesByDirectTarget.has(rel.targetKey)) {
+              policiesByDirectTarget.set(rel.targetKey, { key: obj.fixture_key, order })
+            }
+          }
+          break
+        }
+      }
+    }
+
+    // sso_delegation IdP 사람 계정 중 활성 MFA 수단을 가진 계정 색인
+    if (prov && ssoIdpProviders.has(prov) && ix.isPerson(obj.fixture_key)) {
+      if (findActiveMfaFactorKey(obj.fixture_key, graph, mfaFactors)) {
+        idpMfaPassedPersons.set(obj.fixture_key, prov)
+        let emailSet = idpMfaEmailsByProvider.get(prov)
+        if (!emailSet) {
+          emailSet = new Set<string>()
+          idpMfaEmailsByProvider.set(prov, emailSet)
+        }
+        for (const mail of extractAccountEmails(obj)) {
+          emailSet.add(mail)
+        }
+      }
+    }
+  }
+
+  // files.links 색인: 동일인 연결에 활성 MFA IdP 계정이 포함된 경우 각 구성원 → IdP 공급자 집합
+  const linkedMfaIdpProviders = new Map<string, Set<string>>()
+  if (idpMfaPassedPersons.size > 0) {
+    for (const link of files.links ?? []) {
+      const setMembers = link.set ?? []
+      let passedProviders: Set<string> | undefined
+      for (const m of setMembers) {
+        const p = idpMfaPassedPersons.get(m.object_key)
+        if (p) {
+          if (!passedProviders) passedProviders = new Set<string>()
+          passedProviders.add(p)
+        }
+      }
+      if (!passedProviders) continue
+      for (const m of setMembers) {
+        let targetSet = linkedMfaIdpProviders.get(m.object_key)
+        if (!targetSet) {
+          targetSet = new Set<string>()
+          linkedMfaIdpProviders.set(m.object_key, targetSet)
+        }
+        for (const p of passedProviders) {
+          targetSet.add(p)
+        }
+      }
+    }
+  }
+
+  return {
+    firstTenantPolicy,
+    policiesByDirectTarget,
+    providerObjectTypes,
+    idpMfaEmailsByProvider,
+    linkedMfaIdpProviders,
+  }
+}
+
+/** R6(사람 계정의 다중 인증) 판정. 색인이 없으면 내부에서 한 번 만든다. */
+export function evaluateR6(
+  graph: GraphStoreV2,
+  ix: EdgeIndex,
+  files: Pick<DatasetFiles, 'links'>,
+  rules: any,
+  provider: string,
+  datasetName: string,
+  precomputedIndexes?: R6Indexes
+): CheckItem {
+  const idx = precomputedIndexes ?? buildR6Indexes(graph, ix, files, rules)
+  const r6Conf = rules.patterns?.R6 ?? {}
+  const ruleSource = `정규화 그래프 ${datasetName} + 범용 접근 엔진 간선`
+  const ruleField = '다중 인증 수단, 속성, 정책'
+  const ruleCondition = r6Conf.threshold ?? '활성 사람 계정 전원 다중 인증'
+  const ruleCombine = r6Conf.question ?? '각 활성 사람 계정이 강한 인증 수단을 가졌거나 다중 인증 정책 아래 있나'
+
+  const r6RawTargets: CheckTarget[] = []
+  const noMfaData = (rules.tables?.no_mfa_data ?? ['slack', 'atlassian', 'github']) as string[]
+  const inactiveStates = new Set<string>((rules.common?.inactive_states ?? ['suspended', 'deprovisioned', 'deleted']).map((s: string) => s.toLowerCase()))
+  const mfaFactors = (rules.tables?.mfa_factors ?? []) as any[]
+  const mfaProperties = (rules.tables?.mfa_properties ?? []) as any[]
+  const ssoDelegations = ((rules.tables?.sso_delegation ?? []) as any[]).filter(
+    sso => sso.provider === provider && idx.providerObjectTypes.has(`${provider}\0${sso.sso_object}`)
+  )
+
+  for (const obj of graph.objectsByKey.values()) {
+    if (obj.canonical?.provider === provider && ix.isPerson(obj.fixture_key)) {
+      const selfState = String(obj.canonical?.properties?.account_state ?? '').toLowerCase()
+      if (inactiveStates.has(selfState)) continue // active_only
+
+      // R6 verdict 순서: factor_or_property → mfa_policy_only → sso_delegate_pass → provider_has_no_mfa_data → else
+      // factor_relation
+      const factorFoundKey = findActiveMfaFactorKey(obj.fixture_key, graph, mfaFactors)
+
+      // factor_property
+      let propertyFound = false
+      for (const mp of mfaProperties) {
+        if (obj.canonical?.provider === mp.provider && obj.canonical?.object_type === mp.object_type) {
+          const val = getProp(obj, mp.path)
+          if (Array.isArray(mp.values) && mp.values.includes(val)) {
+            propertyFound = true
+            break
+          }
+        }
+      }
+
+      if (factorFoundKey || propertyFound) {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: '다중 인증 수단 등록됨',
+          status: 'pass',
+        })
+        if (factorFoundKey) {
+          const fObj = graph.objectsByKey.get(factorFoundKey)
+          r6RawTargets.push({
+            key: factorFoundKey,
+            in_graph: true,
+            name: targetName(fObj, factorFoundKey),
+            value: '다중 인증 수단',
+            status: 'pass',
+          })
+        }
+        continue
+      }
+
+      // mfa_policy_only (원본 objectsByKey 순회 시 가장 먼저 걸리는 정책과 동일하게 order 최소값 선택)
+      let bestPolicy: { key: string; order: number } | undefined = idx.firstTenantPolicy
+      const directPol = idx.policiesByDirectTarget.get(obj.fixture_key)
+      if (directPol && (!bestPolicy || directPol.order < bestPolicy.order)) {
+        bestPolicy = directPol
+      }
+      for (const mRel of graph.outgoingRelationsByObject.get(obj.fixture_key) ?? []) {
+        if (mRel.relationType === 'member_of') {
+          const groupPol = idx.policiesByDirectTarget.get(mRel.targetKey)
+          if (groupPol && (!bestPolicy || groupPol.order < bestPolicy.order)) {
+            bestPolicy = groupPol
+          }
+        }
+      }
+      const policyFoundKey = bestPolicy?.key
+
+      if (policyFoundKey) {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: '정책은 요구하나 등록 수단을 확인 못 함',
+          status: 'unknown',
+        })
+        const pObj = graph.objectsByKey.get(policyFoundKey)
+        r6RawTargets.push({
+          key: policyFoundKey,
+          in_graph: true,
+          name: targetName(pObj, policyFoundKey),
+          value: '다중 인증 요구 정책',
+          status: 'unknown',
+        })
+        continue
+      }
+
+      // sso_delegate_pass
+      let ssoPass = false
+      if (ssoDelegations.length > 0) {
+        const emails = extractAccountEmails(obj)
+        const linkedProviders = idx.linkedMfaIdpProviders.get(obj.fixture_key)
+        for (const sso of ssoDelegations) {
+          const idpEmails = idx.idpMfaEmailsByProvider.get(sso.idp)
+          const emailMatch = idpEmails ? emails.some(m => idpEmails.has(m)) : false
+          const linkMatch = linkedProviders ? linkedProviders.has(sso.idp) : false
+          if (emailMatch || linkMatch) {
+            ssoPass = true
+            break
+          }
+        }
+      }
+
+      if (ssoPass) {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: 'SSO 로 연동된 IdP 다중 인증 적용',
+          status: 'pass',
+        })
+      } else if (noMfaData.includes(provider)) {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: '그 SaaS 수집본에 다중 인증 값이 없음',
+          status: 'not_collected',
+        })
+      } else {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: '다중 인증 수단과 정책이 모두 없음',
+          status: 'fail',
+        })
+      }
+    }
+  }
+
+  const targets = deduplicateTargets(r6RawTargets)
+  const { status, note } = computeItemStatus(targets)
+  return {
+    item_id: 'AEGI-REL-R6',
+    title: r6Conf.finding ?? '활성 사람 계정에 등록된 다중 인증 수단도, 다중 인증을 요구하는 정책도 없음',
+    finding_id: `${provider}-956`,
+    status,
+    threshold: ruleCondition,
+    rule: {
+      source: ruleSource,
+      field: ruleField,
+      condition: ruleCondition,
+      combine: ruleCombine,
+    },
+    targets,
+    note,
+  }
+}
+
 export function evaluateRelationChecks(
   files: DatasetFiles,
   rules: any,
@@ -593,6 +888,8 @@ export function evaluateRelationChecks(
       confirmedTypeKeys.add(row.type_key.toLowerCase())
     }
   }
+
+  const r6Indexes = buildR6Indexes(graph, ix, files, rules)
 
   const results: Record<string, StandardResult> = {}
 
@@ -1131,6 +1428,7 @@ export function evaluateRelationChecks(
           if (hasScopeArray) {
             const reach = scopeReach(provider, rawScopes.map(String))
             if (reach && reach.grants.length > 0) {
+              // large-data-ok: 단일 객체의 OAuth scope 부여 목록으로 크기가 작게 고정
               maxScopeRank = Math.max(...reach.grants.map(g => g.rank))
             } else if (reach && reach.unmapped.length === 0) {
               maxScopeRank = 0
@@ -1254,6 +1552,7 @@ export function evaluateRelationChecks(
               const reach = scopesList.length > 0 ? scopeReach(provider, scopesList) : undefined
               let tokenRank: number | undefined
               if (reach && reach.grants.length > 0) {
+                // large-data-ok: 단일 객체의 OAuth scope 부여 목록으로 크기가 작게 고정
                 tokenRank = Math.max(...reach.grants.map(g => g.rank))
               } else if (scopesList.length === 0 || (reach && reach.unmapped.length === 0)) {
                 tokenRank = 0
@@ -1332,222 +1631,7 @@ export function evaluateRelationChecks(
     // ----------------------------------------------------
     // R6: 사람 계정의 다중 인증 (956)
     // ----------------------------------------------------
-    {
-      const r6Conf = rules.patterns?.R6 ?? {}
-      const ruleSource = `정규화 그래프 ${datasetName} + 범용 접근 엔진 간선`
-      const ruleField = '다중 인증 수단, 속성, 정책'
-      const ruleCondition = r6Conf.threshold ?? '활성 사람 계정 전원 다중 인증'
-      const ruleCombine = r6Conf.question ?? '각 활성 사람 계정이 강한 인증 수단을 가졌거나 다중 인증 정책 아래 있나'
-
-      const r6RawTargets: CheckTarget[] = []
-      const noMfaData = (rules.tables?.no_mfa_data ?? ['slack', 'atlassian', 'github']) as string[]
-      const inactiveStates = new Set<string>((rules.common?.inactive_states ?? ['suspended', 'deprovisioned', 'deleted']).map((s: string) => s.toLowerCase()))
-
-      for (const obj of graph.objectsByKey.values()) {
-        if (obj.canonical?.provider === provider && ix.isPerson(obj.fixture_key)) {
-          const selfState = String(obj.canonical?.properties?.account_state ?? '').toLowerCase()
-          if (inactiveStates.has(selfState)) continue // active_only
-
-          // R6 verdict 순서: factor_or_property → mfa_policy_only → sso_delegate_pass → provider_has_no_mfa_data → else
-          // factor_relation
-          let factorFoundKey: string | undefined
-          for (const rel of graph.outgoingRelationsByObject.get(obj.fixture_key) ?? []) {
-            if (rel.relationType === 'authenticates_with') {
-              const tgt = graph.objectsByKey.get(rel.targetKey)
-              if (tgt) {
-                for (const mf of rules.tables?.mfa_factors ?? []) {
-                  if (tgt.canonical?.provider === mf.provider && tgt.canonical?.object_type === mf.object_type) {
-                    const st = String(getProp(tgt, mf.status_path) ?? '')
-                    if (Array.isArray(mf.status_ok) && mf.status_ok.includes(st)) {
-                      factorFoundKey = tgt.fixture_key
-                      break
-                    }
-                  }
-                }
-              }
-            }
-            if (factorFoundKey) break
-          }
-
-          // factor_property
-          let propertyFound = false
-          for (const mp of rules.tables?.mfa_properties ?? []) {
-            if (obj.canonical?.provider === mp.provider && obj.canonical?.object_type === mp.object_type) {
-              const val = getProp(obj, mp.path)
-              if (Array.isArray(mp.values) && mp.values.includes(val)) {
-                propertyFound = true
-                break
-              }
-            }
-          }
-
-          if (factorFoundKey || propertyFound) {
-            r6RawTargets.push({
-              key: obj.fixture_key,
-              in_graph: true,
-              name: targetName(obj, obj.fixture_key),
-              value: '다중 인증 수단 등록됨',
-              status: 'pass',
-            })
-            if (factorFoundKey) {
-              const fObj = graph.objectsByKey.get(factorFoundKey)
-              r6RawTargets.push({
-                key: factorFoundKey,
-                in_graph: true,
-                name: targetName(fObj, factorFoundKey),
-                value: '다중 인증 수단',
-                status: 'pass',
-              })
-            }
-            continue
-          }
-
-          // mfa_policy_only
-          let policyFoundKey: string | undefined
-          for (const pol of graph.objectsByKey.values()) {
-            for (const mpol of rules.tables?.mfa_policies ?? []) {
-              if (pol.canonical?.provider === mpol.provider && pol.canonical?.object_type === mpol.object_type) {
-                const val = String(getProp(pol, mpol.path) ?? '')
-                if (Array.isArray(mpol.values) && mpol.values.includes(val)) {
-                  // Check applies_to
-                  for (const rel of graph.outgoingRelationsByObject.get(pol.fixture_key) ?? []) {
-                    if (rel.relationType === 'applies_to') {
-                      if (rel.targetKey === obj.fixture_key || ix.isTenant(rel.targetKey)) {
-                        policyFoundKey = pol.fixture_key
-                        break
-                      }
-                      // or member of group
-                      for (const mRel of graph.outgoingRelationsByObject.get(obj.fixture_key) ?? []) {
-                        if (mRel.relationType === 'member_of' && mRel.targetKey === rel.targetKey) {
-                          policyFoundKey = pol.fixture_key
-                          break
-                        }
-                      }
-                    }
-                    if (policyFoundKey) break
-                  }
-                }
-              }
-              if (policyFoundKey) break
-            }
-            if (policyFoundKey) break
-          }
-
-          if (policyFoundKey) {
-            r6RawTargets.push({
-              key: obj.fixture_key,
-              in_graph: true,
-              name: targetName(obj, obj.fixture_key),
-              value: '정책은 요구하나 등록 수단을 확인 못 함',
-              status: 'unknown',
-            })
-            const pObj = graph.objectsByKey.get(policyFoundKey)
-            r6RawTargets.push({
-              key: policyFoundKey,
-              in_graph: true,
-              name: targetName(pObj, policyFoundKey),
-              value: '다중 인증 요구 정책',
-              status: 'unknown',
-            })
-            continue
-          }
-
-          // sso_delegate_pass
-          let ssoPass = false
-          for (const sso of rules.tables?.sso_delegation ?? []) {
-            if (sso.provider === provider) {
-              const hasSsoObject = [...graph.objectsByKey.values()].some(
-                o => o.canonical?.provider === provider && o.canonical?.object_type === sso.sso_object
-              )
-              if (hasSsoObject) {
-                // Find same person in idp
-                const emails = new Set(extractAccountEmails(obj))
-                for (const idpObj of graph.objectsByKey.values()) {
-                  if (idpObj.canonical?.provider === sso.idp && ix.isPerson(idpObj.fixture_key)) {
-                    const idpEmails = extractAccountEmails(idpObj)
-                    const emailMatch = idpEmails.some(m => emails.has(m))
-                    let linkMatch = false
-                    for (const link of files.links ?? []) {
-                      if (link.set?.some((m: any) => m.object_key === obj.fixture_key) &&
-                          link.set?.some((m: any) => m.object_key === idpObj.fixture_key)) {
-                        linkMatch = true
-                        break
-                      }
-                    }
-                    if (emailMatch || linkMatch) {
-                      // Check idp factor/property
-                      for (const rel of graph.outgoingRelationsByObject.get(idpObj.fixture_key) ?? []) {
-                        if (rel.relationType === 'authenticates_with') {
-                          const tgt = graph.objectsByKey.get(rel.targetKey)
-                          if (tgt) {
-                            for (const mf of rules.tables?.mfa_factors ?? []) {
-                              if (tgt.canonical?.provider === mf.provider && tgt.canonical?.object_type === mf.object_type) {
-                                const st = String(getProp(tgt, mf.status_path) ?? '')
-                                if (Array.isArray(mf.status_ok) && mf.status_ok.includes(st)) {
-                                  ssoPass = true
-                                  break
-                                }
-                              }
-                            }
-                          }
-                        }
-                        if (ssoPass) break
-                      }
-                    }
-                  }
-                  if (ssoPass) break
-                }
-              }
-            }
-            if (ssoPass) break
-          }
-
-          if (ssoPass) {
-            r6RawTargets.push({
-              key: obj.fixture_key,
-              in_graph: true,
-              name: targetName(obj, obj.fixture_key),
-              value: 'SSO 로 연동된 IdP 다중 인증 적용',
-              status: 'pass',
-            })
-          } else if (noMfaData.includes(provider)) {
-            r6RawTargets.push({
-              key: obj.fixture_key,
-              in_graph: true,
-              name: targetName(obj, obj.fixture_key),
-              value: '그 SaaS 수집본에 다중 인증 값이 없음',
-              status: 'not_collected',
-            })
-          } else {
-            r6RawTargets.push({
-              key: obj.fixture_key,
-              in_graph: true,
-              name: targetName(obj, obj.fixture_key),
-              value: '다중 인증 수단과 정책이 모두 없음',
-              status: 'fail',
-            })
-          }
-        }
-      }
-
-      const targets = deduplicateTargets(r6RawTargets)
-      const { status, note } = computeItemStatus(targets)
-      items.push({
-        item_id: 'AEGI-REL-R6',
-        title: r6Conf.finding ?? '활성 사람 계정에 등록된 다중 인증 수단도, 다중 인증을 요구하는 정책도 없음',
-        finding_id: `${provider}-956`,
-        status,
-        threshold: ruleCondition,
-        rule: {
-          source: ruleSource,
-          field: ruleField,
-          condition: ruleCondition,
-          combine: ruleCombine,
-        },
-        targets,
-        note,
-      })
-    }
+    items.push(evaluateR6(graph, ix, files, rules, provider, datasetName, r6Indexes))
 
     // ----------------------------------------------------
     // R7: 공용 계정 (957)
@@ -1755,6 +1839,7 @@ export function evaluateRelationChecks(
         while (remainingSpecs.length > 0) {
           const idx = remainingSpecs.findIndex(ts => [...(depsBySpec.get(ts) ?? [])].every(d => doneTypes.has(d)))
           if (idx === -1) {
+            // large-data-ok: provider별 명세 대상 타입 수로 크기가 작게 고정
             orderedSpecs.push(...remainingSpecs)
             break
           }

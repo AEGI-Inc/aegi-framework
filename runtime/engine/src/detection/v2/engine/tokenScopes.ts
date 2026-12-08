@@ -69,6 +69,7 @@ export function scopeAllows(reach: ScopeReach, target: FixtureObject | undefined
   // 조직 설정 안의 것(objectTypes 빈 scope)은 종류를 좁히지 않은 조직 역할로만 닿는다
   const hits = reach.grants.filter(g => (tenant ? (g.objectTypes.length ? within(g.objectTypes) : !edge.appliesTo?.length) : g.objectTypes.some(x => x.toLowerCase() === type)))
   if (!hits.length) return undefined
+  // large-data-ok: 단일 토큰의 매칭된 OAuth scope 목록으로 크기가 작게 고정
   const best = Math.max(...hits.map(g => g.rank))
   return {
     rank: edge.rank === undefined ? best : Math.min(edge.rank, best),

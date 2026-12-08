@@ -74,12 +74,22 @@ check('no_api_path_object_types', pathTypes.length === 0, pathTypes.slice(0, 10)
 const propsByType = new Map()
 for (const o of objects) {
   if (o.fixture_meta?.stub) continue
-  const t = typeName(o), r = propsByType.get(t) ?? { objects: 0, empty: 0 }
+  const t = typeName(o), r = propsByType.get(t) ?? { objects: 0, empty: 0, quarantined: false }
   r.objects++
+  r.quarantined ||= Boolean(o.fixture_meta?.im_profile?.quarantined_fields?.length)
   if (!o.canonical.properties || Object.keys(o.canonical.properties).length === 0) r.empty++
   propsByType.set(t, r)
 }
-const emptyTypes = [...propsByType].filter(([, r]) => r.empty === r.objects).map(([t, r]) => `${t} (${r.objects})`)
+const emptyTypes = []
+const emptyCertSettings = []
+for (const [type, counts] of propsByType) {
+  if (counts.empty !== counts.objects) continue
+  const detail = `${type} (${counts.objects})`
+  // Okta IGA 설정의 유일한 속성 integrations는 선택이다. 버린 필드가 있으면 기존 오류를 유지한다.
+  if (type === 'okta:org-certification-settings' && !counts.quarantined) emptyCertSettings.push(detail)
+  else emptyTypes.push(detail)
+}
+warn('empty_okta_certification_settings', emptyCertSettings.length === 0, emptyCertSettings)
 check('no_property_less_types', emptyTypes.length === 0, emptyTypes.slice(0, 10))
 
 // 버린 필드: 객체마다 fixture_meta.im_profile.quarantined_fields(그 객체를 만든 Profile 전부를 합친 것)를 본다.
@@ -184,7 +194,8 @@ check('model_version_matches_input',manifest.object_model.version===modelFreeze.
 
 // 비밀값: 토큰 모양 문자열과 비밀 잎 이름이 properties 에 남지 않았다
 // Okta API 토큰(00 + base64url 40자)이 16진수 글자만으로 될 확률은 약 3e-19 다. 「00」으로 시작하는 git SHA 같은 16진수 값은 칸 이름과 상관없이 토큰으로 보지 않는다
-const OKTA_TOKEN = /^00(?![0-9A-Fa-f]+$)[A-Za-z0-9_-]{38,}$/
+// Okta API 토큰은 「00」 + base64url 40자(총 42자)다. 43자 이상 base64url(WebAuthn credentialId, x5t#S256, kid 등)이 걸리지 않게 정확히 42자만 검사하고, 16진수 git SHA 등도 제외한다
+const OKTA_TOKEN = /^00(?![0-9A-Fa-f]+$)[A-Za-z0-9_-]{40}$/
 const OTHER_TOKEN = [/^xox[abposr]-/, /hooks\.slack\.com\/services\//, /^gh[pousr]_[A-Za-z0-9]{20,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/]
 const SECRET_LEAF = new Set(['access_token', 'refresh_token', 'client_secret', 'signing_secret', 'verification_token', 'bot_access_token', 'app_token', 'api_token', 'sharedSecret', 'privateKeyData', 'password', 'passwordHash', 'passwordSalt'])
 const JWK_PUBLIC_FIELDS = new Set(['n', 'e', 'x', 'y'])
@@ -214,9 +225,23 @@ const scan = (v, where, parent, key) => {
     }
   }
 }
-for (const o of objects) scan(o.canonical.properties, o.fixture_key)
+for (const o of objects) scan(o.canonical.properties, `${o.canonical.provider}:${o.canonical.object_type}:<id>`)
 scan(relations,'relations');scan(links,'links');scan(observations,'observations');scan(evidenceLinks,'evidence_links')
-check('no_secret_values', leaks.length === 0, leaks.slice(0, 10))
+const normalizeLeakPath = p =>
+  p.replace(/\[\d+\]/g, '[n]')
+const summarizeLeaks = list => {
+  if (list.length === 0) return []
+  const byShape = new Map()
+  for (const p of list) {
+    const shape = normalizeLeakPath(p)
+    const entry = byShape.get(shape)
+    if (entry) entry.count++
+    else byShape.set(shape, { shape, count: 1 })
+  }
+  const shapes = [...byShape.values()].sort((a, b) => b.count - a.count || a.shape.localeCompare(b.shape))
+  return `총 ${list.length}건 (모양 ${shapes.length}개): ${shapes.map(s => `${s.shape} (${s.count}건)`).join('; ')}`
+}
+check('no_secret_values', leaks.length === 0, summarizeLeaks(leaks))
 
 const summary = {
   run: manifest.source_runs[0], status: checks.every(c => c.ok) ? 'passed' : 'failed', warnings,

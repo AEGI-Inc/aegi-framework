@@ -8,10 +8,78 @@
  * - 404: 기록만 하고 넘어간다 (예: 보호 규칙이 없는 브랜치).
  * - 못 본 것(봇이 채널에 없음 등)은 partial 과 사유로 남긴다. 0건으로 적지 않는다.
  */
+import fs from 'fs'
+import path from 'path'
+import { createHmac } from 'node:crypto'
 import { Sanitizer, DEFAULT_RULES, mergeRules, sha256Hex, type LabelHit } from './sanitize'
-import { bodyText, parseNextLink, rateLimitRemaining, shortError, type Auth, type HttpLayer, type HttpRequest, type HttpResponse, type ReadOnlyPostKind } from './http'
+import { bodyText, isNetworkError, parseNextLink, rateLimitRemaining, shortError, type Auth, type HttpLayer, type HttpRequest, type HttpResponse, type ReadOnlyPostKind } from './http'
 import { ScopedAuthError, TokenError } from './auth'
-import type { CallRecord, CollectStore, Completeness, CursorState, EnvelopeOperation, LabelEntry, Provider, RunRecord } from './store'
+import type { CallRecord, CollectStore, Completeness, CursorState, Envelope, EnvelopeOperation, LabelEntry, Provider, RunRecord } from './store'
+
+const REPLAY_HEADER_BYTES = 64 * 1024
+
+function readReplayHeader(filePath: string): { requestKey: string; collectedAt: number } | null {
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(filePath, 'r')
+    const buf = Buffer.allocUnsafe(REPLAY_HEADER_BYTES)
+    const bytesRead = fs.readSync(fd, buf, 0, REPLAY_HEADER_BYTES, 0)
+    const head = buf.subarray(0, bytesRead).toString('utf8')
+    const payloadIdx = head.indexOf('"payload"')
+    const prefix = payloadIdx >= 0 ? head.slice(0, payloadIdx) : head
+    const keyMatch = /"request_key"\s*:\s*"(v2:[\da-f]{64})"/.exec(prefix)
+    const statusMatch = /"http_status"\s*:\s*(\d+)/.exec(prefix)
+    const collectedMatch = /"collected_at"\s*:\s*"([^"\\]+)"/.exec(prefix)
+    const replayableMatch = /"replayable"\s*:\s*(true|false)\b/.exec(prefix)
+    if (!keyMatch || !statusMatch || replayableMatch?.[1] !== 'true') return null
+    const httpStatus = Number(statusMatch[1])
+    const collectedAt = Date.parse(collectedMatch?.[1] ?? '')
+    if (httpStatus < 200 || httpStatus >= 300 || !Number.isFinite(collectedAt)) return null
+    return { requestKey: keyMatch[1], collectedAt }
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd) } catch { /* ignore */ }
+    }
+  }
+}
+
+const REPLAY_AUTH_HEADERS = new Set(['authorization', 'dpop'])
+
+function computeRequestKey(secret: Buffer, call: CallDef, opts: GetOptions, req: HttpRequest): string {
+  // 토큰을 실행마다 새로 받는 자격 증명은 인증 헤더가 매번 달라 재생이 한 쪽도 안 된다. 그런 자격 증명은 고정 지문으로 견준다
+  const identity = opts.auth?.replayIdentity
+  const headers = Object.entries(req.headers)
+    .filter(([name]) => !identity || !REPLAY_AUTH_HEADERS.has(name.toLowerCase()))
+    .sort(([a], [b]) => a.localeCompare(b))
+  const request = [call.provider, call.id, call.credential, opts.auth?.ref, identity ?? null, opts.params, req.method, req.url, req.body, headers]
+  return `v2:${createHmac('sha256', secret).update(JSON.stringify(request)).digest('hex')}`
+}
+
+function safePaginationHeaders(headers: Record<string, string>): Record<string, string> | undefined {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase()
+    if ((lower === 'link' || lower === 'nextpageuri') && typeof v === 'string' && v) {
+      out[lower] = v
+    }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+export function envPositiveInt(name: string): number | undefined {
+  const raw = process.env[name]?.trim()
+  if (!raw) return undefined
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+}
+
+export function applyFanoutLimit<T>(api: CallApi, items: T[], limit: number | undefined): T[] {
+  if (!limit || items.length <= limit) return items
+  api.partial(`limit:fanout=${limit}`)
+  return items.slice(0, limit)
+}
 
 export const COLLECTOR_VERSION = 'aegi-collector/0.1.0'
 
@@ -24,6 +92,13 @@ export class TenantMismatchError extends Error {
 
 export class SkipCallError extends Error {
   name = 'SkipCallError'
+}
+
+export class StopRunError extends Error {
+  name = 'StopRunError'
+  constructor(public kind: 'stopped' | 'time_limit', public reason: string) {
+    super(reason)
+  }
 }
 
 export class CallError extends Error {
@@ -179,6 +254,20 @@ export interface RunnerOptions {
   checkpointCursors?: boolean
   now?: () => Date
   log?: (line: string) => void
+  /** 사용자 중지 등 외부 중단 요청 확인 */
+  shouldStop?: () => boolean
+  /** 시간 상한 시각(ISO 문자열 또는 epoch ms 또는 Date) */
+  deadline?: number | string | Date
+  /** 시간 상한 사유에 적을 분 수 (`time_limit:<분>`) */
+  timeLimitMinutes?: number
+  /** 이어 받기 끄기 (--no-resume) */
+  noResume?: boolean
+  /** 이어 받기 허용 시간(시간, 기본 72, 0 이면 끔) */
+  resumeHours?: number
+  /** 테스트·명시적 지정용: 이 run_id 에서 재생 */
+  resumeFromRunId?: string
+  /** 호출당 최대 쪽 수 상한 (탐침 제외) */
+  maxPages?: number
 }
 
 export class Runner {
@@ -194,10 +283,74 @@ export class Runner {
   private pagesByCall = new Map<string, CollectedPage[]>()
   /** 쪽을 보관할 호출 ID. runAll 이 fanout 부모로 정한다. null(runOne 만 따로 부를 때)이면 전부 보관한다 */
   private keepPagesOf: Set<string> | null = null
+  private deadlineMs: number | null
+  private lastStop: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
+  private replayQueues = new Map<string, string[]>()
+  private replaySecret: Buffer | null = null
+  private resumedRunByProvider = new Map<Provider, { runId: string; replayed: number }>()
   labels: LabelEntry[] = []
 
   constructor(private opts: RunnerOptions) {
     this.cursors = opts.ignoreCursors ? {} : opts.store.readCursors(msg => opts.log?.(msg))
+    if (opts.deadline instanceof Date) this.deadlineMs = opts.deadline.getTime()
+    else if (typeof opts.deadline === 'number') this.deadlineMs = Number.isFinite(opts.deadline) ? opts.deadline : null
+    else if (typeof opts.deadline === 'string' && opts.deadline.trim()) {
+      const ms = Date.parse(opts.deadline)
+      this.deadlineMs = Number.isFinite(ms) ? ms : null
+    } else {
+      this.deadlineMs = null
+    }
+  }
+
+  private loadReplayForRun(provider: Provider, runId: string, oldestPage: number): void {
+    const dir = this.opts.store.dir
+    if (!dir) return
+    const rawDir = path.join(dir, 'raw', runId, provider)
+    if (!fs.existsSync(rawDir)) return
+    const files = fs.readdirSync(rawDir).filter(f => f.endsWith('.json')).sort()
+    for (const f of files) {
+      const filePath = path.join(rawDir, f)
+      const hdr = readReplayHeader(filePath)
+      if (!hdr || hdr.collectedAt < oldestPage) continue
+      const q = this.replayQueues.get(hdr.requestKey)
+      if (q) q.push(filePath)
+      else this.replayQueues.set(hdr.requestKey, [filePath])
+    }
+    if (!this.resumedRunByProvider.has(provider)) {
+      this.resumedRunByProvider.set(provider, { runId, replayed: 0 })
+    }
+  }
+
+  private initReplay(calls: CallDef[]): void {
+    const hours = this.opts.resumeHours ?? 72
+    if (hours <= 0) return
+    this.replaySecret = this.opts.store.replayKey()
+    if (this.opts.noResume || !this.replaySecret) return
+    const nowMs = (this.opts.now?.() ?? new Date()).getTime()
+    const oldestPage = nowMs - hours * 3600_000
+    const byProvider = new Map<Provider, string[]>()
+    for (const c of calls) {
+      const list = byProvider.get(c.provider)
+      if (list) list.push(c.id)
+      else byProvider.set(c.provider, [c.id])
+    }
+    if (this.opts.resumeFromRunId) {
+      for (const p of byProvider.keys()) this.loadReplayForRun(p, this.opts.resumeFromRunId, oldestPage)
+      return
+    }
+    for (const [p, callIds] of byProvider) {
+      const prev = this.opts.store.findResumableRun(p, callIds, hours, nowMs)
+      if (prev) this.loadReplayForRun(p, prev.run_id, oldestPage)
+    }
+  }
+
+  private stopInfo(): { kind: 'stopped' | 'time_limit'; reason: string } | null {
+    if (this.opts.shouldStop?.()) return { kind: 'stopped', reason: 'stopped' }
+    if (this.deadlineMs !== null && (this.opts.now?.() ?? new Date()).getTime() >= this.deadlineMs) {
+      const mins = this.opts.timeLimitMinutes ?? 0
+      return { kind: 'time_limit', reason: `time_limit:${mins}` }
+    }
+    return null
   }
 
   private now(): string {
@@ -216,14 +369,43 @@ export class Runner {
     // 받은 쪽을 실행 끝까지 메모리에 두면 큰 tenant 에서 힙이 넘친다(Slack 감사 로그 4GB). 뒤 호출이 읽는 부모 호출 쪽만 둔다
     this.keepPagesOf = new Set(calls.map(c => c.fanoutFrom).filter((id): id is string => !!id))
     // 첫 호출 도중 죽어도 실행 기록이 남아야 그 실행이 쓴 쪽을 찾을 수 있다
+    this.initReplay(calls)
     this.opts.store.writeRun(run)
+    let stopTriggered: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
     for (const call of calls) {
+      stopTriggered ??= this.stopInfo()
+      if (stopTriggered) {
+        const skipped: CallRecord = {
+          run_id: this.opts.store.runId,
+          call_id: call.id,
+          provider: call.provider,
+          title: call.title,
+          started_at: this.now(),
+          finished_at: this.now(),
+          pages: 0,
+          record_count: 0,
+          completeness: 'skipped',
+          reasons: [stopTriggered.reason],
+          notes: [],
+        }
+        run.calls.push(skipped)
+        this.opts.log?.(formatCall(skipped))
+        this.opts.store.writeRun(run)
+        continue
+      }
       const rec = await this.runOne(call)
       run.calls.push(rec)
       this.opts.log?.(formatCall(rec))
       this.opts.store.writeRun(run)
+      if (this.lastStop) stopTriggered = this.lastStop
     }
+    run.ended = stopTriggered ? stopTriggered.kind : 'complete'
     run.finished_at = this.now()
+    for (const [p, info] of this.resumedRunByProvider) {
+      if (info.replayed > 0) {
+        this.opts.log?.(`${p}: 이전 실행 ${info.runId} 를 이어 받습니다 (재생 ${info.replayed}쪽)`)
+      }
+    }
     this.opts.store.writeRun(run)
     this.opts.store.writeCursors({ ...this.opts.store.readCursors(msg => this.opts.log?.(msg)), ...this.pendingCursors })
     this.opts.store.appendLabels(this.labels)
@@ -231,6 +413,7 @@ export class Runner {
   }
 
   async runOne(call: CallDef): Promise<CallRecord> {
+    this.lastStop = null
     const rec: CallRecord = {
       run_id: this.opts.store.runId,
       call_id: call.id,
@@ -267,13 +450,32 @@ export class Runner {
       return rec
     }
 
+    const preStop = this.stopInfo()
+    if (preStop) {
+      this.lastStop = preStop
+      rec.completeness = 'skipped'
+      rec.reasons.push(preStop.reason)
+      rec.finished_at = this.now()
+      return rec
+    }
+
     const cursorUpdates: Record<string, CursorState> = {}
-    const api = this.api(call, rec, cursorUpdates)
+    let replayedCount = 0
+    const api = this.api(call, rec, cursorUpdates, () => { replayedCount++ })
     try {
       await call.run(api)
       Object.assign(this.pendingCursors, cursorUpdates)
       this.authOk.add(credKey)
     } catch (err) {
+      if (err instanceof StopRunError) {
+        this.lastStop = { kind: err.kind, reason: err.reason }
+        Object.assign(this.pendingCursors, cursorUpdates)
+        rec.completeness = rec.pages > 0 ? 'partial' : 'skipped'
+        if (!rec.reasons.includes(err.reason)) rec.reasons.push(err.reason)
+        if (replayedCount > 0) rec.notes.push(`replayed:${replayedCount}`)
+        rec.finished_at = this.now()
+        return rec
+      }
       rec.completeness = 'failed'
       if (err instanceof CallError) {
         rec.http_status = err.status
@@ -305,16 +507,21 @@ export class Runner {
         rec.error_code = 'token_error'
         rec.reasons.push(err.message)
         abortCredential()
+      } else if (isNetworkError(err) && rec.pages > 0) {
+        rec.completeness = 'partial'
+        if (!rec.reasons.includes('network_interrupted')) rec.reasons.push('network_interrupted')
+        rec.notes.push(err instanceof Error ? err.message : String(err))
       } else {
         rec.error_code = 'exception'
         rec.reasons.push(err instanceof Error ? err.message : String(err))
       }
     }
+    if (replayedCount > 0) rec.notes.push(`replayed:${replayedCount}`)
     rec.finished_at = this.now()
     return rec
   }
 
-  private api(call: CallDef, rec: CallRecord, cursorUpdates: Record<string, CursorState>): CallApi {
+  private api(call: CallDef, rec: CallRecord, cursorUpdates: Record<string, CursorState>, onReplay?: () => void): CallApi {
     const self = this
     const credKey = `${call.provider} ${call.credential}`
     /** optional 항목에서 연달아 난 401 수. 같은 자격증명으로 받은 것이 있으면 한 항목의 401 은 그 항목 탓으로 본다. 3번 연달아면 토큰을 다시 확인한다 */
@@ -340,12 +547,31 @@ export class Runner {
     }
 
     async function fetchPage(opts: GetOptions, keep = true): Promise<{ res: HttpResponse; payload: unknown } | null> {
+      const stop = self.stopInfo()
+      if (stop) throw new StopRunError(stop.kind, stop.reason)
+      let requestKey: string | undefined
+      let replayedFile: string | undefined
+      const secret = self.replaySecret
       const res = await self.opts.http.send(opts.url, opts.auth, {
         method: opts.method,
         body: opts.body,
         headers: opts.headers,
         readOnlyPost: opts.method === 'POST' ? (opts.readOnlyPost ?? 'graphql') : undefined,
         maxRetry429: opts.maxRetry429,
+        replay: secret && !opts.verify && !opts.transform ? req => {
+          requestKey = computeRequestKey(secret, call, opts, req)
+          const file = self.replayQueues.get(requestKey)?.shift()
+          if (!file) return undefined
+          let env: Envelope
+          try {
+            env = JSON.parse(fs.readFileSync(file, 'utf8')) as Envelope
+          } catch {
+            return undefined
+          }
+          if (env?.request_key !== requestKey || env.replayable !== true || env.http_status < 200 || env.http_status >= 300) return undefined
+          replayedFile = file
+          return { status: env.http_status, headers: env.response_headers ?? {}, body: env.payload }
+        } : undefined,
         onResponse: (req, res) =>
           collectApiWarnings(
             call.provider,
@@ -380,9 +606,22 @@ export class Runner {
       }
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
+      if (replayedFile) {
+        self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
+        rec.pages++
+        if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
+          const key = `${call.provider}/${call.id}`
+          if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
+          self.pagesByCall.get(key)!.push({ url: opts.url, request_params: opts.params ?? {}, payload: res.body })
+        }
+        onReplay?.()
+        const info = self.resumedRunByProvider.get(call.provider)
+        if (info) info.replayed++
+        return { res, payload: res.body }
+      }
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
       const payload = savePage({
-        endpoint: opts.url, method: opts.method ?? 'GET', params: opts.params, status: res.status, original: bodyText(res),
+        endpoint: opts.url, method: opts.method ?? 'GET', requestKey, responseHeaders: res.headers, params: opts.params, status: res.status, original: bodyText(res),
         body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation,
       }, keep)
       return { res, payload }
@@ -418,8 +657,11 @@ export class Runner {
           }
           seenUrls.add(next)
         }
-        if (next && opts.maxPages && pages >= opts.maxPages) {
-          markPartial(`max_pages:${opts.maxPages}`)
+        const isProbe = Boolean(opts.params && 'probe' in opts.params && opts.params.probe !== undefined)
+        const envMax = isProbe ? undefined : (self.opts.maxPages ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES'))
+        const maxPages = opts.maxPages && envMax ? Math.min(opts.maxPages, envMax) : (opts.maxPages ?? envMax)
+        if (next && maxPages && pages >= maxPages) {
+          markPartial(`limit:max_pages=${maxPages}`)
           break
         }
         url = next
@@ -428,13 +670,20 @@ export class Runner {
 
     /** 응답 하나를 정리해 원본 봉투로 저장한다. HTTP(get·list)와 HTTP 가 아닌 출처(record)가 같이 쓴다 */
     function savePage(p: {
-      endpoint: string; method: string; params?: Record<string, unknown>; status: number; original: string; body: unknown
+      endpoint: string; method: string; requestKey?: string; responseHeaders?: Record<string, string>; params?: Record<string, unknown>; status: number; original: string; body: unknown
       transform?: (body: any) => any; rules?: RuleOverrides; credentialRef?: string; operation?: EnvelopeOperation
     }, keep = true): unknown {
       const transformed = p.transform ? p.transform(p.body) : p.body
       const sanitizer = new Sanitizer(mergeRules(DEFAULT_RULES, p.rules))
       const payload = sanitizer.value(transformed)
+      const replayable =
+        p.requestKey &&
+        sanitizer.stats.secrets === 0 &&
+        sanitizer.stats.content_fields === 0 &&
+        sanitizer.stats.dropped_fields === 0 &&
+        sanitizer.stats.correlation_ids === 0
       const page = self.opts.store.nextPage(call.provider, call.id)
+      const responseHeaders = p.responseHeaders ? safePaginationHeaders(p.responseHeaders) : undefined
       const file = self.opts.store.writeRaw({
         provider: call.provider,
         call_id: call.id,
@@ -449,6 +698,8 @@ export class Runner {
         collector_version: COLLECTOR_VERSION,
         credential_ref: p.credentialRef ?? call.credential,
         sanitization: sanitizer.stats,
+        ...(replayable ? { request_key: p.requestKey, replayable: true } : {}),
+        ...(responseHeaders ? { response_headers: responseHeaders } : {}),
         ...(p.operation ? { operation: p.operation } : {}),
         payload,
       })

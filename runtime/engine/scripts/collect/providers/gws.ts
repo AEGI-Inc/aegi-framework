@@ -301,7 +301,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     call('GW-12', 'Apps Script 버전·버전별 매니페스트', async api => {
       for (const sc of scripts()) {
         const auth = as(sc.owner, GWS_COLLECT_SCOPES.script)
-        const versions = await api.optional(`versions:${sc.id}`, () => list(api, auth, buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/versions`, { pageSize: 50 }), b => b?.versions ?? [], { script: sc.id, owner: sc.owner }, { maxPages: 4 })) ?? []
+        const versions = await api.optional(`versions:${sc.id}`, () => list(api, auth, buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/versions`, { pageSize: 50 }), b => b?.versions ?? [], { script: sc.id, owner: sc.owner })) ?? []
         for (const v of versions) {
           if (v?.versionNumber === undefined) continue
           await api.optional(`version_content:${sc.id}:${v.versionNumber}`, () => api.get({ classify: gwsClassifier, url: buildUrl(`https://script.googleapis.com/v1/projects/${sc.id}/content`, { versionNumber: v.versionNumber }), auth, params: { script: sc.id, owner: sc.owner, versionNumber: v.versionNumber }, rules: { contentKeys: ['source'] }, transform: summarizeScriptContent }))
@@ -317,7 +317,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
       const got: any[][] = []
       await mapLimit(pairs, GWS_FANOUT_CONCURRENCY, async ({ sc, u, i }) => {
           const rows = await api.optional(`processes:${u.primaryEmail}`, () =>
-            list(api, as(u.primaryEmail, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.scriptId': sc.id, pageSize: 200 }), b => b?.processes ?? [], { script: sc.id, owner: sc.owner, user: u.primaryEmail }, { maxPages: 10 }))
+            list(api, as(u.primaryEmail, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.scriptId': sc.id, pageSize: 200 }), b => b?.processes ?? [], { script: sc.id, owner: sc.owner, user: u.primaryEmail }))
           got[i] = rows ?? []
       })
       for (const { sc, u, i } of pairs) for (const p of got[i] ?? []) state.executions.push({ user: u.primaryEmail, script: sc.id, processType: p?.processType, startTime: p?.startTime, duration: p?.duration })
@@ -328,7 +328,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     call('GW-16', 'Apps Script 실행 이력 (사용자별 전체, 목록에 없는 스크립트 발견)', async api => {
       await mapLimit(activeUsers(), GWS_FANOUT_CONCURRENCY, async user => {
         await api.optional(`processes:${user}`, () =>
-          list(api, as(user, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.startTime': config.since, pageSize: 200 }), b => b?.processes ?? [], { user }, { maxPages: 10 }))
+          list(api, as(user, GWS_COLLECT_SCOPES.processes), buildUrl('https://script.googleapis.com/v1/processes', { 'userProcessFilter.startTime': config.since, pageSize: 200 }), b => b?.processes ?? [], { user }))
       })
     }, () => (isOAuth && !hasScope('script.processes') ? 'scope_not_granted:script.processes' : state.users.length ? null : 'depends_on:GW-03')),
     // 자동 전달 설정 (SC-G). 사용자마다 그 사용자를 가장해 읽는다. 메일 본문은 읽지 않는다
@@ -352,7 +352,6 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
           buildUrl(`https://admin.googleapis.com/admin/reports/v1/activity/users/${encodeURIComponent(w.user)}/applications/token`, { eventName: 'activity', startTime: w.start, endTime: w.end, maxResults: 1000 }),
           b => b?.items ?? [],
           { user: w.user, startTime: w.start, endTime: w.end, scripts: w.scripts },
-          { maxPages: 10 },
         )
       }
     }, () => (!state.executionsCollected ? 'depends_on:GW-13' : state.executions.some(e => e.processType === 'WEBAPP') ? null : 'no_webapp_executions:GW-13')),
@@ -428,6 +427,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
         catalogName, needs: S(scope),
         fetch: async a => {
           const all: unknown[] = []
+          // large-data-ok: maxPages 3(최대 600건)으로 크기가 작게 고정
           for (const u of typeof url === 'string' ? [url] : url()) all.push(...await list(a, admin(S(scope)), u, b => b?.[key] ?? [], { probe: catalogName }, { maxPages: 3 }))
           return all
         },

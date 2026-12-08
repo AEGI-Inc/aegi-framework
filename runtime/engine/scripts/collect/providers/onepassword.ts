@@ -16,7 +16,7 @@
  */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { type CallApi, type CallDef, CallError, TenantMismatchError, buildUrl } from '../lib/runner'
+import { applyFanoutLimit, type CallApi, type CallDef, CallError, envPositiveInt, TenantMismatchError, buildUrl } from '../lib/runner'
 import { bearerAuth } from '../lib/auth'
 import { missingCredential } from '../config'
 import { streamStart, maxIso, type ProviderContext } from './common'
@@ -24,10 +24,10 @@ import { streamStart, maxIso, type ProviderContext } from './common'
 export const ONEPASSWORD_EVENTS_HOST = 'https://events.1password.com'
 /** 저장 전에 버리는 키: 비밀값 칸 */
 export const ONEPASSWORD_DROP_KEYS = ['value', 'password', 'secret', 'totp', 'otp', 'notesPlain', 'fields', 'sections', 'files', 'token']
-/** 그룹·금고 fan-out 상한. 넘으면 앞에서 자르고 partial(fanout_limit) */
-export const ONEPASSWORD_FANOUT_LIMIT = 500
-/** 감사 이벤트 페이지 상한. 넘으면 partial(max_pages) */
-export const ONEPASSWORD_MAX_PAGES = 50
+/** 그룹·금고 fan-out 상한. 기본값 없음 (AEGI_COLLECT_FANOUT_LIMIT 으로 설정 가능) */
+export const ONEPASSWORD_FANOUT_LIMIT: number | undefined = undefined
+/** 감사 이벤트 페이지 상한. 기본값 없음 (AEGI_COLLECT_MAX_PAGES 로 설정 가능) */
+export const ONEPASSWORD_MAX_PAGES: number | undefined = undefined
 
 /** CLI·SDK 를 부르는 쪽. 시험에서는 가짜로 바꾼다 */
 export interface OnePasswordDeps {
@@ -134,9 +134,7 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
     api.optional(label, () => cli(api, args, params))
 
   const fanout = <T>(api: CallApi, xs: T[]): T[] => {
-    if (xs.length <= ONEPASSWORD_FANOUT_LIMIT) return xs
-    api.partial('fanout_limit')
-    return xs.slice(0, ONEPASSWORD_FANOUT_LIMIT)
+    return applyFanoutLimit(api, xs, ONEPASSWORD_FANOUT_LIMIT ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
   }
   const expectAccount = config.onepassword?.accountId
 
@@ -196,6 +194,7 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
         const auth = bearerAuth('CRED-OP-02', creds.require('ONEPASSWORD_EVENTS_TOKEN'))
         const start = streamStart(api, 'onepassword:auditevents', api.period.since)
         let token: string | undefined
+        const seenTokens = new Set<string>()
         let pages = 0
         // 이벤트 시각을 모으지 않고 최댓값만 둔다
         let last: string | null = null
@@ -205,9 +204,15 @@ export function onepasswordCalls(ctx: ProviderContext, deps: OnePasswordDeps = d
           if (!body) break
           last = maxIso([last, ...(body.audit_events ?? []).map((e: any) => e?.insert_time ?? e?.create_time)])
           token = body.next_page_token || undefined
+          if (token && seenTokens.has(token)) {
+            api.partial('pagination_loop')
+            return
+          }
+          if (token) seenTokens.add(token)
           pages++
-          if (token && pages >= ONEPASSWORD_MAX_PAGES) {
-            api.partial(`max_pages:${ONEPASSWORD_MAX_PAGES}`)
+          const maxPages = ONEPASSWORD_MAX_PAGES ?? envPositiveInt('AEGI_COLLECT_MAX_PAGES')
+          if (token && maxPages && pages >= maxPages) {
+            api.partial(`limit:max_pages=${maxPages}`)
             break
           }
         } while (token)

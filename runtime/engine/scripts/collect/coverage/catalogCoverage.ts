@@ -118,6 +118,7 @@ export interface ProviderCoverage {
   types: TypeCoverage[]
 }
 
+// large-data-ok: 단일 객체 타입의 Interface 목록(최대 9종)만 계산
 const priority = (t: { interfaces: ObjectInterface[] }) => Math.min(...t.interfaces.map(i => (INTERFACE_PRIORITY.indexOf(i) + 1) || 99))
 
 export function catalogCoverage(objects: Array<{ fixture_key: string; catalog_ref?: { id?: string }; canonical: { provider: string; object_type: string; interfaces: string[]; properties: Record<string, unknown> }; fixture_meta?: { display_name?: string } }>, calls: CallState[]): ProviderCoverage[] {

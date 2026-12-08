@@ -776,14 +776,16 @@ test('POST /__aegi/collect-cancel 로 실행 중인 수집을 중지하고 state
     env: {},
     local,
     logs: null,
-    collectRunner: async (_provider, log, signal) => {
+    collectRunner: async (_provider, log, signal, stopController) => {
       log?.('1/4 수집 시작')
       await new Promise<void>(resolve => {
         releaseRunner = resolve
-        signal?.addEventListener('abort', () => {
+        const onStop = () => {
           aborted = true
           resolve()
-        }, { once: true })
+        }
+        stopController?.onSoftStop(onStop)
+        signal?.addEventListener('abort', onStop, { once: true })
       })
     },
   })

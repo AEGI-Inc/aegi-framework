@@ -13,7 +13,7 @@ import type { EffectiveAccessFile } from '../../src/detection/v2/effectiveAccess
 import { datasetEffectiveAccess } from '../accessRules/production.ts'
 import { LINEAGE_FILE, lineageForDir, sourceDigest } from '../lineage/run.ts'
 import { validateLineageEvents } from '../lineage/validate.ts'
-import { OPTIONAL_FILES, readDatasetFiles, REQUIRED_FILES } from './engine.ts'
+import { OPTIONAL_FILES, readDatasetFiles, REQUIRED_FILES, updateHashFromFile } from './engine.ts'
 // @ts-expect-error json-stream.mjs has no .d.ts
 import { jsonSha256, writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { bundleFromSnapshot, getHead, getSnapshot } from './snapshot.ts'
@@ -96,7 +96,9 @@ export function refreshExportedLineage(dir: string): 'none' | 'kept' | 'reanchor
 export function refreshExported(exported: ExportedDataset, ontology?: string): ReturnType<typeof refreshEffectiveAccess> & { lineage: ReturnType<typeof refreshExportedLineage> } {
   const result = refreshEffectiveAccess(exported.dir, ontology)
   if (result.changed) {
-    exported.datasetSha256 = crypto.createHash('sha256').update(`${exported.datasetSha256}\n`).update(fs.readFileSync(path.join(exported.dir, 'effective_access.json'))).digest('hex')
+    const hash = crypto.createHash('sha256').update(`${exported.datasetSha256}\n`)
+    updateHashFromFile(hash, path.join(exported.dir, 'effective_access.json'))
+    exported.datasetSha256 = hash.digest('hex')
   }
   const lineage = refreshExportedLineage(exported.dir)
   if (lineage === 'reanchored' || lineage === 'rebuilt') {
