@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { AUTH_KEY, handleMeasured, issueSession, pbkdf2, SESSION_COOKIE, SESSION_TTL_S, type KvLike, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import type { Transport } from '../engine/scripts/collect/lib/http.ts'
 import { AWS_SCOPE_BUNDLES, awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from '../engine/scripts/collect/providers/awsScope.ts'
-import { processOne } from '../engine/scripts/compliance/worker.ts'
+import { processOne, runPythonCheck } from '../engine/scripts/compliance/worker.ts'
 import type { LocalDb } from './db.ts'
 import { accessPassword, assistantEnv, localTokenStatus, reloadEnvFromDisk, saveEnvValues, type AiTestRecord } from './env.ts'
 import { fetchAiModels, runAiTest } from './aiTest.ts'
@@ -164,17 +164,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
       console.log('Python 3을 찾을 수 없어 Compliance 검사를 실패 처리합니다.')
       throw new Error('evaluation_failed')
     }
-    const proc = spawnSync(python, [CHECKS_PY], {
-      input: JSON.stringify({ check, objects, policy }),
-      encoding: 'utf8',
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-      maxBuffer: 20 * 1024 * 1024,
-      timeout: 120_000,
-      windowsHide: true,
-    })
-    if (proc.status !== 0 || proc.error) throw new Error('evaluation_failed')
-    const parsed = JSON.parse(proc.stdout) as { check_version: string; result: unknown }
-    return { ...(parsed.result as object), check_version: parsed.check_version }
+    return runPythonCheck(python, CHECKS_PY, check, objects, policy)
   }
 
   let complianceRunning = false
