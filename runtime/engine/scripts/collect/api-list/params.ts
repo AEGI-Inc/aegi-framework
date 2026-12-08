@@ -203,6 +203,12 @@ export function matchesTemplate(url: string, template: string): boolean {
   return new RegExp(re + '$').test(pathname)
 }
 
+/** 부모의 쪽 가운데 이 fanout 이 읽는 쪽인가 (경로와, 있으면 안 되는 요청 값으로 가린다). 수집기가 보관할 쪽을 고를 때도 쓴다 */
+export function fanoutReadsPage(page: { url?: string; request_params: Record<string, unknown> }, from: FanoutSource): boolean {
+  if (from.path_template && page.url && !matchesTemplate(page.url, from.path_template)) return false
+  return !(from.absent ?? []).some(k => page.request_params[k] != null)
+}
+
 /**
  * 부모 페이지에서 fanout 값 묶음을 뽑는다: { 마지막 변수: 항목 값, 앞 변수: 부모 요청 값 }.
  * 앞 변수 값이 없는 페이지는 버린다. 중복 제거, 순서 보존.
@@ -211,8 +217,7 @@ export function fanoutTuples(pages: Array<{ url?: string; request_params: Record
   const out: Array<Record<string, string>> = []
   const seen = new Set<string>()
   for (const page of pages) {
-    if (from.path_template && page.url && !matchesTemplate(page.url, from.path_template)) continue
-    if ((from.absent ?? []).some(k => page.request_params[k] != null)) continue
+    if (!fanoutReadsPage(page, from)) continue
     const inherited: Record<string, string> = {}
     let ok = true
     for (const [child, parentKey] of Object.entries(from.inherit ?? {})) {

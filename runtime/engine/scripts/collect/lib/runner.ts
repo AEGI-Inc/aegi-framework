@@ -240,6 +240,8 @@ export interface CallDef {
   unavailable?: () => string | null
   /** 수집 API 목록의 fanout 호출: 이 호출이 실행 중에 읽는 부모 호출 ID (부모의 쪽만 메모리에 보관한다) */
   fanoutFrom?: string
+  /** fanoutFrom 과 같이 쓴다: 부모의 쪽 가운데 이 호출이 읽는 쪽인가. 없으면 부모의 쪽을 전부 보관한다 */
+  fanoutReads?: (page: { url: string; request_params: Record<string, unknown> }) => boolean
   run(api: CallApi): Promise<void>
 }
 
@@ -285,6 +287,8 @@ export class Runner {
   private pagesByCall = new Map<string, CollectedPage[]>()
   /** 쪽을 보관할 호출 ID. runAll 이 fanout 부모로 정한다. null(runOne 만 따로 부를 때)이면 전부 보관한다 */
   private keepPagesOf: Set<string> | null = null
+  /** 부모 호출마다 자식들이 읽는 쪽을 가리는 함수. null 이면 그 부모의 쪽을 전부 보관한다 */
+  private readersOf = new Map<string, Array<NonNullable<CallDef['fanoutReads']>> | null>()
   private deadlineMs: number | null
   private lastStop: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
   private replayQueues = new Map<string, string[]>()
@@ -355,6 +359,14 @@ export class Runner {
     return null
   }
 
+  /** 이 쪽을 뒤 호출이 읽도록 메모리에 둘 것인가 */
+  private keepsPage(call: CallDef, url: string, params: Record<string, unknown>): boolean {
+    if (!this.keepPagesOf) return true
+    if (!this.keepPagesOf.has(call.id)) return false
+    const readers = this.readersOf.get(call.id)
+    return !readers || readers.some(reads => reads({ url, request_params: params }))
+  }
+
   private now(): string {
     return (this.opts.now?.() ?? new Date()).toISOString()
   }
@@ -370,6 +382,14 @@ export class Runner {
     }
     // 받은 쪽을 실행 끝까지 메모리에 두면 큰 tenant 에서 힙이 넘친다(Slack 감사 로그 4GB). 뒤 호출이 읽는 부모 호출 쪽만 둔다
     this.keepPagesOf = new Set(calls.map(c => c.fanoutFrom).filter((id): id is string => !!id))
+    // 부모의 쪽 가운데 자식이 읽는 쪽만 둔다(그룹 목록만 읽는 자식 때문에 그룹 멤버 쪽까지 두지 않는다). 읽는 쪽을 말하지 않은 자식이 있으면 그 부모는 전부 둔다
+    this.readersOf = new Map()
+    for (const c of calls) {
+      if (!c.fanoutFrom) continue
+      const cur = this.readersOf.get(c.fanoutFrom)
+      if (!c.fanoutReads) this.readersOf.set(c.fanoutFrom, null)
+      else if (cur !== null) this.readersOf.set(c.fanoutFrom, [...(cur ?? []), c.fanoutReads])
+    }
     // 첫 호출 도중 죽어도 실행 기록이 남아야 그 실행이 쓴 쪽을 찾을 수 있다
     this.initReplay(calls)
     this.opts.store.writeRun(run)
@@ -611,7 +631,7 @@ export class Runner {
       if (replayedFile) {
         self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
         rec.pages++
-        if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
+        if (keep && self.keepsPage(call, opts.url, opts.params ?? {})) {
           const key = `${call.provider}/${call.id}`
           if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
           self.pagesByCall.get(key)!.push({ url: opts.url, request_params: opts.params ?? {}, payload: res.body })
@@ -711,7 +731,7 @@ export class Runner {
       })
       rec.pages++
       // 뒤 호출이 읽을 쪽(수집 API 목록 fanout 의 부모)만 실행 동안 메모리에 둔다. 나머지는 파일에만 있다
-      if (keep && (!self.keepPagesOf || self.keepPagesOf.has(call.id))) {
+      if (keep && self.keepsPage(call, p.endpoint, p.params ?? {})) {
         const key = `${call.provider}/${call.id}`
         if (!self.pagesByCall.has(key)) self.pagesByCall.set(key, [])
         self.pagesByCall.get(key)!.push({ url: p.endpoint, request_params: p.params ?? {}, payload })

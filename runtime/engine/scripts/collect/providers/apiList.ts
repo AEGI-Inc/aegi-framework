@@ -18,7 +18,7 @@ import type { Auth } from '../lib/http'
 import { applyFanoutLimit, buildUrl, envPositiveInt, httpClassifier, type CallApi, type CallDef, type Classifier } from '../lib/runner'
 import { missingCredential } from '../config'
 import type { ApiListEntry } from '../api-list/build'
-import { fanoutTuples } from '../api-list/params'
+import { fanoutReadsPage, fanoutTuples } from '../api-list/params'
 import { SOURCES, trustedHost, type SourceSpec } from '../api-list/sources'
 import { GWS_COLLECT_SCOPES, gwsClassifier } from './gws'
 import { oktaAuth, oktaGrantedScopes } from './okta'
@@ -273,7 +273,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
       title: `${entry.operation_id.split(':').slice(2).join(':')} (수집 API 목록)`,
       credential: spec.credential,
       unavailable,
-      ...(fanout ? { fanoutFrom: fanout.from.call } : {}),
+      ...(fanout ? { fanoutFrom: fanout.from.call, fanoutReads: page => fanoutReadsPage(page, fanout.from) } : {}),
       async run(api) {
         seen = { ok: 0, auth: 0, gate: 0 }
         try {
