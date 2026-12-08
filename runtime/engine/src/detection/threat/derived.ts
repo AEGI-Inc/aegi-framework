@@ -92,7 +92,16 @@ export const stepOf = (f: Set<string> | undefined): Step | undefined => (f ? met
 type FlagSets = ((flags: readonly string[], point: string, step?: Step) => Set<string>) & { all(): Iterable<Set<string>>; count(): number }
 function flagSets(): FlagSets {
   const interned = new Map<string, Set<string>>()
+  // 같은 단계·지점·이유 나열로 다시 부를 때 긴 키(정렬한 이유 + 지점 + 단계 id)를 새로 만들지 않게 앞에 둔 찾기표. 돌려주는 묶음은 같다
+  const quick = new Map<Step | undefined, Map<string, Map<string, Set<string>>>>()
   return Object.assign((flags: readonly string[], point: string, step?: Step) => {
+    let byPoint = quick.get(step)
+    if (!byPoint) quick.set(step, (byPoint = new Map()))
+    let byFlags = byPoint.get(point)
+    if (!byFlags) byPoint.set(point, (byFlags = new Map()))
+    const fk = flags.join('\u0001')
+    const hit = byFlags.get(fk)
+    if (hit) return hit
     const key = `${[...flags].sort().join('\u0001')}\u0002${point}\u0003${step?.id ?? ''}`
     let s = interned.get(key)
     if (!s) {
@@ -101,6 +110,7 @@ function flagSets(): FlagSets {
       metaOf.set(s, { unsure: uns.length > 0, post: flags.includes(POST_ONLY), point, key, uns, ...(step ? { step } : {}) })
       interned.set(key, s)
     }
+    byFlags.set(fk, s)
     return s
   }, { all: () => interned.values(), count: () => interned.size })
 }
@@ -335,11 +345,25 @@ export function derivedAccess(input: DerivedInput): Derived {
   const pair = (base: readonly string[], point: string, step: Step) => ({ plain: fs(base, point, step), post: fs([...base, POST_ONLY], point, step) })
   /** 단계는 간선마다 하나. 사람과 상관없어 같이 쓴다 */
   const steps = new Map<string, Step>()
+  // 같은 간선·신원·지점으로 다시 부를 때 긴 id 를 새로 만들지 않게 앞에 둔 찾기표. 돌려주는 단계는 같다
+  const stepQuick = new Map<unknown, Map<string, Map<string, Map<string, Step>>>>()
   const stepFor = (s: Omit<Step, 'id'>): Step => {
     const need = typeof s.need === 'string' ? s.need : `${s.need.d}:${s.need.lim}`
+    const first = s.edge ?? s.cred ?? ''
+    let m1 = stepQuick.get(first)
+    if (!m1) stepQuick.set(first, (m1 = new Map()))
+    const second = s.identity ?? ''
+    let m2 = m1.get(second)
+    if (!m2) m1.set(second, (m2 = new Map()))
+    let m3 = m2.get(s.point)
+    if (!m3) m2.set(s.point, (m3 = new Map()))
+    const qk = `${s.kind}\u0002${need}\u0002${s.at === s.point ? '\u0003' : s.at}\u0002${s.edge && s.cred ? s.cred : ''}`
+    const quickHit = m3.get(qk)
+    if (quickHit) return quickHit
     const id = [s.kind, s.point, s.at, need, s.edge ? `${s.edge.kind}\u0001${s.edge.from}\u0001${s.edge.to}\u0001${s.edge.via ?? ''}` : '', s.identity ?? '', s.cred ?? ''].join('\u0002')
     let st = steps.get(id)
     if (!st) steps.set(id, (st = { ...s, id }))
+    m3.set(qk, st)
     return st
   }
 
