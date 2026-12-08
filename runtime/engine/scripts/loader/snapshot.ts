@@ -5,7 +5,7 @@
 import crypto from 'node:crypto'
 import { splitDocument } from '../standards/history.ts'
 import { DOCUMENT_FILES, OPTIONAL_FILES, REQUIRED_FILES, type ComputedSnapshot } from './engine.ts'
-import { insertStatements, type SqlExecutor, type Statement } from './sql.ts'
+import { insertStatements, MAX_ROW_BYTES, rowBytes, type SqlExecutor, type Statement } from './sql.ts'
 
 export const SNAPSHOT_TABLES = [
   'snap_objects', 'snap_relations', 'snap_links', 'snap_observations', 'snap_evidence_links', 'snap_findings',
@@ -148,6 +148,28 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
   }
 }
 
+/**
+ * 한 행 한도를 넘는 객체 행을 뺀다. 객체 하나 때문에 게시 전체가 멈추지 않게 한다.
+ * 위협 판정은 데이터셋 파일로 이미 끝난 뒤라 바뀌지 않는다. 뺀 객체는 대시보드와 기준별 판정(스냅샷을 읽는다)에 나오지 않는다.
+ */
+export function dropOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): Array<{ id: string; bytes: number }> {
+  const dropped: Array<{ id: string; bytes: number }> = []
+  rows.snap_objects.rows = rows.snap_objects.rows.filter(row => {
+    const bytes = rowBytes([snapshotId, ...row])
+    if (bytes <= MAX_ROW_BYTES) return true
+    dropped.push({ id: String(row[0]), bytes })
+    return false
+  })
+  return dropped
+}
+
+/** 게시에서 뺀 객체를 데이터셋 파일로 만든 번들에서도 뺀다. 스냅샷에서 만든 번들과 견줄 때 쓴다 */
+export function bundleWithoutObjects(bundle: Record<string, unknown>, dropped: Array<{ id: string }>): Record<string, unknown> {
+  if (!dropped.length || !Array.isArray(bundle.objects)) return bundle
+  const ids = new Set(dropped.map(d => d.id))
+  return { ...bundle, objects: bundle.objects.filter((o: any) => !ids.has(String(o.fixture_key ?? o.id))) }
+}
+
 export function countsOf(rows: Record<SnapshotTable, TableRows>): Record<SnapshotTable, number> {
   return Object.fromEntries(SNAPSHOT_TABLES.map(t => [t, rows[t].rows.length])) as Record<SnapshotTable, number>
 }
@@ -188,11 +210,13 @@ export interface LoadOptions {
  * 스냅샷을 적재하고 검증한다. 포인터는 바꾸지 않는다.
  * 같은 데이터셋의 ready 스냅샷이 이미 있으면 다시 넣지 않는다. loading, failed 로 남은 것은 지우고 다시 넣는다.
  */
-export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number }> {
+export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number; droppedObjects: Array<{ id: string; bytes: number }> }> {
   const now = opts.now ?? (() => new Date().toISOString())
   const log = opts.log ?? (() => {})
   const id = snapshotIdOf(c.files.manifest?.created_at, c.datasetSha256, c.engineSha256, c.inputsSha256)
   const rows = snapshotRows(c)
+  const droppedObjects = dropOversizedObjects(rows, id)
+  for (const d of droppedObjects) log(`행 한도(${MAX_ROW_BYTES}바이트)를 넘어 게시에서 뺀 객체: ${d.id} (${d.bytes}바이트)`)
   const counts = countsOf(rows)
   // 문장은 loading 행을 넣기 전에 만든다. 행 한도로 던지면 loading 행이 남지 않는다
   const statements: Statement[] = []
@@ -207,7 +231,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
   if (existing?.status === 'ready') {
     if (existing.dataset_sha256 !== c.datasetSha256) throw new Error(`스냅샷 ${id} 의 데이터셋 지문이 다르다`)
     log(`이미 적재된 스냅샷: ${id}`)
-    return { id, reused: true, statements: 0 }
+    return { id, reused: true, statements: 0, droppedObjects }
   }
   if (existing) {
     log(`남은 ${existing.status} 스냅샷을 지우고 다시 넣는다: ${id}`)
@@ -232,7 +256,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     await exec.query(`UPDATE graph_snapshots SET status = 'failed', note = ? WHERE id = ?`, [String((err as Error).message).slice(0, 500), id]).catch(() => {})
     throw err
   }
-  return { id, reused: false, statements: statements.length }
+  return { id, reused: false, statements: statements.length, droppedObjects }
 }
 
 /** 표마다 건수와 id 집합이 계산한 행과 같은지 본다. 문제 목록을 돌려준다 */
