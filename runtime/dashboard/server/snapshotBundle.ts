@@ -79,13 +79,44 @@ async function derivedText(db: D1Like, snapshotId: string, displayText?: string,
     derived.push(`"aggregates":{${aggregates.results.map(a => `${JSON.stringify(a.id)}:${a.detail}`).join(',')}}`)
     // 화면 설명 문구. 엔진이 snap_documents 의 display_text 로 싣는다(데이터셋 파일이 아니라 _files 에는 없다)
     if (displayText) derived.push(`"display_text":${displayText}`)
-    // 대상마다 접근 표. Explorer 분석 칸과 AI access 도구가 읽는다(엔진 snap_documents 의 access_table, 1MB 넘으면 조각)
+    // 대상마다 접근 표. Explorer 분석 칸과 AI access 도구가 읽는다(엔진 snap_documents 의 access_table 머리 행과 대상 행)
     if (accessTable) derived.push(`"access_table":${accessTable}`)
     return `{${derived.join(',')}}`
   } catch (err) {
     console.warn('bundleTextFromD1Snapshot derived:', err)
     return null
   }
+}
+
+/** 접근 표의 대상 한 행의 id (엔진 loader/snapshot.ts 의 accessTableRowId 와 같다). 차례대로 정렬되게 자릿수를 맞춘다 */
+export const accessTableRowId = (index: number) => `access_table@${String(index).padStart(8, '0')}`
+
+/** 접근 표의 머리 행 id (엔진 loader/snapshot.ts 의 ACCESS_TABLE_HEAD 와 같다) */
+export const ACCESS_TABLE_HEAD = 'access_table@head'
+
+/**
+ * 접근 표의 머리 행(대상 수와 version·accounts). 엔진은 표를 머리 행 하나와 대상마다 한 행으로 싣는다.
+ * 옛 스냅샷은 머리 행이 없고 표 전체가 access_table 문서 하나(1MB 넘으면 조각)라 null 을 돌려준다
+ */
+export async function accessTableHead(docs: Map<string, string>): Promise<{ count: number; meta: Record<string, unknown> } | null> {
+  const text = await resolveDoc(docs, ACCESS_TABLE_HEAD)
+  if (text === undefined) return null
+  const { $targets, ...meta } = JSON.parse(text) as Record<string, unknown>
+  return { count: Number($targets), meta }
+}
+
+/** 번들에 싣는 접근 표 전체. 작은 스냅샷에서만 부른다(큰 스냅샷은 번들을 만들지 않고 쪽으로 읽는다) */
+async function accessTableText(docs: Map<string, string>): Promise<string | undefined> {
+  const head = await accessTableHead(docs)
+  if (!head) return resolveDoc(docs, 'access_table')
+  const targets: Record<string, unknown> = {}
+  for (let i = 0; i < head.count; i++) {
+    const text = await resolveDoc(docs, accessTableRowId(i))
+    if (text === undefined) throw new Error(`스냅샷 접근 표 행 누락: ${accessTableRowId(i)}`)
+    const item = JSON.parse(text) as { target: string; rows: unknown }
+    targets[item.target] = item.rows
+  }
+  return JSON.stringify({ ...head.meta, targets })
 }
 
 export async function resolveDoc(docs: Map<string, string>, name: string): Promise<string | undefined> {
@@ -132,7 +163,7 @@ async function buildBundleText(db: D1Like, snapshotId: string, publishedAt: stri
       }
       return docText
     })),
-    Promise.all([resolveDoc(docs, 'display_text'), resolveDoc(docs, 'access_table')]).then(([dt, at]) => derivedText(db, snapshotId, dt, at)),
+    Promise.all([resolveDoc(docs, 'display_text'), accessTableText(docs)]).then(([dt, at]) => derivedText(db, snapshotId, dt, at)),
   ])
 
   const parts = ['"format":"aegi-measured-bundle/v1"', '"variant":"v2"', `"published_at":${JSON.stringify(publishedAt)}`]
