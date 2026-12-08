@@ -145,6 +145,11 @@ export interface BlastRadius {
   /** 계산하지 못했거나 일부만 계산한 이유 */
   incomplete: boolean
   notes: BlastNote[]
+  /** 뼈대 요약 전용: 상세 노드를 비웠을 때의 전체 노드·경로·영향 수 */
+  nodeCount?: number
+  hopCount?: number
+  reachedCount?: number
+  firstReached?: BlastNode
 }
 
 /* ───────────── 상수표 ───────────── */

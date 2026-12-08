@@ -256,7 +256,7 @@ export class ScenarioGraph {
     if (type === 'link') {
       const l = this.graph.linksById.get(id)
       if (!l) return [['Link', id]]
-      return [['Link 등급', l.level], ['판단 방법', l.source.method], ['판단 근거', l.source.basis], ['Link id', l.link_id]]
+      return [['Link 등급', l.level], ['판단 방법', l.source?.method ?? ''], ['판단 근거', l.source?.basis ?? ''], ['Link id', l.link_id]]
     }
     return [[type, id]]
   }

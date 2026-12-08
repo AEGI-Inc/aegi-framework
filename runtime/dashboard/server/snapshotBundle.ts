@@ -88,7 +88,7 @@ async function derivedText(db: D1Like, snapshotId: string, displayText?: string,
   }
 }
 
-async function resolveDoc(docs: Map<string, string>, name: string): Promise<string | undefined> {
+export async function resolveDoc(docs: Map<string, string>, name: string): Promise<string | undefined> {
   const detail = docs.get(name)
   if (detail === undefined) return undefined
   if (!detail.startsWith('{"$parts":')) return detail
