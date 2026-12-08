@@ -694,7 +694,7 @@ test('10. access_table 은 대상마다 한 행으로 실리고, 쪽 조회와 �
   const keys = ['im:okta:App:g', 'im:okta:App:b', 'im:okta:App:가', 'im:okta:App:a', 'im:okta:App:f', 'im:okta:App:c', 'im:okta:App:e']
   keys.forEach((k, i) => { targets[k] = [{ person: `p-${i}`, direct: [1, 0], pad: i === 1 ? 'x'.repeat(999_000) : i === 4 ? '한'.repeat(600_000) : '' }] })
   const table = { version: 1, targets, accounts: { 'p-0': ['im:okta:User:u-0'] } }
-  const sorted = [...keys].sort((a, b) => a.localeCompare(b))
+  const sorted = [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
   const { d1, db } = fakeD1()
   loadSnapshot(db, makeLargeSyntheticDataset(5, 3))

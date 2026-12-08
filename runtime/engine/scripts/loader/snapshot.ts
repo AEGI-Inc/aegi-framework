@@ -28,7 +28,8 @@ export function* accessTableRows(c: ComputedSnapshot): Generator<[string, number
   if (!c.accessTable) return
   const targets = c.accessTable.targets
   let ord = ACCESS_TABLE_ORD
-  const keys = Object.keys(targets).sort((a, b) => a.localeCompare(b))
+  // 코드 단위 순서로 세운다. localeCompare 는 PC 의 로캘에 따라 순서가 달라 같은 입력의 행 번호가 달라질 수 있다
+  const keys = Object.keys(targets).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   for (let i = 0; i < keys.length; i++) {
     const id = accessTableRowId(i)
     const detail = JSON.stringify({ target: keys[i], rows: targets[keys[i]] })
@@ -284,6 +285,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     // 접근 표의 대상 행은 묶음마다 만들어 넣는다. 한꺼번에 만들면 큰 테넌트에서 힙이 넘친다
     let group: unknown[][] = []
     let groupBytes = 0
+    let accessRows = 0
     const flush = async () => {
       if (!group.length) return
       await exec.batch(insertStatements('snap_documents', ['snapshot_id', 'id', 'ord', 'detail'], group))
@@ -293,6 +295,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     }
     for (const row of accessTableRows(c)) {
       group.push([id, ...row])
+      accessRows++
       groupBytes += row[2].length
       if (groupBytes >= ACCESS_TABLE_GROUP_CHARS) await flush()
     }
@@ -300,7 +303,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     if (c.accessTable) await exec.query('UPDATE graph_snapshots SET counts = ? WHERE id = ?', [JSON.stringify(counts), id])
     log(`적재: ${statements.length}문장 (${Object.entries(counts).filter(([, n]) => n).map(([t, n]) => `${t.replace('snap_', '')} ${n}`).join(', ')})`)
     await exec.query(`UPDATE graph_snapshots SET status = 'verifying' WHERE id = ?`, [id])
-    const problems = await verifySnapshotRows(exec, id, rows, accessTargetsOf(c))
+    const problems = await verifySnapshotRows(exec, id, rows, accessTargetsOf(c), accessRows)
     if (problems.length) throw new Error(`스냅샷 검증 실패: ${problems.slice(0, 5).join('; ')}`)
     await exec.query(`UPDATE graph_snapshots SET status = 'ready', loaded_at = ? WHERE id = ?`, [now(), id])
   } catch (err) {
@@ -315,17 +318,24 @@ export const accessTargetsOf = (c: ComputedSnapshot) => (c.accessTable ? Object.
 
 /**
  * 표마다 건수와 id 집합이 계산한 행과 같은지 본다. 문제 목록을 돌려준다.
- * 접근 표의 대상 행은 rows 에 없다(accessTableRows 가 따로 낸다). 대상 수(accessTargets)만 맞춰 본다
+ * 접근 표의 대상 행은 rows 에 없다(accessTableRows 가 따로 낸다). 대상 행이 0 번부터 빠짐없이 accessTargets 개인지 보고,
+ * accessRows(조각 행까지 넣은 행 수)를 주면 그 수도 맞춰 본다. 묶음 일부만 들어간 스냅샷이 ready 가 되지 않게 한다
  */
-export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>, accessTargets = 0): Promise<string[]> {
+export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>, accessTargets = 0, accessRows?: number): Promise<string[]> {
   const problems: string[] = []
   const targetRow = /^access_table@\d{8}(#\d+)?$/
   for (const table of SNAPSHOT_TABLES) {
     const expected = rows[table].rows.map(r => String(r[0]))
     let actual = (await exec.query<{ id: string }>(`SELECT id FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => r.id)
     if (table === 'snap_documents') {
-      const stored = actual.filter(a => targetRow.test(a) && !a.includes('#')).length
-      if (stored !== accessTargets) problems.push(`접근 표 대상 행 ${stored} (기대 ${accessTargets})`)
+      const all = actual.filter(a => targetRow.test(a))
+      const stored = all.filter(a => !a.includes('#'))
+      if (stored.length !== accessTargets) problems.push(`접근 표 대상 행 ${stored.length} (기대 ${accessTargets})`)
+      else {
+        const gap = stored.findIndex((a, i) => a !== accessTableRowId(i))
+        if (gap >= 0) problems.push(`접근 표 ${gap}번째 대상 행 id ${stored[gap]} (기대 ${accessTableRowId(gap)})`)
+      }
+      if (accessRows !== undefined && all.length !== accessRows) problems.push(`접근 표 행 ${all.length} (조각 포함 기대 ${accessRows})`)
       actual = actual.filter(a => !targetRow.test(a))
     }
     if (actual.length !== expected.length) {
