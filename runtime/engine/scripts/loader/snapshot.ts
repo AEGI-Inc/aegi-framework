@@ -197,26 +197,78 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
   }
 }
 
+/** 한도를 넘어 관찰 기록을 줄여 게시한 객체 */
+export interface TrimmedObject { id: string; bytes: number; kept: number; omitted: number; object: Record<string, unknown> }
+
 /**
- * 한 행 한도를 넘는 객체 행을 뺀다. 객체 하나 때문에 게시 전체가 멈추지 않게 한다.
- * 위협 판정은 데이터셋 파일로 이미 끝난 뒤라 바뀌지 않는다. 뺀 객체는 대시보드와 기준별 판정(스냅샷을 읽는다)에 나오지 않는다.
+ * 관찰 기록(canonical.source.observations)을 줄여 행을 한도 안에 넣는다. 같은 객체가 호출 인자만 다른 응답마다 한 건씩 붙어
+ * 상한 없이 쌓이므로(예: 모든 계정이 속한 그룹), 객체를 통째로 빼는 대신 최근 기록만 남긴다.
+ * 남기는 것: collected_at 이 늦은 순서로 들어가는 만큼, 그리고 수집 시각마다 하나씩(시각이 하나뿐인지 보는 판정이 바뀌지 않게).
+ * 남긴 기록은 원래 순서를 지킨다. 뺀 건수는 canonical.source.observations_omitted 에 둔다. 줄여도 넘으면 null
  */
-export function dropOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): Array<{ id: string; bytes: number }> {
-  const dropped: Array<{ id: string; bytes: number }> = []
-  rows.snap_objects.rows = rows.snap_objects.rows.filter(row => {
-    const bytes = rowBytes([snapshotId, ...row])
-    if (bytes <= MAX_ROW_BYTES) return true
-    dropped.push({ id: String(row[0]), bytes })
-    return false
-  })
-  return dropped
+function trimObservations(o: any, snapshotId: string, row: unknown[]): { row: unknown[]; kept: number; omitted: number; object: any } | null {
+  const obs = o?.canonical?.source?.observations
+  if (!Array.isArray(obs) || obs.length < 2) return null
+  const order = obs.map((x: any, i: number) => i).sort((a: number, b: number) => String(obs[b]?.collected_at ?? '').localeCompare(String(obs[a]?.collected_at ?? '')) || a - b)
+  const perTime = new Map<string, number>()
+  for (const i of order) { const t = String(obs[i]?.collected_at ?? ''); if (!perTime.has(t)) perTime.set(t, i) }
+  const build = (k: number) => {
+    const keep = new Set<number>(perTime.values())
+    for (const i of order) { if (keep.size >= Math.max(k, perTime.size)) break; keep.add(i) }
+    const kept = obs.filter((_: unknown, i: number) => keep.has(i))
+    const object = { ...o, canonical: { ...o.canonical, source: { ...o.canonical.source, observations: kept, observations_omitted: obs.length - kept.length } } }
+    const next = [...row]; next[next.length - 1] = JSON.stringify(object)
+    return { row: next, kept: kept.length, omitted: obs.length - kept.length, object }
+  }
+  const fits = (r: unknown[]) => rowBytes([snapshotId, ...r]) <= MAX_ROW_BYTES
+  if (!fits(build(perTime.size).row)) return null
+  let lo = perTime.size, hi = obs.length - 1
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(build(mid).row)) lo = mid; else hi = mid - 1 }
+  return build(lo)
 }
 
-/** 게시에서 뺀 객체를 데이터셋 파일로 만든 번들에서도 뺀다. 스냅샷에서 만든 번들과 견줄 때 쓴다 */
-export function bundleWithoutObjects(bundle: Record<string, unknown>, dropped: Array<{ id: string }>): Record<string, unknown> {
-  if (!dropped.length || !Array.isArray(bundle.objects)) return bundle
+/**
+ * 한 행 한도를 넘는 객체 행을 줄이거나 뺀다. 객체 하나 때문에 게시 전체가 멈추지 않게 한다.
+ * 관찰 기록이 쌓여 넘친 객체는 기록을 줄여 남기고(trimmed), 속성 자체가 커서 넘친 객체는 뺀다(dropped).
+ * 위협 판정은 데이터셋 파일로 이미 끝난 뒤라 바뀌지 않는다. 뺀 객체는 대시보드와 기준별 판정(스냅샷을 읽는다)에 나오지 않는다.
+ */
+export function fitOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): { dropped: Array<{ id: string; bytes: number }>; trimmed: TrimmedObject[] } {
+  const dropped: Array<{ id: string; bytes: number }> = []
+  const trimmed: TrimmedObject[] = []
+  const out: unknown[][] = []
+  for (const row of rows.snap_objects.rows) {
+    const bytes = rowBytes([snapshotId, ...row])
+    if (bytes <= MAX_ROW_BYTES) { out.push(row); continue }
+    let parsed: any = null
+    try { parsed = JSON.parse(String(row[row.length - 1])) } catch { parsed = null }
+    const t = parsed ? trimObservations(parsed, snapshotId, row) : null
+    if (t) {
+      trimmed.push({ id: String(row[0]), bytes, kept: t.kept, omitted: t.omitted, object: t.object })
+      out.push(t.row)
+    } else {
+      dropped.push({ id: String(row[0]), bytes })
+    }
+  }
+  rows.snap_objects.rows = out
+  return { dropped, trimmed }
+}
+
+/** 예전 이름. 줄일 수 없는 객체만 빼던 동작과 달리 이제는 줄일 수 있으면 줄인다 */
+export function dropOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): Array<{ id: string; bytes: number }> {
+  return fitOversizedObjects(rows, snapshotId).dropped
+}
+
+/** 게시에서 빼거나 줄인 객체를 데이터셋 파일로 만든 번들에도 똑같이 적용한다. 스냅샷에서 만든 번들과 견줄 때 쓴다 */
+export function bundleWithoutObjects(bundle: Record<string, unknown>, dropped: Array<{ id: string }>, trimmed: TrimmedObject[] = []): Record<string, unknown> {
+  if ((!dropped.length && !trimmed.length) || !Array.isArray(bundle.objects)) return bundle
   const ids = new Set(dropped.map(d => d.id))
-  return { ...bundle, objects: bundle.objects.filter((o: any) => !ids.has(String(o.fixture_key ?? o.id))) }
+  const replaced = new Map(trimmed.map(t => [t.id, t.object]))
+  return {
+    ...bundle,
+    objects: bundle.objects
+      .filter((o: any) => !ids.has(String(o.fixture_key ?? o.id)))
+      .map((o: any) => replaced.get(String(o.fixture_key ?? o.id)) ?? o),
+  }
 }
 
 export function countsOf(rows: Record<SnapshotTable, TableRows>): Record<SnapshotTable, number> {
@@ -259,12 +311,13 @@ export interface LoadOptions {
  * 스냅샷을 적재하고 검증한다. 포인터는 바꾸지 않는다.
  * 같은 데이터셋의 ready 스냅샷이 이미 있으면 다시 넣지 않는다. loading, failed 로 남은 것은 지우고 다시 넣는다.
  */
-export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number; droppedObjects: Array<{ id: string; bytes: number }> }> {
+export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number; droppedObjects: Array<{ id: string; bytes: number }>; trimmedObjects: TrimmedObject[] }> {
   const now = opts.now ?? (() => new Date().toISOString())
   const log = opts.log ?? (() => {})
   const id = snapshotIdOf(c.files.manifest?.created_at, c.datasetSha256, c.engineSha256, c.inputsSha256)
   const rows = snapshotRows(c)
-  const droppedObjects = dropOversizedObjects(rows, id)
+  const { dropped: droppedObjects, trimmed: trimmedObjects } = fitOversizedObjects(rows, id)
+  for (const t of trimmedObjects) log(`행 한도(${MAX_ROW_BYTES}바이트)를 넘어 관찰 기록을 줄여 게시한 객체: ${t.id} (${t.bytes}바이트, 기록 ${t.kept}건 남김, ${t.omitted}건 뺌)`)
   for (const d of droppedObjects) log(`행 한도(${MAX_ROW_BYTES}바이트)를 넘어 게시에서 뺀 객체: ${d.id} (${d.bytes}바이트)`)
   const counts = countsOf(rows)
   // 문장은 loading 행을 넣기 전에 만든다. 행 한도로 던지면 loading 행이 남지 않는다
@@ -280,7 +333,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
   if (existing?.status === 'ready') {
     if (existing.dataset_sha256 !== c.datasetSha256) throw new Error(`스냅샷 ${id} 의 데이터셋 지문이 다르다`)
     log(`이미 적재된 스냅샷: ${id}`)
-    return { id, reused: true, statements: 0, droppedObjects }
+    return { id, reused: true, statements: 0, droppedObjects, trimmedObjects }
   }
   if (existing) {
     log(`남은 ${existing.status} 스냅샷을 지우고 다시 넣는다: ${id}`)
@@ -324,7 +377,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     await exec.query(`UPDATE graph_snapshots SET status = 'failed', note = ? WHERE id = ?`, [String((err as Error).message).slice(0, 500), id]).catch(() => {})
     throw err
   }
-  return { id, reused: false, statements: statements.length, droppedObjects }
+  return { id, reused: false, statements: statements.length, droppedObjects, trimmedObjects }
 }
 
 /** 접근 표의 대상 수 (없으면 0) */

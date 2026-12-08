@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { migrate, openDb } from '../src/db.ts'
 import type { ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
-import { accessTableRows, accessTargetsOf, dropOversizedObjects, loadSnapshot, snapshotRows, verifySnapshotRows } from '../engine/scripts/loader/snapshot.ts'
+import { accessTableRows, accessTargetsOf, bundleWithoutObjects, dropOversizedObjects, fitOversizedObjects, loadSnapshot, snapshotRows, verifySnapshotRows } from '../engine/scripts/loader/snapshot.ts'
 import { insertStatements, MAX_ROW_BYTES } from '../engine/scripts/loader/sql.ts'
 
 const object = (key: string, properties: Record<string, unknown>) => ({
@@ -46,6 +46,62 @@ test('게시는 끝까지 가고 뺀 객체를 로그와 결과로 알린다', a
     assert.deepEqual(stored.map(r => r.id), ['microsoft:ServicePrincipal:small'])
     const [snap] = await local.exec.query<{ status: string }>('SELECT status FROM graph_snapshots WHERE id = ?', [loaded.id])
     assert.equal(snap.status, 'ready')
+  } finally {
+    local.close()
+  }
+})
+
+/** 관찰 기록이 쌓여 한도를 넘는 객체 (모든 계정이 속한 그룹 모양). 계정마다 기록 한 건, 수집 시각은 두 번 */
+const crowded = (n: number) => ({
+  fixture_key: 'atlassian:Group:everyone',
+  canonical: {
+    provider: 'atlassian', object_type: 'Group', interfaces: ['Group'], properties: { name: 'everyone' },
+    source: { observations: Array.from({ length: n }, (_, i) => ({ api: `https://api.atlassian.com/scim/accounts/acct-${String(i).padStart(6, '0')}/groups?pad=${'p'.repeat(200)}`, record: `acct-${i}`, collected_at: i === 0 ? '2026-12-01T00:00:00Z' : '2026-12-08T00:00:00Z' })) },
+  },
+})
+
+test('관찰 기록이 쌓여 넘친 객체는 빼지 않고 기록을 줄여 남긴다', () => {
+  const obj = crowded(6000)
+  const c = { ...computed(), files: { ...computed().files, objects: [small, obj, big] } } as unknown as ComputedSnapshot
+  const rows = snapshotRows(c)
+  const { dropped, trimmed } = fitOversizedObjects(rows, 's')
+  // 속성이 큰 객체는 줄일 기록이 없어 그대로 빠진다
+  assert.deepEqual(dropped.map(d => d.id), ['microsoft:ServicePrincipal:big'])
+  assert.deepEqual(trimmed.map(t => t.id), ['atlassian:Group:everyone'])
+  const t = trimmed[0]!
+  assert.equal(t.kept + t.omitted, 6000)
+  assert.ok(t.kept > 100 && t.omitted > 0)
+  const row = rows.snap_objects.rows.find(r => r[0] === 'atlassian:Group:everyone')!
+  // 줄인 행은 한도 안이고 문장을 만들 수 있다
+  assert.doesNotThrow(() => insertStatements('snap_objects', ['snapshot_id', ...snapshotRows(c).snap_objects.columns], [['s', ...row]]))
+  const stored = JSON.parse(String(row.at(-1)))
+  const obs = stored.canonical.source.observations as Array<{ collected_at: string; record: string }>
+  assert.equal(stored.canonical.source.observations_omitted, t.omitted)
+  // 수집 시각마다 하나는 남는다(시각이 하나뿐인지 보는 판정이 바뀌지 않게). 오래된 시각의 기록은 하나뿐이었다
+  assert.deepEqual([...new Set(obs.map(o => o.collected_at))].sort(), ['2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z'])
+  // 원래 순서를 지킨다
+  const idx = obs.map(o => Number(o.record.slice(5)))
+  assert.deepEqual(idx, [...idx].sort((a, b) => a - b))
+  // 나머지 속성은 그대로다
+  assert.deepEqual(stored.canonical.properties, obj.canonical.properties)
+  // 데이터셋 번들에도 같은 줄임과 빼기를 적용한다
+  const bundle = bundleWithoutObjects({ objects: [small, obj, big] }, dropped, trimmed) as { objects: any[] }
+  assert.deepEqual(bundle.objects.map(o => o.fixture_key), ['microsoft:ServicePrincipal:small', 'atlassian:Group:everyone'])
+  assert.deepEqual(bundle.objects[1], stored)
+})
+
+test('관찰 기록을 줄인 객체도 게시가 끝까지 가고 번들 비교를 지난다', async () => {
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const lines: string[] = []
+    const c = { ...computed(), files: { ...computed().files, objects: [small, crowded(6000)] } } as unknown as ComputedSnapshot
+    const loaded = await loadSnapshot(local.exec, c, { log: line => lines.push(line) })
+    assert.deepEqual(loaded.droppedObjects, [])
+    assert.deepEqual(loaded.trimmedObjects.map(t => t.id), ['atlassian:Group:everyone'])
+    assert.ok(lines.some(l => l.includes('atlassian:Group:everyone') && l.includes('관찰 기록을 줄여')))
+    const stored = await local.exec.query<{ id: string }>('SELECT id FROM snap_objects WHERE snapshot_id = ? ORDER BY ord', [loaded.id])
+    assert.deepEqual(stored.map(r => r.id), ['microsoft:ServicePrincipal:small', 'atlassian:Group:everyone'])
   } finally {
     local.close()
   }
