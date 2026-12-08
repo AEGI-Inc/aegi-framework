@@ -10,10 +10,11 @@ import * as path from 'node:path'
 import { atomicUpdateEnvFile, Credentials, parseEnvFile, type CollectorConfig } from './config'
 import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
 import { CollectStore, type Envelope } from './lib/store'
-import { CallError, Runner } from './lib/runner'
+import { CallError, Runner, type CallDef } from './lib/runner'
 import { slackCalls } from './providers/slack'
 import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
 import { mapLimit } from './lib/concurrency'
+import { fanoutReadsPage } from './api-list/params'
 import { gwsCalls } from './providers/gws'
 import { githubCalls } from './providers/github'
 import * as crypto from 'node:crypto'
@@ -525,4 +526,47 @@ test('GH-12: 기간 안 PR 이 저장소당 상한(maxPullDetails)을 넘으면 
   assert.equal(rec.completeness, 'partial')
   assert.ok(rec.reasons.includes('pull_details_capped:repo-a:2/3'), rec.reasons.join('; '))
   assert.deepEqual(f.detailed(), [5, 4])
+})
+
+/** 부모 호출: 그룹 목록 1쪽과 그룹마다 구성원 1쪽을 받는다 (Okta OK-03 과 같은 모양) */
+function groupsAndMembers(readers: Array<CallDef['fanoutReads'] | null>) {
+  const h = harness([
+    route('GET', '/groups/', req => json(200, [{ id: `u-${new URL(req.url).pathname.split('/')[2]}` }])),
+    route('GET', '/groups', () => json(200, [{ id: 'g1' }, { id: 'g2' }])),
+  ], {})
+  const seen: Array<Array<{ url: string; request_params: Record<string, unknown> }>> = []
+  const calls: CallDef[] = [{
+    id: 'P-01', provider: 'okta', title: 'groups', credential: 'CRED-X',
+    run: async api => {
+      const groups = await api.list<{ id: string }>({ url: 'https://example.test/groups', auth: null, paginate: { kind: 'none' }, items: b => b })
+      for (const g of groups) await api.list({ url: `https://example.test/groups/${g.id}/users`, params: { group: g.id }, auth: null, paginate: { kind: 'none' }, items: b => b })
+    },
+  }, ...readers.map((reads, i): CallDef => ({
+    id: `C-0${i + 1}`, provider: 'okta', title: 'child', credential: 'CRED-X', fanoutFrom: 'P-01', ...(reads ? { fanoutReads: reads } : {}),
+    run: async api => { seen.push(api.collected('okta', 'P-01').map(p => ({ url: p.url, request_params: p.request_params }))) },
+  }))]
+  return { h, calls, seen }
+}
+
+test('fanout 부모의 쪽은 자식이 읽는 쪽만 메모리에 둔다 (그룹 목록만 읽는 자식 때문에 구성원 쪽까지 두지 않는다)', async () => {
+  const { h, calls, seen } = groupsAndMembers([page => fanoutReadsPage(page, { call: 'P-01', absent: ['group'], items: '*', field: 'id' })])
+  const run = await h.runner().runAll(calls, {})
+  // 원본 파일은 3쪽 다 남는다. 메모리에는 그룹 목록 쪽만 있다
+  assert.equal(run.calls.find(c => c.call_id === 'P-01')!.pages, 3)
+  assert.deepEqual(seen[0].map(p => p.url), ['https://example.test/groups'])
+})
+
+test('fanout 부모의 쪽: 읽는 쪽을 말하지 않은 자식이 하나라도 있으면 전부 둔다', async () => {
+  const { h, calls, seen } = groupsAndMembers([page => fanoutReadsPage(page, { call: 'P-01', absent: ['group'], items: '*', field: 'id' }), null])
+  await h.runner().runAll(calls, {})
+  assert.equal(seen[1].length, 3)
+})
+
+test('fanout 부모의 쪽: 자식마다 읽는 쪽이 다르면 합쳐서 둔다', async () => {
+  const { h, calls, seen } = groupsAndMembers([
+    page => fanoutReadsPage(page, { call: 'P-01', absent: ['group'], items: '*', field: 'id' }),
+    page => fanoutReadsPage(page, { call: 'P-01', items: '*', field: 'id', path_template: '/groups/{group}/users' }),
+  ])
+  await h.runner().runAll(calls, {})
+  assert.equal(seen[0].length, 3)
 })
