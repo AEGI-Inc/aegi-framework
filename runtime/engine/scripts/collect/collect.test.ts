@@ -416,6 +416,36 @@ test('M365-03·04: 사용자·그룹별 조회를 M365_FANOUT_CONCURRENCY 개씩
   assert.equal(new Set(seen.urls).size, seen.urls.length)
 })
 
+test('M365: 사용자별 조회(M365-03)는 맨 뒤에 돌아서, 시간 상한에 걸려도 그룹, 앱, 서비스 주체는 먼저 받는다', async () => {
+  // 인증 수단 조회 하나가 10분 걸리는 것처럼 시계를 돌린다. 상한은 30분
+  let nowMs = Date.UTC(2026, 8, 27, 0, 0, 0)
+  const deadline = new Date(nowMs + 30 * 60_000)
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (u.hostname === 'login.microsoftonline.com') return json(200, { access_token: 'fake-token', expires_in: 3600 * 24 })
+    if (u.pathname.endsWith('/authentication/methods')) nowMs += 10 * 60_000
+    if (u.pathname === '/v1.0/users') return json(200, { value: Array.from({ length: 12 }, (_, i) => ({ id: `u${i}` })) })
+    if (u.pathname.endsWith('/manager')) return json(200, { id: 'boss' })
+    return json(200, { value: [{ id: 'x' }] })
+  }
+  const ctx: ProviderContext = {
+    config: { ...CONFIG, microsoft: { tenantId: 'tenant-1' } } as ProviderContext['config'],
+    creds: new Credentials({ M365_TENANT_ID: 'tenant-1', M365_CLIENT_ID: 'client-1', M365_CLIENT_SECRET: 'fake-secret' }, '/'),
+    transport,
+  }
+  const ids = ['M365-02', 'M365-03', 'M365-04', 'M365-05', 'M365-06']
+  const calls = microsoftCalls(ctx).filter(c => ids.includes(c.id))
+  // 호출은 정의 순서대로 돈다. M365-03 이 고른 호출 가운데 마지막이어야 한다
+  assert.equal(calls.at(-1)!.id, 'M365-03')
+  const runner = new Runner({ store: new CollectStore(null, 'run-m365-order'), http: new HttpLayer({ transport, retryDelayMs: 0, now: () => nowMs }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date(nowMs), deadline, timeLimitMinutes: 30 })
+  const run = await runner.runAll(calls, {})
+  const byId = new Map(run.calls.map(c => [c.call_id, c]))
+  for (const id of ['M365-02', 'M365-04', 'M365-05', 'M365-06']) assert.equal(byId.get(id)?.completeness, 'full', `${id}: ${byId.get(id)?.reasons.join('; ')}`)
+  const m03 = byId.get('M365-03')!
+  assert.notEqual(m03.completeness, 'full')
+  assert.ok(m03.reasons.some(r => r.startsWith('time_limit:')), m03.reasons.join('; '))
+})
+
 /** 응답이 늦는 가짜 Okta. 그룹 n 개, 그룹마다 구성원 두 쪽. 동시에 떠 있는 요청 수의 최댓값을 잰다 */
 function slowOkta(n: number, delayMs: number, headers: (req: HttpRequest) => Record<string, string> = () => ({})) {
   const groups = Array.from({ length: n }, (_, i) => ({ id: `g${i}` }))

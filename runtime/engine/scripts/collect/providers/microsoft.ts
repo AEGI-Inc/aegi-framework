@@ -177,21 +177,6 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
       state.usersDone = true
     }),
 
-    call('M365-03', 'User details (licenseDetails, manager, authentication methods)', async api => {
-      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
-      await mapLimit(targets, M365_FANOUT_CONCURRENCY, async u => {
-        if (!u?.id) return
-        const uid = encodeURIComponent(u.id)
-        await api.optional(`licenseDetails:${u.id}`, () => list(api, `/users/${uid}/licenseDetails`, { user: u.id, kind: 'licenseDetails' }))
-        await api.optional(`manager:${u.id}`, () => get(api, `/users/${uid}/manager?$select=id`, { user: u.id, kind: 'manager' }))
-      })
-      // 인증 수단은 한도가 10초에 5 요청이라 한 번에 하나씩 보낸다
-      for (const u of targets) {
-        if (!u?.id) continue
-        await api.optional(`authMethods:${u.id}`, () => list(api, `/users/${encodeURIComponent(u.id)}/authentication/methods`, { user: u.id, kind: 'authentication_methods' }))
-      }
-    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
-
     call('M365-04', 'Groups (members, owners)', async api => {
       const groups = await list(api, '/groups?$top=999', { kind: 'groups' })
       await mapLimit(groups, M365_FANOUT_CONCURRENCY, async g => {
@@ -687,5 +672,22 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
         }
       }
     }, () => (state.domainsDone ? null : 'depends_on:M365-10')),
+
+    // 사용자마다 도는 조회(인증 수단은 10초에 5 요청이라 사용자 수천 명이면 몇 시간)라 설정 호출의 맨 뒤에 둔다.
+    // 수집기는 호출을 차례로 돌고 시간 상한이나 중지에 닿으면 남은 호출을 건너뛰므로, 앞에 두면 그룹, 앱, 서비스 주체, OAuth 동의를 못 받는다
+    call('M365-03', 'User details (licenseDetails, manager, authentication methods)', async api => {
+      const targets = applyFanoutLimit(api, state.users, USER_CAP ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
+      await mapLimit(targets, M365_FANOUT_CONCURRENCY, async u => {
+        if (!u?.id) return
+        const uid = encodeURIComponent(u.id)
+        await api.optional(`licenseDetails:${u.id}`, () => list(api, `/users/${uid}/licenseDetails`, { user: u.id, kind: 'licenseDetails' }))
+        await api.optional(`manager:${u.id}`, () => get(api, `/users/${uid}/manager?$select=id`, { user: u.id, kind: 'manager' }))
+      })
+      // 인증 수단은 한도가 10초에 5 요청이라 한 번에 하나씩 보낸다
+      for (const u of targets) {
+        if (!u?.id) continue
+        await api.optional(`authMethods:${u.id}`, () => list(api, `/users/${encodeURIComponent(u.id)}/authentication/methods`, { user: u.id, kind: 'authentication_methods' }))
+      }
+    }, () => (state.usersDone ? null : 'depends_on:M365-02')),
   ]
 }
