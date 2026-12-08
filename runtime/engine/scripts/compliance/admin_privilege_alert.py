@@ -8,6 +8,12 @@ from admin_auth_compliance import normalize_object
 RULE_NAME = "User granted Admin privilege"
 SOURCE = "CIS Google Workspace 1.4.0 6.4"
 
+def wants(o):
+    """evaluate 가 읽는 Google Workspace 정책만 남긴다."""
+    c = o.get("canonical") or {}
+    return bool(o.get("fixture_key")) and c.get("provider") == "gws" and c.get("object_type") == "Policy"
+
+
 def evaluate(objects, company_policy=None):
     if company_policy not in (None, {}):
         raise ValueError("this check accepts no company policy")

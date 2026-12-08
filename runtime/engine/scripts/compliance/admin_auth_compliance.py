@@ -131,6 +131,22 @@ def auxiliary_enrollment(objects, provider, field):
     return results
 
 
+WANTED_KINDS = {"gws": {"User"}, "okta": {"Policy", "PolicyRule"}, "github": {"Organization", "organization-full"}}
+AUX_FIELDS = {"slack": "has_2fa", "salesforce": "mfa_methods"}
+
+
+def wants(o):
+    """evaluate 가 읽는 객체만 남긴다. 스냅샷 객체를 한 줄씩 받을 때 나머지는 버린다."""
+    if not o.get("fixture_key"):
+        return False
+    c = o.get("canonical") or {}
+    provider = c.get("provider")
+    if provider in WANTED_KINDS:
+        return c.get("object_type") in WANTED_KINDS[provider]
+    field = AUX_FIELDS.get(provider)
+    return bool(field) and (c.get("properties") or {}).get(field) is not None
+
+
 def evaluate(objects, company_policy=None):
     normalized = [normalize_object(o) for o in objects if o.get("fixture_key")]
     policy = company_policy or {}
