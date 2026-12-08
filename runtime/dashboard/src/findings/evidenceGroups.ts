@@ -103,12 +103,12 @@ export function groupEvidence(observations: EvidenceObservation[]): EvidenceGrou
   }
   return [...byKey.entries()].map(([key, items]) => {
     const fields: string[] = []
-    for (const item of items) for (const field of Object.keys(item.attributes)) {
+    for (const item of items) for (const field of Object.keys(item.attributes ?? {})) {
       if (!HIDDEN_FIELDS.has(field) && !fields.includes(field)) fields.push(field)
     }
     const same = (field: string) => {
-      const first = JSON.stringify(items[0].attributes[field])
-      return items.every(item => field in item.attributes && JSON.stringify(item.attributes[field]) === first)
+      const first = JSON.stringify(items[0].attributes?.[field])
+      return items.every(item => item.attributes != null && field in item.attributes && JSON.stringify(item.attributes[field]) === first)
     }
     const common = items.length === 1 ? fields : fields.filter(same)
     const varying = items.length === 1 ? [] : fields.filter(field => !common.includes(field))

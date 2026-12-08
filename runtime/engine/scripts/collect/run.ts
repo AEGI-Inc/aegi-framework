@@ -50,6 +50,11 @@ async function main(): Promise<void> {
   // `_FILE` 경로는 .env 파일이 있는 폴더 기준이다 (다른 체크아웃의 .env.collector 를 가리켜도 열쇠 파일을 찾는다)
   // 갱신한 토큰(Slack 설정 토큰 등)은 이 env 파일에 원자 갱신으로 다시 쓴다
   const creds = new Credentials(loadEnv(envFile), path.dirname(envFile), undefined, envFile)
+  // 공급자와 실행기가 읽는 수집 상한은 셸에서 지정한 값을 우선한다.
+  for (const name of ['AEGI_COLLECT_FANOUT_LIMIT', 'AEGI_COLLECT_MAX_PAGES']) {
+    const value = creds.get(name)
+    if (process.env[name] === undefined && value !== undefined) process.env[name] = value
+  }
   const ctx: ProviderContext = { config, creds, transport: fetchTransport }
   const apiList = !args.includes('--no-api-list')
   const calls = selectCalls(ctx, only, callIds, { apiList })
@@ -65,22 +70,75 @@ async function main(): Promise<void> {
   const now = new Date()
   const runId = newRunId(now)
   const store = new CollectStore(outDir, runId)
+
+  let stopRequested = false
+  const onSignal = () => {
+    stopRequested = true
+  }
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
+
+  let stdinBuf = ''
+  const onStdinData = (chunk: Buffer | string) => {
+    stdinBuf += String(chunk)
+    const lines = stdinBuf.split(/\r?\n/)
+    stdinBuf = lines.pop() ?? ''
+    if (lines.some(l => l.trim() === 'stop')) {
+      stopRequested = true
+    }
+  }
+  if (process.stdin && !process.stdin.destroyed) {
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', onStdinData)
+    process.stdin.resume()
+    if (typeof process.stdin.unref === 'function') process.stdin.unref()
+  }
+
+  const deadlineArg = argValue(args, '--deadline')
+  const limitMinArg = argValue(args, '--time-limit-minutes')
+  const timeLimitMinutes = limitMinArg !== undefined && Number.isFinite(Number(limitMinArg))
+    ? Math.max(0, Math.round(Number(limitMinArg)))
+    : deadlineArg
+      ? Math.max(1, Math.round((Date.parse(deadlineArg) - now.getTime()) / 60000))
+      : undefined
+
+  const rawResumeHours = process.env.AEGI_COLLECT_RESUME_HOURS ?? creds.get('AEGI_COLLECT_RESUME_HOURS')
+  const resumeHours = rawResumeHours !== undefined && rawResumeHours.trim() !== '' && Number.isFinite(Number(rawResumeHours))
+    ? Math.max(0, Number(rawResumeHours))
+    : 72
+
   const runner = new Runner({
     store,
     http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000 }),
     period: { since: config.since, until: now.toISOString() },
     ignoreCursors: args.includes('--full'),
     checkpointCursors: args.includes('--checkpoint'),
+    noResume: args.includes('--no-resume'),
+    resumeHours,
+    shouldStop: () => stopRequested,
+    deadline: deadlineArg,
+    timeLimitMinutes,
     log: line => console.log(line),
   })
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)
-  const run = await runner.runAll(calls, { only: only ?? null, calls: callIds ?? null, full: args.includes('--full'), checkpoint: args.includes('--checkpoint'), registry: apiList })
+  let run
+  try {
+    run = await runner.runAll(calls, { only: only ?? null, calls: callIds ?? null, full: args.includes('--full'), checkpoint: args.includes('--checkpoint'), registry: apiList })
+  } finally {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+    if (process.stdin && !process.stdin.destroyed) {
+      process.stdin.off('data', onStdinData)
+      process.stdin.pause()
+    }
+  }
 
   const count = (c: string) => run.calls.filter(r => r.completeness === c).length
   const pages = run.calls.reduce((n, r) => n + r.pages, 0)
   console.log(`\n완료: full ${count('full')} · partial ${count('partial')} · failed ${count('failed')} · skipped ${count('skipped')} · 원본 ${pages}쪽 · 라벨 ${runner.labels.length}건`)
   console.log(`실행 기록: ${path.relative(ROOT, path.join(outDir, 'runs', `${runId}.json`))}`)
-  if (count('failed')) process.exitCode = 1
+  if (run.ended === 'stopped' || run.ended === 'time_limit') process.exitCode = 3
+  else if (count('failed')) process.exitCode = 1
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -121,7 +121,7 @@ export function salesforceCalls(ctx: ProviderContext): CallDef[] {
           await api.optional(`outbound_definition:${id}:${name}`, async () => {
             // Name is a label, not necessarily the developer name in the Flow action.
             // Resolve FullName from bounded metadata reads instead of guessing from labels.
-            const candidates = await api.list({ url: buildUrl(`${instance()}/services/data/v${version()}/tooling/query`, { q: 'SELECT Id,Name FROM WorkflowOutboundMessage WHERE NamespacePrefix = null' }), auth: sf(), paginate: { kind: 'salesforce' }, maxPages: 2, items: b => b?.records ?? [], params: { active_version: id, kind: 'flow_outbound_lookup', action_name: name } })
+            const candidates = await api.list({ url: buildUrl(`${instance()}/services/data/v${version()}/tooling/query`, { q: 'SELECT Id,Name FROM WorkflowOutboundMessage WHERE NamespacePrefix = null' }), auth: sf(), paginate: { kind: 'salesforce' }, items: b => b?.records ?? [], params: { active_version: id, kind: 'flow_outbound_lookup', action_name: name } })
             if (candidates.length > 200) api.partial('outbound_candidate_limit:200')
             let matched = false
             for (const candidate of candidates.slice(0, 200)) {

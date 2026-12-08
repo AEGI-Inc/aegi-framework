@@ -6,48 +6,41 @@
     <meta name="theme-color" content="#ffffff" />
     <title>AEGI Security Analysis</title>
 
-    <!-- 본문이 한국어라 한글 웹폰트를 지정한다. 지정이 없으면 한글은 OS
-         기본 글꼴(윈도우 맑은 고딕)로 떨어져 영문과 자소 굵기/높이가
-         어긋난다. dynamic subset이라 화면에 쓰인 글자만 내려받는다. -->
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <link
-      rel="stylesheet"
-      as="style"
-      crossorigin
-      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css"
-    />
+    <!-- 외부 CDN(jsdelivr) 으로 요청을 보내지 않고, 로컬에 설치된 Pretendard 또는 OS 기본 한글 글꼴을 쓴다. -->
 
     <!-- 앱 스크립트와 데이터가 오기 전 첫 화면. 전에는 약 5초 동안 글자도 표시도 없는 빈 바탕이었다.
          색과 글꼴은 src/styles/tokens.css 의 값(--color-chrome-bg, --color-bg-app, --color-text-primary)과 같다.
          React 가 #root 를 그리면 이 틀은 사라진다. -->
-    <style>body{margin:0}.boot{background:#f8fafc;min-height:100vh;font-family:Pretendard Variable,Pretendard,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Malgun Gothic,sans-serif;display:flex}.boot-side{box-sizing:border-box;color:#fff;background:#1e1b4b;flex:none;width:196px;padding:18px 20px;font-size:17px;font-weight:700}.boot-main{flex:1;min-width:0}.boot-bar{background:#1e1b4b;height:60px}.boot-msg{color:#0f172a;margin:24px;font-size:15px;font-weight:600}@media (width<=760px){.boot-side{display:none}}</style>
-    <script type="module" crossorigin src="/assets/index-BJm9IZ40.js"></script>
+    <style>body{margin:0}.boot{background:#f8fafc;min-height:100vh;font-family:Pretendard,Pretendard Variable,-apple-system,BlinkMacSystemFont,Apple SD Gothic Neo,Malgun Gothic,맑은 고딕,Segoe UI,sans-serif;display:flex}.boot-side{box-sizing:border-box;color:#fff;background:#1e1b4b;flex:none;width:196px;padding:18px 20px;font-size:17px;font-weight:700}.boot-main{flex:1;min-width:0}.boot-bar{background:#1e1b4b;height:60px}.boot-msg{color:#0f172a;margin:24px;font-size:15px;font-weight:600}@media (width<=760px){.boot-side{display:none}}</style>
+    <script type="module" crossorigin src="/assets/index-DJtCEOmM.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/jsx-runtime-Wy9s6hX0.js">
     <link rel="modulepreload" crossorigin href="/assets/generated-B_zW9I_Y.js">
     <link rel="modulepreload" crossorigin href="/assets/relation-BTSNRCpf.js">
     <link rel="modulepreload" crossorigin href="/assets/providers-DQEGQERd.js">
     <link rel="modulepreload" crossorigin href="/assets/objectPhrase-D-ZB6kjo.js">
     <link rel="modulepreload" crossorigin href="/assets/threatV2-B_HyfoZF.js">
+    <link rel="modulepreload" crossorigin href="/assets/time-BNeeERji.js">
     <link rel="modulepreload" crossorigin href="/assets/publicDemo-1vc4CRSt.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-DREMbPEa.css">
-    <link rel="modulepreload" crossorigin href="/assets/App-SEtXqjeB.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CF4qfqut.css">
+    <link rel="modulepreload" crossorigin href="/assets/App-BlMogvrk.js">
     <link rel="modulepreload" crossorigin href="/assets/applyExceptions-CG31SiEc.js">
     <link rel="modulepreload" crossorigin href="/assets/exception-Dmr-3aFC.js">
     <link rel="modulepreload" crossorigin href="/assets/scenarioTags-FKvII81t.js">
     <link rel="modulepreload" crossorigin href="/assets/edgeExplain-AIZ7x1Gm.js">
     <link rel="modulepreload" crossorigin href="/assets/accessModel-dExL1bZ_.js">
     <link rel="modulepreload" crossorigin href="/assets/identity-CWKWH2t4.js">
-    <link rel="modulepreload" crossorigin href="/assets/tutorialStorage-BZdDAVKT.js">
-    <link rel="modulepreload" crossorigin href="/assets/x-DLdETLRP.js">
-    <link rel="modulepreload" crossorigin href="/assets/shield-off-DV_mx7bx.js">
-    <link rel="modulepreload" crossorigin href="/assets/DetailBar-CQbukqIE.js">
+    <link rel="modulepreload" crossorigin href="/assets/tutorialStorage-CDZQWDQ1.js">
+    <link rel="modulepreload" crossorigin href="/assets/x-Cv4s39xa.js">
+    <link rel="modulepreload" crossorigin href="/assets/shield-off-Ol1WmHvt.js">
+    <link rel="modulepreload" crossorigin href="/assets/DetailBar-CDVApsh4.js">
     <link rel="modulepreload" crossorigin href="/assets/handling-Lan_lCtf.js">
-    <link rel="modulepreload" crossorigin href="/assets/plug-ClnQVHCo.js">
-    <link rel="modulepreload" crossorigin href="/assets/key-round-7iHi7VMi.js">
-    <link rel="modulepreload" crossorigin href="/assets/shield-check-BUHpuX6Q.js">
-    <link rel="modulepreload" crossorigin href="/assets/edgeColors-7iiwJ9X3.js">
-    <link rel="modulepreload" crossorigin href="/assets/workflow-DfNwKdL1.js">
+    <link rel="modulepreload" crossorigin href="/assets/plug-ByKOeyf7.js">
+    <link rel="modulepreload" crossorigin href="/assets/key-round-eko9Y-sp.js">
+    <link rel="modulepreload" crossorigin href="/assets/shield-check-CRfuj11l.js">
+    <link rel="modulepreload" crossorigin href="/assets/edgeColors-DC5oKJJT.js">
+    <link rel="modulepreload" crossorigin href="/assets/workflow-CeR827h-.js">
     <link rel="modulepreload" crossorigin href="/assets/blastRadius-DVVBaL2i.js">
-    <script>if(/^#(graph|fullgraph)/i.test(location.hash))["assets/UnifiedFullGraph-4z-nf_Eg.js","assets/plus-DxDvLRGD.js","assets/eaExplain-skZhsOrN.js","assets/EaPath-DaBQEacN.js","assets/scissors-DZfHYsuA.js","assets/complianceTools-CGoI-KSM.js","assets/index.es-D-o7iRN-.js","assets/blastLabels-CiWsjyIq.js","assets/standardItem-CFbnay7J.js","assets/findingCompliance-GuO_XQ9A.js","assets/errors-mMrpPPPy.js","assets/remediationShape-DLyS9B6O.js","assets/cutActions-Cwj9boHO.js","assets/user-Di3bk9pE.js","assets/conversationStore-BzuHTBKA.js","assets/chevron-down-C3JrzY9o.js","assets/NodeStandardFindings-Dj6eKohg.js","assets/nodeFindingsIndex-BzrzDgwM.js","assets/maximize-2-cZLzmn4F.js","assets/arrow-left-AB1sCw7G.js"].forEach(function(f){var l=document.createElement('link');l.rel='modulepreload';l.crossOrigin='';l.href='/'+f;document.head.appendChild(l)})</script>
+    <script>if(/^#(graph|fullgraph)/i.test(location.hash))["assets/UnifiedFullGraph-ByaPvrrN.js","assets/plus-D763AclL.js","assets/eaExplain-skZhsOrN.js","assets/EaPath-Dtg1rkGj.js","assets/scissors-RzzEiAyp.js","assets/complianceTools-WsMnNstv.js","assets/index.es-B5t2NygH.js","assets/blastLabels-Rl_hX9I4.js","assets/standardItem-CFbnay7J.js","assets/findingCompliance-CaANt17E.js","assets/errors-B6N1vtrr.js","assets/remediationShape-DLyS9B6O.js","assets/cutActions-Cwj9boHO.js","assets/user-4eTPS445.js","assets/conversationStore-D9ilGut9.js","assets/chevron-down-D3ES6v83.js","assets/NodeStandardFindings-D1OTGcN3.js","assets/nodeFindingsIndex-Dgcu5Pqk.js","assets/maximize-2-DXNOIlF2.js","assets/arrow-left-D6B0pOBs.js"].forEach(function(f){var l=document.createElement('link');l.rel='modulepreload';l.crossOrigin='';l.href='/'+f;document.head.appendChild(l)})</script>
   </head>
   <body>
     <div id="root">

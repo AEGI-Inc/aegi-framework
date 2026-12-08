@@ -295,3 +295,258 @@ test('collectAndPublish treats publish as succeeded even if post-publish snapsho
   assert.ok(logs.some(l => l.includes('스냅샷 정리 실패')))
   assert.equal(logs.some(l => l.includes('정규화·게시 실패')), false)
 })
+
+test('게시에 실패한 실행은 다시 시작한 뒤의 수집에도 합치지 않고, 그 전의 정상 데이터와 이후 정상 수집은 게시한다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+
+  // 며칠 전 정상 게시된 okta 실행
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', 'run-a-good-okta', 'okta'), { recursive: true })
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', 'run-a-good-okta.json'), JSON.stringify({
+    run_id: 'run-a-good-okta',
+    started_at: '2026-12-05T00:00:00Z',
+    finished_at: '2026-12-05T00:01:00Z',
+    calls: [{ provider: 'okta', call_id: 'OK-01', completeness: 'full', page_count: 1 }],
+  }))
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', 'run-a-good-okta', 'okta', 'OK-01-0001.json'), JSON.stringify({ src_run: 'run-a-good-okta', bad: false }))
+
+  let runSeq = 0
+  let oktaIsBad = true
+  const session = async (only?: string) => {
+    const published: string[][] = []
+    const result = await collectAndPublish(fakeLocal, env, () => {}, {
+      only,
+      hooks: {
+        runCollector: async (args) => {
+          const p = args[args.indexOf('--only') + 1]!
+          const calls = args[args.indexOf('--calls') + 1]!.split(',')
+          const runId = `run-b-${String(++runSeq).padStart(2, '0')}`
+          fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+          for (const c of calls) {
+            fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId, bad: p === 'okta' && oktaIsBad }))
+          }
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+            run_id: runId,
+            started_at: `2026-12-07T03:${String(runSeq).padStart(2, '0')}:00Z`,
+            finished_at: `2026-12-07T03:${String(runSeq).padStart(2, '0')}:10Z`,
+            calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+          }))
+        },
+        // 원본에 bad 가 섞이면 검증 실패. 게시한 원본이 어느 실행 것인지 적어 둔다
+        normalizeAndPublish: async (_local, rawDir, runId) => {
+          const sources: string[] = []
+          const base = path.join(rawDir, 'raw', runId)
+          for (const p of fs.readdirSync(base)) {
+            for (const f of fs.readdirSync(path.join(base, p))) {
+              const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+              if (raw.bad) throw new Error('IM Profile validation failed: no_property_less_types')
+              sources.push(`${p}:${raw.src_run}`)
+            }
+          }
+          published.push([...new Set(sources)].sort())
+          return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+        },
+        getHead: async () => null,
+        deleteIntermediateSnapshot: async () => {},
+        pruneSnapshots: async () => {},
+      },
+    })
+    return { result, last: published.at(-1) ?? [] }
+  }
+
+  // 1차: okta 게시 실패, slack 은 게시
+  const first = await session()
+  assert.deepEqual(first.result.failedProviders?.map(f => f.provider), ['okta'])
+  const badOktaRuns = fs.readdirSync(path.join(COLLECTED_DIR, 'raw')).filter(r => r.startsWith('run-b-') && fs.existsSync(path.join(COLLECTED_DIR, 'raw', r, 'okta')))
+  assert.ok(badOktaRuns.length > 0)
+
+  // 2차(프로세스를 다시 시작한 것과 같다): slack 만 수집 → 게시 성공, 실패한 okta 실행은 안 들어오고 그 전의 정상 okta 는 남는다
+  const second = await session('slack')
+  assert.equal(second.result.failedProviders, undefined)
+  assert.equal(second.last.some(s => badOktaRuns.some(r => s === `okta:${r}`)), false, '실패한 okta 실행이 다시 합쳐졌다')
+  assert.ok(second.last.includes('okta:run-a-good-okta'), '그 전의 정상 okta 데이터가 빠졌다')
+  assert.ok(second.last.some(s => s.startsWith('slack:')))
+
+  // 3차: okta 를 정상으로 다시 수집 → 게시 성공, 새 okta 실행이 들어간다
+  oktaIsBad = false
+  const third = await session('okta')
+  assert.equal(third.result.failedProviders, undefined)
+  assert.ok(third.last.some(s => s.startsWith('okta:run-b-')), '새 정상 okta 수집이 게시되지 않았다')
+  assert.equal(third.last.some(s => badOktaRuns.some(r => s === `okta:${r}`)), false)
+  assert.ok(third.last.some(s => s.startsWith('slack:')), '기존 slack 데이터가 빠졌다')
+})
+
+test('기록에 없던 이전 실행이 새 SaaS 게시를 막으면 그 이전 실행 쪽에 기록하고, 새 수집은 게시한다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+  const seed = (runId: string, day: string, bad: boolean) => {
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta'), { recursive: true })
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+      run_id: runId,
+      started_at: `2026-12-${day}T00:00:00Z`,
+      finished_at: `2026-12-${day}T00:01:00Z`,
+      calls: [{ provider: 'okta', call_id: 'OK-01', completeness: 'full', page_count: 1 }],
+    }))
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta', 'OK-01-0001.json'), JSON.stringify({ src_run: runId, bad }))
+  }
+  seed('run-a-good-okta', '04', false)
+  seed('run-a-bad-okta', '05', true) // 게시를 막았지만 기록이 남지 않은 실행
+
+  let runSeq = 0
+  const session = async (only: string) => {
+    const published: string[][] = []
+    const result = await collectAndPublish(fakeLocal, env, () => {}, {
+      only,
+      hooks: {
+        runCollector: async (args) => {
+          const p = args[args.indexOf('--only') + 1]!
+          const calls = args[args.indexOf('--calls') + 1]!.split(',')
+          const runId = `run-c-${String(++runSeq).padStart(2, '0')}`
+          fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+          for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId, bad: false }))
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+            run_id: runId,
+            started_at: `2026-12-07T04:${String(runSeq).padStart(2, '0')}:00Z`,
+            finished_at: `2026-12-07T04:${String(runSeq).padStart(2, '0')}:10Z`,
+            calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+          }))
+        },
+        normalizeAndPublish: async (_local, rawDir, runId) => {
+          const sources: string[] = []
+          const base = path.join(rawDir, 'raw', runId)
+          for (const p of fs.readdirSync(base)) {
+            for (const f of fs.readdirSync(path.join(base, p))) {
+              const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+              if (raw.bad) throw new Error('IM Profile validation failed: no_property_less_types')
+              sources.push(`${p}:${raw.src_run}`)
+            }
+          }
+          published.push([...new Set(sources)].sort())
+          return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+        },
+        getHead: async () => null,
+        deleteIntermediateSnapshot: async () => {},
+        pruneSnapshots: async () => {},
+      },
+    })
+    return { result, last: published.at(-1) ?? [] }
+  }
+
+  // slack 만 수집: 이전 okta 실행이 게시를 막지만 slack 은 게시되고, 기록은 okta 실행에 남는다
+  const first = await session('slack')
+  assert.equal(first.result.failedProviders, undefined)
+  assert.ok(first.last.some(s => s.startsWith('slack:run-c-')), '새 slack 수집이 게시되지 않았다')
+  assert.ok(first.last.includes('okta:run-a-good-okta'), '그 전의 정상 okta 데이터가 빠졌다')
+  assert.deepEqual(readPublishFailures().map(f => `${f.provider}:${f.run_id}`), ['okta:run-a-bad-okta'])
+
+  // 이후 okta 를 정상으로 수집: slack 은 그대로 남는다
+  const second = await session('okta')
+  assert.equal(second.result.failedProviders, undefined)
+  assert.ok(second.last.some(s => s.startsWith('okta:run-c-')))
+  assert.ok(second.last.some(s => s.startsWith('slack:run-c-')), '기존 slack 데이터가 빠졌다')
+  assert.deepEqual(readPublishFailures().map(f => `${f.provider}:${f.run_id}`), ['okta:run-a-bad-okta'])
+})
+
+test('게시된 적이 있는 이전 실행은 원인 후보에서 빼고, 실패한 새 수집을 바로 기록한다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+  let runSeq = 0
+  let publishCalls = 0
+  const session = async (only: string, bad: boolean) => {
+    const published: string[][] = []
+    let error: string | null = null
+    try {
+      await collectAndPublish(fakeLocal, env, () => {}, {
+        only,
+        hooks: {
+          runCollector: async (args) => {
+            const p = args[args.indexOf('--only') + 1]!
+            const calls = args[args.indexOf('--calls') + 1]!.split(',')
+            const runId = `run-d-${String(++runSeq).padStart(2, '0')}`
+            fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+            for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId, bad }))
+            fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+              run_id: runId,
+              started_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:00Z`,
+              finished_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:10Z`,
+              calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+            }))
+          },
+          normalizeAndPublish: async (_local, rawDir, runId) => {
+            publishCalls++
+            const sources: string[] = []
+            const base = path.join(rawDir, 'raw', runId)
+            for (const p of fs.readdirSync(base)) {
+              for (const f of fs.readdirSync(path.join(base, p))) {
+                const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+                if (raw.bad) throw new Error('IM Profile validation failed: no_property_less_types')
+                sources.push(`${p}:${raw.src_run}`)
+              }
+            }
+            published.push([...new Set(sources)].sort())
+            return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+          },
+          getHead: async () => null,
+          deleteIntermediateSnapshot: async () => {},
+          pruneSnapshots: async () => {},
+        },
+      })
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    return { error, last: published.at(-1) ?? [] }
+  }
+
+  // slack 을 정상 수집·게시해 둔다
+  assert.equal((await session('slack', false)).error, null)
+  const slackPublishCalls = publishCalls
+
+  // okta 수집이 검증에서 막힌다. 함께 합친 slack 은 게시된 적이 있으므로 다시 게시해 보지 않고 okta 실행을 바로 기록한다
+  const before = publishCalls
+  const okta = await session('okta', true)
+  assert.match(okta.error ?? '', /validation failed/)
+  assert.deepEqual(readPublishFailures().map(f => f.provider), ['okta'])
+  assert.equal(publishCalls - before, 1, '다시 게시해 보는 단계가 끼었다')
+
+  // 다시 시작한 뒤 slack 만 수집: 막힌 okta 실행 없이 한 번에 게시된다
+  const mid = publishCalls
+  const slack = await session('slack', false)
+  assert.equal(slack.error, null)
+  assert.equal(slack.last.some(s => s.startsWith('okta:')), false)
+  assert.equal(publishCalls - mid, slackPublishCalls, '다시 게시해 보는 단계가 끼었다')
+})

@@ -144,6 +144,7 @@ export interface CoverageCall {
 export interface CoverageFile {
   format: 'aegi-coverage/v1'
   generated_at?: string | null
+  interrupted_runs?: string[]
   calls: CoverageCall[]
 }
 

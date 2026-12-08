@@ -10,8 +10,9 @@ import BlastRadiusGraph from './BlastRadiusGraph'
 import { credentialDetailHash } from '../appRouting'
 import {
   CERTAINTY_LABEL, LEVEL_LABEL, MODE_LABEL, NO_REACH_LABEL, levelLabel, viaKind, headline, hopEnds, hopKindLabel, hopSentence, noteSentence,
-  objectIdLabel, objectLabel, objectTypeLabel, providerRank, reachLabel, reachedNodes,
+  objectIdLabel, objectLabel, objectTypeLabel, providerRank, reachLabel, reachedCountOf, reachedNodes, reachedProvidersOf,
 } from './blastLabels'
+import { useBlastRadius } from '../data/detail'
 import type { CredentialBlast } from './useBlastRadii'
 import { backOr, isListHash } from '../ui/backNav'
 import { hopsPath } from '../semantic-graph/chainPath'
@@ -55,7 +56,7 @@ function score(r: BlastRadius): number {
 }
 
 function sortKey(c: CredentialBlast): number[] {
-  return [score(c.token), score(c.account), reachedNodes(c.token).length, reachedNodes(c.account).length]
+  return [score(c.token), score(c.account), reachedCountOf(c.token), reachedCountOf(c.account)]
 }
 
 function compare(a: CredentialBlast, b: CredentialBlast): number {
@@ -74,7 +75,7 @@ function tierOf(r: BlastRadius): Tier {
   const h = r.highest
   if (h?.level === 'admin') return h.tenantWide ? 'org' : 'admin'
   if (h?.level === 'write' || h?.level === 'read') return h.level
-  return reachedNodes(r).length ? 'use' : 'none'
+  return reachedCountOf(r) ? 'use' : 'none'
 }
 
 /** 목록은 토큰 유출 최고 권한으로 묶는다. 묶음 안은 compare 순서 그대로이고, 상세의 이전, 다음도 이 순서를 따른다 */
@@ -130,9 +131,9 @@ function Logo({ provider }: { provider: Provider }) {
 
 /* 최고 권한 한 칸: 단계 색 네모와 권한 글자, 추정 배지. 아래 줄은 영향 SaaS 로고와 영향 대상 수 */
 function ReachCell({ radius, graph }: { radius: BlastRadius; graph: GraphStoreV2 }) {
-  const reached = reachedNodes(radius)
-  if (!reached.length) return <span className="br-reach"><span className="br-reach-top"><TierSquare tier="none" /><span className="br-none">{NO_REACH_LABEL}</span></span></span>
-  const providers = [...new Set(reached.map(n => n.provider))].sort((a, b) => providerRank(a) - providerRank(b))
+  const count = reachedCountOf(radius)
+  if (!count) return <span className="br-reach"><span className="br-reach-top"><TierSquare tier="none" /><span className="br-none">{NO_REACH_LABEL}</span></span></span>
+  const providers = reachedProvidersOf(radius)
   return (
     <span className="br-reach">
       <span className="br-reach-top">
@@ -142,7 +143,7 @@ function ReachCell({ radius, graph }: { radius: BlastRadius; graph: GraphStoreV2
       </span>
       <span className="br-reach-sub">
         {providers.map(p => <Logo key={p} provider={p} />)}
-        <span>{reached.length}개</span>
+        <span>{count}개</span>
       </span>
     </span>
   )
@@ -160,12 +161,15 @@ export interface CredentialRiskPageProps {
  * Access Gaps 처럼 목록과 상세가 나뉜다. 상세는 토큰 권한만, 소유 계정 탈취 두 가정을 바꿔 보며
  * 노드끼리 어떻게 이어져 퍼지는지 그림과 근거로 보인다.
  */
+const CRED_PAGE_SIZE = 200
+
 export default function CredentialRiskPage({ credentials, graph, onSelectObject }: CredentialRiskPageProps) {
   const [{ key: openKey, mode }, setRoute] = useState(readHash)
   const memory = readListMemory<ListMemory>(MEMORY_KEY)
   const [view, setView] = useState<View>(memory.view ?? 'all')
   const [providers, setProviders] = useState<Provider[]>(memory.providers ?? [])
   const [lastId, setLastId] = useState(memory.lastId ?? '')
+  const [shownLimit, setShownLimit] = useState(CRED_PAGE_SIZE)
   const pageRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -181,6 +185,7 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
     (view === 'all' || (view === 'cross' ? isCross(c) : isAdmin(c))) &&
     (!providers.length || providers.includes(c.provider)))
   const opened = openKey ? credentials.find(c => c.key === openKey) : undefined
+  const { blast: detailBlast, loading: detailLoading, error: detailError } = useBlastRadius(opened?.key, opened)
 
   useLayoutEffect(() => {
     if (opened) {
@@ -237,14 +242,20 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
           onPrev={prev ? () => open(prev.key, mode, true) : undefined}
           onNext={next ? () => open(next.key, mode, true) : undefined}
         />
-        <BlastDetail
-          key={`${opened.key}-${mode}`}
-          credential={opened}
-          mode={mode}
-          graph={graph}
-          onMode={m => open(opened.key, m, true)}
-          onSelectObject={onSelectObject}
-        />
+        {detailLoading ? (
+          <section className="lst-panel br-panel"><p className="lst-empty">불러오는 중…</p></section>
+        ) : detailError ? (
+          <section className="lst-panel br-panel"><p className="lst-empty">상세를 불러오지 못했습니다</p></section>
+        ) : (
+          <BlastDetail
+            key={`${opened.key}-${mode}`}
+            credential={detailBlast ?? opened}
+            mode={mode}
+            graph={graph}
+            onMode={m => open(opened.key, m, true)}
+            onSelectObject={onSelectObject}
+          />
+        )}
       </main>
     )
   }
@@ -256,15 +267,19 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
   const adminCount = credentials.filter(isAdmin).length
   /* 분포 범례는 두 가정 어디에든 있는 단계만 */
   const shownTiers = TIERS.filter(t => credentials.some(c => tierOf(c.token) === t || tierOf(c.account) === t))
-  const groups = TIERS.map(tier => ({ tier, rows: visible.filter(c => tierOf(c.token) === tier) })).filter(g => g.rows.length)
+  const shownVisible = visible.slice(0, shownLimit)
+  const remainingCount = Math.max(0, visible.length - shownVisible.length)
+  const groups = TIERS.map(tier => ({ tier, rows: shownVisible.filter(c => tierOf(c.token) === tier) })).filter(g => g.rows.length)
 
   const changeView = (v: View) => {
     setView(v)
+    setShownLimit(CRED_PAGE_SIZE)
     writeListMemory<ListMemory>(MEMORY_KEY, { view: v })
   }
   const toggleProvider = (p: Provider) => {
     const nextProviders = providers.includes(p) ? providers.filter(x => x !== p) : [...providers, p]
     setProviders(nextProviders)
+    setShownLimit(CRED_PAGE_SIZE)
     writeListMemory<ListMemory>(MEMORY_KEY, { providers: nextProviders })
   }
 
@@ -348,6 +363,17 @@ export default function CredentialRiskPage({ credentials, graph, onSelectObject 
                 ))}
               </section>
             ))}
+            {remainingCount > 0 && (
+              <div className="lst-more" style={{ padding: '12px 0', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="lst-more-btn"
+                  onClick={() => setShownLimit(n => n + CRED_PAGE_SIZE)}
+                >
+                  더 보기 ({Math.min(CRED_PAGE_SIZE, remainingCount)}개 추가 · 남은 {remainingCount.toLocaleString()}개)
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import ProviderLogo from '../ProviderLogo'
 import OpenInSaasButton from '../links/OpenInSaasButton'
 import { openInSaasLink } from '../links/openInSaas'
+import { useObjectDetail } from '../data/detail'
 import { providerLabel } from '../semantic-graph/nodeInsight'
 import { shownKind } from '../utils/objectPhrase'
 import { providerLogoId } from './providers'
@@ -79,7 +80,9 @@ export interface ThreatObjectCardProps {
  * 전체 이름과 기본 정보만 보이고, 더 볼 것은 Cross-SaaS Graph 로 넘긴다. 오른쪽 아래 손잡이로 크기를 바꾼다.
  */
 export default function ThreatObjectCard({ graph, objectKey, stageRef, onClose, onOpenInGraph }: ThreatObjectCardProps) {
-  const obj = graph.objectsByKey.get(objectKey)
+  const baseObj = graph.objectsByKey.get(objectKey)
+  const { detail: objDetail } = useObjectDetail(objectKey, baseObj)
+  const obj = objDetail?.object ?? baseObj
   const basics = useMemo(() => objectBasics(graph, objectKey), [graph, objectKey])
   const link = useMemo(() => (obj ? openInSaasLink(obj, graph.objectsByKey) : null), [obj, graph])
   const [size, setSize] = useState<{ w: number; h?: number }>({ w: DEFAULT_WIDTH })

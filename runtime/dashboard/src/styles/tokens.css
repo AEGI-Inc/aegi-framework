@@ -117,7 +117,7 @@
   /* Typography */
   /* 한글·영문·숫자를 한 벌로 맞추기 위해 Pretendard로 통일한다.
      index.html에서 dynamic subset으로 불러온다. */
-  --font-family-base: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Malgun Gothic", sans-serif;
+  --font-family-base: "Pretendard", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Segoe UI", sans-serif;
   /* 고정폭 글꼴에는 한글이 없다. 마지막의 monospace로 떨어지면 한국어 Windows는
      굴림체를 골라 글자가 벌어진다. 한글은 맑은 고딕이 받게 그 앞에 둔다. */
   --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Malgun Gothic", monospace;

@@ -35,6 +35,7 @@ import type { AssistantEnv, PlannerDeps } from './assistant/planner'
 import { handleExceptions, type D1Like } from './exceptions'
 import { handleGraphRequest } from './graph'
 import { bundleTextForSnapshot } from './snapshotBundle'
+import { isSnapshotTooLargeForBundle, viewBlastDetail, viewManifest, viewObjectDetail, viewPart } from './snapshotView'
 import { acceptsBrotli, readDatasetBrotli } from './datasetBrotli'
 import { createSplunkTransport, splunkMode, usesSplunk, type SplunkEnv } from './splunkTransport'
 import { D1Relay, type Relay } from './splunkRelay'
@@ -177,7 +178,11 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
   const now = deps.now ?? Date.now()
   const url = new URL(request.url)
   const route = url.pathname.replace(/^\/api\/measured\/?/, '').replace(/\/$/, '')
-  const allowed: Record<string, string> = { login: 'POST', logout: 'POST', dataset: 'GET', 'dataset-v2': 'GET', 'standard-results': 'GET', 'standard-results/history': 'GET' }
+  const allowed: Record<string, string> = {
+    login: 'POST', logout: 'POST', dataset: 'GET', 'dataset-v2': 'GET',
+    'standard-results': 'GET', 'standard-results/history': 'GET',
+    'view/manifest': 'GET', 'view/part': 'GET', 'view/object': 'GET', 'view/blast': 'GET',
+  }
   if (route === 'compliance' || route.startsWith('compliance/')) {
     if (request.method !== 'GET' && request.method !== 'POST') return json(405, {error:'method_not_allowed'})
     const auth = env.MEASURED_KV ? await readAuth(env.MEASURED_KV) : null
@@ -239,11 +244,23 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
     if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
     return standardHistory(request, env.EXCEPTIONS_DB)
   }
+  if (route === 'view/manifest' || route === 'view/part' || route === 'view/object' || route === 'view/blast') {
+    if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
+    const res =
+      route === 'view/manifest' ? await viewManifest(env.EXCEPTIONS_DB)
+      : route === 'view/part' ? await viewPart(env.EXCEPTIONS_DB, url)
+      : route === 'view/object' ? await viewObjectDetail(env.EXCEPTIONS_DB, url)
+      : await viewBlastDetail(env.EXCEPTIONS_DB, url)
+    return new Response(res.body, { status: res.status, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' } })
+  }
   if (route === 'dataset-v2') {
     if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
     let snapshotId: string | null = null
     try { snapshotId = await currentSnapshotId(env.EXCEPTIONS_DB) } catch { /* 스냅샷 표가 아직 없는 DB */ }
     if (!snapshotId) return json(404, { error: 'not_published' })
+    if (await isSnapshotTooLargeForBundle(env.EXCEPTIONS_DB, snapshotId)) {
+      return json(413, { error: 'too_large', detail: '데이터가 커서 나눠 받는 화면 API(/api/measured/view/*)를 씁니다' })
+    }
     const headers = { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', Vary: 'Accept-Encoding' }
     // 미리 최고 압축해 둔 것이 있으면 그대로 보낸다(server/datasetBrotli.ts). Cloudflare 가 다시 압축하지 않게 manual
     const brotli = acceptsBrotli(request) ? await readDatasetBrotli(kv, snapshotId) : null
