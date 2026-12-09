@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { buildGraphStoreV2 } from '../../data/datasetStore.ts'
+import type { EffectiveAccessRow } from './effectiveAccess/types.ts'
 import { computeBlastRadius, listCredentials, type BlastMode } from './blastRadius.ts'
 
 /**
@@ -51,4 +52,40 @@ test('계정 차지는 SaaS 의 객체 전체를 그래프마다 한 번만 훑�
   for (const cred of listCredentials(graph)) for (const mode of MODES) computeBlastRadius(cred.fixture_key, mode, { graph })
   // 관리자 자격증명·역할·차지한 계정마다 다시 훑으면 큰 테넌트에서 자격증명 하나에 수십 초가 걸린다
   assert.equal(scans, 1)
+})
+
+test('EA 행이 20만 개여도 출발 신원별로 묶어 쓰고, 자기 신원의 행만 본다', () => {
+  const graph = load()
+  const keys = [...graph.objectsByKey.keys()]
+  const mkRow = (id: string, source: string, target: string, i: number): EffectiveAccessRow => ({
+    id, effect: null, effect_query: 'test', references: { source, target }, level: i % 7 === 0 ? 'indeterminate' : 'computed',
+    via: [], cut: [], undecomposed: [],
+    source: { rule: 'x_member_grant', view_version: 1, computed_at: '2026-01-01T00:00:00Z', inputs_view_version: 1 },
+    x_asked_by: { rule_id: 'test' },
+  })
+  // 그래프 안 신원마다 몇 행씩, 그래프에 없는 신원(합성 2,000개)의 행을 사이사이 섞는다
+  const real: EffectiveAccessRow[] = []
+  const all: EffectiveAccessRow[] = []
+  let n = 0
+  for (let round = 0; round < 100; round++) {
+    for (let k = 0; k < 2000; k++) all.push(mkRow(`f${n++}`, `ghost:${k}`, `ghost-target:${k}`, n))
+    const row = mkRow(`r${n++}`, keys[round % keys.length], keys[(round * 7 + 3) % keys.length], n)
+    real.push(row)
+    all.push(row)
+  }
+  assert.ok(all.length >= 200000)
+  const byId = new Map(all.map(x => [x.id, x]))
+  const started = Date.now()
+  let viaEa = 0
+  for (const cred of listCredentials(graph)) for (const mode of MODES) {
+    const r = computeBlastRadius(cred.fixture_key, mode, { graph, eaRows: all })
+    // 자기 신원의 행만 남긴 입력과 결과가 같다(차례도 같다)
+    assert.deepEqual(r, computeBlastRadius(cred.fixture_key, mode, { graph, eaRows: real }))
+    for (const h of r.hops) if (h.kind === 'effective_access') {
+      viaEa++
+      assert.equal(byId.get(h.eaRowId!)!.references.source, h.from)
+    }
+  }
+  assert.ok(viaEa > 0, 'EA 행을 지나는 경로가 없다')
+  assert.ok(Date.now() - started < 10000, 'EA 행 묶음이 느리다')
 })

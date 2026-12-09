@@ -52,5 +52,16 @@ export function publishedBlastFor(graph: GraphStoreV2, key: string): CredentialB
 }
 
 export function blastFor(graph: GraphStoreV2, key: string, eaRows?: readonly EffectiveAccessRow[]): CredentialBlast | undefined {
-  return blastRadii(graph, eaRows).find(c => c.key === key)
+  const hit = cache.get(graph)
+  if (hit) return hit.find(c => c.key === key)
+  // 한 개만 센다(blastRadii 와 같은 입력, 같은 모양). 그래프 캐시는 채우지 않는다
+  const obj = listCredentials(graph).find(o => o.fixture_key === key)
+  if (!obj) return undefined
+  const rows = eaRows?.filter(r => r.level !== 'denied')
+  return {
+    key: obj.fixture_key,
+    provider: obj.canonical.provider,
+    token: computeBlastRadius(obj.fixture_key, 'token', { graph, eaRows: rows }),
+    account: computeBlastRadius(obj.fixture_key, 'account', { graph, eaRows: rows }),
+  }
 }
