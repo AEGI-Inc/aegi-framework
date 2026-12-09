@@ -51,6 +51,24 @@ export function publishedBlastFor(graph: GraphStoreV2, key: string): CredentialB
   return published.has(graph) ? cache.get(graph)?.find(c => c.key === key) : undefined
 }
 
+/* 전체 캐시가 없을 때 쓰는 그래프별 한 개짜리 캐시. 화면이 그릴 때마다 부르므로 다시 세지 않는다 */
+const single = new WeakMap<GraphStoreV2, Map<string, CredentialBlast | undefined>>()
+
 export function blastFor(graph: GraphStoreV2, key: string, eaRows?: readonly EffectiveAccessRow[]): CredentialBlast | undefined {
-  return blastRadii(graph, eaRows).find(c => c.key === key)
+  const hit = cache.get(graph)
+  if (hit) return hit.find(c => c.key === key)
+  let m = single.get(graph)
+  if (!m) single.set(graph, m = new Map())
+  if (m.has(key)) return m.get(key)
+  // 한 개만 센다(blastRadii 와 같은 입력, 같은 모양). 그래프 전체 캐시는 채우지 않는다
+  const obj = listCredentials(graph).find(o => o.fixture_key === key)
+  const rows = eaRows?.filter(r => r.level !== 'denied')
+  const result = obj ? {
+    key: obj.fixture_key,
+    provider: obj.canonical.provider,
+    token: computeBlastRadius(obj.fixture_key, 'token', { graph, eaRows: rows }),
+    account: computeBlastRadius(obj.fixture_key, 'account', { graph, eaRows: rows }),
+  } : undefined
+  m.set(key, result)
+  return result
 }

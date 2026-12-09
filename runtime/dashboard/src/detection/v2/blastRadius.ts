@@ -426,6 +426,23 @@ export function listCredentials(graph: GraphStoreV2): FixtureObject[] {
   return [...(graph.objectsByInterface.get('Credential') ?? [])]
 }
 
+// EA 행을 출발 신원별로 묶는다(행 배열마다 한 번만, 묶음 안 차례는 입력 차례 그대로)
+// 엔진 `runtime/engine/src/detection/v2/blastRadius.ts` 와 같은 코드다. 한쪽을 고치면 같이 고친다.
+const eaBySource = new WeakMap<readonly EffectiveAccessRow[], Map<string, EffectiveAccessRow[]>>()
+function eaSourceIndex(rows: readonly EffectiveAccessRow[]): Map<string, EffectiveAccessRow[]> {
+  let m = eaBySource.get(rows)
+  if (!m) {
+    m = new Map()
+    for (const r of rows) {
+      const l = m.get(r.references.source)
+      if (l) l.push(r)
+      else m.set(r.references.source, [r])
+    }
+    eaBySource.set(rows, m)
+  }
+  return m
+}
+
 export function computeBlastRadius(credKey: string, mode: BlastMode, input: BlastInput): BlastRadius {
   const { graph, eaRows } = input
   const maxNodes = input.maxNodes ?? 400
@@ -590,8 +607,7 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
 
     // Effective Access 행 (탐지 룰이 계산한 교차 경로)
     if (cap.effectiveAccess && eaRows) {
-      for (const row of eaRows) {
-        if (row.references.source !== key) continue
+      for (const row of eaSourceIndex(eaRows).get(key) ?? []) {
         if (row.level === 'denied') continue
         const linkVias = row.via.filter(v => v.kind === 'link')
         const rowWeak = linkVias.some(v => v.kind === 'link' && levelGrade(v.level) !== 'strong')

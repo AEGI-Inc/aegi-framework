@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { buildGraphStoreV2 } from '../../data/datasetStore.ts'
+import type { EffectiveAccessRow } from './effectiveAccess/types.ts'
 import { computeBlastRadius, listCredentials, type BlastMode } from './blastRadius.ts'
 
 /**
@@ -51,4 +52,68 @@ test('계정 차지는 SaaS 의 객체 전체를 그래프마다 한 번만 훑�
   for (const cred of listCredentials(graph)) for (const mode of MODES) computeBlastRadius(cred.fixture_key, mode, { graph })
   // 관리자 자격증명·역할·차지한 계정마다 다시 훑으면 큰 테넌트에서 자격증명 하나에 수십 초가 걸린다
   assert.equal(scans, 1)
+})
+
+test('EA 행이 20만 개여도 출발 신원별로 묶어 쓰고, 자기 신원의 행만 본다', () => {
+  const graph = load()
+  const keys = [...graph.objectsByKey.keys()]
+  const mkRow = (id: string, source: string, target: string, i: number): EffectiveAccessRow => ({
+    id, effect: null, effect_query: 'test', references: { source, target }, level: i % 7 === 0 ? 'indeterminate' : 'computed',
+    via: [], cut: [], undecomposed: [],
+    source: { rule: 'x_member_grant', view_version: 1, computed_at: '2026-01-01T00:00:00Z', inputs_view_version: 1 },
+    x_asked_by: { rule_id: 'test' },
+  })
+  // 그래프 안 신원마다 서로 다른 대상을 가리키는 여러 행을, 그래프에 없는 신원(합성 2,000개)의 행 사이사이에 섞는다
+  const real: EffectiveAccessRow[] = []
+  const all: EffectiveAccessRow[] = []
+  const seen = new Set<string>()
+  let n = 0
+  for (let round = 0; round < 100; round++) {
+    for (let k = 0; k < 2000; k++) all.push(mkRow(`f${n++}`, `ghost:${k}`, `ghost-target:${k}`, n))
+    for (let j = 0; j < 4; j++) {
+      // 출발 신원은 돌아가며, 같은 신원의 행이 입력 곳곳에 흩어지게 한다
+      const source = keys[(round * 4 + j * 5 + (round % 3)) % keys.length]
+      const target = keys[(n * 13 + 5) % keys.length]
+      if (source === target || seen.has(`${source}|${target}`)) continue
+      seen.add(`${source}|${target}`)
+      const row = mkRow(`r${n++}`, source, target, n)
+      real.push(row)
+      all.push(row)
+    }
+  }
+  assert.ok(all.length >= 200000)
+  const byId = new Map(all.map(x => [x.id, x]))
+  const started = Date.now()
+  let viaEa = 0, multi = 0
+  for (const cred of listCredentials(graph)) for (const mode of MODES) {
+    const r = computeBlastRadius(cred.fixture_key, mode, { graph, eaRows: all })
+    // 자기 신원의 행만 남긴 입력과 결과가 같다(차례도 같다)
+    assert.deepEqual(r, computeBlastRadius(cred.fixture_key, mode, { graph, eaRows: real }))
+    // 묶음 없이 입력을 직접 걸러 만든 기대값. 펼친 신원 k 의 행은 입력 차례대로 경로가 되고,
+    // 경로가 안 된 행은 그 대상을 다른 경로가 이미 차지한 경우뿐이다(그래서 대상은 모두 결과 노드에 있다)
+    const got = new Map<string, string[]>()
+    for (const h of r.hops) if (h.kind === 'effective_access') {
+      viaEa++
+      const row = byId.get(h.eaRowId!)!
+      assert.equal(row.references.source, h.from)
+      assert.equal(row.references.target, h.to)
+      got.set(h.from, [...(got.get(h.from) ?? []), h.eaRowId!])
+    }
+    const reached = new Set(r.nodes.map(x => x.key))
+    for (const [k, ids] of got) {
+      const want = all.filter(x => x.references.source === k && x.level !== 'denied')
+      const wantIds = want.map(x => x.id)
+      let at = 0
+      for (const id of ids) {
+        at = wantIds.indexOf(id, at)
+        assert.ok(at >= 0, `차례가 입력과 다르다 ${cred.fixture_key}|${mode}|${k}|${id}`)
+        at++
+      }
+      for (const x of want) assert.ok(reached.has(x.references.target), `행이 빠졌다 ${cred.fixture_key}|${mode}|${x.id}`)
+      if (want.length > 1) multi++
+    }
+  }
+  assert.ok(viaEa > 0, 'EA 행을 지나는 경로가 없다')
+  assert.ok(multi > 0, '행이 여럿인 출발 신원이 경로에 없다')
+  assert.ok(Date.now() - started < 10000, 'EA 행 묶음이 느리다')
 })
