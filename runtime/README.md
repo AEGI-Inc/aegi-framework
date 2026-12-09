@@ -164,6 +164,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.
 - 다른 PC에서 열려면 `.env`에 `AEGI_HOST=0.0.0.0`과 `AEGI_PASSWORD`를 두세요. 비밀번호가 없으면 열지 않는다. 예전 이름 `AEGI_DEMO_PASSWORD`도 읽는다.
+- 비밀번호로 열면 한 주소에서 15분 안에 10번 틀린 뒤로는 남은 시간 동안 로그인을 막는다(429, `Retry-After`). 서버를 다시 켜면 초기화된다.
 - 배포본에는 외부 앱의 비밀키(Client Secret, GitHub App 개인키)를 포함하지 않는다.
 - 각 SaaS는 **OAuth 연결**과 **API Key, 토큰 직접 입력**을 모두 지원한다. OAuth 연결은 자체 등록 OAuth 앱의 Client ID와 Secret을 넣고, Salesforce는 PKCE 무비밀 패키지를 지원한다. GitHub 직접 입력에는 사내 전용 App Manifest 1-클릭 생성이 들어 있다.
 - 직접 등록한 OAuth 앱의 Redirect URI에는 `http://127.0.0.1:5199/__aegi/oauth/callback`을 등록하세요. Salesforce는 `http://localhost:5199/__aegi/oauth/callback`, Slack은 `https://127.0.0.1:5199/__aegi/oauth/callback`이다.
@@ -228,7 +229,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | `npm run publish` (D1 REST) | `src/publish.ts` | 엔진 `computeSnapshot`, `loadSnapshot`, 번들 대조, `setHead` 를 같은 순서로 |
 | Pages + Function, 지역 AI Worker | Node HTTP 서버 하나 (`src/server.ts`) | 대시보드 `handleMeasured` 를 그대로 부르고 바인딩만 로컬로 |
 | KV 로그인 기록 | 메모리 | 비밀번호가 없으면 서버가 서명한 세션을 붙인다. 운영의 공개 접속은 로그 검색을 막기 때문이다 |
-| Splunk Connector (EC2) | 같은 프로세스의 로그 서비스 (`src/logs.ts`, `src/splunk.ts`) | 운영 Connector(`servicesFromEnv`)와 같은 조립. 엔진 `QueryService`, `EventService` 가 `SearchTransport` 를 거쳐 회사 Splunk 검색 REST 를 부른다 |
+| Splunk Connector (EC2) | 같은 프로세스의 로그 서비스 (`src/logs.ts`, `src/splunk.ts`) | 운영 Connector 와 같은 서비스를 같은 프로세스에서 조립한다. 엔진 `QueryService`, `EventService` 가 `SearchTransport` 를 거쳐 회사 Splunk 검색 REST 를 부른다 |
 
 Timeline, AI `search_logs`/`read_logs` 는 운영과 같은 코드가 같은 Splunk REST 요청을 보낸다.
 

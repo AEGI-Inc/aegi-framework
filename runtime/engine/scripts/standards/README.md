@@ -22,14 +22,10 @@ Python 3 표준 라이브러리만 쓴다(3.12 에서 확인).
 GHS-01~03(GitHub Actions 권한, 기본 브랜치 규칙)과 SFS-01(Salesforce Health Check)은 수집기에 있는 호출이다. GHS-03 은 저장소 목록이 필요해 GH-05 와 같은 run 에서 돌린다.
 
 ```bash
-npm run collect:local -- --kv --only github,salesforce --calls GH-05,GHS-01,GHS-02,GHS-03,SFS-01 --no-api-list
+npm run collect:local -- --only github,salesforce --calls GH-05,GHS-01,GHS-02,GHS-03,SFS-01 --no-api-list
 ```
 
-판정이 끝난 `standard_results.json`은 그래프와 독립된 D1 `standard_runs` 이력에 보관하고 `standard_head`가 현재 결과를 가리킨다. 그래프 게시와 과거 스냅샷 정리는 이 이력을 변경하지 않는다. 운영은 사람이 요청한 경우 게시한다. `--source-snapshot`은 판정 당시 그래프 ID이며, 생략하면 출처 미상(null)으로 남긴다. 과거 결과를 다시 현재로 지정하려면 같은 파일과 같은 출처로 게시한다.
-
-```bash
-npm run standards:publish -- --env production --file scripts/standards/out/standard_results.json --source-snapshot <판정에 사용한 그래프 ID>
-```
+판정이 끝난 `standard_results.json`은 그래프와 독립된 `standard_runs` 이력(로컬 SQLite)에 보관하고 `standard_head`가 현재 결과를 가리킨다. 그래프 게시와 과거 스냅샷 정리는 이 이력을 변경하지 않는다. 로컬 실행기는 수집·게시 뒤 판정하고 그 그래프 ID 를 출처로 이 이력에 넣는다(`runtime/src/standards.ts`, `history.ts` 의 `publishAssessment`).
 
 
 ## 기준

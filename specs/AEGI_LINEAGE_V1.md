@@ -115,7 +115,7 @@ AEGI 전용 facet 의 스키마는 `scripts/lineage/schema/AegiFacets.json` 이�
   - `npm run lineage -- --ndjson <파일>`: 이벤트를 한 줄에 하나씩 따로 내보낸다. Marquez 같은 도구가 그대로 읽는다
   - `npm run lineage -- --check`: 쓰지 않고 검사와 요약만
 - **실패할 때:** 예전 `lineage_events.json` 을 먼저 지우고 만든다. 공식 스키마 검사에서 문제가 하나라도 나오면 쓰지 않고 실패하므로, 새 데이터 옆에 예전 계보가 남지 않는다.
-- **운영 반영:** `npm run publish -- --env production --dataset <폴더>`가 `lineage_events.json`을 D1 스냅샷 문서로 저장하고 Dashboard가 D1 번들에서 읽는다. 계보 파일에는 만든 데이터 파일(`manifest`, `objects`, `relations`, `links`, `observations`, `evidence_links`)의 sha256 을 `source_sha256` 으로 남기고, 게시할 때 지금 파일의 지문과 다르면 막는다. 정규화 시각(`created_at`)은 원본 수집 시각이라 다시 정규화해도 같아서 쓰지 않는다. 화면은 계산하지 않고 번들에서 읽기만 한다(3단계).
+- **운영 반영:** 게시(`runtime/src/publish.ts`)가 `lineage_events.json`을 스냅샷 문서(로컬 SQLite)로 저장하고 Dashboard가 번들에서 읽는다. 계보 파일에는 만든 데이터 파일(`manifest`, `objects`, `relations`, `links`, `observations`, `evidence_links`)의 sha256 을 `source_sha256` 으로 남기고, 게시할 때 지금 파일의 지문과 다르면 막는다. 정규화 시각(`created_at`)은 원본 수집 시각이라 다시 정규화해도 같아서 쓰지 않는다. 화면은 계산하지 않고 번들에서 읽기만 한다(3단계).
 - **공식 스키마 검사:** `scripts/lineage/schema/` 에 OpenLineage 1.53.0 태그의 `spec/OpenLineage.json`(2-0-2), `ColumnLineageDatasetFacet.json`(1-2-0), `SymlinksDatasetFacet.json`(1-0-1)을 그대로 두고 ajv 로 검사한다. `npm run test:collect`가 합성 데이터셋으로 같은 검사를 돌린다.
 
 ## 7. 실측 결과 (2026-10-02 정규화 실측)
