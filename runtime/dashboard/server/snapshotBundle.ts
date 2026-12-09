@@ -13,7 +13,8 @@
  */
 import { BUNDLE_FORMAT } from './datasetBrotli'
 import type { D1Like } from './exceptions'
-import { currentSnapshotId } from './snapshotGraph'
+import { currentSnapshotId, d1Query } from './snapshotGraph'
+import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
 
 export const REQUIRED_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 /** 옛 스냅샷의 _files 에 남은 finding_rules, expected_findings, scenario_bindings 는 읽지 않는다(합성 데이터셋 전용이던 파일) */
@@ -64,6 +65,11 @@ async function writeEdge(snapshotId: string, text: string): Promise<void> {
 
 async function details(db: D1Like, table: string, snapshotId: string): Promise<string> {
   const rows = await db.prepare(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`).bind(snapshotId).all<{ detail: string }>()
+  // 출처 기록을 따로 둔 스냅샷(#133)은 객체에 되살려 붙여 원래 객체와 같게 낸다. 옛 스냅샷은 행을 그대로 쓴다
+  if (table === 'snap_objects' && await hasObjectSourcesTable(d1Query(db), snapshotId)) {
+    const objects = await attachObjectSources(d1Query(db), snapshotId, rows.results.map(r => JSON.parse(r.detail)), true)
+    return `[${objects.map(o => JSON.stringify(o)).join(',')}]`
+  }
   return `[${rows.results.map(r => r.detail).join(',')}]`
 }
 

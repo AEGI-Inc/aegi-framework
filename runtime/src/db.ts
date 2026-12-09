@@ -61,6 +61,13 @@ export function openDb(file: string): LocalDb {
     batch: async (statements: Statement[]) => {
       transaction(() => { for (const s of statements) s.params.length ? run(s.sql, s.params) : db.exec(s.sql) })
     },
+    insertRows: async (table: string, columns: string[], rows: unknown[][]) => {
+      if (!rows.length) return
+      transaction(() => {
+        const stmt = db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+        for (const row of rows) stmt.run(...row.map(value))
+      })
+    },
   }
   return { db, d1, exec, close: () => db.close() }
 }
