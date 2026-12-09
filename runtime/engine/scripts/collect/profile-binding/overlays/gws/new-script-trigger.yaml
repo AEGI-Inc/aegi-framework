@@ -3,8 +3,10 @@ provider: gws
 object_type: ScriptTrigger
 # Apps Script 설치형 트리거. 트리거 목록 API 가 없어(https://developers.google.com/apps-script/api/reference/rest) Reports API Drive 감사 로그(GW-10 drive)의
 # create_script_trigger 로 만든다. 트리거는 자기 id(script_trigger_id)가 있어 객체다(오브젝트 모델 v1 1단계 누락 조사 12절 R0).
-# 만든 때의 로그가 수집 기간 안에 있어야 생긴다. 같은 트리거 id 에 delete 로 시작하는 이벤트가 있으면 만들지 않는다(원본에 사례가 없어 이름은 추정).
+# 만든 때의 로그가 수집 기간 안에 있어야 생긴다. 같은 트리거 id 에 delete_script_trigger 가 있으면 만들지 않는다(Drive 이벤트 목록 https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive).
 # 실행 신원은 Project runs_as(GW-09 processes)가 이미 잇는다. 이 객체는 실행 전에도 트리거가 있다는 것과 그 종류를 남긴다.
+# 5회차 원본에서 Drive 감사 로그는 독립 스크립트의 트리거만 적었다. 문서·시트·폼에 묶인 스크립트가 코드로 만든 트리거 4건은 로그에 없었다(묶인 스크립트는 원래 안 적히는지 문서 미확인).
+# 묶인 스크립트는 GW-16 실행 이력의 목록에 없는 Project(unlisted)와 실행 사용자 runs_as 로 잡힌다. 그 트리거는 이 객체로 생기지 않는다.
 interfaces: [Automation]
 scope: additive_runtime_projection
 model:
@@ -25,7 +27,7 @@ runtime_rules:
         request: {application: drive}
         items: items
         where:
-          path: {op: some, of: events, where: {path: {op: regex, of: $item.name, pattern: "(script_trigger)"}, truthy: true}}
+          path: {op: some, of: events, where: {path: {op: regex, of: $item.name, pattern: "^((create|delete)_script_trigger)$"}, truthy: true}}
           truthy: true
     group_by:
       op: str
@@ -36,7 +38,7 @@ runtime_rules:
           field: value
           of:
             op: filter
-            of: {op: flatten, of: {op: pluck, of: {op: filter, of: events, where: {path: {op: regex, of: $item.name, pattern: "(script_trigger)"}, truthy: true}}, field: parameters}}
+            of: {op: flatten, of: {op: pluck, of: {op: filter, of: events, where: {path: {op: regex, of: $item.name, pattern: "^((create|delete)_script_trigger)$"}, truthy: true}}, field: parameters}}
             where: {path: $item.name, eq: script_trigger_id}
     group_sort:
       op: str
@@ -57,7 +59,7 @@ runtime_rules:
       deleted:
         op: some
         of: {op: flatten, of: {op: map_each, of: $group, as: g, value: {op: pluck, of: $vars.g.r.events, field: name}}}
-        where: {path: {op: regex, of: $item, pattern: "^(delete)"}, truthy: true}
+        where: {path: $item, eq: delete_script_trigger}
       params:
         op: group
         of: $vars.event.parameters
