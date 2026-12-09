@@ -74,8 +74,10 @@ test('동등성 시험: 무작위 관계와 exists_relation 식에서 색인 판
   const relations: MatchRelation[] = []
   for (let i = 0; i < 3000; i++) {
     const rt = pick(types)
-    const s = pick(nodeKeys)
-    const d = pick(nodeKeys)
+    // 일부 관계는 출발·도착이 null/undefined (널 키 일치 확인용)
+    const nullEnd = (): string => pick([null, undefined] as const) as unknown as string
+    const s = rng() < 0.08 ? nullEnd() : pick(nodeKeys)
+    const d = rng() < 0.08 ? nullEnd() : pick(nodeKeys)
     const role = pick(roles)
     const basis = pick(basisVals)
     const cross = rng() < 0.2 ? true : undefined
@@ -108,7 +110,7 @@ test('동등성 시험: 무작위 관계와 exists_relation 식에서 색인 판
     ],
   }
 
-  const keyRefs = ['$p', '$g', '$x', '$arr', '$empty', '$nil', '$undef', '$missing_place', 'obj:10', 'obj:999', null] as const
+  const keyRefs = ['$p', '$g', '$x', '$arr', '$empty', '$nil', '$undef', '$missing_place', 'obj:10', 'obj:999', null, null, undefined] as const
   const roleRefs = ['$roleObj', '$roleArr', '$nil', 'role:reader', 'role:none'] as const
   const propSpecs: Array<Record<string, unknown>> = [
     { basis: 'stated' },
