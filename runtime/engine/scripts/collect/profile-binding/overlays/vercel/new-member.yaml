@@ -1,0 +1,90 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Member",
+  "interfaces": [
+    "Principal"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "uid",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Member-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-members",
+          "items": "items"
+        }
+      ],
+      "id_expr": "uid",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "uid",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "username": "username",
+        "email": "email",
+        "role": "role",
+        "teamRoles": "teamRoles",
+        "confirmed": "confirmed",
+        "createdAt": "createdAt",
+        "membershipSource": "membershipSource",
+        "isEnterpriseManaged": "isEnterpriseManaged"
+      },
+      "mutable_ids": {
+        "email": "email",
+        "login": "username"
+      },
+      "relations": [
+        {
+          "type": "member_of",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "source",
+            "target"
+          ],
+          "when": {
+            "path": "confirmed",
+            "ne": false
+          }
+        }
+      ]
+    }
+  ]
+}

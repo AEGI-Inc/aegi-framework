@@ -184,6 +184,11 @@ export function collectorConfig(env: Record<string, string>, now = new Date()): 
       tenantId: env.M365_TENANT_ID.trim(),
     }
   }
+  if (env.VERCEL_TEAM_ID?.trim()) {
+    config.vercel = {
+      teamId: env.VERCEL_TEAM_ID.trim(),
+    }
+  }
   const hasAwsCreds = Boolean(
     env.AWS_ACCESS_KEY_ID?.trim() ||
     env.AWS_ACCESS_KEY_ID_FILE?.trim() ||

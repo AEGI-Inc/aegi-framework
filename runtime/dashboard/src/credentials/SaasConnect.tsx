@@ -430,6 +430,16 @@ const GROUPS: Record<string, GroupSpec[]> = {
       ],
     },
   ],
+  vercel: [
+    {
+      id: 'CRED-VC-01',
+      label: 'Vercel 팀 수집',
+      fields: [
+        { env: 'VERCEL_TEAM_ID', label: 'Team ID', placeholder: 'team_...' },
+        { env: 'VERCEL_ACCESS_TOKEN', label: 'Access Token', placeholder: '...', secret: true },
+      ],
+    },
+  ],
   snowflake: [
     {
       id: 'CRED-SNOW-01',

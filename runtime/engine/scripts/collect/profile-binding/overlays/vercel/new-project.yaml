@@ -1,0 +1,152 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Project",
+  "interfaces": [
+    "Resource"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "id",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Project-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-projects",
+          "items": "items"
+        }
+      ],
+      "id_expr": "id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "framework": "framework",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt",
+        "paused": "paused",
+        "gitForkProtection": "gitForkProtection",
+        "directoryListing": "directoryListing",
+        "productionBranch": "productionBranch",
+        "git_type": "git.type",
+        "git_repo_id": "git.repoId",
+        "git_org": "git.org",
+        "git_repo": "git.repo",
+        "git_project_id": "git.projectId",
+        "sso_protection_deployment_type": "ssoProtection.deploymentType",
+        "password_protection_deployment_type": "passwordProtection.deploymentType",
+        "trusted_ips_deployment_type": "trustedIps.deploymentType",
+        "trusted_ips_protection_mode": "trustedIps.protectionMode",
+        "trusted_ips_count": "trustedIps.addressCount",
+        "oidc_enabled": "oidc.enabled",
+        "oidc_issuer_mode": "oidc.issuerMode"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "detail",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-project",
+          "items": "(root)"
+        }
+      ],
+      "id_expr": "id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "framework": "framework",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt",
+        "paused": "paused",
+        "gitForkProtection": "gitForkProtection",
+        "directoryListing": "directoryListing",
+        "productionBranch": "productionBranch",
+        "git_type": "git.type",
+        "git_repo_id": "git.repoId",
+        "git_org": "git.org",
+        "git_repo": "git.repo",
+        "git_project_id": "git.projectId",
+        "sso_protection_deployment_type": "ssoProtection.deploymentType",
+        "password_protection_deployment_type": "passwordProtection.deploymentType",
+        "trusted_ips_deployment_type": "trustedIps.deploymentType",
+        "trusted_ips_protection_mode": "trustedIps.protectionMode",
+        "trusted_ips_count": "trustedIps.addressCount",
+        "oidc_enabled": "oidc.enabled",
+        "oidc_issuer_mode": "oidc.issuerMode"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}

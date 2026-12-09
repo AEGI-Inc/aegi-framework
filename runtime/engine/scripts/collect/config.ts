@@ -127,6 +127,9 @@ export interface CollectorConfig {
   snowflake?: {
     accountIdentifier: string
   }
+  vercel?: {
+    teamId: string
+  }
 }
 
 export function loadConfig(file: string): CollectorConfig {
@@ -295,6 +298,7 @@ export const CREDENTIAL_KEYS = {
   'CRED-OP-02': ['ONEPASSWORD_EVENTS_TOKEN'],
   'CRED-M365-01': ['m365/collector-app.json'],
   'CRED-SNOW-01': ['SNOWFLAKE_COLLECTOR_USER', 'SNOWFLAKE_COLLECTOR_PRIVATE_KEY'],
+  'CRED-VC-01': ['VERCEL_ACCESS_TOKEN'],
 } as const
 
 export type CredentialId = keyof typeof CREDENTIAL_KEYS

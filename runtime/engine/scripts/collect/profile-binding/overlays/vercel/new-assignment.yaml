@@ -1,0 +1,316 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Assignment",
+  "interfaces": [
+    "Assignment"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": {
+          "template": "team:{uid}:{role}"
+        },
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Assignment-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "team_members",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-members",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "team:{uid}:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "team:{uid}:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "uid": "uid",
+        "role": "role",
+        "createdAt": "createdAt",
+        "confirmed": "confirmed"
+      },
+      "require": {
+        "all": [
+          {
+            "path": "uid",
+            "present": true
+          },
+          {
+            "path": "role",
+            "present": true
+          },
+          {
+            "path": "confirmed",
+            "ne": false
+          }
+        ]
+      },
+      "relations": [
+        {
+          "type": "has_role_on",
+          "source": {
+            "type": "Member",
+            "id": "uid"
+          },
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "role": {
+            "ref": {
+              "type": "Role",
+              "id": {
+                "template": "team:{role}"
+              }
+            }
+          },
+          "basis": "stated",
+          "require": [
+            "source",
+            "target",
+            "role"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "project_members",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-projectMembers",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "project:{projectId}:{uid}:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "project:{projectId}:{uid}:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "projectId": "projectId",
+        "uid": "uid",
+        "role": "role",
+        "teamRole": "teamRole",
+        "computedProjectRole": "computedProjectRole",
+        "createdAt": "createdAt"
+      },
+      "require": {
+        "all": [
+          {
+            "path": "uid",
+            "present": true
+          },
+          {
+            "path": "role",
+            "present": true
+          }
+        ]
+      },
+      "relations": [
+        {
+          "type": "has_role_on",
+          "source": {
+            "type": "Member",
+            "id": "uid"
+          },
+          "target": {
+            "type": "Project",
+            "id": "projectId"
+          },
+          "role": {
+            "ref": {
+              "type": "Role",
+              "id": {
+                "template": "project:{role}"
+              }
+            }
+          },
+          "basis": "stated",
+          "require": [
+            "source",
+            "target",
+            "role"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group_projects",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-groupProjects",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "group-project:{groupId}:{projectId}:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "group-project:{groupId}:{projectId}:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "groupId": "groupId",
+        "projectId": "projectId",
+        "role": "role",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt"
+      },
+      "require": {
+        "all": [
+          {
+            "path": "projectId",
+            "present": true
+          },
+          {
+            "path": "role",
+            "present": true
+          }
+        ]
+      },
+      "relations": [
+        {
+          "type": "has_role_on",
+          "source": {
+            "type": "AccessGroup",
+            "id": "groupId"
+          },
+          "target": {
+            "type": "Project",
+            "id": "projectId"
+          },
+          "role": {
+            "ref": {
+              "type": "Role",
+              "id": {
+                "template": "project:{role}"
+              }
+            }
+          },
+          "basis": "stated",
+          "require": [
+            "source",
+            "target",
+            "role"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group_members",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-groupMembers",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "group-member:{groupId}:{uid}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "group-member:{groupId}:{uid}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "groupId": "groupId",
+        "uid": "uid",
+        "teamRole": "teamRole",
+        "createdAt": "createdAt"
+      },
+      "require": {
+        "path": "uid",
+        "present": true
+      },
+      "relations": [
+        {
+          "type": "member_of",
+          "source": {
+            "type": "Member",
+            "id": "uid"
+          },
+          "target": {
+            "type": "AccessGroup",
+            "id": "groupId"
+          },
+          "basis": "stated",
+          "require": [
+            "source",
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}
