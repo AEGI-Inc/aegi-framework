@@ -819,6 +819,10 @@ export interface AutomationScope { name: string; select: { provider: string; obj
 export const AUTOMATION_SCOPES: readonly AutomationScope[] = [
   { name: 'jira_rule_project_scope', select: { provider: 'atlassian', object_type: 'AutomationRule' }, scope: { property: 'scope_project_ids', object_type: 'Project', ids: ['properties.id', 'identifiers'] }, below: 'contained_in', own_product: true, other_product_interface: 'Resource', actions: { from: 'properties.components', non_action: { match: '(?:^|[.:_-])(trigger|condition)(?:$|[.:_-])', types: ['jira.incoming.webhook', 'incoming.webhook'] }, outbound: ['slack.notification', 'jira.issue.outgoing.webhook', 'outgoing.webhook', 'action.send-templated-email'], record_only: ['codebarrel.action.log'], product: { jira: 'jira', confluence: 'confluence' } } },
 ]
+/** 커넥터 동작 표. 고른 자동화의 편집자는 다른 SaaS 실행 신원으로 sure 종류 객체만 확정, 나머지는 능력 범위 모름 — 위협 판정 fromIndex.ts addConnectorScopes 가 읽는다 */
+export const CONNECTOR_ACTIONS: ReadonlyArray<{ name: string; select: { provider: string; object_type: string }; sure: 'content' }> = [
+  { name: 'gws_studio_flow_connectors', select: { provider: 'gws', object_type: 'WorkspaceStudioFlow' }, sure: 'content' },
+]
 /** 설정 조건 표(칸 conditions_on). 설정 하나가 허용하면 grants(holder → target, caps), 막으면 conditions(exclude) — 엔진 semantic/settings.ts */
 export interface SemanticSetting { name: string; select: Record<string, unknown>; level?: string; property?: string; values?: Record<string, 'allow' | 'deny'>; default: 'allow' | 'deny'; holder: string; except?: Record<string, unknown>; exempt?: Record<string, unknown>; target: string; caps: readonly string[]; label: string }
 export const SEMANTIC_SETTINGS: readonly SemanticSetting[] = [

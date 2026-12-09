@@ -24,6 +24,7 @@ sources:
   routes_first: 2026-11-11 로그 측정 구멍 「Atlassian 사이트 접근」(사이트 사용자 목록 = 제품 접근이 있는 계정, Jira · Confluence 사용자 검색)
   aliases: relation_semantics.yaml relations 의 effects · conditions 를 이름만 바꿔 옮긴 것. 효과 표와 차이 0(tools/gen_semantic_aliases.py --check)
   automation_scopes: 2026-11-17 aegi-knowledge#311. 엔진 EA(accessModel.ts automationRunsAsInScope, 프로젝트 객체만)와 위협 판정(fromIndex.ts addRuleScopes, aegi-adapter-engine#429)이 따로 들던 Jira 자동화 규칙 범위 거름. r3 11-13 · 11-15 실측 재판정(#311 2026-11-17 댓글)과 미리보기 D1 r3 11-13 재계산(EA 103 → 91, 위협 17 → 18)
+  connector_actions: 2026-12-09 #148 사용자 결정. Workspace Studio 흐름 편집자가 다른 SaaS 실행 신원으로 닿는 곳 가운데 내용 객체만 확정, 나머지는 능력 범위 모름
   settings: 2026-11-13 로그 측정(11-04 운영 수집본) — 관리자가 아닌 Slack 구성원 넷의 앱 설치 12건 · scope 넓히기 12건이 원래 권한으로 설명되지 않고 엉뚱한 연동 길(누구나 폼 → 스크립트 → 메시지)로만 설명됐다. 워크스페이스 설정 값은 수집본에 없다(admin.teams.settings.info 응답에 설정 칸 없음) — 벤더 기본값으로 계산하고 재수집 목록에 적는다
 
 # ---- 사실 9종 ----
@@ -372,6 +373,22 @@ automation_scopes:
     r3 11-13 동작 목록과 범위가 함께 수집된 Jira 규칙 12개, 11-15 30개(실행 신원 3개). 미리보기 D1 r3 11-13 을 엔진 main 과 이 표를 읽는 엔진으로 나란히 재계산 —
     EA 103 → 91(빠진 12행은 모두 규칙 → 사이트 ServerInformation, Confluence space 2행은 남음), 위협 17 → 18(Confluence 페이지를 고치는 규칙을 거쳐 Confluence space 에
     관리로 닿는 권한 상승 1건, 사람 1명, 사유 능력 범위 모름), 권한 격차 3 · 피해 범위 77 그대로. 11-15 는 #311 의 수(EA 사이트 30행)
+
+# ---- 커넥터 동작 표 ----
+# 정해진 커넥터 동작(레코드 · 이슈 · 페이지 만들기와 고치기, 메시지 보내기)만 하는 자동화. 고쳐도 커넥터 동작 말고는 못 한다.
+# 다른 SaaS 실행 신원(runs_as)으로 편집자가 닿는 곳: sure 종류 객체는 확정, 나머지(설정 · 권한 · 계정)는 동작이 닿는지 문서에 없어 능력 범위 모름(명세 5절 규칙 9).
+# 엔진 fromIndex.ts addConnectorScopes 가 읽는다
+connector_actions:
+- name: gws_studio_flow_connectors
+  select: {provider: gws, object_type: WorkspaceStudioFlow}
+  sure: content
+  decided: >-
+    2026-12-09 사용자 결정(#148 「정할 것」, 명세 규칙 9 「동작 범위를 모르면 미확정」). 흐름 연동 단계의 동작은 Jira 이슈 · 댓글 만들기,
+    Confluence 페이지 만들기, Slack 메시지 보내기다(https://support.google.com/workspace-studio/table/17176961). 이 표에 Salesforce 줄은 없고,
+    Gemini Enterprise 커넥터 동작 표의 Salesforce 동작은 레코드 조회 · 만들기 · 고치기다(https://support.google.com/g/answer/16550932).
+    설정 · 권한 · 계정 객체를 고치는 동작은 두 문서에 없다
+  seen: >-
+    5회차 원본(2026-12-09) 흐름 A 의 Salesforce 단계 실행 계정은 시스템 관리자다. 이 표 없이는 흐름 주인이 Salesforce 설정 · 계정 객체 315개를 바꾼다는 확정 1건이 나왔다
 
 # ---- 배정 자리 선언 표 ----
 # Assignment 객체 종류마다 한 줄. 정규화된 object_type 이 열쇠다(catalog 는 카탈로그 index 의 type 이름이 다를 때).

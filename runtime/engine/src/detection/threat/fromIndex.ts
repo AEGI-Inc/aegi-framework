@@ -13,6 +13,7 @@ import { automationActionReaches, automationHasScope, automationScopeReaches } f
 import { edgeTenantReach, objectClass } from '../v2/engine/directAccess'
 import { needOf, underCeiling } from '../v2/engine/semantic/ceiling'
 import type { Edge } from '../v2/engine/types'
+import { CONNECTOR_ACTIONS } from '../../ontology/generated'
 
 export interface ThreatInputs {
   /** 조직 밖 계정(게스트 등) */
@@ -226,6 +227,7 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
     g.edges.push({ kind: '실행 신원', from: k, to: k })
   }
   addRuleScopes(ix, g)
+  addConnectorScopes(ix, g)
   addCallerLogs(ix.graph, ix.evidence.observationsById.values(), g)
   addSamePerson(ix, g, inputs)
   return g
@@ -252,6 +254,25 @@ export function addRuleScopes(ix: Pick<EdgeIndex, 'obj' | 'graph'>, g: JudgeGrap
     e.editScope = editScope
     e.editLevel = 'admin'
     e.callerScope = editScope.filter(t => automationActionReaches(ix.graph, e.from, t))
+  }
+}
+
+/**
+ * 커넥터 동작만 하는 자동화(사전 connector_actions)의 다른 SaaS 실행 신원 간선에 편집 범위를 단다(명세 5절 규칙 9).
+ * 흐름을 고쳐도 커넥터 동작(레코드 · 이슈 · 페이지 만들기와 고치기, 메시지 보내기)만 한다. 그 SaaS 내용 객체는 확정으로 닿고,
+ * 설정 · 권한 · 계정 객체는 동작이 닿는지 문서에 없어 능력 범위 모름(editScopeUnsure)으로 둔다. 부르는 사람(callerScope)은 건드리지 않는다
+ */
+export function addConnectorScopes(ix: Pick<EdgeIndex, 'obj'>, g: JudgeGraph): void {
+  for (const e of g.edges) {
+    if (e.kind !== '실행 신원' || e.from === e.to) continue
+    const a = ix.obj(e.from)?.canonical
+    const row = a && CONNECTOR_ACTIONS.find(r => r.select.provider === a.provider && r.select.object_type === a.object_type)
+    const provider = g.nodes[e.to]?.provider
+    if (!row || !provider || provider === a.provider) continue
+    const keys = Object.keys(g.nodes).filter(k => g.nodes[k].provider === provider)
+    e.editScope = keys.filter(k => g.nodes[k].kind === 'res' && g.nodes[k].cls === row.sure)
+    const sure = new Set(e.editScope)
+    e.editScopeUnsure = keys.filter(k => !sure.has(k))
   }
 }
 

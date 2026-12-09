@@ -877,6 +877,8 @@ export function derivedAccess(input: DerivedInput): Derived {
             if (!isFixed(r) || ex < lim) continue
             applyId(idsplit(r, false, r.editScope), ['자동화 편집', ...why(x, 1, lim), ...chainWhy(r)], x, false,
               stepFor({ kind: '자동화 편집', point: x, at: x, need: { d: 1, lim }, edge: r, identity: r.to }))
+            if (r.editScopeUnsure) applyId(idsplit(r, false, r.editScopeUnsure), ['자동화 편집', CAP_UNKNOWN, ...why(x, 1, lim), ...chainWhy(r)], x, false,
+              stepFor({ kind: '자동화 편집', point: x, at: x, need: { d: 1, lim }, edge: r, identity: r.to }))
           }
         }
       }

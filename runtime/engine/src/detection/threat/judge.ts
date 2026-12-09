@@ -92,6 +92,8 @@ export interface JudgeEdge {
   callerScope?: string[]
   /** 실행 신원 간선. 자동화를 고칠 수 있는 사람이 이 신원 권한으로 닿을 수 있는 대상(규칙 범위 안). 없으면 거르지 않음 */
   editScope?: string[]
+  /** 실행 신원 간선. 자동화를 고쳐도 동작이 닿는지 모르는 대상. 편집 경로를 능력 범위 모름으로 낸다 */
+  editScopeUnsure?: string[]
   /** 실행 신원 간선. 자동화를 고칠 수 있다고 볼 자동화 접근 수준. 없으면 쓰기 */
   editLevel?: Level
   /** 데이터 흐름을 옮기는 자동화 */
