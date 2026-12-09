@@ -259,8 +259,8 @@ export const CONTAINER_BOUND_AUTOMATIONS: Array<{ provider: string; objectType: 
 export const OPEN_RESPONDENT_RESOURCES: Array<{ provider: string; objectType: string; reason: string }> = [
   { provider: 'gws', objectType: 'form', reason: 'form_responders_unknown' },
 ]
-export const VISIBILITY_SCOPED: Array<{ provider: string; objectType: string; property: string }> = [
-  { provider: 'slack', objectType: 'conversation', property: 'is_private' },
+export const VISIBILITY_SCOPED: Array<{ provider: string; objectType: string; property: string; excludeMemberFlags?: string[] }> = [
+  { provider: 'slack', objectType: 'conversation', property: 'is_private', excludeMemberFlags: ['is_restricted', 'is_ultra_restricted'] },
 ]
 /** 리소스 세트가 덮는 대상. 효과 표의 간선 끝 resource_set 을 relationEffects.ts resourceSetCovers 가 이 표로 펴고, org_wide 로 판정 때 범위(resource_set_scope)를 정한다 */
 export const RESOURCE_SET_COVERAGE: Array<{ provider: string; orn: string; covers: 'members' | 'object' | 'kind' | 'service'; object_types: string[]; member_types?: string[]; org_wide?: boolean }> = [
