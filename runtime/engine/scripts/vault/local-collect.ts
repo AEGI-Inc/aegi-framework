@@ -9,7 +9,7 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { CREDENTIAL_KEYS, Credentials, credentialLoadNames, loadConfig, type CredentialId } from '../collect/config'
-import { fetchTransport, HttpLayer } from '../collect/lib/http'
+import { fetchTransport, HttpLayer, logHttpWait } from '../collect/lib/http'
 import { CollectStore } from '../collect/lib/store'
 import { Runner } from '../collect/lib/runner'
 import { newRunId, selectCalls } from '../collect/run'
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   const runId = newRunId(now)
   const runner = new Runner({
     store: new CollectStore(outDir, runId),
-    http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000 }),
+    http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000, onWait: logHttpWait }),
     period: { since: config.since, until: now.toISOString() },
     ignoreCursors: args.includes('--full'),
     log: line => console.log(line),

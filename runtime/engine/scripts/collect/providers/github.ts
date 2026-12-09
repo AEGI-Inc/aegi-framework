@@ -266,7 +266,8 @@ export function githubCalls(ctx: ProviderContext): CallDef[] {
     }, () => missingApp() ?? (!creds.get('GITHUB_APP_PRIVATE_KEY') && creds.get('GITHUB_COLLECTOR_OAUTH_TOKEN')?.startsWith('gho_') ? 'github_app_required' : null)),
     call('GH-14', 'App 설치', async api => {
       const installs = await list(api, `/orgs/${org}/installations`, {}, {}, b => b?.installations ?? [])
-      for (const slug of new Set(installs.map((i: any) => i.app_slug).filter(Boolean))) await get(api, `/apps/${slug}`, { app_slug: slug })
+      // App 정보는 App 을 만든 조직의 IP 허용 목록 등으로 하나만 403 이 날 수 있다. 그 App 만 빼고 partial(app:<slug>:http_403) 로 남긴다 (#132)
+      for (const slug of new Set(installs.map((i: any) => i.app_slug).filter(Boolean))) await api.optional(`app:${slug}`, () => get(api, `/apps/${slug}`, { app_slug: slug }))
     }),
     call('GH-15', '웹훅 (주소는 host·지문만)', async api => {
       const mask = { transform: (b: any) => (Array.isArray(b) ? b.map(maskHookUrl) : b) }

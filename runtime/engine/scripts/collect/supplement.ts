@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Credentials, loadConfig, loadEnv } from './config'
-import { HttpLayer, fetchTransport } from './lib/http'
+import { HttpLayer, fetchTransport, logHttpWait } from './lib/http'
 import { normalizeOktaOrgUrl } from './lib/auth'
 import { CollectStore } from './lib/store'
 import { Runner, buildUrl, type CallApi, type CallDef } from './lib/runner'
@@ -35,7 +35,7 @@ async function main() {
   if (!token || !org) throw new Error('기존 Okta 세팅 자격증명이 없어 보충할 수 없습니다.')
   const outDir = arg('--out', 'collected-g2')
   const store = new CollectStore(path.resolve(root, outDir), newRunId())
-  const runner = new Runner({ store, http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000 }), period: { since: config.since, until: new Date().toISOString() }, log: console.log })
+  const runner = new Runner({ store, http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000, onWait: logHttpWait }), period: { since: config.since, until: new Date().toISOString() }, log: console.log })
 
   const auth = { ref: 'CRED-OK-SETUP', headers: async () => ({ Authorization: `SSWS ${token}` }) }
   const url = (p: string, query?: Record<string, string | number | undefined>) => buildUrl(normalizeOktaOrgUrl(org) + p, query)

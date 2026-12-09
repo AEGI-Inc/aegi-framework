@@ -32,6 +32,18 @@ export const FANOUT_LIMIT: number | undefined = undefined
 /** Atlassian fanout 부모 수 및 페이지 상한. 기본값 없음 */
 export const ATLASSIAN_FANOUT_LIMIT: number | undefined = undefined
 export const ATLASSIAN_MAX_PAGES: number | undefined = undefined
+/**
+ * GitHub 목록 호출 하나(부모 하나)가 받는 최대 쪽 수 (100건씩이라 1만 건). 넘으면 받은 만큼 두고 partial(limit:max_pages=N).
+ * 목록 호출은 수집 기간으로 거르지 않아, 아티팩트가 수십만 개인 저장소 하나가 SaaS 단계 시간 대부분을 쓴다 (#132).
+ * AEGI_COLLECT_GITHUB_MAX_PAGES 로 바꾼다. AEGI_COLLECT_MAX_PAGES 가 더 작으면 그것이 이긴다
+ */
+export const GITHUB_MAX_PAGES = 100
+/** provider 별 목록 호출 쪽 수 상한. 없으면 상한 없음 */
+export function apiListMaxPages(provider: string): number | undefined {
+  if (provider === 'atlassian') return ATLASSIAN_MAX_PAGES
+  if (provider === 'github') return envPositiveInt('AEGI_COLLECT_GITHUB_MAX_PAGES') ?? GITHUB_MAX_PAGES
+  return undefined
+}
 /** GWS DWD 에 기본으로 허용한 scope. 나머지는 config.gws.grantedScopes 에 있어야 한다 (providers/gws.ts 와 같은 규칙) */
 const GATED_GWS = new Set(['drive.readonly', 'script.deployments.readonly', 'gmail.settings.basic', 'apps.groups.settings', 'apps.licensing'])
 
@@ -264,7 +276,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
         operation: { id: entry.operation_id, path_template: entry.path_template, registry_id: entry.id },
       }
       if (isGetOne) await api.get(opts)
-      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: spec.provider === 'atlassian' ? ATLASSIAN_MAX_PAGES : undefined })
+      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: apiListMaxPages(spec.provider) })
     }
 
     const call: CallDef = {

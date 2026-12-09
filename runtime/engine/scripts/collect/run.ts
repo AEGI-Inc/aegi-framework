@@ -17,7 +17,7 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { Credentials, loadConfig, loadEnv } from './config'
-import { fetchTransport, HttpLayer } from './lib/http'
+import { fetchTransport, HttpLayer, logHttpWait } from './lib/http'
 import { CollectStore } from './lib/store'
 import { Runner, type CallDef } from './lib/runner'
 import type { ProviderContext } from './providers/common'
@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   // 갱신한 토큰(Slack 설정 토큰 등)은 이 env 파일에 원자 갱신으로 다시 쓴다
   const creds = new Credentials(loadEnv(envFile), path.dirname(envFile), undefined, envFile)
   // 공급자와 실행기가 읽는 수집 상한은 셸에서 지정한 값을 우선한다.
-  for (const name of ['AEGI_COLLECT_FANOUT_LIMIT', 'AEGI_COLLECT_MAX_PAGES']) {
+  for (const name of ['AEGI_COLLECT_FANOUT_LIMIT', 'AEGI_COLLECT_MAX_PAGES', 'AEGI_COLLECT_GITHUB_MAX_PAGES']) {
     const value = creds.get(name)
     if (process.env[name] === undefined && value !== undefined) process.env[name] = value
   }
@@ -109,7 +109,7 @@ async function main(): Promise<void> {
 
   const runner = new Runner({
     store,
-    http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000 }),
+    http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000, onWait: logHttpWait }),
     period: { since: config.since, until: now.toISOString() },
     ignoreCursors: args.includes('--full'),
     checkpointCursors: args.includes('--checkpoint'),
