@@ -366,19 +366,58 @@ export type CollectPublishResult = PublishResult & {
   failedProviders?: FailedPublishProvider[]
 }
 
-function providerTimeLimitMinutes(env: Record<string, string>, provider: string): number | undefined {
-  const key = `AEGI_COLLECT_TIME_LIMIT_MINUTES_${provider.toUpperCase()}`
-  const specific = (env[key] ?? process.env[key])?.trim()
-  if (specific !== undefined && specific !== '') {
-    const n = Number(specific)
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+export const DEFAULT_COLLECT_TIME_LIMIT_MINUTES = 120
+
+export type TimeLimitSource = 'provider' | 'global' | 'default'
+
+export interface TimeLimitSetting {
+  minutes: number
+  source: TimeLimitSource
+}
+
+function parseTimeLimitValue(
+  raw: string | undefined,
+  key: string,
+  source: Exclude<TimeLimitSource, 'default'>,
+  log?: Log,
+  warnedKeys?: Set<string>,
+): TimeLimitSetting | 'off' | 'unset' {
+  const trimmed = raw?.trim()
+  if (trimmed === undefined || trimmed === '') return 'unset'
+  if (trimmed === '0' || trimmed.toLowerCase() === 'off') return 'off'
+  const n = Number(trimmed)
+  const floored = Math.floor(n)
+  if (!Number.isFinite(n) || floored <= 0) {
+    if (!warnedKeys?.has(key)) {
+      warnedKeys?.add(key)
+      log?.(`경고: ${key} 값 "${trimmed}" 를 읽지 못해 무시합니다`)
+    }
+    return 'unset'
   }
-  const globalVal = (env.AEGI_COLLECT_TIME_LIMIT_MINUTES ?? process.env.AEGI_COLLECT_TIME_LIMIT_MINUTES)?.trim()
-  if (globalVal !== undefined && globalVal !== '') {
-    const n = Number(globalVal)
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
-  }
-  return undefined
+  return { minutes: floored, source }
+}
+
+/**
+ * SaaS 한 단계 수집의 시간 상한(분)과 출처를 결정한다.
+ * 우선순위: AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER> → AEGI_COLLECT_TIME_LIMIT_MINUTES → 기본값(120분).
+ */
+export function providerTimeLimitMinutes(
+  env: Record<string, string>,
+  provider: string,
+  log?: Log,
+  warnedKeys?: Set<string>,
+): TimeLimitSetting | undefined {
+  const providerKey = `AEGI_COLLECT_TIME_LIMIT_MINUTES_${provider.toUpperCase()}`
+  const providerParsed = parseTimeLimitValue(env[providerKey] ?? process.env[providerKey], providerKey, 'provider', log, warnedKeys)
+  if (providerParsed === 'off') return undefined
+  if (providerParsed !== 'unset') return providerParsed
+
+  const globalKey = 'AEGI_COLLECT_TIME_LIMIT_MINUTES'
+  const globalParsed = parseTimeLimitValue(env[globalKey] ?? process.env[globalKey], globalKey, 'global', log, warnedKeys)
+  if (globalParsed === 'off') return undefined
+  if (globalParsed !== 'unset') return globalParsed
+
+  return { minutes: DEFAULT_COLLECT_TIME_LIMIT_MINUTES, source: 'default' }
 }
 
 export async function collectAndPublish(
@@ -559,6 +598,7 @@ export async function collectAndPublish(
 
   const isSoftStopped = () => Boolean(opts.stopController?.softStopped)
   const doneProvidersInSession = new Set<string>()
+  const warnedTimeLimitKeys = new Set<string>()
   let stoppedRunInfo: { provider: string; done: number; total: number } | null = null
 
   const collectStage = async (
@@ -580,9 +620,9 @@ export async function collectAndPublish(
       const before = new Set(readRuns().map(r => r.run_id))
       const cliArgs = ['--config', configFile, '--env', ENV_FILE, '--out', COLLECTED_DIR, '--full', '--checkpoint', '--only', p, '--calls', pCalls.join(',')]
       if (opts.resume === false) cliArgs.push('--no-resume')
-      const limitMin = providerTimeLimitMinutes(effectiveEnv, p)
-      if (limitMin !== undefined) {
-        cliArgs.push('--deadline', new Date(Date.now() + limitMin * 60_000).toISOString(), '--time-limit-minutes', String(limitMin))
+      const timeLimit = providerTimeLimitMinutes(effectiveEnv, p, log, warnedTimeLimitKeys)
+      if (timeLimit !== undefined) {
+        cliArgs.push('--deadline', new Date(Date.now() + timeLimit.minutes * 60_000).toISOString(), '--time-limit-minutes', String(timeLimit.minutes))
       }
       let abnormalErr: Error | null = null
       try {
@@ -617,6 +657,24 @@ export async function collectAndPublish(
           continue
         }
         log(`경고: ${p} 수집이 비정상 종료됐습니다. 끝난 호출 ${doneCount}개는 게시합니다`)
+      }
+      if (pRun.ended === 'time_limit') {
+        // 시간 상한에 걸리면 받던 호출은 partial, 시작하지 못한 호출은 skipped 로 남고 둘 다 time_limit 사유가 붙는다
+        const byTimeLimit = (c: RunRecord['calls'][number]) => Boolean(c.reasons?.some(r => r.startsWith('time_limit:')))
+        const partialTimeLimitCount = pRun.calls.filter(c => c.completeness === 'partial' && byTimeLimit(c)).length
+        const notStartedCount = pRun.calls.filter(c => c.completeness === 'skipped' && byTimeLimit(c)).length
+        const limitMinutes = timeLimit?.minutes ?? DEFAULT_COLLECT_TIME_LIMIT_MINUTES
+        const defaultSuffix = timeLimit?.source === 'default'
+          ? ` (기본값. AEGI_COLLECT_TIME_LIMIT_MINUTES_${p.toUpperCase()} 로 바꾸거나 0 으로 끕니다)`
+          : ''
+        // 수집기(run.ts)와 같은 순서로 읽는다: 프로세스 환경 → .env
+        const resumeHours = Number(process.env.AEGI_COLLECT_RESUME_HOURS ?? effectiveEnv.AEGI_COLLECT_RESUME_HOURS ?? '72')
+        const resumeOff = opts.resume === false || (Number.isFinite(resumeHours) && resumeHours <= 0)
+        const done = `끝난 호출 ${doneCount}/${pCalls.length}개${partialTimeLimitCount ? `(일부만 받은 호출 ${partialTimeLimitCount}개 포함)` : ''}는 받은 데까지 게시하고`
+        const rest = resumeOff
+          ? `, 이어 받기가 꺼져 있어 다음 수집은 이 SaaS 를 처음부터 다시 받습니다${notStartedCount ? `(시작하지 못한 호출 ${notStartedCount}개)` : ''}`
+          : `, ${notStartedCount ? `시작하지 못한 호출 ${notStartedCount}개와 함께 ` : ''}다음 수집에서 이어 받습니다`
+        log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. ${done}${rest}${defaultSuffix}`)
       }
       if (doneCount === 0) {
         if (isSoftStopped() || pRun.ended === 'stopped') {

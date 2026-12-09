@@ -478,6 +478,32 @@ export function buildAccountInactiveChecker(
   }
 }
 
+/**
+ * R6: 이 SaaS 의 다중 인증 수단 객체(tables.mfa_factors 종류)를 받는 호출이 끝까지 돌지 않았으면 그 사유를 낸다.
+ * 수단 호출은 사람마다 부르므로, 시간 상한·중지·권한으로 중간에 끊기면 수단이 안 보이는 사람은 「없음」이 아니라 「못 봄」이다.
+ * coverage 가 없거나, 받는 호출을 모르는 종류(수집하지 않는 종류)뿐이면 가를 수 없어 undefined 를 낸다.
+ */
+export function mfaFactorCoverageGap(
+  provider: string,
+  mfaFactors: any[],
+  coverage: CoverageFile | undefined,
+  typeCalls: Record<string, string[]> = (profileTypeCalls ??= loadProfileTypeCalls())
+): string | undefined {
+  if (!coverage) return undefined
+  const state = new Map((coverage.calls ?? [])
+    .filter(c => foldProvider(c.provider) === foldProvider(provider))
+    .map(c => [c.call_id, c.completeness]))
+  const open = new Set<string>()
+  for (const mf of mfaFactors) {
+    if (mf.provider !== provider) continue
+    for (const id of typeCalls[`${foldProvider(provider)}|${mf.object_type}`] ?? []) {
+      const s = state.get(id)
+      if (s !== 'full') open.add(`${id} ${s ?? '기록 없음'}`)
+    }
+  }
+  return open.size ? [...open].join(', ') : undefined
+}
+
 export interface R6Indexes {
   firstTenantPolicy: { key: string; order: number } | undefined
   policiesByDirectTarget: Map<string, { key: string; order: number }>
@@ -610,7 +636,7 @@ export function buildR6Indexes(
 export function evaluateR6(
   graph: GraphStoreV2,
   ix: EdgeIndex,
-  files: Pick<DatasetFiles, 'links'>,
+  files: Pick<DatasetFiles, 'links' | 'coverage'>,
   rules: any,
   provider: string,
   datasetName: string,
@@ -631,13 +657,18 @@ export function evaluateR6(
   const ssoDelegations = ((rules.tables?.sso_delegation ?? []) as any[]).filter(
     sso => sso.provider === provider && idx.providerObjectTypes.has(`${provider}\0${sso.sso_object}`)
   )
+  // 수단 호출이 끝나지 않았으면 수단이 안 보이는 사람은 fail 대신 not_collected. SSO 를 맡긴 SaaS 는 IdP 의 수단 호출을 본다
+  const factorGap = [provider, ...ssoDelegations.map(sso => String(sso.idp))]
+    .map(p => mfaFactorCoverageGap(p, mfaFactors, files.coverage))
+    .filter((g): g is string => !!g)
+    .join(', ') || undefined
 
   for (const obj of graph.objectsByKey.values()) {
     if (obj.canonical?.provider === provider && ix.isPerson(obj.fixture_key)) {
       const selfState = String(obj.canonical?.properties?.account_state ?? '').toLowerCase()
       if (inactiveStates.has(selfState)) continue // active_only
 
-      // R6 verdict 순서: factor_or_property → mfa_policy_only → sso_delegate_pass → provider_has_no_mfa_data → else
+      // R6 verdict 순서: factor_or_property → mfa_policy_only → sso_delegate_pass → provider_has_no_mfa_data → factor_collection_incomplete → else
       // factor_relation
       const factorFoundKey = findActiveMfaFactorKey(obj.fixture_key, graph, mfaFactors)
 
@@ -739,6 +770,14 @@ export function evaluateR6(
           in_graph: true,
           name: targetName(obj, obj.fixture_key),
           value: '그 SaaS 수집본에 다중 인증 값이 없음',
+          status: 'not_collected',
+        })
+      } else if (factorGap) {
+        r6RawTargets.push({
+          key: obj.fixture_key,
+          in_graph: true,
+          name: targetName(obj, obj.fixture_key),
+          value: `다중 인증 수단 수집이 끝나지 않음(${factorGap})`,
           status: 'not_collected',
         })
       } else {
