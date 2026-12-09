@@ -86,12 +86,21 @@ function collapseTargets(g: JudgeGraph, threats: JudgedThreat[]): Map<string, st
     const l = people.get(key); if (l) l.push(target); else people.set(key, [target])
   }
   for (const [key, targets] of people) if (targets.length > 1) for (const t of targets) rep.set(`${key.slice(0, key.indexOf(SEP))}${SEP}${t}`, key.slice(key.indexOf(SEP) + 1))
+  // 공통 상위 범위가 없는 대상들이 한 SaaS 에 있고 그 SaaS 의 테넌트가 하나뿐이면 그 테넌트로 묶는다(#145)
+  const tenantsOf = new Map<string, string[]>()
+  for (const [k, n] of Object.entries(g.nodes)) if (n.kind === 'tenant' && n.provider) { const l = tenantsOf.get(n.provider); if (l) l.push(k); else tenantsOf.set(n.provider, [k]) }
+  const soleTenant = (targets: string[]): string => {
+    const provider = g.nodes[targets[0]]?.provider
+    if (!provider || targets.some(t => g.nodes[t]?.provider !== provider)) return ''
+    const tenants = tenantsOf.get(provider) ?? []
+    return tenants.length === 1 ? tenants[0] : ''
+  }
   for (const [shape, targets] of sameShape) {
     const point = shape.slice(0, shape.indexOf(SEP))
     let root = targets[0]
     if (targets.length > 1) {
       const chains = targets.map(t => ancestors(parents, t))
-      root = chains[0].find(a => chains.every(c => c.includes(a))) ?? ''
+      root = chains[0].find(a => chains.every(c => c.includes(a))) ?? soleTenant(targets)
     }
     for (const t of targets) if (!rep.has(`${point}${SEP}${t}`)) rep.set(`${point}${SEP}${t}`, root || t)
   }
