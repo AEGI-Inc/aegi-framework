@@ -8,7 +8,7 @@ import type { FindingV2 } from '../dashboard/src/model/findingV2.ts'
 import { projectSemanticGraph } from '../dashboard/src/semantic-graph/projectGraph.ts'
 import { calculateInvestigationScope, restrictToInvestigationScope } from '../dashboard/src/semantic-graph/investigationScope.ts'
 import type { SemanticNode, SemanticEdge } from '../dashboard/src/semantic-graph/types.ts'
-import { FULL_VIEW_MAX_NODES, pageFullView } from '../dashboard/src/semantic-graph/fullViewPage.ts'
+import { FULL_VIEW_MAX_NODES, SCOPE_VIEW_MAX_NODES, pageFullView, pageIndexOf } from '../dashboard/src/semantic-graph/fullViewPage.ts'
 
 function makeObj(
   key: string,
@@ -361,4 +361,117 @@ test('3. 전체 보기 자르기: 노드 5,000개 → 첫 쪽 2,000개, 순서 �
   assert.equal(p2.nodes.length, 1000)
   assert.equal(p2.startIndex, 4000)
   assert.equal(p2.endIndex, 5000)
+})
+
+test('4. 고정: pinnedIds 2개(마지막 묶음 후보)가 첫 묶음 맨 앞에 오고, 빠짐·중복 없이 나뉘며, 비면 기존과 같다', () => {
+  const makeNode = (id: string, findingCount: number): SemanticNode => ({
+    id,
+    level: 'object',
+    label: id,
+    provider: 'okta',
+    interfaces: ['Principal'],
+    memberObjectKeys: [id],
+    objectCount: 1,
+    relationCount: 0,
+    findingIds: [],
+    findingCount,
+    x: 0,
+    y: 0,
+  })
+  assert.ok(SCOPE_VIEW_MAX_NODES > 0)
+
+  const nodes: SemanticNode[] = Array.from({ length: 5000 }, (_, i) => {
+    const id = `node-${String(i).padStart(4, '0')}`
+    const findingCount = i < 2500 ? 1 : 0
+    return makeNode(id, findingCount)
+  })
+  const edges: SemanticEdge[] = []
+  const pinned = new Set(['node-4998', 'node-4999'])
+
+  const p0 = pageFullView(nodes, edges, 0, FULL_VIEW_MAX_NODES, pinned)
+  assert.equal(p0.nodes[0]!.id, 'node-4998')
+  assert.equal(p0.nodes[1]!.id, 'node-4999')
+  assert.equal(p0.nodes[2]!.id, 'node-0000')
+
+  const seen = new Set<string>()
+  for (let page = 0; page < p0.totalPages; page++) {
+    const res = pageFullView(nodes, edges, page, FULL_VIEW_MAX_NODES, pinned)
+    for (const n of res.nodes) {
+      assert.ok(!seen.has(n.id), `duplicate node ${n.id}`)
+      seen.add(n.id)
+    }
+  }
+  assert.equal(seen.size, 5000)
+
+  assert.deepStrictEqual(
+    pageFullView(nodes, edges, 0, FULL_VIEW_MAX_NODES),
+    pageFullView(nodes, edges, 0, FULL_VIEW_MAX_NODES, new Set())
+  )
+})
+
+test('5. 쪽 찾기: pageIndexOf 가 pageFullView 와 같은 쪽을 내고 범위 밖 id 는 null 이다', () => {
+  const makeNode = (id: string, findingCount: number): SemanticNode => ({
+    id,
+    level: 'object',
+    label: id,
+    provider: 'okta',
+    interfaces: ['Principal'],
+    memberObjectKeys: [id],
+    objectCount: 1,
+    relationCount: 0,
+    findingIds: [],
+    findingCount,
+    x: 0,
+    y: 0,
+  })
+  const nodes: SemanticNode[] = Array.from({ length: 250 }, (_, i) =>
+    makeNode(`n-${String(i).padStart(3, '0')}`, i < 100 ? 2 : 0)
+  )
+  const edges: SemanticEdge[] = []
+  const max = 100
+  const pinned = new Set(['n-240', 'n-249'])
+
+  for (const pinArg of [undefined, pinned] as const) {
+    const first = pageFullView(nodes, edges, 0, max, pinArg)
+    for (let p = 0; p < first.totalPages; p++) {
+      const pageRes = pageFullView(nodes, edges, p, max, pinArg)
+      for (const n of pageRes.nodes) {
+        assert.equal(pageIndexOf(nodes, edges, n.id, max, pinArg), p)
+      }
+    }
+    assert.equal(pageIndexOf(nodes, edges, 'missing-id', max, pinArg), null)
+  }
+})
+
+test('6. 정렬: 위협 수와 선 수가 같을 때 id 가 코드 단위 순서로 정렬된다', () => {
+  const makeNode = (id: string): SemanticNode => ({
+    id,
+    level: 'object',
+    label: id,
+    provider: 'okta',
+    interfaces: ['Principal'],
+    memberObjectKeys: [id],
+    objectCount: 1,
+    relationCount: 0,
+    findingIds: [],
+    findingCount: 0,
+    x: 0,
+    y: 0,
+  })
+  const nodes = ['a', 'B', '1', '가', 'A', 'b', '2'].map(makeNode)
+  const res = pageFullView(nodes, [], 0, 3)
+  assert.deepStrictEqual(
+    res.nodes.map(n => n.id),
+    ['1', '2', 'A']
+  )
+  const res1 = pageFullView(nodes, [], 1, 3)
+  assert.deepStrictEqual(
+    res1.nodes.map(n => n.id),
+    ['B', 'a', 'b']
+  )
+  const res2 = pageFullView(nodes, [], 2, 3)
+  assert.deepStrictEqual(
+    res2.nodes.map(n => n.id),
+    ['가']
+  )
 })
