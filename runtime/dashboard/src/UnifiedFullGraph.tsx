@@ -14,7 +14,7 @@ import {
   type ExtraLinkEdge,
 } from './semantic-graph/types'
 import { projectSemanticGraph } from './semantic-graph/projectGraph'
-import { FULL_VIEW_MAX_NODES, pageFullView } from './semantic-graph/fullViewPage'
+import { FULL_VIEW_MAX_NODES, SCOPE_VIEW_MAX_NODES, pageFullView, pageIndexOf } from './semantic-graph/fullViewPage'
 import { layoutGraphNodes } from './semantic-graph/layoutHybrid'
 import { findInvestigationPath, neighbors, type InvestigationPath } from './semantic-graph/investigationQuery'
 import {
@@ -733,9 +733,18 @@ export default function UnifiedFullGraph({
     return providerLinks(eco.nodes, eco.edges)
   }, [currentGraph, findings, providerFilter, selectedProviders, evidenceMode, identityEdges])
 
+  const pageResetInCommitRef = useRef(false)
   useEffect(() => {
+    pageResetInCommitRef.current = true
     setFullViewPage(0)
   }, [showAllObjects, semanticLevel, providerFilter, selectedProviders, selectedFindingIds, focusObjectKey, queryObjectKeys, queryExecuted, evidenceMode])
+
+  const pinnedPageIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (focusObjectKey) ids.add(focusObjectKey)
+    for (const k of queryObjectKeys) ids.add(k)
+    return ids
+  }, [focusObjectKey, queryObjectKeys])
 
   const [extraLinks] = useState(initialExtraLinks)
   // Project graph dynamically (layoutView 변경 시 전체 그래프 재투영을 피하기 위해 투영과 레이아웃을 분리한다)
@@ -761,11 +770,29 @@ export default function UnifiedFullGraph({
 
   const fullViewPaged = useMemo(() => {
     const { scope } = scopedProjection
-    if (semanticLevel === 'object' && showAllObjects && scope.nodes.length > FULL_VIEW_MAX_NODES) {
-      return pageFullView(scope.nodes, scope.edges, fullViewPage, FULL_VIEW_MAX_NODES)
+    const maxNodes = showAllObjects ? FULL_VIEW_MAX_NODES : SCOPE_VIEW_MAX_NODES
+    if (semanticLevel === 'object' && scope.nodes.length > maxNodes) {
+      return pageFullView(scope.nodes, scope.edges, fullViewPage, maxNodes, pinnedPageIds)
     }
     return null
-  }, [scopedProjection, semanticLevel, showAllObjects, fullViewPage])
+  }, [scopedProjection, semanticLevel, showAllObjects, fullViewPage, pinnedPageIds])
+
+  useEffect(() => {
+    const wasReset = pageResetInCommitRef.current
+    if (!selectedSemanticNodeId || semanticLevel !== 'object') return
+    const { scope } = scopedProjection
+    const maxNodes = showAllObjects ? FULL_VIEW_MAX_NODES : SCOPE_VIEW_MAX_NODES
+    if (scope.nodes.length <= maxNodes) return
+    if (!wasReset && fullViewPaged && fullViewPaged.nodes.some(n => n.id === selectedSemanticNodeId)) return
+    const targetPage = pageIndexOf(scope.nodes, scope.edges, selectedSemanticNodeId, maxNodes, pinnedPageIds)
+    if (targetPage !== null && targetPage !== (wasReset ? 0 : fullViewPage)) {
+      setFullViewPage(targetPage)
+    }
+  }, [selectedSemanticNodeId])
+
+  useEffect(() => {
+    pageResetInCommitRef.current = false
+  })
 
   const projected = useMemo(() => {
     const { scope, nesting } = scopedProjection
