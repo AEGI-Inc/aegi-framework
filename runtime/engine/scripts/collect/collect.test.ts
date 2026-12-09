@@ -19,7 +19,7 @@ import { mapLimit } from './lib/concurrency'
 import { fanoutReadsPage } from './api-list/params'
 import { gwsCalls } from './providers/gws'
 import { githubCalls } from './providers/github'
-import { apiListCalls, GITHUB_MAX_PAGES } from './providers/apiList'
+import { apiListCalls, GITHUB_MAX_PAGES, loadApiList } from './providers/apiList'
 import type { ApiListEntry } from './api-list/build'
 import * as crypto from 'node:crypto'
 import type { ProviderContext } from './providers/common'
@@ -815,4 +815,60 @@ test('#132 GH-14: App 하나의 조회가 403 이어도 호출은 failed 가 아
   assert.equal(rec.completeness, 'partial', rec.reasons.join('; '))
   assert.ok(rec.reasons.some(r => r.startsWith('app:ip-locked:')), rec.reasons.join('; '))
   assert.ok(urls.some(x => new URL(x).pathname === '/apps/ok-app'))
+})
+
+/** repo-a 의 아티팩트 목록을 주어진 쪽대로 주는 GitHub (마지막 쪽만 next 없음). 실제 api-list 항목과 GH-05 저장소 목록으로 돈다 */
+function pagedArtifacts(pages: Array<Array<{ id: number; created_at: string }>>) {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_INSTALLATION_ID: '2', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString() }
+  const requested: number[] = []
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (req.method === 'POST' && u.pathname === '/app/installations/2/access_tokens') return json(201, { token: 'ghs_fake', expires_at: '2099-01-01T00:00:00Z' })
+    if (u.pathname === '/orgs/test-org/repos') return json(200, [{ name: 'repo-a', default_branch: 'main' }])
+    if (u.pathname === '/repos/test-org/repo-a/actions/artifacts') {
+      const page = Number(u.searchParams.get('page') ?? '1')
+      requested.push(page)
+      const next = page < pages.length ? { link: `<${u.origin}${u.pathname}?per_page=100&page=${page + 1}>; rel="next"` } : {}
+      return json(200, { total_count: 1e6, artifacts: pages[page - 1] ?? [] }, next)
+    }
+    return json(404, {})
+  }
+  const run = async () => {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials(env, '/'), transport }
+    const runner = new Runner({ store: new CollectStore(null, 'run-132-period'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    const calls = [...githubCalls(ctx).filter(c => c.id === 'GH-05'), ...apiListCalls(ctx, loadApiList().filter(e => e.id === 'RG-GH-actions.list-artifacts-for-repo'))]
+    const result = await runner.runAll(calls, {})
+    return result.calls.find(c => c.call_id === 'RG-GH-actions.list-artifacts-for-repo')!
+  }
+  return { run, requested }
+}
+
+// CONFIG.since 는 2026-09-17
+test('#132 아티팩트 목록: 한 쪽이 모두 수집 기간보다 앞서면 다음 쪽을 받지 않고, 멈춘 저장소를 기록에 남긴다', async () => {
+  const f = pagedArtifacts([
+    [{ id: 10, created_at: '2026-09-25T00:00:00Z' }, { id: 9, created_at: '2026-09-20T00:00:00Z' }],
+    // 경계 쪽: 기간 안 하나와 밖 하나가 섞여 있으면 다음 쪽도 받는다
+    [{ id: 8, created_at: '2026-09-18T00:00:00Z' }, { id: 7, created_at: '2026-09-01T00:00:00Z' }],
+    [{ id: 6, created_at: '2026-08-15T00:00:00Z' }, { id: 5, created_at: '2026-08-01T00:00:00Z' }],
+    [{ id: 4, created_at: '2026-07-15T00:00:00Z' }],
+  ])
+  const rec = await f.run()
+  assert.deepEqual(f.requested, [1, 2, 3])
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(rec.notes.filter(n => n.startsWith('period_stop:')).length, 1)
+  assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
+})
+
+test('#132 아티팩트 목록: 순서가 어긋나 기간 안 항목이 뒤 쪽에 있으면 받지 못하지만, 멈춘 사실은 기록에 남는다', async () => {
+  const f = pagedArtifacts([
+    [{ id: 10, created_at: '2026-09-25T00:00:00Z' }],
+    [{ id: 9, created_at: '2026-08-01T00:00:00Z' }],
+    // 순서 가정이 깨진 경우: 기간 안 아티팩트가 셋째 쪽에 있다
+    [{ id: 8, created_at: '2026-09-26T00:00:00Z' }],
+  ])
+  const rec = await f.run()
+  assert.deepEqual(f.requested, [1, 2])
+  assert.equal(rec.record_count, 2)
+  assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
 })
