@@ -956,8 +956,8 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     }
   }
 
-  /** key(계정이나 그룹)가 가진 역할을 펼친다. depth 는 key 에 닿은 깊이(그룹이면 소속으로 한 칸 더 내려온 값) */
-  function expandGrants(key: string, stateInfo: KeyInfo, state: State, depth: number) {
+  /** key(계정이나 그룹)가 가진 역할을 펼친다. depth 는 key 에 닿은 깊이(그룹이면 소속으로 한 칸 더 내려온 값). personInfo 는 펼치는 계정(state.key)의 정보로, expandSso 가 그 사람의 SaaS 계정을 찾을 때 쓴다 */
+  function expandGrants(key: string, personInfo: KeyInfo, state: State, depth: number) {
     const { cap, certainty } = state
     const next = depth + 1
     const holder = keyInfo(graph, key)
@@ -983,7 +983,7 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
         reach({ from: key, to: rel.targetKey, kind: 'role', certainty: c, level, roleName: reading.roleName, relationKeys: [rel.relationKey] }, next, false)
       }
 
-      if (app) expandSso(key, holder, stateInfo, g, state, depth)
+      if (app) expandSso(key, holder, personInfo, g, state, depth)
       // 로그인 · 동의만 주는 부여는 그 앱 안의 것으로 내려가지 않는다
       if (!tenant && !reading.signIn) expandContents(rel.targetKey, level, c, next, rel.relationKey)
       if (tenant && reading.takeover && cap.takeover && (!cap.cap || cap.cap === 'admin')) {
@@ -1004,14 +1004,14 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   }
 
   /** Okta 앱 할당 → 그 앱으로 로그인하는 SaaS 의 계정 */
-  function expandSso(principalKey: string, principal: KeyInfo, stateInfo: KeyInfo, g: GrantInfo, state: State, depth: number) {
+  function expandSso(principalKey: string, principal: KeyInfo, personInfo: KeyInfo, g: GrantInfo, state: State, depth: number) {
     const provider = g.provider
     if (!provider) return
     // 그룹이 앱을 받았으면 그 그룹을 통해 들어온 계정이 로그인한다
     const person = principal.isGroup ? state.key : principalKey
-    const personInfo = principal.isGroup ? stateInfo : principal
-    let entry = personInfo.sso[g.pidx]
-    if (entry === undefined) entry = personInfo.sso[g.pidx] = buildSsoEntry(graph, person, provider)
+    const ssoInfo = principal.isGroup ? personInfo : principal
+    let entry = ssoInfo.sso[g.pidx]
+    if (entry === undefined) entry = ssoInfo.sso[g.pidx] = buildSsoEntry(graph, person, provider)
     if (!entry) {
       if (!notedSsoUnknown.has(g.target.fixture_key)) {
         notedSsoUnknown.add(g.target.fixture_key)
