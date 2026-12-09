@@ -49,6 +49,24 @@ export interface HttpLayerOptions {
   now?: () => number
   /** 모든 최종 응답에 대해 호출되는 콜백 */
   onResponse?: (req: HttpRequest, res: HttpResponse) => void
+  /**
+   * 다시 보내기 전에 기다릴 때 부른다 (호출 한도, 서버 오류, 연결 끊김). 로그 없이 오래 멈춘 것처럼 보이지 않게 한다 (#132).
+   * 호출 한도는 같은 호스트의 대기를 실제로 늘릴 때만 부른다 (동시 요청 여럿이 같은 한도에 걸려도 한 번)
+   */
+  onWait?: (wait: HttpWait) => void
+}
+
+/** 다시 보내기 전 대기 하나 */
+export interface HttpWait {
+  host: string
+  /** 기다리는 초 (retryDelayMs 배수 적용 전) */
+  seconds: number
+  /** rate_limit: 429·한도 403·AWS 스로틀, server_error: 5xx, network: 연결 끊김 */
+  reason: 'rate_limit' | 'server_error' | 'network'
+  status?: number
+  /** 이번이 몇 번째 재시도인가 / 최대 몇 번까지 */
+  attempt: number
+  max: number
 }
 
 /** x-rate-limit-reset 을 따라 기다리는 가장 긴 시간(초). Okta 한도 창은 1분이라, 시계가 어긋나도 이보다 오래 멈추지 않는다 */
@@ -116,6 +134,24 @@ const isGoogleRequest = (req: HttpRequest): boolean => /^https:\/\/[^/]*\.google
 
 export const NETWORK_RETRY_DELAYS_SECONDS = [1, 2, 4, 8, 16, 30] as const
 
+/** 대기 로그를 남기는 가장 짧은 대기(초). 짧은 재시도는 로그를 어지럽히기만 한다 */
+export const WAIT_LOG_MIN_SECONDS = 10
+
+/** 수집 진입점(run.ts 등)이 HttpLayer onWait 에 넘기는 기본 로그: 긴 대기만 표준 출력에 한 줄 */
+export function logHttpWait(w: HttpWait): void {
+  const line = formatHttpWait(w)
+  if (line) console.log(line)
+}
+
+/** 수집 로그에 쓰는 대기 한 줄. WAIT_LOG_MIN_SECONDS 보다 짧으면 null */
+export function formatHttpWait(w: HttpWait, now: Date = new Date()): string | null {
+  if (w.seconds < WAIT_LOG_MIN_SECONDS) return null
+  const why = w.reason === 'rate_limit' ? `호출 한도${w.status ? ` (HTTP ${w.status})` : ''}` : w.reason === 'server_error' ? `서버 오류 (HTTP ${w.status})` : '연결 끊김'
+  const until = new Date(now.getTime() + w.seconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const span = w.seconds >= 60 ? `${Math.floor(w.seconds / 60)}분 ${w.seconds % 60}초` : `${w.seconds}초`
+  return `[대기] ${w.host} ${why}: ${span} 기다린 뒤 다시 보냅니다 (재시도 ${w.attempt}/${w.max}, ${until} 까지)`
+}
+
 const hostOf = (url: string): string => { try { return new URL(url).host } catch { return url } }
 
 export class HttpLayer {
@@ -127,11 +163,14 @@ export class HttpLayer {
 
   constructor(private opts: HttpLayerOptions) {}
 
-  /** 한도 응답을 받은 호스트를 ms 동안 막는다. 이미 더 늦게까지 막혀 있으면 그대로 둔다 */
-  private hold(url: string, ms: number): void {
+  /** 한도 응답을 받은 호스트를 seconds 동안 막는다. 이미 더 늦게까지 막혀 있으면 그대로 둔다 */
+  private hold(url: string, seconds: number, wait: Omit<HttpWait, 'host' | 'seconds' | 'reason'>): void {
     const host = hostOf(url)
-    const until = Date.now() + ms
-    if (until > (this.holdUntil.get(host) ?? 0)) this.holdUntil.set(host, until)
+    const until = Date.now() + seconds * this.opts.retryDelayMs
+    if (until > (this.holdUntil.get(host) ?? 0)) {
+      this.holdUntil.set(host, until)
+      this.opts.onWait?.({ host, seconds, reason: 'rate_limit', ...wait })
+    }
   }
 
   /** 호스트가 막혀 있으면 풀릴 때까지 기다린다 */
@@ -173,24 +212,26 @@ export class HttpLayer {
         // 토큰 거절 같은 다른 오류는 다시 보내도 같으므로 그대로 던진다
         if (!isNetworkError(err) || networkRetries >= NETWORK_RETRY_DELAYS_SECONDS.length) throw err
         const waitSec = NETWORK_RETRY_DELAYS_SECONDS[networkRetries++]!
+        this.opts.onWait?.({ host: hostOf(url), seconds: waitSec, reason: 'network', attempt: networkRetries, max: NETWORK_RETRY_DELAYS_SECONDS.length })
         await sleep(waitSec * this.opts.retryDelayMs)
         continue
       }
       // Google 의 한도 403 은 429 처럼 기다렸다 다시 보낸다 (헤더가 없어 지수 백오프)
       if (isGoogleRequest(req) && isGoogleRateLimitResponse(res) && rateRetries < (this.opts.maxRetry429 ?? 8)) {
         rateRetries++
-        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
+        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()), { status: res.status, attempt: rateRetries, max: this.opts.maxRetry429 ?? 8 })
         continue
       }
       const awsThrottle = isAwsRequest(req, options.readOnlyPost) && isAwsThrottleResponse(res)
       const is403RateLimit = res.status === 403 && (res.headers['x-ratelimit-remaining'] === '0' || res.headers['retry-after'] !== undefined)
       if ((res.status === 429 || is403RateLimit || awsThrottle) && rateRetries < (options.maxRetry429 ?? this.opts.maxRetry429 ?? 8)) {
         rateRetries++
-        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()) * this.opts.retryDelayMs)
+        this.hold(url, rateLimitWaitSeconds(res, rateRetries, (this.opts.now ?? Date.now)()), { status: res.status, attempt: rateRetries, max: options.maxRetry429 ?? this.opts.maxRetry429 ?? 8 })
         continue
       }
       if (res.status >= 500 && !awsThrottle && serverRetries < 3) {
         serverRetries++
+        this.opts.onWait?.({ host: hostOf(url), seconds: serverRetries, reason: 'server_error', status: res.status, attempt: serverRetries, max: 3 })
         await sleep(serverRetries * this.opts.retryDelayMs)
         continue
       }
