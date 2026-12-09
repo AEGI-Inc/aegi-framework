@@ -4,7 +4,8 @@
  */
 import type { D1Like } from './exceptions'
 import { ACCESS_TABLE_HEAD, accessTableHead, accessTableRowId, resolveDoc } from './snapshotBundle'
-import { currentSnapshotId, inChunks, rowsById } from './snapshotGraph'
+import { currentSnapshotId, d1Query, inChunks, rowsById } from './snapshotGraph'
+import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
 import type { FixtureObject } from '../src/model/object'
 import { isNameKeyRole, type FixtureRelation } from '../src/model/relation'
 import type { IdentityLink } from '../src/model/link'
@@ -211,14 +212,18 @@ async function computeLatestCollectedByProvider(db: D1Like, snapshotId: string):
     if (!provider || !at) return
     if (at > (latest[provider] ?? '')) latest[provider] = at
   }
+  const hasSources = await hasObjectSourcesTable(d1Query(db), snapshotId)
+  const obsSql = hasSources
+    ? `SELECT provider, collected_at FROM snap_object_sources WHERE snapshot_id = ?`
+    : `SELECT o.provider, json_extract(obs.value, '$.collected_at') AS collected_at
+       FROM snap_objects AS o, json_each(o.detail, '$.canonical.source.observations') AS obs
+       WHERE o.snapshot_id = ?`
   const [objRows, relRows] = await Promise.all([
     db.prepare(`SELECT provider, MAX(collected_at) AS m FROM (
       SELECT provider, json_extract(detail, '$.canonical.source.collected_at') AS collected_at
       FROM snap_objects WHERE snapshot_id = ?
       UNION ALL
-      SELECT o.provider, json_extract(obs.value, '$.collected_at') AS collected_at
-      FROM snap_objects AS o, json_each(o.detail, '$.canonical.source.observations') AS obs
-      WHERE o.snapshot_id = ?
+      ${obsSql}
     ) GROUP BY provider`)
       .bind(snapshotId, snapshotId).all<{ provider: string; m: string | null }>(),
     db.prepare("SELECT json_extract(detail, '$.canonical.provider') AS provider, MAX(json_extract(detail, '$.canonical.source.collected_at')) AS m FROM snap_relations WHERE snapshot_id = ? GROUP BY 1")
@@ -462,7 +467,7 @@ export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: 
   }
 
   const objRows = await rowsById(db, snapshotId, 'snap_objects', keys)
-  const objects = objRows.map(r => JSON.parse(r.detail) as FixtureObject)
+  const objects = await attachObjectSources(d1Query(db), snapshotId, objRows.map(r => JSON.parse(r.detail) as FixtureObject))
 
   const keyed = (await db.prepare("SELECT json_extract(counts, '$.snap_observation_keys') AS n FROM graph_snapshots WHERE id = ?").bind(snapshotId).all<{ n: number | null }>()).results[0]?.n != null
   const [obsRows, evRows] = await Promise.all([

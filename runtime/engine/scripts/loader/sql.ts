@@ -21,6 +21,8 @@ export interface SqlExecutor {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>
   /** 문장들을 순서대로 실행한다. 큰 묶음은 batchStatements 로 나눠 부른다 */
   batch(statements: Statement[]): Promise<void>
+  /** 로컬 SQLite 처럼 한 행 한도·바인딩 한도가 없을 때 준비한 문장 하나로 여러 행을 넣는다 */
+  insertRows?(table: string, columns: string[], rows: unknown[][]): Promise<void>
 }
 
 export const D1_MAX_PARAMS = 100

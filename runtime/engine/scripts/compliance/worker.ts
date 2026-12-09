@@ -7,6 +7,7 @@ import path from 'node:path'
 import { openConnection } from '../loader/connect.ts'
 import { ROOT, TARGETS, type TargetEnv } from '../loader/target.ts'
 import type { SqlExecutor } from '../loader/sql.ts'
+import { attachObjectSources, hasObjectSourcesTable } from '../loader/snapshot.ts'
 
 type Job = {id:string; workspace:string; check_id:string; snapshot_id:string; policy:string}
 const workspacePattern = /^[a-zA-Z0-9_-]{1,80}$/
@@ -37,10 +38,19 @@ export type Evaluate = (check: string, objects: CheckObjects, policy: unknown) =
 const PAGE = 1000
 /** 스냅샷 객체를 ord 커서로 1000개씩 읽어 detail 문자열을 그대로 낸다(OFFSET 은 뒤로 갈수록 느려진다) */
 export async function* snapshotObjectLines(db: SqlExecutor, snapshotId: string): AsyncIterable<string> {
+  const query = <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => db.query<T>(sql, params)
+  let hasSources: boolean | null = null
   let after = -1
   for (;;) {
     const rows = await db.query<{ ord: number; detail: string }>('SELECT ord, detail FROM snap_objects WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?', [snapshotId, after, PAGE])
-    for (const row of rows) yield row.detail
+    const needsHydrate = rows.some(r => r.detail.includes('"observation_summary"'))
+    if (needsHydrate && hasSources === null) hasSources = await hasObjectSourcesTable(query, snapshotId)
+    if (needsHydrate && hasSources) {
+      const hydrated = await attachObjectSources(query, snapshotId, rows.map(r => JSON.parse(r.detail)), true)
+      for (const obj of hydrated) yield JSON.stringify(obj)
+    } else {
+      for (const row of rows) yield row.detail
+    }
     if (rows.length < PAGE) return
     after = rows[rows.length - 1].ord
   }

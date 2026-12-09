@@ -4,6 +4,7 @@
  * Workers 무료 플랜(요청당 CPU 10ms)이라 전체 그래프를 읽지 않는다. 고르고 세는 일은 D1 질의가 한다.
  */
 import type { D1Like } from './exceptions'
+import { attachObjectSources } from '../../engine/scripts/loader/snapshot.ts'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../src/data/datasetStore'
 import type { GraphStoreV2 } from '../src/model/graph'
 import type { EvidenceStore } from '../src/model/evidence'
@@ -16,6 +17,9 @@ import { withoutUnusedPlatformDefaults } from '../src/model/platformDefaults'
 export const HEAD_SQL = "SELECT snapshot_id FROM graph_head WHERE name = 'current'"
 /** D1 한 문장의 바인딩 한도는 100개다. snapshot_id 하나를 빼고 나눈다 */
 const IN_CHUNK = 90
+
+export const d1Query = (db: D1Like) => async <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> =>
+  (await db.prepare(sql).bind(...params).all<T>()).results
 
 /**
  * 고정 스냅샷을 단 D1. 같은 D1 을 쓰는 배포 가운데 하나(공개 데모)만 current 가 아닌 스냅샷을 보게 한다.
@@ -104,7 +108,8 @@ export async function loadSubgraph(db: D1Like, snapshotId: string, seed: { objec
     if (role && !isNameKeyRole(role)) objectKeys.add(String(role.value))
   }
   for (const link of links) for (const member of link.set) objectKeys.add(member.object_key)
-  const objects = (await rowsById(db, snapshotId, 'snap_objects', objectKeys)).map(r => JSON.parse(r.detail) as FixtureObject)
+  const rawObjects = (await rowsById(db, snapshotId, 'snap_objects', objectKeys)).map(r => JSON.parse(r.detail) as FixtureObject)
+  const objects = await attachObjectSources(d1Query(db), snapshotId, rawObjects)
   const shown = hideDefaults ? withoutUnusedPlatformDefaults(objects, relations, links) : { objects, relations, links }
   return { graph: buildGraphStoreV2(shown.objects, shown.relations, shown.links), evidence: buildEvidenceStore([], []) }
 }
