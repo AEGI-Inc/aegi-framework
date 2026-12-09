@@ -1,11 +1,9 @@
-/** Single-workspace D1 queue worker. No SaaS collection is performed here. */
+/** Single-workspace compliance check runner (SQLite queue). No SaaS collection is performed here. */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { pathToFileURL } from 'node:url'
 import path from 'node:path'
-import { openConnection } from '../loader/connect.ts'
-import { ROOT, TARGETS, type TargetEnv } from '../loader/target.ts'
+import { ROOT } from '../loader/target.ts'
 import type { SqlExecutor } from '../loader/sql.ts'
 import { attachObjectSources, hasObjectSourcesTable } from '../loader/snapshot.ts'
 
@@ -111,21 +109,3 @@ export async function runPythonCheck(python: string, script: string, check: stri
 export async function pythonEvaluate(check:string, objects:CheckObjects, policy:unknown): Promise<unknown> {
   return runPythonCheck(process.env.AEGI_PYTHON || 'python', process.env.AEGI_COMPLIANCE_CHECKS_PATH || path.join(ROOT, 'scripts/compliance/checks.py'), check, objects, policy)
 }
-async function main() {
-  const env = process.argv[2] as TargetEnv, workspace = process.env.AEGI_COMPLIANCE_WORKSPACE || ''
-  if (!(env in TARGETS) || !workspacePattern.test(workspace)) throw new Error('usage: worker.ts preview|production; set AEGI_COMPLIANCE_WORKSPACE')
-  const db = await openConnection(TARGETS[env])
-  const continuous = process.argv.includes('--watch')
-  do {
-    try {
-      const processed = await processOne(db, workspace, pythonEvaluate)
-      if (!continuous) console.log(processed ? '검사 요청 처리 완료' : '처리할 검사 요청 없음')
-      if (continuous && !processed) await new Promise(resolve => setTimeout(resolve, 5000))
-    } catch (error) {
-      if (!continuous) throw error
-      console.error('검사 대기열에 연결하지 못했습니다. 다시 시도합니다.')
-      await new Promise(resolve => setTimeout(resolve, 10000))
-    }
-  } while (continuous)
-}
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main().catch(() => { console.error('검사 작업을 처리하지 못했습니다.'); process.exitCode = 1 })

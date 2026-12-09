@@ -1,58 +1,15 @@
 /**
- * Splunk 커넥터 엔드포인트 (운영 Pages). 고객 내부망의 커넥터가 밖으로만 연결해 AI 검색 요청을 받아 가고 답을 올린다.
- *
- *   POST /api/connector/poll     → { requests: [{ id, request }] }  대기 요청이 없으면 최대 10초 기다린다
- *   POST /api/connector/respond  { id, status, body }  → { ok: true } | 410 이미 만료된 요청
- *   POST /api/connector/graph-index → { snapshotId, objects, links, appTenants }  current 스냅샷의 객체 식별자, 동일인 연결,
- *        Okta 앱이 등록된 다른 SaaS 짝만. 커넥터가 이벤트의 원본 ID를 그래프 객체 키로 잇고 이벤트 연결을 계산하는 데 쓴다
- *        (adapter-engine events 조회. 짝은 SSO 인계가 넘어간 SaaS 를 고를 때 쓴다)
- *
- * 인증은 팀 로그인 세션이 아니라 커넥터 키(`AEGI_SPLUNK_CONNECTOR_KEY`, Bearer)다. 대기열은 D1 `splunk_relay`(마이그레이션 0005).
- * 키나 D1이 없으면 404로 끝나 이 경로가 있는지도 드러내지 않는다.
+ * 현재 스냅샷의 그래프 식별자·연결·Okta 앱 짝을 꺼낸다. 로컬 서버(`runtime/src/logs.ts`)의 Splunk 조회 서비스가 쓴다.
  */
 import type { D1Like } from './exceptions'
-import { readBoundedText } from './assistant/planner'
-import { D1Relay, connectorAuthorized, connectorRoute } from './splunkRelay'
-import { currentSnapshotId, withSnapshotPin } from './snapshotGraph'
-
-export interface ConnectorEnv {
-  AEGI_SPLUNK_CONNECTOR_KEY?: string
-  AEGI_GRAPH_INDEX_KEY?: string
-  EXCEPTIONS_DB?: D1Like
-  /** server/measured.ts MeasuredEnv 와 같다 */
-  AEGI_GRAPH_SNAPSHOT_ID?: string
-}
-
-const BODY_LIMIT = 1_200_000
-const POLL_WAIT_MS = 10_000
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
-
-export async function handleConnector(request: Request, env: ConnectorEnv, relay?: D1Relay): Promise<Response> {
-  env = { ...env, EXCEPTIONS_DB: withSnapshotPin(env.EXCEPTIONS_DB, env.AEGI_GRAPH_SNAPSHOT_ID) }
-  const route = new URL(request.url).pathname.replace(/^\/api\/connector\/?/, '')
-  const key = route === 'graph-index' ? env.AEGI_GRAPH_INDEX_KEY ?? env.AEGI_SPLUNK_CONNECTOR_KEY : env.AEGI_SPLUNK_CONNECTOR_KEY
-  if (!key || !env.EXCEPTIONS_DB || request.method !== 'POST' || !['poll', 'respond', 'graph-index'].includes(route)) return json(404, { error: 'not_found' })
-  if (!(await connectorAuthorized(request.headers.get('Authorization'), key))) return json(401, { error: 'unauthorized' })
-  if (route === 'graph-index') {
-    try { return json(200, await graphIndex(env.EXCEPTIONS_DB)) } catch { return json(503, { error: 'graph_index_unavailable' }) }
-  }
-  let body: unknown
-  try {
-    const text = await readBoundedText(request.body, BODY_LIMIT)
-    body = text ? JSON.parse(text) : {}
-  } catch { return json(400, { error: 'invalid_body' }) }
-  // A connector that hangs up mid long-poll stops claiming; anything already claimed goes back to the queue.
-  // 10 s of 0.25 s checks is 40 D1 queries, inside the free plan's 50 per invocation.
-  const result = await connectorRoute(route as 'poll' | 'respond', body, relay ?? new D1Relay(env.EXCEPTIONS_DB), POLL_WAIT_MS, request.signal)
-  return json(result.status, result.body)
-}
+import { currentSnapshotId } from './snapshotGraph'
 
 const ID_FIELDS = ['id', 'login', 'email', 'primaryEmail', 'full_name', 'key', 'appId', 'userPrincipalName']
 
 /**
  * Identifiers only: provider, object type and the identifier values the engine resolver matches on, never other object fields
- * (이름 일치(D1)에 쓰는 SF 권한 집합 Label 과 Flow ApiName 만 예외).
- * SQL picks the fields so the Worker parses a few small strings per object (free plan: 10 ms CPU per request).
+ * (이름 일치에 쓰는 SF 권한 집합 Label 과 Flow ApiName 만 예외).
+ * SQL picks the fields so each object keeps payload and parsing small.
  * Numeric identifiers (GitHub ids) are kept: the engine matches them only inside the object type the mapper names.
  * Relations go as their indexed columns plus the role key, so the engine can record which relation's two ends an event's
  * actor and targets were (relation_matches). collectedAt is when the snapshot's dataset was made.

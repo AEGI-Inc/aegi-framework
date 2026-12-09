@@ -1,14 +1,11 @@
 import fs from 'fs'
 import path from 'path'
 import { decrypt, encrypt } from './crypto.ts'
-import { getVaultSecret, listVaultSecretKeys, putVaultSecret } from './kv.ts'
 import { fingerprint, listLocal, loadLocal, LOCAL_DIR, masterKey, saveLocal } from './local.ts'
 
 const HELP = `
 [AEGI 로컬 암호화 저장소]  저장 위치: ${LOCAL_DIR}
   npm run secret:local -- list                          로컬에 있는 이름과 갱신 시각
-  npm run secret:local -- pull <key>... | --all         KV 값을 암호문 그대로 로컬에 저장 (풀어서 지문만 확인)
-  npm run secret:local -- push <key>... [--overwrite]   로컬 암호문을 그대로 KV 에 올린다 (KV 에 있으면 --overwrite 없이는 멈춘다)
   npm run secret:local -- set <key>                     표준입력 값을 암호화해 저장 (명령 기록에 값이 남지 않게)
   npm run secret:local -- set-file <key> <filePath>     파일 내용을 암호화해 저장
   npm run secret:local -- check <key>...                풀어서 지문(SHA-256 앞 12자)만 출력
@@ -33,38 +30,6 @@ async function main() {
     if (!items.length) { console.log('로컬에 저장된 값이 없습니다.'); return }
     for (const i of items) console.log(`  - ${i.name}  ${i.updatedAt}`)
     console.log(`총 ${items.length}건`)
-    return
-  }
-
-  if (cmd === 'pull') {
-    const keys = args.includes('--all') ? (await listVaultSecretKeys()).filter(k => !k.startsWith('test/')) : names
-    if (!keys.length) throw new Error('사용법: npm run secret:local -- pull <key>... | --all')
-    let key: Buffer | null = null
-    try { key = masterKey() } catch { console.warn('[경고] 마스터 키가 없어 풀어 보는 확인은 건너뛴다') }
-    for (const k of keys) {
-      const payload = await getVaultSecret(k)
-      if (!payload) throw new Error(`KV 에 없는 키: ${k}`)
-      const check = key ? `지문 ${fingerprint(decrypt(payload, key))}` : '확인 안 함'
-      saveLocal(k, payload)
-      console.log(`가져옴: ${k}  ${check}`)
-    }
-    console.log(`성공: ${keys.length}건을 암호문 그대로 ${LOCAL_DIR} 에 저장했습니다.`)
-    return
-  }
-
-  if (cmd === 'push') {
-    if (!names.length) throw new Error('사용법: npm run secret:local -- push <key>... [--overwrite]')
-    const payloads = names.map(k => {
-      const p = loadLocal(k)
-      if (!p) throw new Error(`로컬에 없는 키: ${k}`)
-      return [k, p] as const
-    })
-    if (!args.includes('--overwrite')) {
-      const existing = new Set(await listVaultSecretKeys())
-      const clash = names.filter(k => existing.has(k))
-      if (clash.length) throw new Error(`KV 에 이미 있다: ${clash.join(', ')}. 덮어쓰려면 --overwrite. 아무것도 올리지 않았습니다`)
-    }
-    for (const [k, p] of payloads) { await putVaultSecret(k, p); console.log(`올림: ${k}`) }
     return
   }
 

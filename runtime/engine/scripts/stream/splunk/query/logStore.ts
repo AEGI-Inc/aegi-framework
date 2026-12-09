@@ -6,11 +6,11 @@ import { ROOT } from '../../../loader/target.ts'
 import { LOG_MIGRATIONS } from './logMigrations.ts'
 
 /**
- * D1 cache of Splunk event lookups (migrations/splunk-log). Splunk stays the source; rows here expire.
+ * SQLite cache of Splunk event lookups (migrations/splunk-log). Splunk stays the source; rows here expire.
  * Events are kept per provider and one-hour bucket of event time, so lookups for other objects or overlapping
  * periods reuse what was already read. A bucket is reused only while unexpired and read with the same graph snapshot.
  *
- * Writes are kept low for D1's daily row limit: a bucket that may still receive late events is checked again only for
+ * Writes are kept low to avoid redundant SQLite writes: a bucket that may still receive late events is checked again only for
  * events indexed after its watermark, and a stored event or link is rewritten only when its graph snapshot changed
  * (a link also when its rule_version changed, so a new link rule replaces rows written under the old one).
  * Event rows therefore keep their first expiry; cleanup keeps them while a live bucket or AI result still covers them.
@@ -26,7 +26,7 @@ export const INDEX_MARGIN_MS = 5 * 60_000
 const READ_GRACE_MS = 3600_000
 
 export interface SplResult { resultId: string; kind: 'rows' | 'events'; columns: string[]; rowCount: number; reasons: string[]; expiresAt: number }
-/** Result rows per stored chunk, well under D1's 2 MB row with redacted, shortened values. */
+/** Result rows per stored chunk, keeping stored rows compact with redacted, shortened values. */
 const ROWS_PER_CHUNK = 500
 
 export interface EventFilter { providers: string[]; fromMs: number; toMs: number; objectKeys: string[]; eventTypes: string[] }
@@ -188,7 +188,7 @@ export class LogStore {
     return rows.map(r => JSON.parse(r.body) as NormalizedEvent)
   }
 
-  /** Events by key, in the given order. Keys travel as one JSON parameter to stay under D1's 100 bindings. */
+  /** Events by key, in the given order. Keys travel as one JSON parameter to keep SQL bindings small. */
   async readByKeys(keys: string[]): Promise<NormalizedEvent[]> {
     if (!keys.length) return []
     const rows = await this.exec.query<{ origin_key: string; body: string }>(
@@ -211,7 +211,7 @@ function filterSql(f: EventFilter) {
 const upserts = (table: string, columns: string[], rows: unknown[][]) => insertStatements(table, columns, rows, D1_MAX_PARAMS, 'INSERT OR REPLACE')
 /**
  * Inserts new rows and rewrites a stored row only when it was written with another graph snapshot, or when `orWhen`
- * (an SQL condition on the stored row and `excluded`) holds. D1 counts no write for the rest.
+ * (an SQL condition on the stored row and `excluded`) holds, skipping redundant writes for unchanged rows.
  */
 const newOrRegraphed = (table: string, key: string, columns: string[], rows: unknown[][], orWhen?: string) => insertStatements(table, columns, rows, D1_MAX_PARAMS, 'INSERT',
   `ON CONFLICT(${key}) DO UPDATE SET ${columns.filter(c => c !== key).map(c => `${c} = excluded.${c}`).join(', ')} WHERE ${table}.graph_snapshot_id IS NOT excluded.graph_snapshot_id${orWhen ? ` OR ${orWhen}` : ''}`)

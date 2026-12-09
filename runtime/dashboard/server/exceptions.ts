@@ -30,7 +30,7 @@ import {
   type ThreatException,
 } from '../src/model/exception'
 
-/** D1 중 이 파일이 쓰는 부분 (Cloudflare D1Database 와 모양이 같다) */
+/** D1 과 같은 모양의 로컬 SQLite 인터페이스 */
 export interface D1Statement {
   bind(...values: unknown[]): D1Statement
   first<T = Record<string, unknown>>(): Promise<T | null>

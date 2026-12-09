@@ -1,5 +1,5 @@
 /**
- * 실측 데이터셋 API (계획서 D-15 재개정, 2026-09-27). 사이트 Worker `server/siteWorker.ts`(wrangler.site.jsonc)가 `/api/measured/*` 를 이리로 넘긴다.
+ * 실측 데이터셋 API. 로컬 서버(`runtime/src/server.ts`)가 `/api/measured/*` 를 이리로 넘긴다.
  *
  *   POST /api/measured/login    {"password": "..."} → 맞으면 서명한 세션 쿠키(12시간)
  *   POST /api/measured/logout   세션 쿠키 지우기
@@ -15,11 +15,8 @@
  *   GET·POST /api/measured/investigations  같은 세션으로 조사 보드(같은 D1) — server/investigations.ts
  *   GET  /api/measured/graph/…  같은 세션으로 D1 그래프와 Splunk Connector 이벤트 조회 — server/graph.ts
  *
- * 공개 번들에는 실측 데이터가 없다. 팀 공용 비밀번호를 KV(`auth/v1`)의 PBKDF2 해시와 대조한다 — 원문은 어디에도
- * 저장하지 않는다. 세션 쿠키는 KV 의 세션 비밀키로 HMAC 서명하고, 비밀번호와 세션 키를 함께 교체하면(docs/operations/measured-admin.md)
- * 비밀키도 바뀌어 기존 세션이 모두 끊긴다. KV 바인딩이나 인증 정보가 없으면 503 으로 닫힌다.
- * 무작위 비밀번호(스크립트가 만든다)를 전제로 시도 횟수 제한은 두지 않는다. Workers 무료 플랜 CPU 한도(10ms) 때문에
- * PBKDF2 반복은 로그인 때만, 번들은 파싱하지 않고 텍스트 그대로 내보낸다.
+ * 비밀번호를 메모리 인증 기록의 PBKDF2 해시와 대조한다 — 원문은 어디에도 저장하지 않는다.
+ * 로컬 서버(src/server.ts)가 원격 주소별 로그인 실패 횟수를 제한한다.
  */
 import { handleCredentials } from './credentials'
 import { handleHandling } from './handling'
@@ -36,7 +33,6 @@ import { handleExceptions, type D1Like } from './exceptions'
 import { handleGraphRequest } from './graph'
 import { bundleTextForSnapshot } from './snapshotBundle'
 import { isSnapshotTooLargeForBundle, viewBlastDetail, viewManifest, viewObjectDetail, viewPart } from './snapshotView'
-import { acceptsBrotli, readDatasetBrotli } from './datasetBrotli'
 import { createSplunkTransport, splunkMode, usesSplunk, type SplunkEnv } from './splunkTransport'
 import { D1Relay, type Relay } from './splunkRelay'
 import { logEventLinks, logEventsRead, logEventsStatus, logEventTool } from './logEvents'
@@ -62,15 +58,6 @@ export interface MeasuredEnv extends AssistantEnv, SplunkEnv {
   EXCEPTIONS_DB?: D1Like
   /** 그래프를 graph_head current 대신 이 스냅샷에서 읽는다(공개 데모). 없으면 current. server/snapshotGraph.ts withSnapshotPin */
   AEGI_GRAPH_SNAPSHOT_ID?: string
-  /**
-   * AI 호출 제한(Workers Rate Limiting 바인딩, wrangler.site.jsonc ratelimits). Worker 위치마다 함께 센다.
-   * handler.ts, chat.ts 의 isolate 안 제한은 그대로 두고 그 앞에서 한 번 더 막는다. 없으면 isolate 안 제한만 쓴다
-   */
-  AEGI_ASSISTANT_RATE_LIMITER?: RateLimiterLike
-}
-
-export interface RateLimiterLike {
-  limit(options: { key: string }): Promise<{ success: boolean }>
 }
 
 export interface HandlerDeps {
@@ -209,7 +196,6 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
     if (!(await signedIn(request, auth, now))) return json(401, { error: 'login_required' })
     if (!sameOriginJson(request, url)) return json(403, { error: 'bad_request_origin' })
     const client = request.headers.get('CF-Connecting-IP') || 'team'
-    if (!(await withinRateLimit(env.AEGI_ASSISTANT_RATE_LIMITER, client))) return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' })
     if (route === 'assistant/plan') return handleAssistantPlan(request, env, json, client, now, deps.assistant)
     // graph: chat steps run graph tools next to D1 when the browser sends its snapshot (runAssistantSteps).
     return handleAssistantChat(request, env, json, client, now, { ...deps.assistant, logs: await assistantLogs(request, env, auth, now, deps), graph: env.EXCEPTIONS_DB })
@@ -262,10 +248,6 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
       return json(413, { error: 'too_large', detail: '데이터가 커서 나눠 받는 화면 API(/api/measured/view/*)를 씁니다' })
     }
     const headers = { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', Vary: 'Accept-Encoding' }
-    // 미리 최고 압축해 둔 것이 있으면 그대로 보낸다(server/datasetBrotli.ts). Cloudflare 가 다시 압축하지 않게 manual
-    const brotli = acceptsBrotli(request) ? await readDatasetBrotli(kv, snapshotId) : null
-    // X-Dataset-Chars: 번들 글자 수. 공개 데모 첫 화면이 받기 진행률을 센다(main 의 src/data/datasetSession.ts)
-    if (brotli) return new Response(brotli.bytes, { status: 200, headers: { ...headers, 'Content-Encoding': 'br', ...(brotli.chars ? { 'X-Dataset-Chars': String(brotli.chars) } : {}) }, encodeBody: 'manual' } as ResponseInit)
     const bundle = await bundleTextForSnapshot(env.EXCEPTIONS_DB, snapshotId)
     if (!bundle) return json(404, { error: 'not_published' })
     return new Response(bundle, { status: 200, headers: { ...headers, 'X-Dataset-Chars': String(bundle.length) } })
@@ -273,12 +255,6 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
   const body = await kv.get(DATASET_KEY, 'text')
   if (!body) return json(404, { error: 'not_published' })
   return new Response(body, { status: 200, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' } })
-}
-
-/** 바인딩이 없거나 바인딩이 실패하면 통과시킨다. isolate 안 제한(handler.ts, chat.ts)이 뒤에 남아 있다 */
-async function withinRateLimit(limiter: RateLimiterLike | undefined, client: string): Promise<boolean> {
-  if (!limiter) return true
-  try { return (await limiter.limit({ key: `assistant:${client}` })).success } catch { return true }
 }
 
 /** Search principal: the signed session's hash, or for public demo access a hash of the client IP. null means no search. */
