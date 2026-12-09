@@ -6,27 +6,16 @@
 //   - 한 보유 주체 안의 간선은 grantsOf 순서, 사람 안의 보유 주체는 계정 순서, 소속 펴기(DFS) 순서로 센다
 //   - 같은 보유 주체가 계정 둘에 닿아도 둘째는 이미 넣은 대상이라 새 키를 만들지 않고 최댓값만 다시 합친다(순서, 값 그대로)
 //   - 역할에서 빠진 구성원을 거친 권한은 그 닿은 줄마다 다르다. 뺄 역할이 있으면 그 간선을 뺀 변형(Holder)을 따로 둔다(뺄 역할 묶음마다 하나, 사람이 나눠 쓴다)
-import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, grantUnsure, spreadOf, type DirectSource, type GrantView } from '../v2/engine/directAccess'
-import { get, mx, type Acc, type AccMap } from './access'
+import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, grantUnsure, spreadFresh, type DirectSource, type GrantView } from '../v2/engine/directAccess'
+import { Z, acc, get, mx, type Acc, type AccMap } from './access'
 
 /** 수준 비트 → [읽기, 쓰기(2)/관리(3)] */
-export const accOf = (bits: number): Acc => [bits & READ_BIT ? 1 : 0, bits & ADMIN_BIT ? 3 : bits & WRITE_BIT ? 2 : 0]
+export const accOf = (bits: number): Acc => acc(bits & READ_BIT ? 1 : 0, bits & ADMIN_BIT ? 3 : bits & WRITE_BIT ? 2 : 0)
 
-/** 권한 간선 하나가 신원에게 주는 수준. 수준 모르는 권한은 읽기, 테넌트에 걸린 수준 모르는 역할은 그 테넌트 소속 계정을 읽는다고 보지 않는다 */
-function reachOf(src: DirectSource, g: GrantView): [string, Acc][] {
-  const out: [string, Acc][] = []
-  for (const [t, r] of spreadOf(src, g)) {
-    if (!g.known && t !== g.to && src.isTenant(g.to) && src.objectClass(t) === 'account') continue
-    const bits = g.known ? r.bits : r.bits ? READ_BIT : 0
-    if (bits) out.push([t, accOf(bits)])
-  }
-  return out
-}
-
-/** 보유 주체(또는 그 변형) 하나의 직접 권한. 사람과 상관없어 한 번만 센다. scan(확정, 모름)과 all(reachOf)은 읽는 규칙이 달라 따로 센다. 시험이 둘 다 옛 계산과 견준다 */
+/** 보유 주체(또는 그 변형) 하나의 직접 권한. 사람과 상관없어 한 번만 센다. 확정/모름(scan)과 전체(all)는 읽는 규칙이 달라 따로 세지만 권한 간선마다 한 번 편 것으로 같이 센다(편 것은 붙잡지 않는다). 시험이 둘 다 옛 계산과 견준다 */
 export class Holder {
   private sureMap?: AccMap
-  private unknownSet?: Set<string>
+  private unknownSet?: ReadonlySet<string>
   private allMap?: AccMap
   /** key: 같은 보유 주체의 전체는 그 키, 변형은 키와 뺄 역할 번호 */
   constructor(private readonly src: DirectSource, readonly key: string, readonly grants: readonly GrantView[]) {}
@@ -41,30 +30,37 @@ export class Holder {
     if (!this.unknownSet) this.scan()
     return this.unknownSet!
   }
+  /** 확정과 모름 근거 전부 닿는 대상별 수준(수준 모르는 권한은 읽기). 신원 권한(identityGrant)과 게시 접근 표의 직접 권한 */
+  get all(): AccMap {
+    if (!this.allMap) this.scan()
+    return this.allMap!
+  }
   private scan() {
     const sure: AccMap = new Map()
     const unknown = new Set<string>()
+    // 확정 항목만 있으면 전체 표는 확정 표와 같은 값, 같은 차례라 한 표를 같이 쓴다. 모름 항목이 처음 나오면 그때까지 확정 표를 복사해 둘로 나눈다
+    let all: AccMap | undefined
     for (const g of this.grants) {
       const un = grantUnsure(g)
-      for (const [t, r] of spreadOf(this.src, g)) {
-        if (un) { unknown.add(t); continue }
-        if (r.reasons.length) { unknown.add(t); continue }
-        sure.set(t, mx(get(sure, t), accOf(r.bits)))
+      // 수준 모르는 권한은 읽기, 테넌트에 걸린 수준 모르는 역할은 그 테넌트 소속 계정을 읽는다고 보지 않는다
+      const tenantRole = !g.known && this.src.isTenant(g.to)
+      for (const [t, r] of spreadFresh(this.src, g)) {
+        if (un || r.reasons.length) {
+          unknown.add(t)
+          all ??= new Map(sure)
+        } else sure.set(t, mx(get(sure, t), accOf(r.bits)))
+        if (!all) continue
+        if (tenantRole && t !== g.to && this.src.objectClass(t) === 'account') continue
+        const bits = g.known ? r.bits : r.bits ? READ_BIT : 0
+        if (bits) all.set(t, mx(get(all, t), accOf(bits)))
       }
     }
     this.sureMap = sure
-    this.unknownSet = unknown
-  }
-  /** 확정과 모름 근거 전부 닿는 대상별 수준(수준 모르는 권한은 읽기). 신원 권한(identityGrant)과 게시 접근 표의 직접 권한 */
-  get all(): AccMap {
-    if (!this.allMap) {
-      const m: AccMap = new Map()
-      for (const g of this.grants) for (const [t, l] of reachOf(this.src, g)) m.set(t, mx(get(m, t), l))
-      this.allMap = m
-    }
-    return this.allMap
+    this.unknownSet = unknown.size ? unknown : NONE
+    this.allMap = all ?? sure
   }
 }
+const NONE: ReadonlySet<string> = new Set()
 
 /** 사람(신원)의 계정 하나가 소속으로 닿은 보유 주체 하나. 닿은 차례대로 둔다 */
 export interface Contrib {
@@ -207,6 +203,15 @@ export class Direct {
     }
     return m
   }
+  /** reach() 표의 대상 하나 값(없으면 Z). 표를 만들지 않는다 */
+  reachAt(t: string): Acc {
+    let r: Acc = Z
+    for (const { holder } of this.contribs) {
+      const a = holder.all.get(t)
+      if (a) r = mx(r, a)
+    }
+    return r
+  }
   /** 확정 수준 표를 새로 만든다(대상은 처음 닿은 차례) */
   build(): AccMap {
     const m: AccMap = new Map()
@@ -220,6 +225,24 @@ export class Direct {
       }
     }
     return m
+  }
+  /** 닿은 보유 주체(같은 것은 한 번). build 가 합치는 차례 */
+  holders(): Holder[] {
+    const seen = new Set<Holder>()
+    for (const { holder } of this.contribs) seen.add(holder)
+    return [...seen]
+  }
+  /** 확정 수준 표의 항목 수가 n 보다 작은가. 표를 펴지 않고 보유 주체 크기의 합(항목 수 위쪽)과 최댓값(아래쪽)으로 가리고, 못 가릴 때만 표를 펴서 센다. table().size < n 과 같은 답 */
+  sizeBelow(n: number): boolean {
+    const hit = this.hd.mats.peek(this)
+    if (hit) return hit.size < n
+    let sum = 0
+    for (const h of this.holders()) {
+      const k = h.sure.size
+      if (k >= n) return false
+      sum += k
+    }
+    return sum < n || this.table().size < n
   }
   /** 확정 수준 표. 보관소에 있으면 그것, 없으면 대상 하나는 보유 주체에서 바로 센다(자주 물으면 보관소에 편다) */
   table(): AccMap { return this.hd.mats.get(this) }
@@ -247,7 +270,7 @@ export class Direct {
  * 예전 Map 과 같은 값, 같은 순회 순서. 읽기 전용
  */
 export class SureView extends Map<string, Acc> {
-  constructor(private readonly d: Direct) { super() }
+  constructor(readonly d: Direct) { super() }
   override get(k: string): Acc | undefined { return this.d.levelAt(k) }
   override has(k: string): boolean { return this.d.hasAt(k) }
   override get size(): number { return this.d.table().size }
@@ -261,6 +284,29 @@ export class SureView extends Map<string, Acc> {
   override set(): never { throw new Error('읽기 전용 표') }
   override delete(): never { throw new Error('읽기 전용 표') }
   override clear(): never { throw new Error('읽기 전용 표') }
+}
+
+/** m.size < n. 확정 직접 권한 표(SureView)는 표를 펴지 않고 가린다 */
+export const sizeBelow = (m: AccMap, n: number): boolean => (m instanceof SureView ? m.d.sizeBelow(n) : m.size < n)
+
+/**
+ * 확정 수준이 쓰기 이상인 대상 가운데 keys 에 있는 것마다 fn 을 부른다(같은 대상을 여러 번 불러도 된다). 표 전체를 펴 보지 않고 보유 주체에서 바로 본다.
+ * 사람 표 값은 보유 주체 값의 최댓값이라 어느 보유 주체든 쓰기 이상이면 표도 쓰기 이상이다. 항목 적은 쪽을 훑는다
+ */
+export function eachSureWriter(m: AccMap, keys: ReadonlyMap<string, unknown>, fn: (t: string) => void): void {
+  if (!(m instanceof SureView)) {
+    if (m.size < keys.size) { for (const [t, l] of m) if (l[1] >= 2 && keys.has(t)) fn(t) }
+    else for (const t of keys.keys()) if (get(m, t)[1] >= 2) fn(t)
+    return
+  }
+  const hs = m.d.holders()
+  let sum = 0
+  for (const h of hs) sum += h.sure.size
+  if (sum < keys.size) {
+    for (const h of hs) for (const [t, l] of h.sure) if (l[1] >= 2 && keys.has(t)) fn(t)
+  } else {
+    for (const t of keys.keys()) for (const h of hs) if ((h.sure.get(t)?.[1] ?? 0) >= 2) { fn(t); break }
+  }
 }
 
 /**

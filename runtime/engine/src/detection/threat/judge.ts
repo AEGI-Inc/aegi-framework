@@ -6,7 +6,7 @@ import type { EdgeName } from './vocabulary'
 import type { AccessGain, AccessLevel, ExcludedReason, HopRef } from './contract'
 import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, grantUnsure, spreadOf, type DirectLevel, type DirectSource, type GrantView, type ObjectClass } from '../v2/engine/directAccess'
 import { EVERYONE } from '../v2/engine/relationEffects'
-import { L, Z, eq, get, mx, type Acc, type AccMap } from './access'
+import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
 import { HolderDirect, HolderIndex, accOf, type Direct } from './holderDirect'
 import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
@@ -525,6 +525,11 @@ export class Index {
     }
     return m
   }
+  /** identityGrant(identity) 의 대상 하나 값. 표를 이미 폈으면 그것, 아니면 표를 펴지 않고 보유 주체에서 바로 센다(대상 하나만 묻는 쪽이 신원마다 표를 쌓지 않게). 같은 값 */
+  identityAt(identity: string, t: string): Acc {
+    const m = this.grantCache.get(identity)
+    return m ? get(m, t) : this.direct(identity).reachAt(t)
+  }
   private readonly foreignCache = new Map<string, Set<string>>()
   /**
    * 신원과 다른 SaaS 의 주체가 받은 권한으로만 닿는 대상(다른 SaaS 그룹, 주체에 소속돼 닿은 것). 신원 자신이나 같은 SaaS 주체가 받은 권한으로도
@@ -919,14 +924,14 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
 
   /** 승인 범위(승인 목록에 있는 조직 밖 사람의 기준선). 승인은 읽기만 가린다(사례 N20, 2026-11-18 결정) */
-  const APPROVED_SCOPE: Acc = [1, 0]
+  const APPROVED_SCOPE: Acc = acc(1, 0)
   const allowedOf = (p: string): Acc => (accountsOf(p).some(k => node(k)!.approved !== undefined) ? APPROVED_SCOPE : Z)
   /**
    * 조직 밖 사람의 직접 공유(누구나 공유를 뺀 확정 직접 권한). 읽기 없는 게시도 넣는다(쓰기 차원의 유형만).
    * 누구나 노드의 읽기 없는 게시(공개 폼 응답)는 넣지 않는다(2026-11-18 결정)
    */
   const shareOf = (p: string, t: string): Acc => { const s = get(Dself.get(p), t); return p === EVERYONE && s[0] < 1 ? Z : s }
-  const lower = (a: Acc, b: Acc): Acc => [Math.min(a[0], b[0]), Math.min(a[1], b[1])]
+  const lower = mn
   /**
    * Access Gap 대상 분류. 본인 객체(같은 사람 계정에 딸린 객체, 1절), 조직 밖 객체, 분류 없는 노드는 대상이 아니다.
    * 계정과 그룹, 신원은 제어 객체(규칙 3). 다른 사람 계정도 제어 객체지만 읽기는 프로필 내용(profile). 같은 사람 계정은 뺀다.
@@ -1062,7 +1067,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     const { t } = g
     const got = mx(g.share, der)
     const { sR, sW, fR, fW } = srcOf(g, fl, der)
-    const sh: Acc = [sR ? g.share[0] : 0, sW ? g.share[1] : 0]
+    const sh = acc(sR ? g.share[0] : 0, sW ? g.share[1] : 0)
     const at = { base: g.base, dl: g.held, sure }
     const rRow: Row = { t, ty: tyR, f: new Set(fR), dim: 'r', got: [got[0], 0], sh: [sh[0], 0], ...at, st: stepOf(fR) }
     const wRow: Row = { t, ty: tyW, f: new Set(fW), dim: 'w', got: [0, got[1]], sh: [0, sh[1]], ...at, st: stepOf(fW) }
@@ -1377,7 +1382,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       v = Z
       for (const gv of tenantGrants) {
         const r = spreadOf(ix.src, gv).get(x)
-        if (r?.bits) v = mx(v, gv.known ? accOf(r.bits) : [1, 0])
+        if (r?.bits) v = mx(v, gv.known ? accOf(r.bits) : L.read)
       }
       tenantAtMemo.set(x, v)
     }
@@ -1631,7 +1636,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     // 계정이 하나면 바로 그 계정. 여럿일 때만 계정마다 권한을 펼친다(테넌트 전체 권한이 있으면 비싸다)
     if (flags.includes('직접 공유')) {
       const accts = accountsOf(th.p)
-      const from = accts.length > 1 ? accts.find(k => get(ix.identityGrant(k), th.t)[0] >= 1) ?? th.p : accts[0] ?? th.p
+      const from = accts.length > 1 ? accts.find(k => ix.identityAt(k, th.t)[0] >= 1) ?? th.p : accts[0] ?? th.p
       return { hops: [{ kind: '권한', from, to: th.t }] }
     }
     if (!th.st) return { hops: [{ kind: '권한', from: point, to: th.t }] }
@@ -1894,7 +1899,7 @@ function autoDerivedAt(ix: Index, account: string, cap: 'read' | 'write' | 'admi
   let best: DerivedAnswer | undefined
   for (const r of ix.outOf('실행 신원', account)) {
     if (!isFixed(r)) continue
-    const has = get(ix.identityGrant(r.to), t)[d] >= lim
+    const has = ix.identityAt(r.to, t)[d] >= lim
     if (!has && !ix.direct(r.to).unknownAt(t)) continue
     const sure = has && !r.chainUnsure?.length && get(ix.direct(r.to).sure, t)[d] >= lim
     if (best && (best.sure || !sure)) continue

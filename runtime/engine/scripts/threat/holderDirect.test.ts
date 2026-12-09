@@ -2,9 +2,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Index, judge, type JudgeGraph } from '../../src/detection/threat/judge'
-import { MatCache, accOf } from '../../src/detection/threat/holderDirect'
+import { MatCache, accOf, eachSureWriter, sizeBelow } from '../../src/detection/threat/holderDirect'
 import { READ, grantUnsure, reachedGrants, spreadOf, type GrantView } from '../../src/detection/v2/engine/directAccess'
-import { Z, get, mx, type Acc, type AccMap } from '../../src/detection/threat/access'
+import { Z, acc, get, mn, mx, type Acc, type AccMap } from '../../src/detection/threat/access'
 
 /** 옛 계산(HEAD 의 Index.direct, directReach, directAccountsAt): 권한 간선마다 편다 */
 function reference(ix: Index, key: string, accounts: string[]) {
@@ -75,6 +75,20 @@ function assertSame(g: JudgeGraph, people: Record<string, string[]>, label = '')
       assert.deepEqual(ix.directAccountsAt(`person~${p}`, accounts, t), ref.accountsAt(t), `${label} ${p} 계정 ${t}`)
     }
     assert.deepEqual(entries(ix.directReach(`person~${p}`, accounts)), entries(ref.all), `${label} ${p} 닿는 전부`)
+  }
+  // 표를 펴기 전 물어도 같은 답: 항목 수 비교(sizeBelow), 쓰기 이상 대상 훑기(eachSureWriter), 신원 권한 한 칸(identityAt)
+  for (const [p, accounts] of Object.entries(people)) {
+    const key = `person~${p}`
+    const ref = reference(ix, key, accounts)
+    const keys = new Map(nodes.filter((_, i) => i % 2 === 0).map(k => [k, 1]))
+    const want = nodes.filter(k => keys.has(k) && (ref.sure.get(k)?.[1] ?? 0) >= 2)
+    for (let n = 0; n <= ref.sure.size + 2; n++) assert.equal(sizeBelow(new Index(g).direct(key, accounts).sure, n), ref.sure.size < n, `${label} ${p} sizeBelow ${n}`)
+    const got = new Set<string>()
+    eachSureWriter(new Index(g).direct(key, accounts).sure, keys, t => got.add(t))
+    assert.deepEqual([...got].sort(), want.sort(), `${label} ${p} 쓰기 이상`)
+    const cold = new Index(g)
+    cold.direct(key, accounts)
+    for (const t of nodes) assert.deepEqual(cold.identityAt(key, t).slice(), get(ref.all, t).slice(), `${label} ${p} 신원 권한 ${t}`)
   }
   // 다른 SaaS 주체가 받은 권한으로만 닿는 대상: 노드 키(계정 하나)마다 값, 순서 그대로
   for (const k of nodes) {
@@ -278,5 +292,20 @@ test('대상별 직접 수준 역색인(HolderIndex)은 사람 표의 대상 값
       // 사람 키는 정렬 순서와 P 순서가 같다. 조직 밖 누구나 노드의 직접 공유는 승인 범위로 깎여 빠진다
       assert.deepEqual(got.filter(p => p !== '@everyone'), want.filter(p => p !== '@everyone'), `seed ${seed} ${t}`)
     }
+  }
+})
+
+test('수준 쌍은 같은 값이면 얼린 한 배열을 같이 쓴다. mx, mn, accOf 도 같다', () => {
+  assert.equal(acc(1, 2), acc(1, 2))
+  assert.equal(Z, acc(0, 0))
+  assert.equal(accOf(READ), acc(1, 0))
+  assert.equal(mx(acc(1, 0), acc(0, 3)), acc(1, 3))
+  assert.equal(mn(acc(1, 3), acc(0, 2)), acc(0, 2))
+  assert.equal(mx(acc(1, 3), acc(0, 2)), acc(1, 3))
+  assert.ok(Object.isFrozen(acc(1, 2)))
+  assert.deepEqual(acc(5, 9).slice(), [5, 9])
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++) {
+    assert.deepEqual(mx(acc(a, b), acc(c, d)).slice(), [Math.max(a, c), Math.max(b, d)])
+    assert.deepEqual(mn(acc(a, b), acc(c, d)).slice(), [Math.min(a, c), Math.min(b, d)])
   }
 })

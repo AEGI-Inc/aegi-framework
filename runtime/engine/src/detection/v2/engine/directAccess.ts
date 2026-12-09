@@ -216,14 +216,27 @@ export interface DirectSource {
   grantAt(g: GrantView, x: string, level: DirectLevel, limit: number): { reasons: string[] } | undefined
 }
 
-type Spread = Map<string, { bits: number; reasons: string[] }>
+type SpreadAt = { readonly bits: number; readonly reasons: readonly string[] }
+type Spread = Map<string, SpreadAt>
 const spreadMemo = new WeakMap<DirectSource, Map<string, Spread>>()
+// 근거 없는 칸은 비트마다 얼린 객체 하나를 같이 쓴다(칸은 고치지 않는다). 칸마다 객체와 빈 배열을 새로 만들지 않게
+const NO_REASONS: readonly string[] = Object.freeze([])
+const PLAIN: readonly SpreadAt[] = Array.from({ length: 8 }, (_, bits) => Object.freeze({ bits, reasons: NO_REASONS }))
 
 /** 권한 간선 하나가 아래로 내려가 닿는 대상과 비트. 사람과 상관없어 간선마다 한 번만 편다 */
 export function spreadOf(src: DirectSource, g: GrantView): Spread {
   let memo = spreadMemo.get(src)
   if (!memo) spreadMemo.set(src, (memo = new Map()))
   const hit = memo.get(g.id)
+  if (hit) return hit
+  const out = spreadFresh(src, g)
+  memo.set(g.id, out)
+  return out
+}
+
+/** spreadOf 와 같은 값. 이미 펴 둔 것이 있으면 그것, 없으면 새로 펴고 붙잡지 않는다(한 번 읽고 버리는 쪽, holderDirect.ts Holder) */
+export function spreadFresh(src: DirectSource, g: GrantView): Spread {
+  const hit = spreadMemo.get(src)?.get(g.id)
   if (hit) return hit
   const out: Spread = new Map()
   const root = g.to
@@ -252,7 +265,9 @@ export function spreadOf(src: DirectSource, g: GrantView): Spread {
       }
       if (bits) {
         const had = out.get(x)
-        out.set(x, { bits: (had?.bits ?? 0) | bits, reasons: [...new Set([...(had?.reasons ?? []), ...reasons])] })
+        const all = (had?.bits ?? 0) | bits
+        const why = had?.reasons.length || reasons.size ? [...new Set([...(had?.reasons ?? []), ...reasons])] : undefined
+        out.set(x, why ? { bits: all, reasons: why } : PLAIN[all] ?? { bits: all, reasons: NO_REASONS })
       }
     }
     const p = src.provider(x)
@@ -263,7 +278,6 @@ export function spreadOf(src: DirectSource, g: GrantView): Spread {
     }
     if (src.isTenant(x)) for (const a of src.tenantAccounts(x)) st.push([a.account, lim])
   }
-  memo.set(g.id, out)
   return out
 }
 

@@ -12,7 +12,8 @@
 // 빌린 수준을 넣은 사람만 작업 목록을 다시 돈다.
 // 실행 신원 권한은 사람과 상관없어 간선마다 한 번 센다. 같은 이유 묶음은 판정 한 번 안에서 한 벌을 같이 쓴다
 import type { Hop, Index, JudgeEdge, JudgeGraph, Lent } from './judge'
-import { L, Z, eq, get, mn, mx, type Acc, type AccMap } from './access'
+import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
+import { eachSureWriter, sizeBelow } from './holderDirect'
 
 export const CALLERS_UNKNOWN = '호출자 모름'
 export const RESULT_UNKNOWN = '결과 반환 모름'
@@ -165,7 +166,7 @@ function putInto(tb: Tables, t: string, l: Acc, flags: Set<string>, rose?: (t: s
   if (l[0] > 0 && l[0] >= old[0] && setFlags(tb.fl.r, t, old[0], l[0], flags, meta)) chg = true
   if (l[1] > 0 && l[1] >= old[1] && setFlags(tb.fl.w, t, old[1], l[1], flags, meta)) chg = true
   if (l[0] > old[0] || l[1] > old[1]) {
-    tb.dv.set(t, [Math.max(old[0], l[0]), Math.max(old[1], l[1])])
+    tb.dv.set(t, mx(old, l))
     rose?.(t, old, l, meta, false)
     chg = true
   }
@@ -174,17 +175,13 @@ function putInto(tb: Tables, t: string, l: Acc, flags: Set<string>, rose?: (t: s
     if (l[0] > 0 && l[0] >= olds[0]) setFlags(tb.fls.r, t, olds[0], l[0], flags, meta)
     if (l[1] > 0 && l[1] >= olds[1]) setFlags(tb.fls.w, t, olds[1], l[1], flags, meta)
     if (l[0] > olds[0] || l[1] > olds[1]) {
-      tb.dvs.set(t, [Math.max(olds[0], l[0]), Math.max(olds[1], l[1])])
+      tb.dvs.set(t, mx(olds, l))
       rose?.(t, olds, l, meta, true)
       chg = true
     }
   }
   return chg
 }
-
-/** 묶음이 넣는 수준은 읽기 0~1, 쓰기 0~3 이라 같은 값은 한 배열을 같이 쓴다(수준 배열은 고치지 않고 새로 만든다) */
-const ACC: Acc[][] = [0, 1, 2, 3].map(a => [0, 1, 2, 3].map(b => [a, b] as Acc))
-const acc = (a: number, b: number): Acc => ACC[a]?.[b] ?? [a, b]
 
 /**
  * 실행 신원 권한 표 하나를 같은 이유로 넣은 것(묶음). 사람마다 대상마다 넣지 않고 표 참조로 쥔다(2026-11-18, #443 설계 2b).
@@ -756,8 +753,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     TRAIL.set(p, trail)
     // 직접 권한으로 고칠 수 있는 차용 자동화. 둘 가운데 작은 쪽을 훑는다
-    if (Dp.size < editors.size) { for (const [t, l] of Dp) if (l[1] >= 2) editors.get(t)?.add(p) }
-    else for (const [a, who] of editors) if (get(Dp, a)[1] >= 2) who.add(p)
+    eachSureWriter(Dp, editors, a => editors.get(a)!.add(p))
     /** 수준이 old 에서 l 로 오를 때 처음 넘은 조건마다 그 단계를 남긴다 */
     const mark = (to: [Map<string, Step>, Map<string, Step>, Map<string, Step>], t: string, old: Acc, l: Acc, st: Step) => {
       if (old[0] < 1 && l[0] >= 1) to[0].set(t, st)
@@ -933,7 +929,7 @@ export function derivedAccess(input: DerivedInput): Derived {
 
     // 처음에 볼 노드: 계정이 소속으로 닿는 곳과 직접 권한이 닿는 곳 가운데 파생 간선이 걸린 것
     for (const x of mem) touch(x)
-    if (Dp.size < live.size) { for (const x of Dp.keys()) touch(x) } else for (const x of live) if (Dp.has(x)) touch(x)
+    if (sizeBelow(Dp, live.size)) { for (const x of Dp.keys()) touch(x) } else for (const x of live) if (Dp.has(x)) touch(x)
     const run = () => {
       while (queue.length) {
         const x = queue.pop()!
@@ -1107,6 +1103,9 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     if (changed) for (const s of people.values()) s.run()
   }
+  // 사람마다 다 펴서 끝났다. 신원 권한을 가른 것(신원마다 표 셋)과 범위로 거른 표는 더 쓰지 않는다. idgrant 를 나중에 물으면 같은 값을 다시 센다
+  splitMemo.clear()
+  grantMemo.clear()
 
   /**
    * 접속자 권한 차용 자동화 a 를 부르면 대상 t 에 차원 d 를 lim 이상 빌려 주는 사람. 빌려 주는 수준표(lend)를 부르는 사람마다 펴서 본다.
@@ -1140,7 +1139,7 @@ export function derivedAccess(input: DerivedInput): Derived {
         const own = Dself.get(q)
         if (!own || get(lentOf(b, q, own), t)[who.d] < who.lim) continue
         const accts = accountsOf(q).filter(k => node(k)?.provider === provider)
-        const account = accts.find(k => get(ix.identityGrant(k), t)[who.d] >= who.lim) ?? accts[0] ?? q
+        const account = accts.find(k => ix.identityAt(k, t)[who.d] >= who.lim) ?? accts[0] ?? q
         all.push({ person: q, account, sure: !(people.get(q)?.callWhy(a) ?? NONE).length })
       }
       lenderMemo.set(key, all)
@@ -1201,7 +1200,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (acct.includes(x)) return [{ kind: '소속', from: x, to: x }]
     const m = memberChain(p, x)
     if (m) return m
-    const k = acct.find(a => get(ix.identityGrant(a), x)[d] >= lim) ?? acct.find(a => !eq(get(ix.identityGrant(a), x), Z)) ?? p
+    const k = acct.find(a => ix.identityAt(a, x)[d] >= lim) ?? acct.find(a => !eq(ix.identityAt(a, x), Z)) ?? p
     return [{ kind: '권한', from: k, to: x, need: needOf(d, lim) }]
   }
   /** 사람 계정에서 소속 주체 x 까지. x 가 계정이면 간선 없음 */
