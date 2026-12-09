@@ -161,7 +161,7 @@ test('6. collectAndPublish: 첫 SaaS가 time_limit로 끝나도 받은 데까지
   assert.equal(tlWarnings.length, 1)
   assert.match(
     tlWarnings[0]!,
-    /^경고: okta 설정 수집 시간 상한 120분에 도달했습니다\. 끝난 호출 3\/\d+개, 일부만 받은 호출 2개는 받은 데까지 게시하고 다음 수집에서 이어 받습니다 \(기본값\. AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA 로 바꾸거나 0 으로 끕니다\)$/,
+    /^경고: okta 설정 수집 시간 상한 120분에 도달했습니다\. 끝난 호출 3\/\d+개\(일부만 받은 호출 2개 포함\)는 받은 데까지 게시하고, 다음 수집에서 이어 받습니다 \(기본값\. AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA 로 바꾸거나 0 으로 끕니다\)$/,
   )
 })
 
@@ -224,4 +224,80 @@ test('7. 수집기 인자: 설정 없음이면 --deadline 과 --time-limit-minut
     assert.equal(args.includes('--deadline'), false)
     assert.equal(args.includes('--time-limit-minutes'), false)
   }
+})
+
+/** okta 하나를 time_limit 로 끝내는 수집을 돌리고 시간 상한 경고 줄을 돌려준다. calls 는 실행 기록에 들어갈 호출 기록 */
+async function timeLimitWarning(calls: Array<{ completeness: string; reasons: string[]; pages: number }>, opts: { resume?: boolean; env?: Record<string, string> } = {}): Promise<string[]> {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR } = await import('../src/paths.ts')
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const logs: string[] = []
+  let seq = 0
+  await collectAndPublish(fakeLocal, {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    ...(opts.env ?? {}),
+  }, m => logs.push(m), {
+    only: 'okta',
+    resume: opts.resume,
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const ids = args[args.indexOf('--calls') + 1]!.split(',')
+        seq++
+        const runId = `run-tl-count-${seq}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        if (seq === 1) {
+          const recs = calls.map((c, i) => ({ provider: p, call_id: ids[i] ?? `OK-X${i}`, record_count: c.pages, notes: [], ...c }))
+          for (const r of recs) if (r.pages > 0) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${r.call_id}-0001.json`), JSON.stringify({ provider: p, call_id: r.call_id }))
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({ run_id: runId, started_at: '2026-12-08T00:00:00Z', finished_at: '2026-12-08T02:00:00Z', ended: 'time_limit', calls: recs }))
+          return
+        }
+        for (const c of ids) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ provider: p, call_id: c }))
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({ run_id: runId, started_at: '2026-12-08T02:00:00Z', finished_at: '2026-12-08T02:01:00Z', ended: 'complete', calls: ids.map(c => ({ provider: p, call_id: c, completeness: 'full', pages: 1, record_count: 1, reasons: [], notes: [] })) }))
+      },
+      normalizeAndPublish: async (_l, _r, runId) => ({ snapshotId: `snap-${runId}`, reused: false, findings: 0, accessGaps: 0, blast: 0 }),
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+  return logs.filter(l => l.includes('시간 상한') && l.includes('도달했습니다'))
+}
+
+test('8. 시간 상한 경고: 시작하지 못한 호출(skipped, time_limit 사유)은 「일부만 받은 호출」로 세지 않고 따로 센다', async () => {
+  // 실측(합성 Okta, 상한 1분): full 2, OK-03 partial 1, 나머지 110 은 skipped 이고 사유가 time_limit:1 이었다
+  const tl = ['time_limit:120']
+  const warnings = await timeLimitWarning([
+    { completeness: 'full', reasons: [], pages: 1 },
+    { completeness: 'full', reasons: [], pages: 1 },
+    { completeness: 'partial', reasons: tl, pages: 3 },
+    { completeness: 'skipped', reasons: tl, pages: 0 },
+    { completeness: 'skipped', reasons: tl, pages: 0 },
+    { completeness: 'skipped', reasons: tl, pages: 0 },
+  ])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0]!, /끝난 호출 3\/\d+개\(일부만 받은 호출 1개 포함\)는 받은 데까지 게시하고, 시작하지 못한 호출 3개와 함께 다음 수집에서 이어 받습니다/)
+  assert.doesNotMatch(warnings[0]!, /일부만 받은 호출 4개/)
+})
+
+test('9. 시간 상한 경고: 이어 받기가 꺼져 있으면(--no-resume, AEGI_COLLECT_RESUME_HOURS=0) 이어 받는다고 말하지 않는다', async () => {
+  const tl = ['time_limit:120']
+  const calls = [
+    { completeness: 'full', reasons: [], pages: 1 },
+    { completeness: 'partial', reasons: tl, pages: 3 },
+    { completeness: 'skipped', reasons: tl, pages: 0 },
+  ]
+  for (const opts of [{ resume: false }, { env: { AEGI_COLLECT_RESUME_HOURS: '0' } }]) {
+    const warnings = await timeLimitWarning(calls, opts)
+    assert.equal(warnings.length, 1)
+    assert.doesNotMatch(warnings[0]!, /이어 받습니다/)
+    assert.match(warnings[0]!, /이어 받기가 꺼져 있어 다음 수집은 이 SaaS 를 처음부터 다시 받습니다/)
+  }
+  const on = await timeLimitWarning(calls, { env: { AEGI_COLLECT_RESUME_HOURS: '72' } })
+  assert.match(on[0]!, /다음 수집에서 이어 받습니다/)
 })

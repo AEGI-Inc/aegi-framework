@@ -659,12 +659,22 @@ export async function collectAndPublish(
         log(`경고: ${p} 수집이 비정상 종료됐습니다. 끝난 호출 ${doneCount}개는 게시합니다`)
       }
       if (pRun.ended === 'time_limit') {
-        const partialTimeLimitCount = pRun.calls.filter(c => c.reasons?.some(r => r.startsWith('time_limit:'))).length
+        // 시간 상한에 걸리면 받던 호출은 partial, 시작하지 못한 호출은 skipped 로 남고 둘 다 time_limit 사유가 붙는다
+        const byTimeLimit = (c: RunRecord['calls'][number]) => Boolean(c.reasons?.some(r => r.startsWith('time_limit:')))
+        const partialTimeLimitCount = pRun.calls.filter(c => c.completeness === 'partial' && byTimeLimit(c)).length
+        const notStartedCount = pRun.calls.filter(c => c.completeness === 'skipped' && byTimeLimit(c)).length
         const limitMinutes = timeLimit?.minutes ?? DEFAULT_COLLECT_TIME_LIMIT_MINUTES
         const defaultSuffix = timeLimit?.source === 'default'
           ? ` (기본값. AEGI_COLLECT_TIME_LIMIT_MINUTES_${p.toUpperCase()} 로 바꾸거나 0 으로 끕니다)`
           : ''
-        log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. 끝난 호출 ${doneCount}/${pCalls.length}개, 일부만 받은 호출 ${partialTimeLimitCount}개는 받은 데까지 게시하고 다음 수집에서 이어 받습니다${defaultSuffix}`)
+        // 수집기(run.ts)와 같은 순서로 읽는다: 프로세스 환경 → .env
+        const resumeHours = Number(process.env.AEGI_COLLECT_RESUME_HOURS ?? effectiveEnv.AEGI_COLLECT_RESUME_HOURS ?? '72')
+        const resumeOff = opts.resume === false || (Number.isFinite(resumeHours) && resumeHours <= 0)
+        const done = `끝난 호출 ${doneCount}/${pCalls.length}개${partialTimeLimitCount ? `(일부만 받은 호출 ${partialTimeLimitCount}개 포함)` : ''}는 받은 데까지 게시하고`
+        const rest = resumeOff
+          ? `, 이어 받기가 꺼져 있어 다음 수집은 이 SaaS 를 처음부터 다시 받습니다${notStartedCount ? `(시작하지 못한 호출 ${notStartedCount}개)` : ''}`
+          : `, ${notStartedCount ? `시작하지 못한 호출 ${notStartedCount}개와 함께 ` : ''}다음 수집에서 이어 받습니다`
+        log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. ${done}${rest}${defaultSuffix}`)
       }
       if (doneCount === 0) {
         if (isSoftStopped() || pRun.ended === 'stopped') {
