@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, RefreshCw, Square, TriangleAlert, X, Zap } from 'lucide-react'
 import ProviderLogo from '../ProviderLogo'
 import { providerLogoId } from '../findings/providers'
-import { failedPublishLines, type FailedPublishEntry } from './collectProgress'
+import { failedPublishLines, timeLimitedLines, type FailedPublishEntry, type TimeLimitedEntry } from './collectProgress'
 
 const COLLECT_ENDPOINT = '/__aegi/collect'
 const COLLECT_CANCEL_ENDPOINT = '/__aegi/collect-cancel'
@@ -27,6 +27,7 @@ export interface LiveCollectStatus {
     accessGaps?: number
     blast?: number
     failedProviders?: FailedPublishEntry[]
+    timeLimitedProviders?: TimeLimitedEntry[]
   } | null
   error?: string | null
 }
@@ -86,6 +87,10 @@ export default function LiveCollectionModal({
   const [elapsedSec, setElapsedSec] = useState<number>(0)
   const [isStarting, setIsStarting] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  // 중지를 누른 단계. 수집 중이면 받은 데까지 게시(publish), 정규화 중이면 이번 단계는 게시하지 않음(discard)
+  const [stopKind, setStopKind] = useState<'publish' | 'discard' | null>(null)
+  // 「처음부터 다시 받기」: 켜면 이어 받기 없이 모두 새로 받는다(서버에 resume:false)
+  const [fromScratch, setFromScratch] = useState(false)
   const [hasStarted, setHasStarted] = useState(false)
   const [statusLoaded, setStatusLoaded] = useState(false)
   const [selectedProvider, setSelectedProvider] = useState<string | null | undefined>(targetProvider)
@@ -213,8 +218,10 @@ export default function LiveCollectionModal({
     setSelectedProvider(normalizedProvider)
     setIsStarting(true)
     try {
-      const payload: Record<string, string> = {}
+      const payload: Record<string, string | boolean> = {}
       if (normalizedProvider) payload.provider = normalizedProvider
+      if (fromScratch) payload.resume = false
+      setStopKind(null)
       const res = await fetch(COLLECT_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -248,7 +255,12 @@ export default function LiveCollectionModal({
   }
 
   const cancelCollect = async () => {
-    if (!window.confirm('진행 중인 수집을 중지할까요? 중단된 수집 기록은 다음 분석에 합쳐지지 않습니다.')) return
+    const kind = status.phase === 'normalizing' ? 'discard' : 'publish'
+    const question = kind === 'discard'
+      ? '지금은 정규화 중입니다. 중지하면 이번 단계 결과는 게시하지 않습니다(앞서 게시한 결과는 그대로 남습니다). 중지할까요?'
+      : '수집을 중지할까요? 지금까지 받은 데이터를 게시하고 멈춥니다(멈춘 SaaS 는 끝난 호출까지). 다음 수집은 받은 데부터 이어 받습니다.'
+    if (!window.confirm(question)) return
+    setStopKind(kind)
     setIsCancelling(true)
     try {
       const res = await fetch(COLLECT_CANCEL_ENDPOINT, { method: 'POST' })
@@ -285,6 +297,18 @@ export default function LiveCollectionModal({
   const isCancelled = status.state === 'cancelled'
   const failedLines = failedPublishLines(status.result?.failedProviders, p => PROVIDER_NAMES[p] || p)
   const hasFailedPublish = (isDone || isCancelled) && failedLines.length > 0
+  const limitedLines = timeLimitedLines(status.result?.timeLimitedProviders, p => PROVIDER_NAMES[p] || p)
+  const hasTimeLimited = (isDone || isCancelled) && limitedLines.length > 0
+  const resumeNote = '다음 수집은 받은 데부터 이어 받습니다(「처음부터 다시 받기」를 켜면 처음부터).'
+  // 중지 뒤 안내. 수집 중 중지는 받은 데까지 게시해 결과가 있고, 정규화 중 중지는 이번 단계를 게시하지 않아 결과가 없다
+  const cancelledText = status.result
+    ? `받은 데까지 게시했습니다. 멈춘 SaaS 는 끝난 호출까지 반영됐습니다. ${resumeNote}`
+    : status.phase1PublishedAt
+      ? `1단계(설정) 게시 결과는 대시보드에 그대로 남았고, 이번 단계는 게시하지 않았습니다. ${resumeNote}`
+      : `게시한 것이 없어 대시보드는 직전 게시 그대로입니다. ${resumeNote}`
+  const cancellingText = stopKind === 'discard'
+    ? '정규화가 끝나면 이번 단계는 게시하지 않고 중지합니다.'
+    : '중지 요청을 받았습니다. 받던 호출을 정리하고 받은 데까지 게시합니다…'
 
   const activeProvider = isRunning ? (status.provider || selectedProvider) : selectedProvider
 
@@ -432,8 +456,8 @@ export default function LiveCollectionModal({
               )}
               {isDone && (
                 <>
-                  {hasFailedPublish ? <TriangleAlert size={13} strokeWidth={2.5} /> : <Check size={13} strokeWidth={2.5} />}
-                  {hasFailedPublish ? '완료, 일부 SaaS 게시 실패' : '수집 및 분석 완료'} ({timeText})
+                  {hasFailedPublish || hasTimeLimited ? <TriangleAlert size={13} strokeWidth={2.5} /> : <Check size={13} strokeWidth={2.5} />}
+                  {hasFailedPublish ? '완료, 일부 SaaS 게시 실패' : hasTimeLimited ? '완료, 일부 SaaS 덜 받음' : '수집 및 분석 완료'} ({timeText})
                 </>
               )}
               {isFailed && (
@@ -453,17 +477,17 @@ export default function LiveCollectionModal({
           </div>
           <p className="sc-live-subtitle">
             {isCancellingState
-              ? '정규화가 끝난 뒤 게시하지 않고 정리하는 중입니다…'
+              ? cancellingText
               : isRunning
                 ? '수집 엔진이 API를 호출하고 객체·권한 관계를 정규화하여 그래프를 생성하고 있습니다.'
                 : isDone
                   ? (hasFailedPublish
                     ? '일부 SaaS 는 게시하지 못했습니다. 그 SaaS 는 대시보드에 직전 게시가 그대로 남아 있습니다.'
-                    : '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.')
+                    : hasTimeLimited
+                      ? '일부 SaaS 는 시간 상한에 걸려 받은 데까지만 반영됐습니다. 덜 받은 범위의 점검은 「수집 미완료」로 나올 수 있습니다.'
+                      : '수집된 데이터가 최신 그래프 스냅샷으로 정상 반영되었습니다.')
                   : isCancelled
-                    ? (status.phase1PublishedAt
-                      ? '멈추기 전까지 끝난 SaaS는 대시보드에 반영된 채로 남았습니다. 중지된 SaaS는 게시에 포함되지 않았습니다.'
-                      : '대시보드는 직전 게시 그대로입니다. 다음 수집 때 처음부터 다시 받습니다.')
+                    ? cancelledText
                     : isFailed
                       ? '수집 실행 중 오류가 발생했습니다. 아래 로그를 확인하세요.'
                       : '실시간 수집 실행 로그를 확인합니다.'}
@@ -532,6 +556,18 @@ export default function LiveCollectionModal({
               <span className="sc-saas-select-summary">
                 {chosenProviders.length}/{readyProviders.length}개 선택됨
               </span>
+              <label
+                className="sc-saas-select-summary"
+                title="끄면(기본) 최근(기본 72시간) 받은 쪽은 다시 받지 않고 이어 받습니다. 켜면 모두 새로 받습니다."
+              >
+                <input
+                  type="checkbox"
+                  checked={fromScratch}
+                  disabled={isRunning}
+                  onChange={e => setFromScratch(e.target.checked)}
+                />{' '}
+                처음부터 다시 받기
+              </label>
             </div>
             <button
               type="button"
@@ -586,7 +622,7 @@ export default function LiveCollectionModal({
         {isCancellingState && (
           <div className="sc-live-status-desc">
             <span className="sc-live-dot-pulse" />
-            <span>정리 중… 정규화가 끝나면 게시하지 않고 중지합니다.</span>
+            <span>{cancellingText}</span>
           </div>
         )}
         {isRunning && !isCancellingState && (
@@ -594,8 +630,8 @@ export default function LiveCollectionModal({
             <span className="sc-live-dot-pulse" />
             <span>
               {status.stage === 'log'
-                ? '로그 수집 (오래 걸릴 수 있음) — 멈추면 그때까지 끝난 SaaS는 반영된 채로 남습니다.'
-                : '설정 수집 중 — SaaS 하나가 끝날 때마다 바로 반영되며, 멈추면 그때까지 끝난 SaaS는 반영된 채로 남습니다.'}
+                ? '2단계 로그 수집 중 (오래 걸릴 수 있음) — 1단계 설정 결과는 이미 반영됐습니다. 끝나면 로그까지 합쳐 다시 게시하고, 멈추면 받은 데까지 게시합니다.'
+                : '1단계 설정 수집 중 — 고른 SaaS 의 설정 수집이 모두 끝나면 한 번에 게시합니다. SaaS 하나가 시간 상한(기본 120분)을 넘기면 받은 데까지 두고 다음 SaaS 로 넘어가며, 멈추면 받은 데까지 게시합니다.'}
             </span>
           </div>
         )}
@@ -618,14 +654,21 @@ export default function LiveCollectionModal({
             </div>
           </div>
         )}
+        {hasTimeLimited && (
+          <div className="sc-live-status-desc is-bad sc-live-failed-publish" role="status">
+            <TriangleAlert size={16} />
+            <div>
+              <div>시간 상한으로 덜 받은 SaaS {limitedLines.length}개 (받은 데까지 게시했습니다. 덜 받은 범위의 점검은 「수집 미완료」로 나올 수 있습니다)</div>
+              <ul>
+                {limitedLines.map(line => <li key={line}>{line}</li>)}
+              </ul>
+            </div>
+          </div>
+        )}
         {isCancelled && (
           <div className="sc-live-status-desc">
             <Square size={16} />
-            <span>
-              {status.phase1PublishedAt
-                ? '멈추기 전까지 끝난 SaaS는 대시보드에 반영된 채로 남았습니다. 중지된 SaaS는 게시에 포함되지 않았으며, 다음 수집 때 처음부터 다시 받습니다.'
-                : '대시보드는 직전 게시 그대로입니다. 다음 수집 때 처음부터 다시 받습니다.'}
-            </span>
+            <span>{cancelledText}</span>
           </div>
         )}
         {isFailed && (
@@ -645,7 +688,15 @@ export default function LiveCollectionModal({
               onClick={() => void cancelCollect()}
             >
               <Square size={13} />
-              {isCancellingState ? '정리 중…' : isPublishing ? '게시 중 (중지 불가)' : isCancelling ? '중지 중…' : '수집 중지'}
+              {isCancellingState
+                ? '정리 중…'
+                : isPublishing
+                  ? '게시 중 (중지 불가)'
+                  : isCancelling
+                    ? '중지 중…'
+                    : status.phase === 'normalizing'
+                      ? '중지 (이번 단계 게시 안 함)'
+                      : '수집 중지 (받은 데까지 게시)'}
             </button>
           )}
           {!isRunning && (

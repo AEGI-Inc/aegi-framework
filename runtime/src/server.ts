@@ -598,7 +598,8 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             collectStatus.result = maskCollectResult(result ?? null)
           })
           .catch(err => {
-            if (stopController.aborted || err instanceof CollectionCancelledError) {
+            // 수집 중 중지(softStopped)했는데 받은 것이 없어 게시할 것이 없으면 파이프라인이 던진다. 실패가 아니라 중지다
+            if (stopController.aborted || stopController.softStopped || err instanceof CollectionCancelledError) {
               collectStatus.state = 'cancelled'
               collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
               collectStatus.result = null
