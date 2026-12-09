@@ -12,6 +12,7 @@ import type { FixtureObject } from '../../model/object'
 import type { EvidenceObservation } from '../../model/evidence'
 import type { BorrowCap, JudgeGraph } from './judge'
 import { addCrossSaasVendorEdges } from './crossSaasVendorEdges'
+import { addTo, edgesFrom, hasEdge } from './edgeIndex'
 
 type Props = Record<string, unknown>
 
@@ -442,7 +443,7 @@ function addM365VendorEdges(
     const sp = appObj ? resolveSpForApp(appObj) : undefined
     const targetIdentity = sp?.fixture_key ?? appObj?.fixture_key
     if (!targetIdentity) continue
-    if (g.edges.some(e => e.kind === '실행 신원' && e.from === repo.fixture_key && e.to === targetIdentity)) continue
+    if (hasEdge(g, '실행 신원', repo.fixture_key, targetIdentity)) continue
 
     g.edges.push({
       kind: '실행 신원',
@@ -494,7 +495,7 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
   // 정규화가 이미 메일함 객체에서 조직 밖 노드까지 닿는 데이터 흐름을 만들었으면 표는 덧붙이지 않는다(같은 전달을 두 번 판정하지 않는다).
   // 메일함에서 아무 자동화로나 흐르는 것만으로는 빼지 않는다. 그 흐름이 밖에 닿는지 모르면 표 간선을 둔다
   const flowNext = new Map<string, string[]>()
-  for (const e of g.edges) if (e.kind === '데이터 흐름') flowNext.set(e.from, [...(flowNext.get(e.from) ?? []), e.to])
+  for (const e of g.edges) if (e.kind === '데이터 흐름') addTo(flowNext, e.from, e.to)
   const reachesOutside = (start: string) => {
     const seen = new Set([start])
     const st = [start]
@@ -505,14 +506,14 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
     return false
   }
   const modeledFlow = (account: string, mailboxType: string) =>
-    g.edges.some(e => e.kind === '권한' && e.from === account && g.nodes[e.to]?.type === mailboxType && reachesOutside(e.to))
+    edgesFrom(g, '권한', account).some(e => g.nodes[e.to]?.type === mailboxType && reachesOutside(e.to))
 
   for (const f of VENDOR_EDGES.outsideForward) {
     for (const o of objectsOf(graph, f.provider, f.objectType)) {
-      if (modeledFlow(o.fixture_key, f.mailboxType)) continue
       const fw = at(props(o), f.path) as Props | undefined
       const address = String(fw?.[f.address] ?? '').toLowerCase()
       if (!fw?.[f.enabled] || !address) continue
+      if (modeledFlow(o.fixture_key, f.mailboxType)) continue
       const domain = address.split('@')[1] ?? ''
       if (!domain || domains.has(domain)) continue
       const content = `mail:${o.fixture_key}`
@@ -532,6 +533,12 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
 
   for (const c of VENDOR_EDGES.callerRunAs) {
     const users = objectsOf(graph, c.provider, c.author.userObjectType)
+    // 이메일(소문자)로 찾는다. 같은 이메일이 여럿이면 처음 사용자
+    const userByEmail = new Map<string, FixtureObject>()
+    for (const u of users) {
+      const em = String(at(props(u), c.author.userEmail) ?? '').toLowerCase()
+      if (!userByEmail.has(em)) userByEmail.set(em, u)
+    }
     for (const o of objectsOf(graph, c.provider, c.objectType)) {
       const p = props(o)
       const deployments = ((at(p, c.deployments.path) as Props[] | undefined) ?? [])
@@ -542,11 +549,11 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
       if (!borrowCap.length) continue
       const creator = String(at(p, c.author.path) ?? '').toLowerCase()
       if (!creator) continue
-      const author = users.find(u => String(at(props(u), c.author.userEmail) ?? '').toLowerCase() === creator)
+      const author = userByEmail.get(creator)
       if (!author) continue
       if (g.nodes[o.fixture_key]) g.nodes[o.fixture_key] = { ...g.nodes[o.fixture_key], kind: 'auto', cls: undefined, author: author.fixture_key }
       // 작성자 관리 권한은 정규화가 owned_by 관계로 낸다(2026-11-15). 그 관계가 없는 옛 데이터셋(measured_v2, model_v1)에만 표가 덧붙인다
-      const ownerEdge = g.edges.some(e => e.kind === '권한' && e.from === author.fixture_key && e.to === o.fixture_key && e.level === 'admin')
+      const ownerEdge = edgesFrom(g, '권한', author.fixture_key).some(e => e.to === o.fixture_key && e.level === 'admin')
       if (!ownerEdge) g.edges.push({ kind: '권한', from: author.fixture_key, to: o.fixture_key, level: 'admin', refs: model(c.provider, c.objectType, c.author.path) })
       g.edges.push({ kind: '실행 신원', from: o.fixture_key, to: o.fixture_key, mode: 'caller', borrowAdminOnly: true, borrowCap,
         refs: model(c.provider, c.objectType, deployments.length ? c.deployments.path : c.manifest.path, c.scopes.path), revocable: true })
@@ -559,7 +566,7 @@ export function addVendorEdges(graph: GraphStoreV2, g: JudgeGraph): void {
     const mime = new Map(files.map(f => [f.fixture_key, String(at(props(f), c.mimePath) ?? '')]))
     const fileById = new Map(files.map(f => [String(at(f.canonical.identifiers, 'id.value') ?? ''), f.fixture_key]))
     const runAs = new Map<string, JudgeGraph['edges']>()
-    for (const e of g.edges) if (e.kind === '실행 신원' && (e.mode ?? 'fixed') === 'fixed' && !e.cap) runAs.set(e.from, [...(runAs.get(e.from) ?? []), e])
+    for (const e of g.edges) if (e.kind === '실행 신원' && (e.mode ?? 'fixed') === 'fixed' && !e.cap) addTo(runAs, e.from, e)
     for (const o of objectsOf(graph, c.provider, c.objectType)) {
       const edges = runAs.get(o.fixture_key)
       if (!edges) continue

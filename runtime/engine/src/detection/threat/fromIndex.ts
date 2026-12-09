@@ -8,6 +8,7 @@ import { ADMIN, SUBMIT_ONLY, WRITE, buildVocabulary, type VocabEdge } from './vo
 import type { JudgeEdge, JudgeGraph, JudgeNode, Level } from './judge'
 import type { HopRef } from './contract'
 import { addCallerLogs, addVendorEdges } from './vendorEdges'
+import { addTo, edgesFrom, hasEdge } from './edgeIndex'
 import { linkPairGrade, principalKind } from '../v2/identity'
 import { automationActionReaches, automationHasScope, automationScopeReaches } from '../v2/engine/accessModel'
 import { edgeTenantReach, objectClass } from '../v2/engine/directAccess'
@@ -119,9 +120,9 @@ export function runAsTargets(vocab: VocabEdge[]): Map<string, Map<string, RunAsC
   const sureNext = new Map<string, VocabEdge[]>()
   for (const e of vocab) {
     if (e.name !== '실행 신원') continue
-    next.set(e.from, [...(next.get(e.from) ?? []), e])
-    prev.set(e.to, [...(prev.get(e.to) ?? []), e])
-    if (e.certain) sureNext.set(e.from, [...(sureNext.get(e.from) ?? []), e])
+    addTo(next, e.from, e)
+    addTo(prev, e.to, e)
+    if (e.certain) addTo(sureNext, e.from, e)
   }
   const out = new Map<string, Map<string, RunAsChain>>()
   for (const start of next.keys()) {
@@ -153,7 +154,7 @@ export interface RunAsChain {
  */
 export function runAsRevocable(vocab: VocabEdge[]): (from: string, to: string) => boolean {
   const next = new Map<string, VocabEdge[]>()
-  for (const e of vocab) if (e.name === '실행 신원' && !e.revocable) next.set(e.from, [...(next.get(e.from) ?? []), e])
+  for (const e of vocab) if (e.name === '실행 신원' && !e.revocable) addTo(next, e.from, e)
   const memo = new Map<string, Set<string>>()
   return (from, to) => {
     let r = memo.get(from)
@@ -221,8 +222,8 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
   // 자동화가 직접 가진 권한은 자동화 자신이 고정 실행 신원이다(엔드포인트, 웹훅이 받는 게시 권한 등)
   for (const k of Object.keys(g.nodes)) {
     if (g.nodes[k].kind !== 'auto') continue
-    if (!g.edges.some(e => e.kind === '권한' && e.from === k)) continue
-    if (g.edges.some(e => e.kind === '실행 신원' && e.from === k && e.to === k)) continue
+    if (edgesFrom(g, '권한', k).length === 0) continue
+    if (hasEdge(g, '실행 신원', k, k)) continue
     g.edges.push({ kind: '실행 신원', from: k, to: k })
   }
   addRuleScopes(ix, g)

@@ -695,7 +695,7 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
         if (fromObs && l.to.kind === 'object') {
           const actor = actorOf(fromObs)
           addEffect(actor, l.to.id, ref)
-          obsEffects.set(fromObs.id, [...(obsEffects.get(fromObs.id) ?? []), l.to.id])
+          push(obsEffects, fromObs.id, l.to.id)
           if (l.evidenceType === 'produced') {
             const delivery = fromObs.kind === 'delivery'
             ix.add({ kind: 'F', from: actor, to: l.to.id, observed: true, uncertain: delivery ? [] : ['derived_content_unverified'], refs: [ref], label: '결과물 생성' })
@@ -713,7 +713,7 @@ function buildEvidenceEdges(ix: EdgeIndex, evidence: EvidenceStore): void {
       case 'attributed_as':
         if (l.from.kind === 'object' && l.to.kind === 'object' && exists(l.from.id) && exists(l.to.id)) {
           ix.add({ kind: 'G', from: l.to.id, to: l.from.id, rank: RANK.write, grantSource: 'observed', observed: true, refs: [ref], label: '이 주체 명의로 처리됨' })
-          attributed.set(l.from.id, [...(attributed.get(l.from.id) ?? []), l.to.id])
+          push(attributed, l.from.id, l.to.id)
         }
         break
       default:

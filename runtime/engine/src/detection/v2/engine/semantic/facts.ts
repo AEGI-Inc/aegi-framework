@@ -25,6 +25,7 @@ import { EVERYONE, interfacesOf, RelationEffectReader } from '../relationEffects
 import type { Edge, EdgeKind, EdgeRef, EngineOverrides, GrantSource, TriggerMode } from '../types'
 import { assignmentCaps, capsOfRank, expandCaps, membershipCaps, rankOf, relationRoleCaps, type Caps } from './capability'
 import { convertSettings } from './settings'
+import { addTo } from '../../../threat/edgeIndex'
 
 /** 관계 의미 층을 켰나. 기본 켬, AEGI_REL_MODEL=record 면 끔(기록 층 효과 표 길) */
 export const semanticMode = (): boolean => process.env.AEGI_REL_MODEL !== 'record'
@@ -91,7 +92,7 @@ export class SemanticConverter {
         refs: Object.fromEntries(Object.entries(c.references ?? {}).map(([n, v]) => [n, (v?.targets ?? []).map(t => String(t.value))])),
       }
     }
-    for (const list of graph.relationsByType.values()) for (const r of list) this.relationsFrom.set(r.sourceKey, [...(this.relationsFrom.get(r.sourceKey) ?? []), { rt: r.relationType, s: r.sourceKey, d: r.targetKey, props: r.properties }])
+    for (const list of graph.relationsByType.values()) for (const r of list) addTo(this.relationsFrom, r.sourceKey, { rt: r.relationType, s: r.sourceKey, d: r.targetKey, props: r.properties })
   }
 
   /** 거름: 사실의 양 끝 가운데 Principal 인 객체에 principal_end 식(자리 source)이 맞으면 사실을 내지 않는다 */

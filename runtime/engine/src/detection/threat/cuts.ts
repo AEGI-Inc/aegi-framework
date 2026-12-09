@@ -15,6 +15,7 @@
 // 조치는 간선 종류와 양 끝 노드 종류로만 정한다(SaaS 이름 없음). 화면은 action 코드와 객체 키로 문장을 만든다.
 import type { ThreatCutV2, ThreatHop, ThreatV2 } from './contract'
 import { Index, judge, others, sortEdges, type JudgeEdge, type JudgeGraph, type JudgedThreat, type TrustCheck } from './judge'
+import { edgesFrom, edgesTo } from './edgeIndex'
 import { THREAT_TYPES, VISIBILITY_SCOPED } from '../../ontology/generated'
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { headcountOf } from './threatGap'
@@ -85,8 +86,8 @@ function eventDriven(g: JudgeGraph, a: string): boolean {
   let v = m.get(a)
   if (v === undefined) {
     const n = g.nodes[a]
-    const own = new Set(g.edges.filter(e => e.kind === '실행 신원' && e.from === a).map(e => e.to))
-    const callers = g.edges.filter(e => e.kind === '호출' && e.to === a && !own.has(e.from))
+    const own = new Set(edgesFrom(g, '실행 신원', a).map(e => e.to))
+    const callers = edgesTo(g, '호출', a).filter(e => !own.has(e.from))
     v = n?.kind === 'auto' && !n.outsideLogic && callers.length > 0 && callers.every(e => g.nodes[e.from]?.kind === 'res')
     m.set(a, v)
   }
@@ -95,11 +96,11 @@ function eventDriven(g: JudgeGraph, a: string): boolean {
 
 /** 자동화를 관리 수준으로 가진 사람(작성자, 주인). 작성자 권한 실행은 배포한 사람 권한으로 돈다(USER_DEPLOYING) */
 const ownersOf = (g: JudgeGraph, auto: string): string[] =>
-  g.edges.filter(e => e.kind === '권한' && e.to === auto && e.level === 'admin' && g.nodes[e.from]?.kind === 'person').map(e => e.from)
+  edgesTo(g, '권한', auto).filter(e => e.level === 'admin' && g.nodes[e.from]?.kind === 'person').map(e => e.from)
 
 /** 권한이 게시뿐인 신원(웹훅). 좁힐 권한이 없다 */
 const postOnly = (g: JudgeGraph, id: string): boolean => {
-  const gs = g.edges.filter(e => e.kind === '권한' && e.from === id)
+  const gs = edgesFrom(g, '권한', id)
   return gs.length > 0 && gs.every(e => e.level === 'post')
 }
 
@@ -132,7 +133,7 @@ export function remedyOf(g: JudgeGraph, e: JudgeEdge, trusted: TrustCheck, targe
     // 자원 이벤트로만 도는 자동화는 트리거 자원의 호출이 호출 제한(2026-12-07 결정). 트리거 자원의 직원 권한은 줄이지 않는다
     case '호출': return e.from === EVERYONE || from?.kind === 'tenant' || from?.kind === 'group' || (from?.kind === 'res' && eventDriven(g, e.to)) ? 'limit-callers' : undefined
     // 받는 곳 변경은 흐름의 마지막 구간만(2026-12-02 결정). 받은 곳이 다시 흘려보내면 중간 구간이다
-    case '데이터 흐름': return ((to?.kind === 'res' && to.cls !== 'control') || to?.kind === 'person') && !g.edges.some(x => x.kind === '데이터 흐름' && x.from === e.to) ? 'change-destination' : undefined
+    case '데이터 흐름': return ((to?.kind === 'res' && to.cls !== 'control') || to?.kind === 'person') && edgesFrom(g, '데이터 흐름', e.to).length === 0 ? 'change-destination' : undefined
     case '실행 신원':
       if (e.from === e.to) return e.mode === 'caller' && !ownersOf(g, e.from).some(p => trusted(p, e.from)) ? 'fixed-identity' : undefined
       // 자동화가 도는 계정, 토큰은 권한이 좁은 신원으로 교체(2026-12-03 결정). 게시만 하는 신원은 목적지 변경이 맡는다
