@@ -224,6 +224,7 @@ patterns:
       - {when: mfa_policy_only, status: unknown, why: "정책은 요구하나 등록 수단을 확인 못 함"}
       - {when: sso_delegate_pass, status: pass}
       - {when: provider_has_no_mfa_data, status: not_collected, why: "그 SaaS 수집본에 다중 인증 값이 없음"}
+      - {when: factor_collection_incomplete, status: not_collected, why: "다중 인증 수단을 받는 호출(Okta OK-04 등, SSO 를 맡긴 SaaS 는 IdP 의 호출)이 시간 상한·중지·권한으로 끝까지 돌지 않아 수단이 안 보여도 없다고 말할 수 없음"}
       - {when: else, status: fail, why: "다중 인증 수단과 정책이 모두 없음"}
     threshold: "활성 사람 계정 전원 다중 인증"
     items:
