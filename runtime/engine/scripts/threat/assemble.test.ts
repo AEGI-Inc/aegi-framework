@@ -424,3 +424,28 @@ test('Access Gap 집계: 신규 권한이 있고 제외되지 않은 사람을 �
     {},
   ]), { people: 2, peopleConfirmed: 1, peopleUnconfirmed: 1, threats: 2 })
 })
+
+// 공통 상위 범위가 없는 대상들은 그 SaaS 의 테넌트가 하나뿐일 때 테넌트 하나로 묶는다(#145)
+test('범위 부모 없는 대상은 한 SaaS 테넌트로 묶고, 테넌트가 둘이면 묶지 않는다', () => {
+  const build = (tenants: string[]): JudgeGraph => ({
+    nodes: {
+      a: { kind: 'person' }, ws: { kind: 'tenant', provider: 'gws' }, cmd: { kind: 'auto', provider: 'gws' }, bot: { kind: 'identity', provider: 'salesforce' },
+      ps1: { kind: 'res', cls: 'control', provider: 'salesforce' }, ps2: { kind: 'res', cls: 'control', provider: 'salesforce' },
+      ...Object.fromEntries(tenants.map(t => [t, { kind: 'tenant' as const, provider: 'salesforce' }])),
+    },
+    edges: [
+      { kind: '소속', from: 'a', to: 'ws' }, { kind: '호출', from: 'ws', to: 'cmd' }, { kind: '실행 신원', from: 'cmd', to: 'bot' },
+      { kind: '권한', from: 'bot', to: 'ps1', level: 'admin' }, { kind: '권한', from: 'bot', to: 'ps2', level: 'admin' },
+    ],
+  })
+  const one = build(['sf'])
+  const r1 = judge(one)
+  const t1 = assemble(one, r1.threats, r1.trace).filter(t => t.point === 'cmd' && t.primaryType !== '추적성 상실')
+  assert.equal(t1.length, 1)
+  assert.equal(t1[0].target, 'sf')
+  assert.deepEqual(t1[0].targets, ['ps1', 'ps2'])
+  const two = build(['sf', 'sf2'])
+  const r2 = judge(two)
+  const t2 = assemble(two, r2.threats, r2.trace).filter(t => t.point === 'cmd' && t.primaryType !== '추적성 상실')
+  assert.deepEqual(t2.map(t => t.target).sort(), ['ps1', 'ps2'])
+})
