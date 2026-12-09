@@ -14,7 +14,8 @@ export function projectNodes(
   graph: GraphStore,
   hierarchyMap: Map<string, SemanticHierarchy>,
   level: SemanticLevel,
-  anchors: Map<string, Point>
+  anchors: Map<string, Point>,
+  objectKeys?: ReadonlySet<string>
 ): SemanticNode[] {
   const nodes: SemanticNode[] = []
 
@@ -196,6 +197,7 @@ export function projectNodes(
 
   // Level === 'object' (L4)
   for (const obj of graph.objectsByKey.values()) {
+    if (objectKeys && !objectKeys.has(obj.fixture_key)) continue
     const h = hierarchyMap.get(obj.fixture_key)
     const anchor = anchors.get(obj.fixture_key) || { x: 1200, y: 900 }
     const displayName = objectDisplayName(obj)

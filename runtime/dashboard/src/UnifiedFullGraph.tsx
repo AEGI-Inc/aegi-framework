@@ -14,6 +14,7 @@ import {
   type ExtraLinkEdge,
 } from './semantic-graph/types'
 import { projectSemanticGraph } from './semantic-graph/projectGraph'
+import { FULL_VIEW_MAX_NODES, pageFullView } from './semantic-graph/fullViewPage'
 import { layoutGraphNodes } from './semantic-graph/layoutHybrid'
 import { findInvestigationPath, neighbors, type InvestigationPath } from './semantic-graph/investigationQuery'
 import {
@@ -408,6 +409,7 @@ export default function UnifiedFullGraph({
     if (restored.focus || restored.target || (restored.expanded && restored.expanded.length > 0)) return false
     return true
   })
+  const [fullViewPage, setFullViewPage] = useState(0)
   const [queryExecuted, setQueryExecuted] = useState(
     hasEntryContext ? Boolean(initialQueryObjectKeys && initialQueryObjectKeys.length > 0) : restored.queryExecuted ?? false
   )
@@ -731,34 +733,54 @@ export default function UnifiedFullGraph({
     return providerLinks(eco.nodes, eco.edges)
   }, [currentGraph, findings, providerFilter, selectedProviders, evidenceMode, identityEdges])
 
+  useEffect(() => {
+    setFullViewPage(0)
+  }, [showAllObjects, semanticLevel, providerFilter, selectedProviders, selectedFindingIds, focusObjectKey, queryObjectKeys, queryExecuted, evidenceMode])
+
   const [extraLinks] = useState(initialExtraLinks)
   // Project graph dynamically (layoutView 변경 시 전체 그래프 재투영을 피하기 위해 투영과 레이아웃을 분리한다)
   const scopedProjection = useMemo(() => {
+    // L1·L2 have only a handful of nodes; without a focus or query they show everything
+    // (L2 still narrows to a selected Finding).
+    const unscoped = !focusObjectKey && !queryObjectKeys.length
+    const fullOverview = showAllObjects ||
+      (semanticLevel === 'ecosystem' && unscoped) || (semanticLevel === 'tenant' && unscoped && !selectedFindingIds.length)
     const full = projectSemanticGraph(currentGraph, findings, semanticLevel, {
       provider: providerFilter, providers: selectedProviders, selectedFindingIds,
       relationLens: 'all', includeIdentityLinks: true,
       identityEdges: evidenceMode ? identityEdges ?? [] : undefined,
       extraLinks,
+      ...(semanticLevel === 'object' && !fullOverview ? { objectKeys: scopedObjects } : {}),
     })
-    // L1·L2 have only a handful of nodes; without a focus or query they show everything
-    // (L2 still narrows to a selected Finding).
-    const unscoped = !focusObjectKey && !queryObjectKeys.length
-    const scope = restrictToInvestigationScope(full, scopedObjects, showAllObjects ||
-      (semanticLevel === 'ecosystem' && unscoped) || (semanticLevel === 'tenant' && unscoped && !selectedFindingIds.length))
+    const scope = restrictToInvestigationScope(full, scopedObjects, fullOverview)
     const nesting = semanticLevel === 'object'
       ? visibleContainment(containment, new Set(scope.nodes.map(node => node.id)))
       : undefined
     return { scope, nesting }
   }, [extraLinks, currentGraph, findings, semanticLevel, providerFilter, selectedProviders, selectedFindingIds, scopedObjects, showAllObjects, focusObjectKey, queryObjectKeys, queryExecuted, containment, evidenceMode, identityEdges])
 
+  const fullViewPaged = useMemo(() => {
+    const { scope } = scopedProjection
+    if (semanticLevel === 'object' && showAllObjects && scope.nodes.length > FULL_VIEW_MAX_NODES) {
+      return pageFullView(scope.nodes, scope.edges, fullViewPage, FULL_VIEW_MAX_NODES)
+    }
+    return null
+  }, [scopedProjection, semanticLevel, showAllObjects, fullViewPage])
+
   const projected = useMemo(() => {
     const { scope, nesting } = scopedProjection
+    const activeScope = fullViewPaged
+      ? { ...scope, nodes: fullViewPaged.nodes, edges: fullViewPaged.edges }
+      : scope
+    const activeNesting = semanticLevel === 'object'
+      ? (fullViewPaged ? visibleContainment(containment, new Set(activeScope.nodes.map(node => node.id))) : nesting)
+      : undefined
     if (isCircleLevel(semanticLevel)) {
-      const laid = layoutCircleLevel(scope.nodes, semanticLevel, ecosystemLinks, layoutView)
-      return { ...scope, nodes: laid.nodes, hubs: laid.hubs, circle: laid as CircleLayout | null }
+      const laid = layoutCircleLevel(activeScope.nodes, semanticLevel, ecosystemLinks, layoutView)
+      return { ...activeScope, nodes: laid.nodes, hubs: laid.hubs, circle: laid as CircleLayout | null }
     }
-    return { ...scope, nodes: layoutGraphNodes(scope.nodes, scope.edges, semanticLevel, nesting, ecosystemLinks), hubs: [] as CircleLayout['hubs'], circle: null }
-  }, [scopedProjection, semanticLevel, ecosystemLinks, layoutView])
+    return { ...activeScope, nodes: layoutGraphNodes(activeScope.nodes, activeScope.edges, semanticLevel, activeNesting, ecosystemLinks), hubs: [] as CircleLayout['hubs'], circle: null }
+  }, [scopedProjection, fullViewPaged, containment, semanticLevel, ecosystemLinks, layoutView])
 
   /* 화면 맞춤이 원과 이름표, 조직, 그룹 단계의 SaaS 가운데 원까지 담게(자리를 잡을 때 같이 잰다) */
   const circleFrames = useMemo(() => projected.circle?.frames ?? [], [projected])
@@ -2305,6 +2327,27 @@ export default function UnifiedFullGraph({
             <span><b>선택</b><small>{selectedNode.label}</small></span>
             <button type="button" onClick={() => focusOnObject(selectedNode.memberObjectKeys[0])}>연결된 항목 보기</button>
             <button type="button" onClick={() => { setSelectedSemanticNodeId(null); setSelectedEdgeId(null) }}>선택 해제</button>
+          </div>
+        )}
+        {fullViewPaged && fullViewPaged.paged && (
+          <div className="gx-scope-hint" role="status" style={!evidenceMode && showAllObjects && semanticLevel === 'object' && selectedNode && selectedNode.memberObjectKeys[0] ? { bottom: 68 } : undefined}>
+            <span>
+              객체 {fullViewPaged.totalNodes}개 중 {fullViewPaged.startIndex + 1}–{fullViewPaged.endIndex}번째 {fullViewPaged.nodes.length}개만 그렸습니다. 검색이나 SaaS 선택으로 좁히거나 다음 묶음을 보세요
+            </span>
+            <button
+              type="button"
+              disabled={fullViewPaged.page <= 0}
+              onClick={() => setFullViewPage(p => Math.max(0, p - 1))}
+            >
+              이전 묶음
+            </button>
+            <button
+              type="button"
+              disabled={fullViewPaged.page >= fullViewPaged.totalPages - 1}
+              onClick={() => setFullViewPage(p => Math.min(fullViewPaged.totalPages - 1, p + 1))}
+            >
+              다음 묶음
+            </button>
           </div>
         )}
         <svg
