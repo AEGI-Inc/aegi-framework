@@ -284,7 +284,7 @@ export function render(snap: Snapshot): string {
     `export type DirectLevel = 'read' | 'write' | 'admin'`,
     `export type ObjectClass = 'content' | 'config' | 'account'`,
     `export type TenantReach = Partial<Record<ObjectClass, 'level' | 'none' | DirectLevel>>`,
-    `export interface TenantScope { classes: ReadonlyArray<{ class: ObjectClass; interfaces: readonly string[]; group?: boolean }>; kinds: ReadonlyArray<{ kind: string; from: { relation?: readonly string[]; record?: string } }>; reach: Record<string, TenantReach>; exceptions: ReadonlyArray<{ provider: string; kind: string; when: { caps?: readonly string[]; flag?: string; policy?: string }; reach?: TenantReach }> }`,
+    `export interface TenantScope { classes: ReadonlyArray<{ class: ObjectClass; interfaces: readonly string[]; group?: boolean; providers?: readonly string[] }>; kinds: ReadonlyArray<{ kind: string; from: { relation?: readonly string[]; record?: string } }>; reach: Record<string, TenantReach>; exceptions: ReadonlyArray<{ provider: string; kind: string; when: { caps?: readonly string[]; flag?: string; policy?: string }; reach?: TenantReach }> }`,
     `/** 테넌트 권한이 테넌트 아래로 내려가는 범위 (직접 권한, engine/directAccess.ts 가 읽는다) */`,
     `export const TENANT_SCOPE: TenantScope = ${lit(need('providers', 'tenant_scope'))}`,
     `export const ENTRY_POINTS: Array<{ provider: string; objectType: string; invokers: 'tenant_members'; reason: string }> = ${arrLines(need('providers', 'entry_points'))}`,

@@ -748,14 +748,12 @@ fields:
 - {kind: automation_runs_as, side: a, provider: aws, object_type: CodeBuildProject, path: properties.service_role, to: {provider: aws, object_type: IAMRole}, pointer: true, unique_match: true}
 - {kind: automation_runs_as, side: b, provider: aws, object_type: IAMRole, path: properties.arn}
 # Workspace Studio 흐름의 연동 단계 실행 계정 → 상대 SaaS 계정 (BL-194, SC-ATL-09, SC-SF-11)
-# 꺼 둠(2026-12-09, #131): Google Workspace 관리자 역할이 흐름까지 내려가는 계산(providers.yaml tenant_scope)과 겹쳐, 흐름을 고칠 수 없는 관리자가
-# 이 연결의 상대 SaaS 계정 권한을 얻는 것으로 판정된다(5회차 위협 45 → 477, 판정 5초 → 10분). 그 계산을 고친 뒤 다시 켠다
-# - {kind: automation_connection_account_salesforce, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_salesforce, transform: [email_address], to: {provider: salesforce, object_type: User}, pointer: true, unique_match: true}
-# - {kind: automation_connection_account_atlassian, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_jira, transform: [email_address], to: {provider: atlassian, object_type: User}, pointer: true, unique_match: true}
-# - {kind: automation_connection_account_slack, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_slack, transform: [email_address], to: {provider: slack, object_type: user}, pointer: true, unique_match: true}
-# - {kind: automation_connection_account_salesforce, side: b, provider: salesforce, object_type: User, path: identifiers.email, transform: [email_address], where: {self: {property: {user_type: {not: [AutomatedProcess, CloudIntegrationUser, Guest]}}}}}
-# - {kind: automation_connection_account_atlassian, side: b, provider: atlassian, object_type: User, path: identifiers.email, transform: [email_address], where: {self: {property: {account_type: atlassian}}}}
-# - {kind: automation_connection_account_slack, side: b, provider: slack, object_type: user, path: properties.email, transform: [email_address]}
+- {kind: automation_connection_account_salesforce, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_salesforce, transform: [email_address], to: {provider: salesforce, object_type: User}, pointer: true, unique_match: true}
+- {kind: automation_connection_account_atlassian, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_jira, transform: [email_address], to: {provider: atlassian, object_type: User}, pointer: true, unique_match: true}
+- {kind: automation_connection_account_slack, side: a, provider: gws, object_type: WorkspaceStudioFlow, path: properties.run_accounts_slack, transform: [email_address], to: {provider: slack, object_type: user}, pointer: true, unique_match: true}
+- {kind: automation_connection_account_salesforce, side: b, provider: salesforce, object_type: User, path: identifiers.email, transform: [email_address], where: {self: {property: {user_type: {not: [AutomatedProcess, CloudIntegrationUser, Guest]}}}}}
+- {kind: automation_connection_account_atlassian, side: b, provider: atlassian, object_type: User, path: identifiers.email, transform: [email_address], where: {self: {property: {account_type: atlassian}}}}
+- {kind: automation_connection_account_slack, side: b, provider: slack, object_type: user, path: properties.email, transform: [email_address]}
 # GCP WorkloadIdentityPoolProvider aws.accountId → AWS Account
 - {kind: tenant_pointer, side: a, provider: gcp, object_type: WorkloadIdentityPoolProvider, path: properties.aws_account_id, to: {provider: aws, object_type: Account}, pointer: true, unique_match: true}
 # AWS Chatbot ↔ Slack Workspace/Channel · Microsoft Teams Tenant/Channel
