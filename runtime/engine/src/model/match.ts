@@ -140,33 +140,78 @@ export function roleMatchKey(rel: { roleKey?: string; roleName?: string }): stri
 
 const isKey = (value: unknown, key: unknown) => (Array.isArray(key) ? key.includes(value) : value === key)
 
-/** 관계 행을 종류별로 묶어 둔다(같은 목록이면 한 번만, 길이가 바뀌면 다시). exists_relation 이 목록 전부를 훑지 않게 한다 */
-const byTypeCache = new WeakMap<readonly MatchRelation[], { n: number; m: Map<string, MatchRelation[]> }>()
-function relationsOfType(all: readonly MatchRelation[], type: string): MatchRelation[] {
+interface RelationIndex {
+  n: number
+  byType: Map<string, MatchRelation[]>
+  bySource: Map<string, Map<unknown, MatchRelation[]>>
+  byTarget: Map<string, Map<unknown, MatchRelation[]>>
+}
+
+/** 관계 행을 종류·출발·도착 키로 묶어 둔다(같은 목록이면 한 번만, 길이가 바뀌면 다시). exists_relation 이 목록 전부를 훑지 않게 한다 */
+const byTypeCache = new WeakMap<readonly MatchRelation[], RelationIndex>()
+
+function relationIndex(all: readonly MatchRelation[]): RelationIndex {
   let c = byTypeCache.get(all)
   if (!c || c.n !== all.length) {
-    const m = new Map<string, MatchRelation[]>()
+    const byType = new Map<string, MatchRelation[]>()
     for (const r of all) {
-      const l = m.get(r.rt)
+      const l = byType.get(r.rt)
       if (l) l.push(r)
-      else m.set(r.rt, [r])
+      else byType.set(r.rt, [r])
     }
-    c = { n: all.length, m }
+    c = { n: all.length, byType, bySource: new Map(), byTarget: new Map() }
     byTypeCache.set(all, c)
   }
-  return c.m.get(type) ?? []
+  return c
+}
+
+function bucketOf(index: RelationIndex, type: string, end: 's' | 'd'): Map<unknown, MatchRelation[]> {
+  const store = end === 's' ? index.bySource : index.byTarget
+  let m = store.get(type)
+  if (!m) {
+    m = new Map<unknown, MatchRelation[]>()
+    for (const r of index.byType.get(type) ?? []) {
+      const k = r[end]
+      const l = m.get(k)
+      if (l) l.push(r)
+      else m.set(k, [r])
+    }
+    store.set(type, m)
+  }
+  return m
+}
+
+function someCandidate(all: readonly MatchRelation[], type: string, end: 's' | 'd' | null, key: unknown, pred: (r: MatchRelation) => boolean): boolean {
+  const idx = relationIndex(all)
+  if (!end) return (idx.byType.get(type) ?? []).some(pred)
+  const bucket = bucketOf(idx, type, end)
+  if (!Array.isArray(key)) return (bucket.get(key) ?? []).some(pred)
+  const seen = new Set<unknown>()
+  for (const k of key) {
+    if (seen.has(k)) continue
+    seen.add(k)
+    if ((bucket.get(k) ?? []).some(pred)) return true
+  }
+  return false
 }
 
 function exists(spec: Expr, ctx: MatchCtx): boolean {
-  const src = 'source' in spec ? keyOf(ctx, spec.source) : null
-  const tgt = 'target' in spec ? keyOf(ctx, spec.target) : null
-  const wantProps = Object.fromEntries(Object.entries(spec.property ?? {}).map(([n, w]) => [n, keyOf(ctx, w)]))
-  return relationsOfType(ctx.relations, spec.type).some(r => {
-    if ('source' in spec && !isKey(r.s, src)) return false
-    if ('target' in spec && !isKey(r.d, tgt)) return false
-    if ('role' in spec && !isKey(r.role, keyOf(ctx, spec.role))) return false
-    if ('target_interface' in spec && !(ctx.objects[r.d]?.i ?? []).includes(spec.target_interface)) return false
-    return Object.entries(wantProps).every(([n, w]) => valueOk((r.props ?? {})[n], w))
+  const hasSrc = 'source' in spec
+  const hasTgt = 'target' in spec
+  const src = hasSrc ? keyOf(ctx, spec.source) : null
+  const tgt = hasTgt ? keyOf(ctx, spec.target) : null
+  const hasRole = 'role' in spec
+  const role = hasRole ? keyOf(ctx, spec.role) : null
+  const hasTgtIface = 'target_interface' in spec
+  const wantProps = spec.property ? Object.entries(spec.property).map(([n, w]) => [n, keyOf(ctx, w)] as const) : null
+  const end = hasSrc ? 's' : hasTgt ? 'd' : null
+  const key = hasSrc ? src : hasTgt ? tgt : null
+  return someCandidate(ctx.relations, spec.type, end, key, r => {
+    if (hasSrc && !isKey(r.s, src)) return false
+    if (hasTgt && !isKey(r.d, tgt)) return false
+    if (hasRole && !isKey(r.role, role)) return false
+    if (hasTgtIface && !(ctx.objects[r.d]?.i ?? []).includes(spec.target_interface)) return false
+    return !wantProps || wantProps.every(([n, w]) => valueOk((r.props ?? {})[n], w))
   })
 }
 
