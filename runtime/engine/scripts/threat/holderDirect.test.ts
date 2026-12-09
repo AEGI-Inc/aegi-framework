@@ -39,7 +39,21 @@ function reference(ix: Index, key: string, accounts: string[]) {
     }
     return [...out].sort()
   }
-  return { sure, unknownAt, all, accountsAt: at }
+  // 옛 foreignOnly: 간선마다 시작 주체의 SaaS 로 가른다
+  const idProvider = ix.g.nodes[key]?.provider
+  const foreign = new Set<string>()
+  const own = new Set<string>()
+  if (idProvider) {
+    for (const { grant: g } of reached) {
+      const holder = ix.g.nodes[g.from]?.provider
+      for (const [t, r] of spreadOf(src, g)) {
+        if (!g.known && t !== g.to && src.isTenant(g.to) && src.objectClass(t) === 'account') continue
+        if (g.known ? r.bits : r.bits ? READ : 0) (holder && holder !== idProvider ? foreign : own).add(t)
+      }
+    }
+    for (const t of own) foreign.delete(t)
+  }
+  return { sure, unknownAt, all, accountsAt: at, foreign }
 }
 
 const entries = (m: ReadonlyMap<string, Acc>) => [...m].map(([k, v]) => [k, [...v]])
@@ -61,6 +75,11 @@ function assertSame(g: JudgeGraph, people: Record<string, string[]>, label = '')
       assert.deepEqual(ix.directAccountsAt(`person~${p}`, accounts, t), ref.accountsAt(t), `${label} ${p} 계정 ${t}`)
     }
     assert.deepEqual(entries(ix.directReach(`person~${p}`, accounts)), entries(ref.all), `${label} ${p} 닿는 전부`)
+  }
+  // 다른 SaaS 주체가 받은 권한으로만 닿는 대상: 노드 키(계정 하나)마다 값, 순서 그대로
+  for (const k of nodes) {
+    if (g.nodes[k].kind !== 'person') continue
+    assert.deepEqual([...ix.foreignOnly(k)], [...reference(ix, k, [k]).foreign], `${label} ${k} 다른 SaaS 만`)
   }
 }
 
@@ -200,15 +219,16 @@ test('확정 표 보관소: 한도를 넘겨 버려도 다시 펴면 같은 표�
 })
 
 /** 시험용 작은 무작위 그래프(소속, 중첩 그룹, 역할 제외, 수준 모름, 불확실, 테넌트 문턱, 누구나) */
-function randomGraph(seed: number): { g: JudgeGraph; people: Record<string, string[]> } {
+function randomGraph(seed: number, multiSaas = false): { g: JudgeGraph; people: Record<string, string[]> } {
   let a = seed
   const r = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
   const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]
   const P = ['p0', 'p1', 'p2', 'p3', 'p4'], G = ['g0', 'g1', 'g2', 'g3'], T = ['t0'], R = Array.from({ length: 8 }, (_, i) => `r${i}`)
   const nodes: JudgeGraph['nodes'] = {}
   for (const p of P) nodes[p] = { kind: 'person', ...S }
-  for (const x of G) nodes[x] = { kind: 'group', ...S }
-  for (const x of T) nodes[x] = { kind: 'tenant', ...S }
+  // 그룹과 테넌트 일부는 다른 SaaS(역할 제외 줄로 다른 SaaS 보유 주체에 닿는 경우를 만든다)
+  for (const x of G) nodes[x] = { kind: 'group', provider: multiSaas && r() < 0.5 ? 'o' : 's' }
+  for (const x of T) nodes[x] = { kind: 'tenant', provider: multiSaas && r() < 0.3 ? 'o' : 's' }
   for (const x of R) nodes[x] = res()
   nodes['@everyone'] = { kind: 'person', org: 'out', multi: 2, ...S }
   const edges: JudgeGraph['edges'] = []
@@ -240,6 +260,9 @@ test('무작위 그래프 300개: 옛 계산과 값, 순서, 모름, 계정이 �
   for (let seed = 1; seed <= 300; seed++) {
     const { g, people } = randomGraph(seed)
     assertSame(g, people, `seed ${seed}`)
+    // 그룹과 테넌트가 다른 SaaS 에 있는 판(foreignOnly 의 역할 제외 변형까지)
+    const m = randomGraph(seed, true)
+    assertSame(m.g, m.people, `다중 SaaS seed ${seed}`)
   }
 })
 

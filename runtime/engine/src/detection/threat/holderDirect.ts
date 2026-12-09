@@ -23,7 +23,7 @@ function reachOf(src: DirectSource, g: GrantView): [string, Acc][] {
   return out
 }
 
-/** 보유 주체(또는 그 변형) 하나의 직접 권한. 사람과 상관없어 한 번만 센다 */
+/** 보유 주체(또는 그 변형) 하나의 직접 권한. 사람과 상관없어 한 번만 센다. scan(확정, 모름)과 all(reachOf)은 읽는 규칙이 달라 따로 센다. 시험이 둘 다 옛 계산과 견준다 */
 export class Holder {
   private sureMap?: AccMap
   private unknownSet?: Set<string>
@@ -74,7 +74,8 @@ export interface Contrib {
 
 /**
  * 사람 한 명의 대상별 확정 수준 표를 물을 때 펴 두는 작은 보관소. 항목 수 합이 한도를 넘으면 오래된 사람부터 버린다.
- * 버려도 다시 펴면 같은 표라 값은 달라지지 않는다. 판정은 사람 하나씩 돌아 같은 사람을 이어서 묻는다
+ * 버려도 다시 펴면 같은 표라 값은 달라지지 않는다. 판정은 사람 하나씩 돌아 같은 사람을 이어서 묻는다.
+ * 한도와 상관없이 최근 4명은 남긴다: 방금 편 표를 바로 버리면 같은 사람을 이어 물을 때마다 다시 펴게 되고, 사람 몇 명을 번갈아 묻는 호출도 있다
  */
 export class MatCache {
   private readonly m = new Map<Direct, AccMap>()
@@ -104,7 +105,8 @@ export class MatCache {
 /** 보유 주체 색인. 소속 펴기 입력(DirectSource) 하나에 하나, 같은 입력을 쓰는 다른 색인과 나눠 쓴다 */
 export class HolderDirect {
   private readonly full = new Map<string, { holder?: Holder; roles: (string | undefined)[] }>()
-  private readonly variants = new Map<string, Holder>()
+  /** null: 역할을 빼고 남은 권한이 없는 변형 */
+  private readonly variants = new Map<string, Holder | null>()
   readonly mats = new MatCache()
   constructor(readonly src: DirectSource) {}
 
@@ -131,14 +133,13 @@ export class HolderDirect {
     if (!cut) return f.holder
     const key = `${q}\u0001${cut.join(',')}`
     let v = this.variants.get(key)
-    if (!v) {
+    if (v === undefined) {
       const gone = cut.map(i => f.roles[i])
       const grants = f.holder.grants.filter(g => !gone.includes(g.roleKey))
-      if (!grants.length) return undefined
-      v = new Holder(this.src, key, grants)
+      v = grants.length ? new Holder(this.src, key, grants) : null
       this.variants.set(key, v)
     }
-    return v
+    return v ?? undefined
   }
 
   /** 신원(사람)의 계정마다 소속을 펴서 닿는 보유 주체. 누구나 공유는 넣지 않는다(reachedGrants 의 everyone false 와 같은 차례) */
