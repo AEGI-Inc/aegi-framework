@@ -91,7 +91,10 @@ export interface ComputedSnapshot {
    * 행은 forEachEffectiveAccessRow 로 파일을 다시 흘려 읽는다
    */
   files: DatasetFiles
-  /** 파일에서 EA 행을 하나씩 흘려 읽는다. 있으면 files.effective_access.rows 대신 이것을 쓴다(snapshotRows) */
+  /**
+   * 파일에서 EA 행을 하나씩 흘려 읽는다. 있으면 files.effective_access.rows 대신 이것을 쓴다(snapshotRows).
+   * 게시가 끝날 때까지 데이터셋 폴더의 파일을 다시 연다. 그 사이 폴더를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋난다
+   */
   forEachEffectiveAccessRow?: (fn: (row: EffectiveAccessRow) => void) => void
   /** 위협 판정 V2 결과. snap_findings 에는 이것만 싣는다(0008 migration 의 네 열 포함) */
   threatsV2: ThreatV2[]
@@ -525,6 +528,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 같은 한 번의 읽기에서 피해 범위가 읽는 칸만 남긴 행(denied 뺌)을 모은다
   const eaFile = path.join(dir, 'effective_access.json')
   const hasEa = fs.existsSync(eaFile)
+  // 게시가 끝날 때까지 이 파일을 다시 연다. 그 사이 같은 폴더에 EA 를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋나니 쓰지 않는다
   const forEachEa = (fn: (row: EffectiveAccessRow) => void) => { streamEffectiveAccess(eaFile, fn) }
   let eaRows: EffectiveAccessRow[] = []
   if (hasEa) {
