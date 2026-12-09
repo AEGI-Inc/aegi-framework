@@ -8,6 +8,7 @@
  * - scope 가 설정에 없으면(Okta config.okta.scopes, GWS DWD 허용 목록) 부르지 않고 skipped(scope_not_granted) 다.
  * - Salesforce 는 먼저 조직의 sObject 목록(describeGlobal, SF_OBJECTS_CALL)을 한 번 받는다. 그 목록에 없거나 조회할 수 없는 객체는
  *   부르지 않고 skipped(object_not_in_org, object_not_queryable) 다. 목록을 받지 못하면 거르지 않고 모두 부른다.
+ * - PERIOD_ORDERED_LISTS 의 최신순 목록(GitHub Actions 아티팩트)은 수집 기간 밖 쪽에서 멈춘다.
  */
 import fs from 'fs'
 import path from 'path'
@@ -43,6 +44,13 @@ export function apiListMaxPages(provider: string): number | undefined {
   if (provider === 'atlassian') return ATLASSIAN_MAX_PAGES
   if (provider === 'github') return envPositiveInt('AEGI_COLLECT_GITHUB_MAX_PAGES') ?? GITHUB_MAX_PAGES
   return undefined
+}
+/**
+ * 최신순으로 오는 목록 (api-list 항목 id → 항목의 시각 필드). 한 쪽의 항목이 모두 수집 기간(config.since)보다 앞서면 다음 쪽을 받지 않는다(받은 만큼으로 full, notes 에 period_stop).
+ * 아티팩트 목록은 정렬 인자가 없고 문서에도 순서가 없다. 공개 저장소 3곳(12-09)에서 id 내림차순이었고, 같은 쪽 안에서 created_at 은 몇 분씩 앞뒤가 바뀌어 쪽 전체로 판단한다 (#132)
+ */
+export const PERIOD_ORDERED_LISTS: Readonly<Record<string, string>> = {
+  'RG-GH-actions.list-artifacts-for-repo': 'created_at',
 }
 /** GWS DWD 에 기본으로 허용한 scope. 나머지는 config.gws.grantedScopes 에 있어야 한다 (providers/gws.ts 와 같은 규칙) */
 const GATED_GWS = new Set(['drive.readonly', 'script.deployments.readonly', 'gmail.settings.basic', 'apps.groups.settings', 'apps.licensing'])
@@ -265,6 +273,18 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
       return url
     }
 
+    // 최신순 목록이면 한 쪽의 항목이 모두 수집 기간보다 앞설 때 멈춘다. 멈춘 부모는 호출 기록(notes)에 남긴다
+    const periodField = PERIOD_ORDERED_LISTS[entry.id]
+    const sinceMs = periodField ? Date.parse(config.since) : NaN
+    const periodStop = (api: CallApi, values: Record<string, string>): ((items: any[]) => boolean) | undefined => {
+      if (!periodField || !Number.isFinite(sinceMs)) return undefined
+      return items => {
+        const stop = items.length > 0 && items.every(item => Date.parse(item?.[periodField]) < sinceMs)
+        if (stop) api.note(`period_stop:${Object.values(values).join('/') || entry.id}: ${periodField} 가 모두 ${config.since} 앞인 쪽에서 멈춤`)
+        return stop
+      }
+    }
+
     const fetchOne = async (api: CallApi, values: Record<string, string>, extraParams: Record<string, unknown>) => {
       // Gmail, Calendar 은 그 사용자로 위임해야 읽힌다
       const subject = spec.auth === 'gws' && ['gws_gmail', 'gws_calendar'].includes(entry.source) ? values.userId ?? values.userKey ?? values.calendarId : undefined
@@ -276,7 +296,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
         operation: { id: entry.operation_id, path_template: entry.path_template, registry_id: entry.id },
       }
       if (isGetOne) await api.get(opts)
-      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: apiListMaxPages(spec.provider) })
+      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: apiListMaxPages(spec.provider), stopWhen: periodStop(api, values) })
     }
 
     const call: CallDef = {
