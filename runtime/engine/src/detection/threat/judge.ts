@@ -341,7 +341,7 @@ class MaxView extends Map<string, Acc> {
  * 내 직접 권한 표 위에 누구나 공유 읽기를 덮어 본 읽기 전용 표. 사람마다 표를 복사하지 않는다.
  * 복사본과 같은 순서로 돈다(own 키 순서, 그다음 own 에 없는 shared 키 순서). 값은 mx(own, [읽기, 0])
  */
-class OverlayMap extends Map<string, Acc> {
+export class OverlayMap extends Map<string, Acc> {
   constructor(private readonly own: AccMap, private readonly shared: ReadonlyMap<string, number>) { super() }
   override get(k: string): Acc | undefined {
     const v = this.own.get(k)
