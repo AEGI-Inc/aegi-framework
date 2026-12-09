@@ -32,7 +32,6 @@ flowchart LR
 ```bash
 npm run normalize -- --raw collected --run <완료된-수집-run-ID> --out datasets/<run-id>
 npm run normalize -- --raw collected --run <완료된-수집-run-ID> --out datasets/<run-id> --check
-npm run test:profiles
 ```
 
 - `--raw`, `--run`, `--out`은 필수다. 수집 run의 `finished_at`과 raw 페이지의 provider·call을 검사한다. HTTP 성공 응답만 추출한다. 오류 응답은 객체가 되지 않는다.
@@ -67,7 +66,7 @@ npm run test:profiles
 
 ## 검증 범위
 
-`test:profiles`는 운영 Profile·overlay와 합성 원본으로 객체·관계·EA·coverage·lineage를 만들고 실제 Loader의 위협·blast 계산까지 실행한다. 일반 binding의 새 파일명 연결, 최상위 비밀 필드 제거, HTTP 실패 응답 제외, run 격리, 쓰기 없는 `--check`, 미완료 run 거절을 확인한다. 테스트용 IM 판정 파일은 최소 합성이므로 전체 실측 모델과 모든 1,977개 타입의 정확도는 증명하지 않는다. 보관된 실측 원본은 로컬에서 별도로 재실행했다. SaaS 재수집과 운영 D1 검증은 수행하지 않았다.
+원본 저장소(aegi-adapter-engine)의 `test:profiles`는 운영 Profile·overlay와 합성 원본으로 객체·관계·EA·coverage·lineage를 만들고 실제 Loader의 위협·blast 계산까지 실행한다. 일반 binding의 새 파일명 연결, 최상위 비밀 필드 제거, HTTP 실패 응답 제외, run 격리, 쓰기 없는 `--check`, 미완료 run 거절을 확인한다. 테스트용 IM 판정 파일은 최소 합성이므로 전체 실측 모델과 모든 1,977개 타입의 정확도는 증명하지 않는다. 보관된 실측 원본은 로컬에서 별도로 재실행했다. SaaS 재수집과 운영 D1 검증은 수행하지 않았다. 이 시험 파일은 이 저장소로 옮기지 않아 여기서는 돌릴 수 없다.
 
 검증 결과(2026-10-26): IM Profile 가드 7개, 수집 및 검증 회귀 77개, 탐지 23개, Loader 35개, Splunk 21개가 통과했다 (총 156개 테스트 전체 100% 통과). Mermaid 렌더링도 통과했다. 추가 전체 TypeScript 검사는 기준 main과 작업 브랜치 모두 동일한 기존 진단 381개로 유지되었으며 신규 진단은 없었다.
 

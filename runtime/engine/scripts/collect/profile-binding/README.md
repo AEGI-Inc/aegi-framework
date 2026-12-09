@@ -8,7 +8,7 @@ GH-15는 공식 HTTPS Apps Script 웹앱 주소에서 배포 ID를 추출한 뒤
 
 이 변경 전에 수집된 webhook에는 배포 ID가 없을 수 있다. SHA-256만으로 ID를 복원하지 않으며, 새 수집 또는 별도 검증된 읽기 근거가 필요하다. 운영 스냅샷은 코드 변경만으로 갱신되지 않는다.
 
-회귀 시험 파일(`runner/*.test.mjs`)은 이 저장소에 없다. `engine/package.json` 의 `test:profiles` 도 그 파일들을 가리켜 지금은 돌지 않는다.
+회귀 시험 파일(`runner/*.test.mjs`)은 이 저장소에 없다. 그 파일들을 가리키던 `engine/package.json` 의 `test:profiles` 는 뺐다.
 
 **full-catalog Profile 1,977개와 수집 원본을 처리하는 Profile 기반 정규화 실행기다.** `profiles/`는 객체 Profile과 API binding, `overlays/`는 기존 판정 규칙을 새 Profile 형식으로 옮긴 보정이다. raw 수집물과 정규화 출력은 로컬에서만 사용하며 Git에 넣지 않는다.
 
