@@ -27,7 +27,7 @@ import { holds, MatchCtx, resolve, roleMatchKey, type MatchObject, type MatchRel
 import { RELATION_EFFECTS, RELATION_RESOLVERS, RESOURCE_SET_COVERAGE, ROLE_RANK_ORDER, type EffectEmit, type RelationEffects } from '../../../ontology/generated'
 import { CONTAINER_BOUND_AUTOMATIONS, roleCapability, type Capability } from './accessModel'
 import type { EngineOverrides } from './types'
-import { addTo } from '../../threat/edgeIndex'
+import { addTo } from '../../../utils/multimap'
 
 /** 누구나 (anyone 공유 · 폼 응답자) */
 export const EVERYONE = '@everyone'

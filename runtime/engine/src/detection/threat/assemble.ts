@@ -4,7 +4,8 @@
 // 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원으로 도는 자동화(자격증명은 그 신원)마다 한 건.
 import type { Entry, Extent, JudgeEdge, JudgeGraph, JudgeResult, JudgedThreat, JudgedTrace, Hop, Lent } from './judge'
 import { HIDDEN } from './judge'
-import { addTo, edgesFrom } from './edgeIndex'
+import { edgesFrom } from './edgeIndex'
+import { addTo } from '../../utils/multimap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER } from '../../ontology/generated'
 import { gainedOf, gapOf, headcountOf, mergeGaps } from './threatGap'
 import type { AccessLevel, HopRef, ThreatHop, ThreatSubject, ThreatType, ThreatV2 } from './contract'

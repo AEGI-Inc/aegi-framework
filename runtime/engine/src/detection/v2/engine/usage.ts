@@ -16,7 +16,7 @@ import { EVERYONE, OBS_PREFIX } from './edges'
 import { needOf } from './semantic/ceiling'
 import type { Edge } from './types'
 import { delegatedCalls } from './semantic/facts'
-import { addTo } from '../../threat/edgeIndex'
+import { addTo } from '../../../utils/multimap'
 
 /** 엔진이 읽는 사건 기록 칸만 (scripts/collect/shared/activities.ts Activity 의 부분) */
 export interface ActivityLike {

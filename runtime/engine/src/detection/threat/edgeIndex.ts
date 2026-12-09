@@ -1,14 +1,9 @@
 // 판정 그래프 간선 색인: 종류+출발/도착으로 찾는 반복 조회를 O(간선 수) 대신 O(결과 수)로 한다
 // 간선 배열은 뒤에 붙기만 한다고 보고, 색인에 넣은 개수(n) 이후만 조회 때 이어서 넣는다
+// 간선 배열은 push 로만 늘리고, 간선의 kind·from·to 를 바꾸거나 배열을 제자리에서 자르거나 정렬하지 말 것(색인이 조용히 틀린다)
 import type { JudgeEdge, JudgeGraph } from './judge'
 import type { EdgeName } from './vocabulary'
-
-/** 목록 뒤에 하나 더한다(복사 없이) */
-export function addTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
-  const l = m.get(k)
-  if (l) l.push(v)
-  else m.set(k, [v])
-}
+import { addTo } from '../../utils/multimap'
 
 interface Index {
   n: number

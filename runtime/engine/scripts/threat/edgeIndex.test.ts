@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { JudgeEdge, JudgeGraph } from '../../src/detection/threat/judge'
-import { addTo, edgesFrom, edgesTo, hasEdge } from '../../src/detection/threat/edgeIndex'
+import { edgesFrom, edgesTo, hasEdge } from '../../src/detection/threat/edgeIndex'
+import { addTo } from '../../src/utils/multimap'
 
 const KINDS = ['권한', '실행 신원', '호출', '소속', '데이터 흐름'] as const
 

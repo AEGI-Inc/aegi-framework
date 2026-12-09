@@ -25,7 +25,7 @@ import { EVERYONE, interfacesOf, RelationEffectReader } from '../relationEffects
 import type { Edge, EdgeKind, EdgeRef, EngineOverrides, GrantSource, TriggerMode } from '../types'
 import { assignmentCaps, capsOfRank, expandCaps, membershipCaps, rankOf, relationRoleCaps, type Caps } from './capability'
 import { convertSettings } from './settings'
-import { addTo } from '../../../threat/edgeIndex'
+import { addTo } from '../../../../utils/multimap'
 
 /** 관계 의미 층을 켰나. 기본 켬, AEGI_REL_MODEL=record 면 끔(기록 층 효과 표 길) */
 export const semanticMode = (): boolean => process.env.AEGI_REL_MODEL !== 'record'

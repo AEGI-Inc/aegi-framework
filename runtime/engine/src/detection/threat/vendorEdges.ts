@@ -12,7 +12,8 @@ import type { FixtureObject } from '../../model/object'
 import type { EvidenceObservation } from '../../model/evidence'
 import type { BorrowCap, JudgeGraph } from './judge'
 import { addCrossSaasVendorEdges } from './crossSaasVendorEdges'
-import { addTo, edgesFrom, hasEdge } from './edgeIndex'
+import { edgesFrom, hasEdge } from './edgeIndex'
+import { addTo } from '../../utils/multimap'
 
 type Props = Record<string, unknown>
 
