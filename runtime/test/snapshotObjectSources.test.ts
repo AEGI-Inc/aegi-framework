@@ -13,6 +13,8 @@ import { migrate, openDb } from '../src/db.ts'
 import { publishDataset } from '../src/publish.ts'
 import { viewManifest, viewObjectDetail } from '../dashboard/server/snapshotView.ts'
 import { runServerTool } from '../dashboard/server/graphTools.ts'
+import { bundleTextForSnapshot, clearSnapshotBundleCache } from '../dashboard/server/snapshotBundle.ts'
+import { handleGraphRequest } from '../dashboard/server/graph.ts'
 import { runPythonCheck, snapshotObjectLines } from '../engine/scripts/compliance/worker.ts'
 import type { ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
 import { bundleFromSnapshot, loadSnapshot, pruneSnapshots, setHead, snapshotRows, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
@@ -167,6 +169,44 @@ test('1~3. 손실 없는 게시(G1), 출처 기록 분리·되살리기(G2), obs
     const fromSnap = await bundleFromSnapshot(local.exec, res.snapshotId, now)
     const fromFiles = bundleFromFiles(tmp, now)
     assert.equal(sameBundle(fromSnap, fromFiles), true)
+  } finally {
+    local.close()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('8. 화면 번들(dataset-v2)과 그래프 API 가 내보내는 객체에도 출처 기록이 원래대로 있다', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-i133-8-'))
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const group = makeCrowdedGroup(300)
+    const gws = makeGwsAdmin('gws:User:admin1', ['2026-12-09T01:00:00Z', '2026-12-09T02:00:00Z'])
+    const noObs = makeObjectWithoutObs('okta:User:noobs')
+    // 900개를 넘겨 출처 기록을 스냅샷 전체로 한 번에 읽는 분기도 거친다
+    const many = Array.from({ length: 950 }, (_, i) => makeGwsAdmin(`gws:User:u${i}`, [`2026-12-09T0${i % 3}:00:00Z`]))
+    const objects = [group, gws, noObs, ...many]
+    writeDatasetDir(tmp, objects)
+    const res = await publishDataset(local.exec, tmp)
+    const byKey = new Map(objects.map(o => [o.fixture_key, o]))
+    const same = (got: any[]) => {
+      assert.equal(got.length > 0, true)
+      for (const o of got) assert.deepEqual(o, byKey.get(o.fixture_key), o.fixture_key)
+    }
+
+    clearSnapshotBundleCache()
+    const text = await bundleTextForSnapshot(local.d1, res.snapshotId)
+    assert.ok(text)
+    same((JSON.parse(text!) as { objects: any[] }).objects)
+
+    const json = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), { status })
+    const call = async (sub: string, query = '') =>
+      (await (await handleGraphRequest(new Request(`http://local/api/measured/graph/${sub}${query}`), local.d1, sub, json)).json()) as any
+    same((await call('bundle')).objects)
+    same((await call('objects')).items)
+    const expanded = await call(`objects/${encodeURIComponent(gws.fixture_key)}/expand`)
+    same([expanded.center])
+    same((await call('search', '?q=')).items)
   } finally {
     local.close()
     fs.rmSync(tmp, { recursive: true, force: true })

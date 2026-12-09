@@ -537,6 +537,9 @@ function restoreSource(source: Record<string, unknown>, obs: unknown[]): Record<
   return { ...rest, observations: obs }
 }
 
+/** 이보다 많은 객체에 붙일 때는 키 목록으로 묻지 않고 스냅샷 전체를 읽는다 */
+const ATTACH_BY_KEY_MAX = 900
+
 /** 출처 기록 행(object_key, ord 순)을 객체에 되붙인다. observation_summary 가 없는 객체는 그대로 둔다 */
 function withSources<T extends Record<string, any>>(objects: T[], rows: ObjectSourceRow[]): T[] {
   const byKey = new Map<string, unknown[]>()
@@ -567,6 +570,13 @@ export async function attachObjectSources<T extends Record<string, any>>(
     .filter(o => o?.canonical?.source?.observation_summary !== undefined)
     .map(o => String(o.fixture_key ?? o.id))
   if (!keys.length) return objects
+  // 객체가 많으면(화면 전체 번들 등) 키로 나눠 묻지 않고 스냅샷의 출처 기록을 한 번에 읽는다
+  if (keys.length > ATTACH_BY_KEY_MAX) {
+    return withSources(objects, await query<ObjectSourceRow>(
+      'SELECT object_key, ord, api, params_json, record, collected_at, detail FROM snap_object_sources WHERE snapshot_id = ? ORDER BY object_key, ord',
+      [snapshotId],
+    ))
+  }
   const rows: ObjectSourceRow[] = []
   for (let i = 0; i < keys.length; i += 90) {
     const chunk = keys.slice(i, i + 90)

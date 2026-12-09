@@ -15,7 +15,8 @@
  *   POST /api/measured/graph/tools              → { execution } (AI 도구 서버 실행, server/graphTools.ts)
  */
 import type { D1Like } from './exceptions'
-import { currentSnapshotId, linkIdsOf, pinnedSnapshotIdOf, rowsById } from './snapshotGraph'
+import { currentSnapshotId, d1Query, linkIdsOf, pinnedSnapshotIdOf, rowsById } from './snapshotGraph'
+import { attachObjectSources } from '../../engine/scripts/loader/snapshot.ts'
 import { parseToolRequest, runServerTool, searchObjectKeys, type SplunkToolReader } from './graphTools'
 
 type Json = (status: number, body: Record<string, unknown>) => Response
@@ -34,6 +35,13 @@ type GraphView = 'objects' | 'relations' | 'findings' | 'effective_access'
 async function graphSource(db: D1Like, view: GraphView): Promise<{ from: string; where: string[]; params: unknown[] }> {
   if (!pinnedSnapshotIdOf(db)) return { from: `graph_${view}`, where: [], params: [] }
   return { from: `snap_${view}`, where: ['snapshot_id = ?'], params: [await currentSnapshotId(db)] }
+}
+
+/** 객체 행을 응답 객체로. 출처 기록을 따로 둔 스냅샷(#133)은 snap_object_sources 에서 되살려 원래 객체와 같게 낸다 */
+async function objectsOf(db: D1Like, rows: Row[]): Promise<unknown[]> {
+  const objects = rows.map(r => JSON.parse(r.detail))
+  const snapshotId = objects.length ? await currentSnapshotId(db) : null
+  return snapshotId ? attachObjectSources(d1Query(db), snapshotId, objects) : objects
 }
 
 async function selectRows<T = Row>(db: D1Like, cols: string, view: GraphView, where: string[] = [], params: unknown[] = [], tail = '') {
@@ -64,7 +72,7 @@ export async function handleGraphRequest(
     ])
 
     return json(200, {
-      objects: objs.results.map(r => JSON.parse(r.detail)),
+      objects: await objectsOf(db, objs.results),
       relations: rels.results.map(r => JSON.parse(r.detail)),
       findings: finds.results.map(r => JSON.parse(r.detail)),
       effectiveAccess: ea.results.map(r => JSON.parse(r.detail)),
@@ -78,7 +86,7 @@ export async function handleGraphRequest(
     const stmt = await selectRows(db, 'detail', 'objects', provider ? ['provider = ?'] : [], provider ? [provider] : [], ' LIMIT 1000')
     const { results } = await stmt.all<Row>()
     return json(200, {
-      items: results.map(r => JSON.parse(r.detail)),
+      items: await objectsOf(db, results),
       total: results.length,
     })
   }
@@ -109,8 +117,8 @@ export async function handleGraphRequest(
     }
 
     return json(200, {
-      center: JSON.parse(centerRow.detail),
-      neighbors: neighborRows.map(r => JSON.parse(r.detail)),
+      center: (await objectsOf(db, [centerRow]))[0],
+      neighbors: await objectsOf(db, neighborRows),
       edges: edgeRows.results.map(r => JSON.parse(r.detail)),
     })
   }
@@ -181,7 +189,7 @@ export async function handleGraphRequest(
     const limit = clampInt(url.searchParams.get('limit'), 50, 1, 200)
     const found = await searchObjectKeys(db, snapshotId, { text: url.searchParams.get('q') ?? '', provider: url.searchParams.get('provider') ?? undefined, iface: url.searchParams.get('interface') ?? undefined, offset, limit, hideDefaults: url.searchParams.get('defaults') !== 'shown' })
     const rows = await rowsById(db, snapshotId, 'snap_objects', found.keys)
-    return json(200, { total: found.total, offset, limit, items: rows.map(r => JSON.parse(r.detail)) })
+    return json(200, { total: found.total, offset, limit, items: await attachObjectSources(d1Query(db), snapshotId, rows.map(r => JSON.parse(r.detail))) })
   }
 
   // 11. 계정 연결 (key 가 들어간 연결)
