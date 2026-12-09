@@ -433,6 +433,7 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
       '1순위 — 전용 IAM 역할 + External ID 위임: 읽기 전용 정책([최소 권한 정책 복사])은 역할에만 붙이고, 액세스 키를 가진 IAM 사용자에는 읽기 정책이 아니라 [호출 주체 정책 복사]의 sts:AssumeRole 정책만 붙입니다.',
       '2순위 — 전용 IAM 사용자 액세스 키: 역할 위임이 어려운 경우에만 [최소 권한 정책 복사]의 읽기 정책을 붙인 수집 전용 IAM 사용자의 액세스 키를 발급하세요.',
       '루트 계정 액세스 키와 AdministratorAccess 등 관리자 키는 절대 사용하지 마세요.',
+      'IAM 사용자 장기 키(AKIA...)를 쓰세요. 임시 키(ASIA..., AWS_SESSION_TOKEN 필요)는 이 화면에 토큰 입력 칸이 없고, .env 로 넣더라도 수집기가 갱신하지 못해 유효 시간(보통 1시간)이 지나면 수집이 실패합니다.',
     ],
     notes: [
       '리전: 수집 리전 목록(AWS_REGIONS)을 비우면 기본 리전(ap-northeast-2)에서 켜진 리전 목록(ec2:DescribeRegions)을 받아 켜진 리전 전체를 수집합니다. SCP 등으로 막힌 리전은 건너뛰고 기록만 남깁니다. IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책은 버킷 리전으로 자동 라우팅됩니다.',
@@ -452,7 +453,7 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
     summary: '선택(1순위 권장): 위임할 읽기 전용 IAM 역할 ARN (sts:AssumeRole)',
     steps: [
       'IAM → 역할 → 역할 만들기에서 [최소 권한 정책 복사]의 읽기 정책과 [신뢰 정책 복사]의 신뢰 정책을 적용해 생성한 역할 ARN을 입력하세요. 호출자 IAM 사용자에는 [호출 주체 정책 복사]의 sts:AssumeRole 정책만 붙입니다.',
-      '수집기가 역할을 1시간짜리 임시 자격증명으로 위임받고 만료 5분 전에 다시 위임받으므로, 수집이 1시간을 넘어도 이어집니다. 호출자 키는 만료되지 않는 IAM 사용자 장기 키를 쓰세요.',
+      '수집기가 역할을 1시간짜리 임시 자격증명으로 위임받고 만료 5분 전에 다시 위임받으므로, 수집이 1시간을 넘어도 이어집니다. 호출자 키는 만료되지 않는 IAM 사용자 장기 키를 쓰세요. 재위임이 거부되면(신뢰 정책 변경, 호출자 키 비활성화 등) 그 뒤 AWS 수집은 멈춥니다.',
     ],
     sources: [{ title: 'AWS IAM 역할 콘솔 ↗', url: 'https://console.aws.amazon.com/iam/home#/roles' }],
   },
