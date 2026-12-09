@@ -25,3 +25,29 @@ export function failedPublishLines(
     return `${nameOf(f.provider)} ${stage}: ${short || '사유 없음'}`
   })
 }
+
+export interface TimeLimitedEntry {
+  provider: string
+  stage: 'config' | 'log'
+  minutes: number
+  doneCalls: number
+  totalCalls: number
+  notStartedCalls: number
+  resume: boolean
+}
+
+/**
+ * 시간 상한에 걸려 받은 데까지만 게시한 SaaS(서버 결과의 timeLimitedProviders)를 한 줄씩 만든다.
+ * 「완료」로 끝나도 이 SaaS 는 덜 받았으므로, 다음 수집이 이어 받는지까지 알린다.
+ */
+export function timeLimitedLines(
+  limited: TimeLimitedEntry[] | undefined | null,
+  nameOf: (provider: string) => string = p => p,
+): string[] {
+  return (limited ?? []).map(t => {
+    const stage = t.stage === 'log' ? '로그' : '설정'
+    const notStarted = t.notStartedCalls > 0 ? ` (시작 못 한 호출 ${t.notStartedCalls}개)` : ''
+    const next = t.resume ? '다음 수집에서 이어 받습니다' : '다음 수집은 처음부터 다시 받습니다'
+    return `${nameOf(t.provider)} ${stage}: ${t.minutes}분 상한에서 멈춤, 호출 ${t.doneCalls}/${t.totalCalls}개 받음${notStarted}. ${next}`
+  })
+}

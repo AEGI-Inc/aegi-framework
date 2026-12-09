@@ -362,8 +362,22 @@ export interface FailedPublishProvider {
   reason: string
 }
 
+/** 시간 상한에 걸려 받은 데까지만 게시한 SaaS 단계 (수집 완료 화면이 알린다) */
+export interface TimeLimitedProvider {
+  provider: string
+  stage: 'config' | 'log'
+  minutes: number
+  /** 끝난 호출 수(full·partial). 일부만 받은 호출도 센다 */
+  doneCalls: number
+  totalCalls: number
+  notStartedCalls: number
+  /** 다음 수집이 받은 데부터 이어 받는가 (이어 받기가 꺼져 있으면 false) */
+  resume: boolean
+}
+
 export type CollectPublishResult = PublishResult & {
   failedProviders?: FailedPublishProvider[]
+  timeLimitedProviders?: TimeLimitedProvider[]
 }
 
 export const DEFAULT_COLLECT_TIME_LIMIT_MINUTES = 120
@@ -515,6 +529,7 @@ export async function collectAndPublish(
   const completedConfigProviders = new Set<string>()
   const failedPublishProviders = new Map<string, string>()
   const failedLogPublishProviders = new Map<string, string>()
+  const timeLimitedProviders: TimeLimitedProvider[] = []
   const failedLogCalls = new Set<string>()
   // 이전 세션에서 검증 오류로 게시를 막았던 실행. 다시 시작한 뒤에도 그 실행은 합치지 않는다
   const blockedRunCalls = new Set<string>()
@@ -675,6 +690,15 @@ export async function collectAndPublish(
           ? `, 이어 받기가 꺼져 있어 다음 수집은 이 SaaS 를 처음부터 다시 받습니다${notStartedCount ? `(시작하지 못한 호출 ${notStartedCount}개)` : ''}`
           : `, ${notStartedCount ? `시작하지 못한 호출 ${notStartedCount}개와 함께 ` : ''}다음 수집에서 이어 받습니다`
         log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. ${done}${rest}${defaultSuffix}`)
+        timeLimitedProviders.push({
+          provider: p,
+          stage: stepPrefix === '로그 수집' ? 'log' : 'config',
+          minutes: limitMinutes,
+          doneCalls: doneCount,
+          totalCalls: pCalls.length,
+          notStartedCalls: notStartedCount,
+          resume: !resumeOff,
+        })
       }
       if (doneCount === 0) {
         if (isSoftStopped() || pRun.ended === 'stopped') {
@@ -844,7 +868,11 @@ export async function collectAndPublish(
     }
     throw new Error('받은 호출이 없다. `aegi doctor` 로 자격증명과 식별값을 확인한다')
   }
-  return failedProviders.length > 0 ? { ...lastResult, failedProviders } : lastResult
+  return {
+    ...lastResult,
+    ...(failedProviders.length > 0 ? { failedProviders } : {}),
+    ...(timeLimitedProviders.length > 0 ? { timeLimitedProviders } : {}),
+  }
   } finally {
     fs.rmSync(lockFile, { force: true })
   }
