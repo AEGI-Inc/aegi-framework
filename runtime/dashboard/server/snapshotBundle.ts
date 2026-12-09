@@ -11,10 +11,12 @@
  * 같은 isolate 안에서는 메모리에서, 다른 isolate는 같은 데이터센터의 Cache API에서 꺼낸다.
  * 캐시가 있으면 요청마다 D1은 스냅샷 id 한 번만 읽는다. published_at 은 그 문자열을 조합한 시각이다.
  */
-import { BUNDLE_FORMAT } from './datasetBrotli'
 import type { D1Like } from './exceptions'
 import { currentSnapshotId, d1Query } from './snapshotGraph'
 import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
+
+/** 번들 형식 판. 번들 조립이 내는 모양을 바꾸면 하나 올린다(캐시 열쇠에 들어간다). 2: derived.access_table */
+const BUNDLE_FORMAT = 2
 
 export const REQUIRED_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 /** 옛 스냅샷의 _files 에 남은 finding_rules, expected_findings, scenario_bindings 는 읽지 않는다(합성 데이터셋 전용이던 파일) */
@@ -32,7 +34,7 @@ const TABLE_FOR_FILE: Record<string, string> = {
 const DERIVED_TABLES = { findings: 'snap_findings', blast_radius: 'snap_blast_radius' } as const
 
 /** Cache API 키. 밖으로 나가지 않는 내부 주소다 */
-// 번들 형식 판(datasetBrotli.ts BUNDLE_FORMAT)을 열쇠에 넣어, 조립 코드를 바꿔 배포하면 옛 edge 캐시를 쓰지 않는다
+// 번들 형식 판(BUNDLE_FORMAT)을 열쇠에 넣어, 조립 코드를 바꿔 배포하면 옛 edge 캐시를 쓰지 않는다
 const CACHE_URL = `https://aegi-internal.invalid/dataset-v2/f${BUNDLE_FORMAT}/`
 
 let memory: { snapshotId: string; text: string } | null = null

@@ -335,7 +335,7 @@ export default function ExceptionsPage({
     storage === 'remote' ? (
       <HeadBadge
         icon={<Cloud size={14} strokeWidth={2} />}
-        title="팀 공용 저장소 D1에 저장. 같은 팀 비밀번호로 로그인한 사람은 모두 같은 목록 열람. 다른 사람이 바꾼 내용은 1분마다, 이 탭으로 돌아올 때 다시 불러옴"
+        title="팀 공용 저장소(로컬 SQLite)에 저장. 같은 팀 비밀번호로 로그인한 사람은 모두 같은 목록 열람. 다른 사람이 바꾼 내용은 1분마다, 이 탭으로 돌아올 때 다시 불러옴"
       >
         팀 공용 저장소
         {onRefresh && (

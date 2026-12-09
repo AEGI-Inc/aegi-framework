@@ -1,6 +1,6 @@
 /**
- * 로컬 SQLite 파일 하나(data/aegi.sqlite)가 운영의 Cloudflare D1 자리를 맡는다.
- * - 대시보드 서버는 D1Like(prepare/bind/first/all/run/batch)를 쓴다
+ * 로컬 SQLite 파일 하나(data/aegi.sqlite)가 DB 자리를 맡는다.
+ * - 대시보드 서버는 D1Like(D1 과 같은 모양의 로컬 SQLite 인터페이스)를 쓴다
  * - 엔진 적재기와 로그 캐시는 SqlExecutor(query/batch)를 쓴다
  * 둘 다 같은 연결을 쓰고, 마이그레이션도 운영과 같은 파일(엔진 graph, splunk-log, standards, 대시보드 server/migrations)을 적용한다.
  */

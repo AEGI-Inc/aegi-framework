@@ -60,14 +60,12 @@ export function acquireLock(dir: string, now = Date.now(), isAlive = alive): (()
 }
 
 async function vaultEnv(names: string[]) {
-  const { deriveKey, decrypt } = await import('../../vault/crypto.ts')
-  const { getVaultSecret } = await import('../../vault/kv.ts')
+  const { decrypt } = await import('../../vault/crypto.ts')
+  const { loadLocal, masterKey } = await import('../../vault/local.ts')
   const env = loadEnv('.env.vault')
-  const master = process.env.AEGI_VAULT_KEY ?? env.AEGI_VAULT_KEY
-  if (!master) throw new Error('AEGI_VAULT_KEY 가 없다 (.env.vault)')
-  const key = deriveKey(master)
+  const key = masterKey()
   for (const name of names) {
-    const payload = await getVaultSecret(name)
+    const payload = loadLocal(name)
     if (payload) env[name] = decrypt(payload, key)
   }
   return env

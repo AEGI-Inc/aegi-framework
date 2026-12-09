@@ -168,12 +168,8 @@ function resolveAssistantEnv(mode: string): Record<string, string> {
   if (!merged.AEGI_SPLUNK_WORKSPACE) merged.AEGI_SPLUNK_WORKSPACE = 'team'
   if (!merged.AEGI_SPLUNK_POLICY_VERSION) merged.AEGI_SPLUNK_POLICY_VERSION = 'v1'
   if (!merged.AEGI_SPLUNK_CACHE_VERSION) merged.AEGI_SPLUNK_CACHE_VERSION = 'direct-prod-20261029-v3'
-  if (!merged.CF_TOKEN && merged.CLOUDFLARE_API_TOKEN) merged.CF_TOKEN = merged.CLOUDFLARE_API_TOKEN
-  if (!merged.CLOUDFLARE_ACCOUNT_ID) merged.CLOUDFLARE_ACCOUNT_ID = 'a5921c69fa5ebeb3a79c15ac2e4a38fd'
-  if (!merged.AEGI_LOG_D1_ID) merged.AEGI_LOG_D1_ID = '24f27725-f15b-4d0e-9b1e-e80f0a180368'
   return Object.fromEntries(Object.entries(merged).filter(([k]) =>
-    k.startsWith('AEGI_ASSISTANT_') || k.startsWith('AEGI_SPLUNK_') || k.startsWith('AEGI_GRAPH_')
-    || ['CF_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'AEGI_LOG_D1_ID', 'AEGI_REMOTE_D1'].includes(k)))
+    k.startsWith('AEGI_ASSISTANT_') || k.startsWith('AEGI_SPLUNK_') || k.startsWith('AEGI_GRAPH_')))
 }
 
 /** Dev-only API: no fixture interpretation or auth bypass is shipped in the Pages Function. */
@@ -183,8 +179,6 @@ function assistantDevPlugin(env: Record<string, string>): Plugin {
     configureServer(server) {
       // One broker for the dev process: the connector (npm run splunk:connector in aegi-adapter-engine) polls it over loopback.
       let broker: object | undefined
-      let cachedD1: unknown | undefined
-      let datasetCache: { snapshotId: string; bundle: string } | null = null
       const relay = async () => broker ??= new (await server.ssrLoadModule('/server/splunkRelay.ts')).ConnectorBroker()
       const loopback = (address?: string) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address ?? '')
       const sendJson = (res: import('http').ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}) => {
@@ -212,29 +206,6 @@ function assistantDevPlugin(env: Record<string, string>): Plugin {
         }
         res.end(await response.text())
       }
-      const getD1 = async () => {
-        if (cachedD1 !== undefined) return cachedD1
-        if (!env.CF_TOKEN || !env.AEGI_LOG_D1_ID) { cachedD1 = null; return null }
-        const [{ httpD1 }, { withSnapshotPin }] = await Promise.all([
-          server.ssrLoadModule('/scripts/assistant-eval/cloud.ts'),
-          server.ssrLoadModule('/server/snapshotGraph.ts'),
-        ])
-        cachedD1 = withSnapshotPin(httpD1(env.CLOUDFLARE_ACCOUNT_ID, env.AEGI_LOG_D1_ID, env.CF_TOKEN), env.AEGI_GRAPH_SNAPSHOT_ID)
-        return cachedD1
-      }
-      const getLogs = async () => {
-        if (!env.AEGI_SPLUNK_GATEWAY_TOKEN || !env.AEGI_SPLUNK_GATEWAY_URL || !env.CF_TOKEN || !env.AEGI_LOG_D1_ID) return undefined
-        const [{ createSplunkTransport }, db] = await Promise.all([
-          server.ssrLoadModule('/server/splunkTransport.ts'),
-          getD1(),
-        ])
-        if (!db) return undefined
-        return {
-          transport: createSplunkTransport(env),
-          db,
-          scope: { workspace: env.AEGI_SPLUNK_WORKSPACE, principal: '0'.repeat(64), policyVersion: env.AEGI_SPLUNK_POLICY_VERSION },
-        }
-      }
       server.middlewares.use('/api/connector', async (req, res) => {
         const send = (status: number, body: unknown) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(body)) }
         const route = (req.url ?? '').replace(/^\//, '').replace(/\?.*$/, '')
@@ -254,120 +225,6 @@ function assistantDevPlugin(env: Record<string, string>): Plugin {
           if (gone.signal.aborted) return
           return send(result.status, result.body)
         } catch { return send(400, { error: 'invalid_body' }) }
-      })
-      server.middlewares.use('/api/measured/view', async (req, res) => {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
-        if (env.AEGI_REMOTE_D1 !== '1') return sendJson(res, 404, { error: 'not_published' })
-        const url = new URL(req.url ?? '/', 'http://aegi.local')
-        try {
-          const db = await getD1()
-          if (!db) return sendJson(res, 503, { error: 'database_not_configured' })
-          const { viewManifest, viewPart, viewObjectDetail, viewBlastDetail } = await server.ssrLoadModule('/server/snapshotView.ts')
-          const result = url.pathname === '/manifest' ? await viewManifest(db)
-            : url.pathname === '/part' ? await viewPart(db, url)
-            : url.pathname === '/object' ? await viewObjectDetail(db, url)
-            : url.pathname === '/blast' ? await viewBlastDetail(db, url)
-            : null
-          if (!result) return sendJson(res, 404, { error: 'not_found' })
-          res.statusCode = result.status
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          res.setHeader('Cache-Control', 'private, no-store')
-          res.end(result.body)
-        } catch (error) {
-          return sendJson(res, 503, { error: 'dataset_unavailable', message: error instanceof Error ? error.message : String(error) })
-        }
-      })
-      server.middlewares.use('/api/measured/dataset-v2', async (req, res) => {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
-        if (env.AEGI_REMOTE_D1 !== '1') return sendJson(res, 404, { error: 'not_published' })
-        try {
-          const db = await getD1()
-          if (!db) return sendJson(res, 503, { error: 'database_not_configured' })
-          const [{ currentSnapshotId }, { bundleTextForSnapshot }, { isSnapshotTooLargeForBundle }] = await Promise.all([
-            server.ssrLoadModule('/server/snapshotGraph.ts'),
-            server.ssrLoadModule('/server/snapshotBundle.ts'),
-            server.ssrLoadModule('/server/snapshotView.ts'),
-          ])
-          const snapshotId = await currentSnapshotId(db)
-          if (!snapshotId) return sendJson(res, 404, { error: 'not_published' })
-          if (!datasetCache || datasetCache.snapshotId !== snapshotId) {
-            if (await isSnapshotTooLargeForBundle(db, snapshotId)) return sendJson(res, 413, { error: 'too_large' })
-            const bundle = await bundleTextForSnapshot(db, snapshotId)
-            if (!bundle) return sendJson(res, 404, { error: 'not_published' })
-            datasetCache = { snapshotId, bundle }
-          }
-          res.statusCode = 200
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          res.setHeader('Cache-Control', 'private, no-store')
-          res.setHeader('X-Dataset-Chars', String(datasetCache.bundle.length))
-          res.end(datasetCache.bundle)
-        } catch (error) {
-          return sendJson(res, 503, { error: 'dataset_unavailable', message: error instanceof Error ? error.message : String(error) })
-        }
-      })
-      server.middlewares.use('/api/measured/graph', async (req, res) => {
-        const url = new URL(req.url ?? '/', 'http://aegi.local')
-        const subPath = url.pathname.replace(/^\/+/, '').replace(/\/$/, '')
-        try {
-          if (subPath === 'events' || subPath === 'events/read' || subPath === 'events/links') {
-            if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
-            const logs = await getLogs()
-            if (!logs) return sendJson(res, 503, { error: 'splunk_not_configured' })
-            const [{ logEventsStatus, logEventsRead, logEventLinks }, { currentSnapshotId }] = await Promise.all([
-              server.ssrLoadModule('/server/logEvents.ts'),
-              server.ssrLoadModule('/server/snapshotGraph.ts'),
-            ])
-            const graphSnapshotId = env.AEGI_REMOTE_D1 === '1' ? (await currentSnapshotId(logs.db)) ?? undefined : undefined
-            const deps = { ...logs, graphSnapshotId, now: () => Date.now() }
-            const result = subPath === 'events/read'
-              ? await logEventsRead(url, deps)
-              : subPath === 'events/links'
-                ? await logEventLinks(url, deps)
-                : await logEventsStatus(url, deps)
-            return sendJson(res, result.status, result.body)
-          }
-          if (env.AEGI_REMOTE_D1 === '1' && (subPath === 'tools' || subPath === 'summary')) {
-            if (subPath === 'tools' && req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
-            if (subPath === 'summary' && req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' })
-            const db = await getD1()
-            if (!db) return sendJson(res, 503, { error: 'graph_not_configured' })
-            let body = ''
-            if (req.method === 'POST') {
-              let bytes = 0
-              for await (const chunk of req) {
-                bytes += Buffer.byteLength(chunk)
-                if (bytes > 1_200_000) return sendJson(res, 413, { error: 'body_limit' })
-                body += chunk
-              }
-            }
-            const [{ handleGraphRequest }, { logEventTool }, { currentSnapshotId }] = await Promise.all([
-              server.ssrLoadModule('/server/graph.ts'),
-              server.ssrLoadModule('/server/logEvents.ts'),
-              server.ssrLoadModule('/server/snapshotGraph.ts'),
-            ])
-            const logs = await getLogs()
-            const reqUrl = `http://aegi.local/api/measured/graph/${subPath}${url.search}`
-            const webReq = new Request(reqUrl, {
-              method: req.method,
-              headers: { 'Content-Type': String(req.headers['content-type'] ?? 'application/json') },
-              ...(req.method === 'POST' ? { body } : {}),
-            })
-            const jsonReply = (status: number, payload: Record<string, unknown>) =>
-              new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
-            const readSplunk = logs
-              ? async (name: string, args: unknown) => logEventTool(name, args, {
-                ...logs,
-                graphSnapshotId: (await currentSnapshotId(logs.db)) ?? undefined,
-                now: () => Date.now(),
-              })
-              : undefined
-            const response = await handleGraphRequest(webReq, db, subPath, jsonReply, { ...(readSplunk ? { readSplunk } : {}) })
-            return await forwardResponse(res, response)
-          }
-          return sendJson(res, 404, { error: 'not_found' })
-        } catch (error) {
-          return sendJson(res, 503, { error: 'graph_unavailable', message: error instanceof Error ? error.message : String(error) })
-        }
       })
       for (const store of ['exceptions', 'investigations', 'credentials', 'handling', 'remediation-progress', 'compliance-exceptions']) {
         server.middlewares.use(`/api/measured/${store}`, (_req, res) => sendJson(res, 503, { error: 'not_configured' }))
@@ -390,18 +247,13 @@ function assistantDevPlugin(env: Record<string, string>): Plugin {
             const mod = await server.ssrLoadModule('/server/assistant/planner.ts')
             return sendJson(res, 200, { plan: mod.createLocalFixturePlan(parsed.question, { history: [], focus: { source: !!parsed.focus.sourceKey, target: !!parsed.focus.targetKey, finding: !!parsed.focus.findingId } }), mode: 'fixture' })
           }
-          const [mod, logs, graph] = await Promise.all([
-            server.ssrLoadModule('/server/assistant/chat.ts'),
-            getLogs(),
-            env.AEGI_REMOTE_D1 === '1' ? getD1() : Promise.resolve(undefined),
-          ])
+          const mod = await server.ssrLoadModule('/server/assistant/chat.ts')
           const response = await mod.handleAssistantChat(
             new Request('http://aegi.local/api/measured/assistant/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }),
             env,
             (status: number, value: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers }),
             req.socket.remoteAddress || 'local',
             Date.now(),
-            { ...(logs ? { logs } : {}), ...(graph ? { graph } : {}) },
           )
           return await forwardResponse(res, response)
         } catch (error) { const known = error as { status?: number; code?: string }; return sendJson(res, known.status || 400, { error: known.code || 'bad_question' }) }
@@ -499,7 +351,6 @@ function appPreloadPlugin(): Plugin {
 
 export default defineConfig(({ command, mode }) => {
   const assistantEnv = resolveAssistantEnv(mode)
-  const remoteD1 = assistantEnv.AEGI_REMOTE_D1 === '1'
   // worktree마다 다른 포트를 .env.local 의 AEGI_DEV_PORT 로 준다. 이미 쓰는 포트면 다른 포트로 넘어가지 않고 멈춘다(기능 테스트가 같은 값을 읽는다)
   const devPort = Number(process.env.AEGI_DEV_PORT ?? loadEnv(mode, ROOT, 'AEGI_DEV_').AEGI_DEV_PORT) || 5180
   // 실측 파일은 git에 없다. 이 PC에 둔 실측(v2, 없으면 model v1)이 없으면 커밋된 가명 데이터셋을 쓴다(scripts/runFunctionalTests.mjs도 같은 순서)
@@ -509,11 +360,10 @@ export default defineConfig(({ command, mode }) => {
   if (!selectedDir.startsWith(ROOT+path.sep) && selectedDir !== MEASURED_V2_DIR) throw new Error('Dataset directory must be inside this workspace')
   const missingV2 = DATASET_FILES.filter(f => !fs.existsSync(path.join(selectedDir, `${f}.json`)))
   if (command === 'serve' && (mode === 'model-v1' || process.env.AEGI_DATASET_DIR) && missingV2.length) throw new Error(`Selected dataset is incomplete: ${missingV2.join(', ')} (aegi-adapter-engine 의 npm run normalize:model-v1 결과를 이 폴더에 둔다)`)
-  const availableV2 = command === 'serve' && !remoteD1 && missingV2.length === 0
+  const availableV2 = command === 'serve' && missingV2.length === 0
   const missingIm = DATASET_FILES.filter(f => !fs.existsSync(path.join(MEASURED_IM_DIR, `${f}.json`)))
-  const availableIm = command === 'serve' && !remoteD1 && missingIm.length === 0
-  if (remoteD1 && command === 'serve') console.info('[aegi] D1 원격 스냅샷 사용 (AEGI_REMOTE_D1=1)')
-  else if (availableV2) console.info(`[aegi] ${selectedDir === CI_DATASET_DIR ? '가명' : '실측'} 데이터: ${path.relative(ROOT, selectedDir)}`)
+  const availableIm = command === 'serve' && missingIm.length === 0
+  if (availableV2) console.info(`[aegi] ${selectedDir === CI_DATASET_DIR ? '가명' : '실측'} 데이터: ${path.relative(ROOT, selectedDir)}`)
   else if (command === 'serve') console.warn(`[aegi] 최신 실측 파일이 없습니다: ${missingV2.join(', ')} (aegi-adapter-engine 에서 npm run normalize 로 만든 파일을 src/data/aegi_inc_measured_v2/ 에 둔다)`)
 
   return {
