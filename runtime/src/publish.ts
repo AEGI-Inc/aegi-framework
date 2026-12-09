@@ -100,7 +100,8 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
       }
     : bundleFromFiles(datasetDir, publishedAt)
   for (const d of loaded.droppedObjects) log(`행 한도를 넘어 게시에서 뺀 객체: ${d.id} (${d.bytes}바이트)`)
-  if (!sameBundle(bundle, bundleWithoutObjects(fileBundle, loaded.droppedObjects))) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
+  for (const o of loaded.trimmedObjects) log(`행 한도를 넘어 관찰 기록을 줄여 게시한 객체: ${o.id} (${o.bytes}바이트, 기록 ${o.kept}건 남김, ${o.omitted}건 뺌)`)
+  if (!sameBundle(bundle, bundleWithoutObjects(fileBundle, loaded.droppedObjects, loaded.trimmedObjects))) throw new Error('SQLite 스냅샷에서 만든 번들이 데이터셋 파일과 다르다. current 를 바꾸지 않는다')
   if (head?.snapshot_id !== loaded.id) await setHead(exec, loaded.id, 'publish', undefined, head?.snapshot_id ?? null)
   if (!opts.skipPrune) await pruneSnapshots(exec)
   log(`스냅샷 ${loaded.id} ${loaded.reused ? '(이미 있음)' : '적재'} → current`)
