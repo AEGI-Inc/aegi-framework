@@ -444,7 +444,17 @@ function buildEdges(ix: EdgeIndex): void {
 
   // ---- 공개 여부로 정해지는 열람 (Slack 채널) ----
   for (const v of VISIBILITY_SCOPED) {
-    for (const o of graph.objectsByProvider.get(v.provider) ?? []) {
+    const objects = graph.objectsByProvider.get(v.provider) ?? []
+    const model = `${v.provider}.${v.objectType}.${v.property}`
+    const flags = v.excludeMemberFlags ?? []
+    const roleKey = flags.length ? `visibility:${model}` : undefined
+    if (roleKey) {
+      const excluded = objects
+        .filter(o => o.canonical.interfaces.includes('Principal') && flags.some(flag => o.canonical.properties[flag] === true))
+        .map(o => o.fixture_key)
+      ix.roleExcludes.set(roleKey, new Set(excluded))
+    }
+    for (const o of objects) {
       const k = o.fixture_key
       if (o.canonical.object_type.toLowerCase() !== v.objectType) continue
       const value = o.canonical.properties[v.property]
@@ -462,9 +472,10 @@ function buildEdges(ix: EdgeIndex): void {
       for (const t of tenants) {
         ix.add({
           kind: 'G', from: t, to: k, rank: RANK.read, grantSource: 'model',
+          ...(roleKey ? { roleKey } : {}),
           uncertain: value === false ? [] : ['channel_visibility_unknown'],
-          refs: [{ type: 'model', id: `${v.provider}.${v.objectType}.${v.property}` }],
-          label: value === false ? '공개 채널 — 테넌트 멤버 전원 열람 가능' : '공개 여부 미확인 — 테넌트 멤버 열람 가능성',
+          refs: [{ type: 'model', id: model }],
+          label: value === false ? '공개 채널 — 테넌트 일반 멤버 열람 가능' : '공개 여부 미확인 — 테넌트 일반 멤버 열람 가능성',
         })
       }
     }

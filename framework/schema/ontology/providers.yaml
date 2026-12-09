@@ -96,8 +96,10 @@ container_bound_automations:
 open_respondent_resources:
 - {provider: gws, objectType: form, reason: form_responders_unknown}
 
+# Slack 게스트는 지정된 채널만 접근한다: https://slack.com/intl/en-gb/help/articles/202518103-Understand-guest-roles-in-Slack
+# 게스트의 실제 채널 접근은 SL-04 member_of 관계에서 온다.
 visibility_scoped:
-- {provider: slack, objectType: conversation, property: is_private}
+- {provider: slack, objectType: conversation, property: is_private, excludeMemberFlags: [is_restricted, is_ultra_restricted]}
 
 # 리소스 세트가 덮는 대상 (효과 표의 간선 끝 resource_set, relation_semantics.yaml has_role_on.okta_resource_set_partial)
 #   orn      리소스 세트 대상(ResourceSetResource properties.orn)의 모양. {org} 는 조직 id, {id} 는 객체 id 자리(콜론이 없는 한 마디)
