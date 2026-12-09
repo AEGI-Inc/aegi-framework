@@ -89,7 +89,7 @@ GitHub 소유자 토큰의 권한은 용도별로 다르다.
 
 ## 5. 전달과 완료 확인
 
-비밀값은 채팅·문서·이슈에 붙이지 않고 `npm run secret -- set <KEY_NAME> <VALUE>` 또는 `npm run secret -- set-file <KEY_NAME> <FILE_PATH>`로 Secret Vault에 등록한다. 수집기는 `NAME` 또는 `NAME_FILE` 입력을 지원하지만 실제 값·개인키·서비스 계정 JSON을 커밋하지 않는다. 세팅용 자격증명과 수집용 자격증명을 혼용하지 않는다.
+비밀값은 채팅·문서·이슈에 붙이지 않고 `npm run secret:local -- set <KEY_NAME>`(값은 표준입력) 또는 `npm run secret:local -- set-file <KEY_NAME> <FILE_PATH>`로 로컬 암호화 저장소에 등록한다. 수집기는 `NAME` 또는 `NAME_FILE` 입력을 지원하지만 실제 값·개인키·서비스 계정 JSON을 커밋하지 않는다. 세팅용 자격증명과 수집용 자격증명을 혼용하지 않는다.
 
 자격증명 준비 완료는 이름이 채워진 상태를 뜻한다. 완전 수집 완료는 요청 범위와 실제 권한을 대조하고, 필수 호출의 미해결 누락을 해소하며, 대상 없음·기능 미사용·API 한계에는 근거를 남긴 상태다. 이 문서를 작성한 것만으로 재수집이나 대시보드 노출 검증이 완료되지는 않는다.
 

@@ -118,6 +118,8 @@ const ROW_SIDE = 60
 const ROW_SIDE_CHIP = 76
 export const NODE_RADIUS = 20
 const MAX_PEOPLE = 8
+/** 위협 대상이 이보다 많으면 같은 종류끼리 노드 하나로 접는다(#145) */
+const MAX_TARGETS = 8
 
 const ARTIFACT_TYPES = /^(message|commit|pull request)$/i
 const VIA_TYPES = /project|slash command|webhook|oauth2client|app installation|^bot$|workflow|grouprule|token|forwarding/i
@@ -575,7 +577,9 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
     actorNode.set(subject.person, id)
     actorNode.set(actorKeyOf(subject), id)
   }
-  const nodeOf = (key: string) => actorNode.get(key) ?? key
+  /** 접힌 위협 대상 키 → 종류 노드 id */
+  const folded = new Map<string, string>()
+  const nodeOf = (key: string) => actorNode.get(key) ?? folded.get(key) ?? key
 
   // 접속자 권한 차용(엔진 hop.mode caller): 자동화가 연 사람의 권한으로 대상에 닿는다. 권한을 빌려 주는 계정(lenders)을 앞 칸 「실행 계정」에 두고
   // 실행 순서(여는 계정, 자동화, 대상)를 가로로 그린다. 위협 인원은 경유 칸 자동화 아래에서 자동화로 들어간다(2026-12-07 결정)
@@ -612,9 +616,42 @@ export function buildThreatV2Path(finding: FindingV2, graph: GraphStoreV2): Thre
   const hopKeys = new Set(path.hops.flatMap(hop => [hop.from, hop.to]))
   const reached = targets.filter(key => key !== target && hopKeys.has(key))
   const targetKeys = hopKeys.has(target) || !reached.length ? [target] : reached
-  targetKeys.forEach((key, index) => addNode(key, key, 'target', 2, index, true))
+  // 대상이 많으면(관리자 실행 신원으로 테넌트 설정 전부에 닿는 경우) 같은 종류끼리 「권한 77개」 노드 하나로 접고, 이름은 노드 설명에 모두 둔다.
+  // 화면 그래프에서 뺀 미사용 플랫폼 기본 객체(model/platformDefaults.ts)는 그래프에 없어 따로 한 노드로 둔다
+  const HIDDEN_DEFAULTS = '미사용 플랫폼 기본 객체'
+  if (targetKeys.length > MAX_TARGETS) {
+    // 경로 중간(실행 신원처럼 다음 선이 나가는 곳)인 대상은 접지 않는다
+    const passes = new Set(path.hops.map(hop => hop.from))
+    const byKind = new Map<string, string[]>()
+    for (const key of targetKeys) {
+      if (passes.has(key)) { byKind.set(key, [key]); continue }
+      const kind = objectOf(key) ? virtual(key).sub || '객체' : HIDDEN_DEFAULTS
+      const list = byKind.get(kind)
+      if (list) list.push(key)
+      else byKind.set(kind, [key])
+    }
+    ;[...byKind].sort((a, b) => b[1].length - a[1].length).forEach(([kind, keys], index) => {
+      if (keys.length === 1) { addNode(keys[0], keys[0], 'target', 2, passes.has(keys[0]) ? -1 : index, true); return }
+      const id = `targets:${kind}`
+      const first = virtual(keys[0])
+      const names = keys.map(key => virtual(key).label)
+      // 그래프에 없는 객체는 키의 객체 종류(im:provider:Type:id)별 개수로 적는다
+      const types = new Map<string, number>()
+      if (kind === HIDDEN_DEFAULTS) for (const key of keys) { const type = key.split(':')[2] ?? '객체'; types.set(type, (types.get(type) ?? 0) + 1) }
+      const sub = kind === HIDDEN_DEFAULTS ? [...types].map(([type, n]) => `${type} ${n}`).join(', ') : `${names.slice(0, 2).join(', ')} 외 ${keys.length - 2}개`
+      drafts.set(id, {
+        id, refId: keys[0], role: 'target', provider: kind === HIDDEN_DEFAULTS ? (keys[0].split(':')[1] ?? first.provider) : first.provider,
+        label: `${kind} ${keys.length}개`, sub, title: kind === HIDDEN_DEFAULTS ? sub : names.join(', '),
+        objectType: first.obj?.canonical.object_type, interfaces: first.obj?.canonical.interfaces,
+        observed: false, isTarget: true, contents: new Map(),
+      })
+      column.set(id, 2)
+      rank.set(id, index)
+      for (const key of keys) folded.set(key, id)
+    })
+  } else targetKeys.forEach((key, index) => addNode(key, key, 'target', 2, index, true))
   if (!actorNode.has(path.point)) addNode(path.point, path.point, 'via', 1, 0)
-  for (const hop of path.hops) for (const key of [hop.from, hop.to]) if (!actorNode.has(key)) addNode(key, key, 'as', 1, 5)
+  for (const hop of path.hops) for (const key of [hop.from, hop.to]) if (!actorNode.has(key) && !folded.has(key)) addNode(key, key, 'as', 1, 5)
   // lead 의 중간 객체(파일, 저장소, 채널)는 경유 칸 point 위
   for (const subject of shown) for (const hop of leadOf(subject)) for (const key of [hop.from, hop.to]) if (!actorNode.has(key)) addNode(key, key, 'via', 1, -1)
 

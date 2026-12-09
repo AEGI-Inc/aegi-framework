@@ -57,10 +57,11 @@ export function bitsLevel(b: number): Level | undefined {
 
 // ---- 객체 종류, 테넌트 범위 ----
 
-/** interface 로 객체 종류. 위에서부터 처음 맞는 줄(providers.yaml tenant_scope classes) */
-export function objectClassOf(interfaces: readonly string[], groupLike: boolean): ObjectClass | undefined {
+/** interface 로 객체 종류. 위에서부터 처음 맞는 줄(providers.yaml tenant_scope classes). providers 가 있는 줄은 그 SaaS 객체에만 맞는다 */
+export function objectClassOf(interfaces: readonly string[], groupLike: boolean, provider?: string): ObjectClass | undefined {
   for (const c of TENANT_SCOPE.classes) {
     if (c.group !== undefined && c.group !== groupLike) continue
+    if (c.providers && !(provider && c.providers.includes(provider))) continue
     if (c.interfaces.some(i => interfaces.includes(i))) return c.class
   }
   return undefined
@@ -115,7 +116,7 @@ export const CONTENT_REACH_PROVIDERS: ReadonlySet<string> = new Set(TENANT_SCOPE
 export function objectClass(ix: EdgeIndex, k: string): ObjectClass | undefined {
   if (k === EVERYONE || ix.isTenant(k)) return undefined
   const o = ix.obj(k)
-  return o ? objectClassOf(interfacesOf(o), ix.isGroupLike(k)) : undefined
+  return o ? objectClassOf(interfacesOf(o), ix.isGroupLike(k), ix.provider(k)) : undefined
 }
 
 const reachMemo = new WeakMap<EdgeIndex, Map<string, Record<ObjectClass, number>>>()

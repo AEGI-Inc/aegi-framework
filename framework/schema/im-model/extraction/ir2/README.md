@@ -32,7 +32,7 @@ python -m unittest test_norm_m365 test_map3_navigation
 객체 단계(2026-11-20, 사용자 지시로 Jev 채점 진행):
 
 ```bash
-python dup_audit.py m365 --send          # 같은 실체 227쌍 (공개 명세의 이름·경로·필드 이름만 보낸다)
+python dup_audit.py m365 --send          # 같은 실체 240쌍 (공개 명세의 이름·경로·필드 이름만 보낸다)
 python iface_judge.py jev m365 --send    # 인터페이스 722 공간
 python iface_judge.py judge m365         # out2/iface_calibration.json, out2/object_audit.json 은 이전 기준값·정답표
 python model_v1.py build m365            # out2/m365/objects/ (out2/v1 은 건드리지 않음)

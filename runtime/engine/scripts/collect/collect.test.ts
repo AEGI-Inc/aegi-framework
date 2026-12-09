@@ -8,7 +8,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { atomicUpdateEnvFile, Credentials, parseEnvFile, type CollectorConfig } from './config'
-import { HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, type Transport } from './lib/http'
+import { formatHttpWait, HttpLayer, rateLimitWaitSeconds, type HttpRequest, type HttpResponse, type HttpWait, type Transport } from './lib/http'
 import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner, type CallDef } from './lib/runner'
 import { slackCalls } from './providers/slack'
@@ -19,6 +19,8 @@ import { mapLimit } from './lib/concurrency'
 import { fanoutReadsPage } from './api-list/params'
 import { gwsCalls } from './providers/gws'
 import { githubCalls } from './providers/github'
+import { apiListCalls, GITHUB_MAX_PAGES, loadApiList } from './providers/apiList'
+import type { ApiListEntry } from './api-list/build'
 import * as crypto from 'node:crypto'
 import type { ProviderContext } from './providers/common'
 
@@ -705,4 +707,168 @@ test('fanout 부모의 쪽: 자식마다 읽는 쪽이 다르면 합쳐서 둔�
   ])
   await h.runner().runAll(calls, {})
   assert.equal(seen[0].length, 3)
+})
+
+// #132: GitHub 목록 호출의 쪽수 상한, 대기 로그, GH-14 App 하나의 403
+
+/** 저장소 하나의 아티팩트를 끝없이 주는 GitHub (쪽마다 next 가 있다). App 설치 토큰 발급도 받는다 */
+function endlessArtifacts() {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_INSTALLATION_ID: '2', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString() }
+  let listed = 0
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (req.method === 'POST' && u.pathname === '/app/installations/2/access_tokens') return json(201, { token: 'ghs_fake', expires_at: '2099-01-01T00:00:00Z' })
+    if (u.pathname === '/orgs/test-org/actions/artifacts') {
+      listed++
+      const page = Number(u.searchParams.get('page') ?? '1')
+      return json(200, { total_count: 1e6, artifacts: [{ id: page }] }, { link: `<${u.origin}${u.pathname}?per_page=100&page=${page + 1}>; rel="next"` })
+    }
+    return json(404, {})
+  }
+  const entry = {
+    id: 'RG-GH-test.list-artifacts', operation_id: 'op:gh_rest_ghec_next_2026_03_10_latest:test/list-artifacts', source: 'gh_rest_ghec_next_2026_03_10_latest',
+    provider: 'github', method: 'GET', surface: 'rest', path_template: '/orgs/{owner}/actions/artifacts', request: {}, kind: 'read_many', items: 'artifacts',
+    profiles: [], object_types: ['artifact'], interfaces: ['Resource'], status: 'approved', scopes: { required: [], basis: 'inventory_document' },
+    params: { resolutions: { owner: { kind: 'const', config: 'github.org' } } },
+  } as unknown as ApiListEntry
+  const run = async () => {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials(env, '/'), transport }
+    const runner = new Runner({ store: new CollectStore(null, 'run-132'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    return runner.runAll(apiListCalls(ctx, [entry]), {})
+  }
+  return { run, listed: () => listed }
+}
+
+test('#132 GitHub 수집 API 목록 호출은 기본 GITHUB_MAX_PAGES 쪽에서 멈추고 partial(limit:max_pages) 로 남긴다', async () => {
+  const before = process.env.AEGI_COLLECT_GITHUB_MAX_PAGES
+  delete process.env.AEGI_COLLECT_GITHUB_MAX_PAGES
+  try {
+    const f = endlessArtifacts()
+    const run = await f.run()
+    const rec = run.calls.find(c => c.call_id === 'RG-GH-test.list-artifacts')!
+    assert.equal(f.listed(), GITHUB_MAX_PAGES)
+    assert.equal(rec.completeness, 'partial')
+    assert.ok(rec.reasons.includes(`limit:max_pages=${GITHUB_MAX_PAGES}`), rec.reasons.join('; '))
+    assert.equal(rec.record_count, GITHUB_MAX_PAGES)
+  } finally {
+    if (before === undefined) delete process.env.AEGI_COLLECT_GITHUB_MAX_PAGES
+    else process.env.AEGI_COLLECT_GITHUB_MAX_PAGES = before
+  }
+})
+
+test('#132 AEGI_COLLECT_GITHUB_MAX_PAGES 로 GitHub 목록 쪽수 상한을 바꾼다', async () => {
+  const before = process.env.AEGI_COLLECT_GITHUB_MAX_PAGES
+  process.env.AEGI_COLLECT_GITHUB_MAX_PAGES = '3'
+  try {
+    const f = endlessArtifacts()
+    const run = await f.run()
+    const rec = run.calls.find(c => c.call_id === 'RG-GH-test.list-artifacts')!
+    assert.equal(f.listed(), 3)
+    assert.ok(rec.reasons.includes('limit:max_pages=3'), rec.reasons.join('; '))
+  } finally {
+    if (before === undefined) delete process.env.AEGI_COLLECT_GITHUB_MAX_PAGES
+    else process.env.AEGI_COLLECT_GITHUB_MAX_PAGES = before
+  }
+})
+
+test('#132 다시 보내기 전 대기(호출 한도, 서버 오류)는 onWait 로 알리고, 10초 넘는 것만 로그 한 줄이 된다', async () => {
+  const nowMs = Date.UTC(2026, 9, 21, 7, 0, 0)
+  const waits: HttpWait[] = []
+  let n = 0
+  const http = new HttpLayer({
+    transport: async () => {
+      n++
+      if (n === 1) return json(403, { message: 'secondary' }, { 'retry-after': '600' })
+      if (n === 2) return json(502, {})
+      return json(200, { ok: true })
+    },
+    retryDelayMs: 0,
+    now: () => nowMs,
+    onWait: w => waits.push(w),
+  })
+  const res = await http.send('https://api.github.com/repos/o/r/actions/artifacts', null)
+  assert.equal(res.status, 200)
+  assert.deepEqual(waits, [
+    { host: 'api.github.com', seconds: 600, reason: 'rate_limit', status: 403, attempt: 1, max: 8 },
+    { host: 'api.github.com', seconds: 1, reason: 'server_error', status: 502, attempt: 1, max: 3 },
+  ])
+  const line = formatHttpWait(waits[0], new Date(nowMs))
+  assert.equal(line, '[대기] api.github.com 호출 한도 (HTTP 403): 10분 0초 기다린 뒤 다시 보냅니다 (재시도 1/8, 2026-10-21T07:10:00Z 까지)')
+  assert.equal(formatHttpWait(waits[1]), null, '10초보다 짧은 대기는 로그에 남기지 않는다')
+})
+
+test('#132 GH-14: App 하나의 조회가 403 이어도 호출은 failed 가 아니라 partial 이고 나머지 App 은 받는다', async () => {
+  const urls: string[] = []
+  const transport: Transport = async req => {
+    urls.push(req.url)
+    const u = new URL(req.url)
+    if (u.pathname === '/orgs/test-org/installations') return json(200, { installations: [{ app_slug: 'ip-locked' }, { app_slug: 'ok-app' }] })
+    if (u.pathname === '/apps/ip-locked') return json(403, { message: 'Although you appear to have the correct authorization credentials, the organization has an IP allow list enabled' })
+    if (u.pathname === '/apps/ok-app') return json(200, { slug: 'ok-app' })
+    return json(404, {})
+  }
+  const ctx: ProviderContext = { config: CONFIG, creds: new Credentials({ GITHUB_COLLECTOR_OAUTH_TOKEN: 'ghp_fake' }, '/'), transport }
+  const runner = new Runner({ store: new CollectStore(null, 'run-gh-14'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+  const run = await runner.runAll(githubCalls(ctx).filter(c => c.id === 'GH-14'), {})
+  const rec = run.calls.find(c => c.call_id === 'GH-14')!
+  assert.equal(rec.completeness, 'partial', rec.reasons.join('; '))
+  assert.ok(rec.reasons.some(r => r.startsWith('app:ip-locked:')), rec.reasons.join('; '))
+  assert.ok(urls.some(x => new URL(x).pathname === '/apps/ok-app'))
+})
+
+/** repo-a 의 아티팩트 목록을 주어진 쪽대로 주는 GitHub (마지막 쪽만 next 없음). 실제 api-list 항목과 GH-05 저장소 목록으로 돈다 */
+function pagedArtifacts(pages: Array<Array<{ id: number; created_at: string }>>) {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_INSTALLATION_ID: '2', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString() }
+  const requested: number[] = []
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (req.method === 'POST' && u.pathname === '/app/installations/2/access_tokens') return json(201, { token: 'ghs_fake', expires_at: '2099-01-01T00:00:00Z' })
+    if (u.pathname === '/orgs/test-org/repos') return json(200, [{ name: 'repo-a', default_branch: 'main' }])
+    if (u.pathname === '/repos/test-org/repo-a/actions/artifacts') {
+      const page = Number(u.searchParams.get('page') ?? '1')
+      requested.push(page)
+      const next = page < pages.length ? { link: `<${u.origin}${u.pathname}?per_page=100&page=${page + 1}>; rel="next"` } : {}
+      return json(200, { total_count: 1e6, artifacts: pages[page - 1] ?? [] }, next)
+    }
+    return json(404, {})
+  }
+  const run = async () => {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials(env, '/'), transport }
+    const runner = new Runner({ store: new CollectStore(null, 'run-132-period'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    const calls = [...githubCalls(ctx).filter(c => c.id === 'GH-05'), ...apiListCalls(ctx, loadApiList().filter(e => e.id === 'RG-GH-actions.list-artifacts-for-repo'))]
+    const result = await runner.runAll(calls, {})
+    return result.calls.find(c => c.call_id === 'RG-GH-actions.list-artifacts-for-repo')!
+  }
+  return { run, requested }
+}
+
+// CONFIG.since 는 2026-09-17
+test('#132 아티팩트 목록: 한 쪽이 모두 수집 기간보다 앞서면 다음 쪽을 받지 않고, 멈춘 저장소를 기록에 남긴다', async () => {
+  const f = pagedArtifacts([
+    [{ id: 10, created_at: '2026-09-25T00:00:00Z' }, { id: 9, created_at: '2026-09-20T00:00:00Z' }],
+    // 경계 쪽: 기간 안 하나와 밖 하나가 섞여 있으면 다음 쪽도 받는다
+    [{ id: 8, created_at: '2026-09-18T00:00:00Z' }, { id: 7, created_at: '2026-09-01T00:00:00Z' }],
+    [{ id: 6, created_at: '2026-08-15T00:00:00Z' }, { id: 5, created_at: '2026-08-01T00:00:00Z' }],
+    [{ id: 4, created_at: '2026-07-15T00:00:00Z' }],
+  ])
+  const rec = await f.run()
+  assert.deepEqual(f.requested, [1, 2, 3])
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(rec.notes.filter(n => n.startsWith('period_stop:')).length, 1)
+  assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
+})
+
+test('#132 아티팩트 목록: 순서가 어긋나 기간 안 항목이 뒤 쪽에 있으면 받지 못하지만, 멈춘 사실은 기록에 남는다', async () => {
+  const f = pagedArtifacts([
+    [{ id: 10, created_at: '2026-09-25T00:00:00Z' }],
+    [{ id: 9, created_at: '2026-08-01T00:00:00Z' }],
+    // 순서 가정이 깨진 경우: 기간 안 아티팩트가 셋째 쪽에 있다
+    [{ id: 8, created_at: '2026-09-26T00:00:00Z' }],
+  ])
+  const rec = await f.run()
+  assert.deepEqual(f.requested, [1, 2])
+  assert.equal(rec.record_count, 2)
+  assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
 })

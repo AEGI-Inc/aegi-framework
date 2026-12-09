@@ -9,6 +9,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib'
 import { AUTH_KEY, handleMeasured, issueSession, pbkdf2, SESSION_COOKIE, SESSION_TTL_S, type KvLike, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import type { Transport } from '../engine/scripts/collect/lib/http.ts'
 import { AWS_SCOPE_BUNDLES, awsPolicyFor, awsTrustPolicyFor, defaultAwsServices } from '../engine/scripts/collect/providers/awsScope.ts'
@@ -50,6 +52,16 @@ const TYPES: Record<string, string> = {
 }
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
+const brotliCompressAsync = promisify(brotliCompress)
+const gzipAsync = promisify(gzip)
+const LOGIN_WINDOW_MS = 15 * 60_000
+const LOGIN_MAX_ATTEMPTS = 10
+const COMPRESS_MIN_BYTES = 1024 * 1024
+
+function acceptsEncoding(header: string, encoding: 'br' | 'gzip'): boolean {
+  const m = new RegExp(`(?:^|[\\s,])${encoding}(?:\\s*;\\s*q=([0-9.]+))?(?:\\s*(?:,|;|$))`, 'i').exec(header)
+  return Boolean(m && (m[1] === undefined || Number(m[1]) > 0))
+}
 
 /** KV auth/v1 기록. 비밀번호가 없으면 아무도 모르는 임의 비밀번호를 둔다(로그인은 아래 세션 주입으로 대신한다) */
 async function authRecord(password: string | undefined) {
@@ -182,6 +194,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
 
   let complianceRunning = false
   let complianceRerunRequested = false
+  const loginFailures = new Map<string, { count: number; resetAt: number }>()
 
   const drainComplianceQueue = async () => {
     if (complianceRunning) {
@@ -598,7 +611,8 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
             collectStatus.result = maskCollectResult(result ?? null)
           })
           .catch(err => {
-            if (stopController.aborted || err instanceof CollectionCancelledError) {
+            // 수집 중 중지(softStopped)했는데 받은 것이 없어 게시할 것이 없으면 파이프라인이 던진다. 실패가 아니라 중지다
+            if (stopController.aborted || stopController.softStopped || err instanceof CollectionCancelledError) {
               collectStatus.state = 'cancelled'
               collectStatus.finishedAt = collectStatus.finishedAt ?? new Date().toISOString()
               collectStatus.result = null
@@ -658,15 +672,38 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
   })
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    const isLogin = req.method === 'POST' && url.pathname.replace(/\/$/, '') === '/api/measured/login'
+    const remoteAddr = req.socket.remoteAddress ?? 'unknown'
+    if (isLogin) {
+      const now = Date.now()
+      for (const [addr, entry] of loginFailures) if (now >= entry.resetAt) loginFailures.delete(addr)
+      const entry = loginFailures.get(remoteAddr)
+      if (entry && entry.count >= LOGIN_MAX_ATTEMPTS) {
+        const retryAfter = String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000)))
+        res.writeHead(429, { 'Content-Type': TYPES['.json']!, 'Cache-Control': 'no-store', 'Retry-After': retryAfter })
+        res.end('{"error":"too_many_attempts"}')
+        return
+      }
+    }
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
-    // 운영의 Cloudflare 와 같이 클라이언트 주소를 넘긴다(요청 한도 계산용)
+    // 클라이언트 주소를 넘긴다(요청 한도 계산용)
     headers.set('CF-Connecting-IP', req.socket.remoteAddress ?? '127.0.0.1')
     if (session) headers.set('Cookie', `${SESSION_COOKIE}=${await session()}`)
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks)
     const response = await handleMeasured(new Request(url, { method: req.method, headers, body }), env, deps)
+    if (isLogin) {
+      if (response.status === 200) {
+        loginFailures.delete(remoteAddr)
+      } else if (response.status === 401) {
+        const now = Date.now()
+        const cur = loginFailures.get(remoteAddr)
+        if (!cur || now >= cur.resetAt) loginFailures.set(remoteAddr, { count: 1, resetAt: now + LOGIN_WINDOW_MS })
+        else cur.count += 1
+      }
+    }
     // 검사(Python, 동기 실행)는 응답을 보낸 뒤 돌린다
     const runQueued = req.method === 'POST' && url.pathname.replace(/\/$/, '') === '/api/measured/compliance/runs' && response.ok
     const out: Record<string, string | string[]> = {}
@@ -674,8 +711,24 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
     const cookies = response.headers.getSetCookie()
     // http://localhost 에서는 Secure 쿠키를 브라우저가 받는다. 다른 주소로 열면 Secure 를 뺀다
     if (cookies.length) out['set-cookie'] = isLoopback(url.hostname) ? cookies : cookies.map(c => c.replace(/;\s*Secure/i, ''))
+    let bodyBuf: Buffer = Buffer.from(await response.arrayBuffer())
+    if (!response.headers.has('content-encoding') && /\bapplication\/json\b/i.test(response.headers.get('content-type') ?? '') && bodyBuf.length > COMPRESS_MIN_BYTES) {
+      const ae = Array.isArray(req.headers['accept-encoding']) ? req.headers['accept-encoding'].join(', ') : (req.headers['accept-encoding'] ?? '')
+      if (acceptsEncoding(ae, 'br')) {
+        bodyBuf = await brotliCompressAsync(bodyBuf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })
+        out['content-encoding'] = 'br'
+      } else if (acceptsEncoding(ae, 'gzip')) {
+        bodyBuf = await gzipAsync(bodyBuf)
+        out['content-encoding'] = 'gzip'
+      }
+      if (out['content-encoding']) {
+        delete out['content-length']
+        if (!out['vary']) out['vary'] = 'Accept-Encoding'
+        else if (!/\baccept-encoding\b/i.test(String(out['vary']))) out['vary'] = `${out['vary']}, Accept-Encoding`
+      }
+    }
     res.writeHead(response.status, out)
-    res.end(Buffer.from(await response.arrayBuffer()))
+    res.end(bodyBuf)
     if (runQueued) setImmediate(() => { void drainComplianceQueue() })
   }
 

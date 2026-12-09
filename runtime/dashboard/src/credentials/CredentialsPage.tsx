@@ -242,7 +242,7 @@ export default function CredentialsPage({ api, now, onLogin, header }: Credentia
 
   const storageBadge =
     storage === 'remote' ? (
-      <HeadBadge icon={<Cloud size={14} strokeWidth={2} />} title="팀 공용 저장소 D1에 저장. 같은 팀 비밀번호로 로그인한 사람은 모두 같은 대장 열람">
+      <HeadBadge icon={<Cloud size={14} strokeWidth={2} />} title="팀 공용 저장소(로컬 SQLite)에 저장. 같은 팀 비밀번호로 로그인한 사람은 모두 같은 대장 열람">
         팀 공용 저장소
         <button type="button" className="lst-icon-btn" aria-label="다시 불러오기" title="다시 불러오기" onClick={api.refresh}>
           <RefreshCw size={13} strokeWidth={2} />

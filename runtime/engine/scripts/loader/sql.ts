@@ -1,16 +1,12 @@
 /**
- * SQL 실행 계층. 운영은 D1 REST API, 테스트는 node:sqlite 가 같은 인터페이스를 구현한다.
+ * SQL 실행 계층. 로컬 SQLite(`runtime/src/db.ts`)가 SqlExecutor 를 구현한다.
  *
- * D1 REST 제약 (2026-10-21 미리보기 D1 에서 확인):
- * - 한 문장의 바인딩은 100개까지
- * - 여러 문장을 한 sql 문자열에 넣으면 params 를 쓸 수 없다. params 가 있으면 `{ batch: [{ sql, params }] }` 로 묶는다
- * - 문장 길이 한도(100KB)는 SQL 텍스트에만 걸린다. 바인딩 값은 세지 않는다
- *   (2026-10-30 미리보기 D1 에서 128KB, 500KB, 1.9MB, 2.1MB 값 한 행을 query 와 batch 로 넣고 읽어 같음을 확인)
+ * 아래 한도 상수(`D1_MAX_PARAMS`, `MAX_ROW_BYTES` 등)는 `insertStatements` · `batchStatements` 와
+ * 호환 시험(`snapshotOversizedObject.test.ts`)이 쓰는 문장 분할 기준이다.
  */
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { cfApi } from './target.ts'
 
 export interface Statement {
   sql: string
@@ -33,20 +29,6 @@ export const MAX_ROW_BYTES = 1_000_000
 /** 한 HTTP 요청에 싣는 문장 수와 크기. 여러 행 문장 하나의 바인딩 값 합도 이 크기 안으로 나눈다 */
 const MAX_BATCH_STATEMENTS = 40
 const MAX_BATCH_BYTES = 900_000
-
-export function d1Executor(dbUuid: string): SqlExecutor {
-  return {
-    async query<T>(sql: string, params: unknown[] = []) {
-      const res = await cfApi<Array<{ results: T[] }>>('POST', `/d1/database/${dbUuid}/query`, { sql, params })
-      return res[0]?.results ?? []
-    },
-    async batch(statements: Statement[]) {
-      for (const group of batchStatements(statements)) {
-        await cfApi('POST', `/d1/database/${dbUuid}/query`, { batch: group.map(s => ({ sql: s.sql, params: s.params })) })
-      }
-    },
-  }
-}
 
 const sizeOf = (v: unknown) => (typeof v === 'string' ? Buffer.byteLength(v) : 16)
 /** 한 행의 바인딩 값 크기 합. MAX_ROW_BYTES 와 견준다 */

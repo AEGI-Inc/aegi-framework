@@ -14,7 +14,7 @@
 2. AI 생성 캐시(`generated`). `.cache/display-text.json`, git 밖
 3. 둘 다 없으면 화면이 기계적 대체 문구(객체 종류 이름과 인터페이스)를 쓴다
 
-`npm run publish` 가 이 순서로 합친 `display_text` 문서를 스냅샷(`snap_documents`)에 싣는다. 대시보드는 읽기만 한다.
+게시(`runtime/src/publish.ts`)가 이 순서로 합친 `display_text` 문서를 스냅샷(`snap_documents`)에 싣는다. 대시보드는 읽기만 한다.
 
 ## AI 생성
 

@@ -37,6 +37,11 @@ tenant_grants_inherit: {okta: true, github: true, slack: false, gws: members, sa
 #   로그인(authenticate)은 수준이 아니다(capabilities.yaml capability_levels). 소속은 전제 조건일 뿐 아래로 읽기를 주지 않는다
 tenant_scope:
   classes:
+  # Google Workspace 의 자동화(Apps Script 프로젝트 · 배포 · 트리거, Workspace Studio 흐름)는 사용자 내용이다. 관리 콘솔 역할로 남의 것을 고치지 못한다
+  #   Studio 흐름은 주인만 고친다. 공유하면 받은 사람은 사본을 만들고 원본은 고치지 못한다 https://support.google.com/workspace-studio/answer/16766368
+  #   Studio 관리자는 흐름 목록 보기 · 데이터 접근 일시 중지 · 제한만 한다 https://knowledge.workspace.google.com/admin/studio/get-started-workspace-studio-set-up-guide-for-admins
+  #   Apps Script 프로젝트는 Drive 파일이라 그 파일의 편집 권한이 있어야 고친다 https://developers.google.com/apps-script/guides/collaborating
+  - {class: content, interfaces: [Automation], providers: [gws]}
   - {class: config, interfaces: [Automation, Credential, Policy, Assignment, Integration, Endpoint]}
   - {class: config, interfaces: [Principal], group: true}
   - {class: account, interfaces: [Principal]}
@@ -96,8 +101,10 @@ container_bound_automations:
 open_respondent_resources:
 - {provider: gws, objectType: form, reason: form_responders_unknown}
 
+# Slack 게스트는 지정된 채널만 접근한다: https://slack.com/intl/en-gb/help/articles/202518103-Understand-guest-roles-in-Slack
+# 게스트의 실제 채널 접근은 SL-04 member_of 관계에서 온다.
 visibility_scoped:
-- {provider: slack, objectType: conversation, property: is_private}
+- {provider: slack, objectType: conversation, property: is_private, excludeMemberFlags: [is_restricted, is_ultra_restricted]}
 
 # 리소스 세트가 덮는 대상 (효과 표의 간선 끝 resource_set, relation_semantics.yaml has_role_on.okta_resource_set_partial)
 #   orn      리소스 세트 대상(ResourceSetResource properties.orn)의 모양. {org} 는 조직 id, {id} 는 객체 id 자리(콜론이 없는 한 마디)

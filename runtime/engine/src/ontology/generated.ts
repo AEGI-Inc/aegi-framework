@@ -246,9 +246,9 @@ export const INHERIT_CAPS: Array<{ provider: string; parent: string; child: stri
 export type DirectLevel = 'read' | 'write' | 'admin'
 export type ObjectClass = 'content' | 'config' | 'account'
 export type TenantReach = Partial<Record<ObjectClass, 'level' | 'none' | DirectLevel>>
-export interface TenantScope { classes: ReadonlyArray<{ class: ObjectClass; interfaces: readonly string[]; group?: boolean }>; kinds: ReadonlyArray<{ kind: string; from: { relation?: readonly string[]; record?: string } }>; reach: Record<string, TenantReach>; exceptions: ReadonlyArray<{ provider: string; kind: string; when: { caps?: readonly string[]; flag?: string; policy?: string }; reach?: TenantReach }> }
+export interface TenantScope { classes: ReadonlyArray<{ class: ObjectClass; interfaces: readonly string[]; group?: boolean; providers?: readonly string[] }>; kinds: ReadonlyArray<{ kind: string; from: { relation?: readonly string[]; record?: string } }>; reach: Record<string, TenantReach>; exceptions: ReadonlyArray<{ provider: string; kind: string; when: { caps?: readonly string[]; flag?: string; policy?: string }; reach?: TenantReach }> }
 /** 테넌트 권한이 테넌트 아래로 내려가는 범위 (직접 권한, engine/directAccess.ts 가 읽는다) */
-export const TENANT_SCOPE: TenantScope = { classes: [{ class: 'config', interfaces: ['Automation', 'Credential', 'Policy', 'Assignment', 'Integration', 'Endpoint'] }, { class: 'config', interfaces: ['Principal'], group: true }, { class: 'account', interfaces: ['Principal'] }, { class: 'content', interfaces: ['Resource'] }], kinds: [{ kind: 'membership', from: { relation: ['member_of'] } }, { kind: 'console_role', from: { relation: ['has_role_on'] } }, { kind: 'console_role', from: { record: 'console_role' } }, { kind: 'product_use', from: { record: 'product_use' } }, { kind: 'base_permission', from: { record: 'base_permission' } }], reach: { membership: { content: 'none', config: 'none', account: 'none' }, product_use: { content: 'none', config: 'none', account: 'none' }, console_role: { content: 'none', config: 'level', account: 'level' }, base_permission: { content: 'level', config: 'none', account: 'none' } }, exceptions: [{ provider: 'github', kind: 'console_role', when: { caps: ['configure'] }, reach: { content: 'level' } }, { provider: 'salesforce', kind: 'console_role', when: { flag: 'role_flag_reach' } }, { provider: 'aws', kind: 'console_role', when: { policy: '*:*' }, reach: { content: 'level' } }, { provider: 'gcp', kind: 'console_role', when: {}, reach: { config: 'none', account: 'none' } }, { provider: 'gcp', kind: 'console_role', when: { caps: ['configure'] }, reach: { content: 'level', config: 'level', account: 'level' } }] }
+export const TENANT_SCOPE: TenantScope = { classes: [{ class: 'content', interfaces: ['Automation'], providers: ['gws'] }, { class: 'config', interfaces: ['Automation', 'Credential', 'Policy', 'Assignment', 'Integration', 'Endpoint'] }, { class: 'config', interfaces: ['Principal'], group: true }, { class: 'account', interfaces: ['Principal'] }, { class: 'content', interfaces: ['Resource'] }], kinds: [{ kind: 'membership', from: { relation: ['member_of'] } }, { kind: 'console_role', from: { relation: ['has_role_on'] } }, { kind: 'console_role', from: { record: 'console_role' } }, { kind: 'product_use', from: { record: 'product_use' } }, { kind: 'base_permission', from: { record: 'base_permission' } }], reach: { membership: { content: 'none', config: 'none', account: 'none' }, product_use: { content: 'none', config: 'none', account: 'none' }, console_role: { content: 'none', config: 'level', account: 'level' }, base_permission: { content: 'level', config: 'none', account: 'none' } }, exceptions: [{ provider: 'github', kind: 'console_role', when: { caps: ['configure'] }, reach: { content: 'level' } }, { provider: 'salesforce', kind: 'console_role', when: { flag: 'role_flag_reach' } }, { provider: 'aws', kind: 'console_role', when: { policy: '*:*' }, reach: { content: 'level' } }, { provider: 'gcp', kind: 'console_role', when: {}, reach: { config: 'none', account: 'none' } }, { provider: 'gcp', kind: 'console_role', when: { caps: ['configure'] }, reach: { content: 'level', config: 'level', account: 'level' } }] }
 export const ENTRY_POINTS: Array<{ provider: string; objectType: string; invokers: 'tenant_members'; reason: string }> = [
   { provider: 'slack', objectType: 'slash command request endpoint', invokers: 'tenant_members', reason: 'invoker_gate_not_stored' },
 ]
@@ -259,8 +259,8 @@ export const CONTAINER_BOUND_AUTOMATIONS: Array<{ provider: string; objectType: 
 export const OPEN_RESPONDENT_RESOURCES: Array<{ provider: string; objectType: string; reason: string }> = [
   { provider: 'gws', objectType: 'form', reason: 'form_responders_unknown' },
 ]
-export const VISIBILITY_SCOPED: Array<{ provider: string; objectType: string; property: string }> = [
-  { provider: 'slack', objectType: 'conversation', property: 'is_private' },
+export const VISIBILITY_SCOPED: Array<{ provider: string; objectType: string; property: string; excludeMemberFlags?: string[] }> = [
+  { provider: 'slack', objectType: 'conversation', property: 'is_private', excludeMemberFlags: ['is_restricted', 'is_ultra_restricted'] },
 ]
 /** 리소스 세트가 덮는 대상. 효과 표의 간선 끝 resource_set 을 relationEffects.ts resourceSetCovers 가 이 표로 펴고, org_wide 로 판정 때 범위(resource_set_scope)를 정한다 */
 export const RESOURCE_SET_COVERAGE: Array<{ provider: string; orn: string; covers: 'members' | 'object' | 'kind' | 'service'; object_types: string[]; member_types?: string[]; org_wide?: boolean }> = [
@@ -994,6 +994,9 @@ export const CROSSWALK_KINDS: Record<string, { method: string | null; a: readonl
   encryption_key_use: { method: null, a: ['Integration'], b: ['Resource'], same: 'exact', evidence: 'stated', makes: 'relation:has_role_on', nowIn: [] },
   automation_trigger_source: { method: null, a: ['Automation'], b: ['Resource'], same: 'casefold', evidence: 'stated', makes: 'relation:triggered_by', nowIn: [] },
   automation_runs_as: { method: null, a: ['Automation'], b: ['Principal'], same: 'exact', evidence: 'stated', makes: 'relation:runs_as', nowIn: [] },
+  automation_connection_account_salesforce: { method: null, a: ['Automation'], b: ['Principal'], same: 'casefold', evidence: 'stated', makes: 'relation:runs_as', nowIn: [] },
+  automation_connection_account_atlassian: { method: null, a: ['Automation'], b: ['Principal'], same: 'casefold', evidence: 'stated', makes: 'relation:runs_as', nowIn: [] },
+  automation_connection_account_slack: { method: null, a: ['Automation'], b: ['Principal'], same: 'casefold', evidence: 'stated', makes: 'relation:runs_as', nowIn: [] },
   identity_center_federation: { method: null, a: ['Integration'], b: ['Integration'], same: 'exact', evidence: 'stated', makes: 'relation:has_role_on', nowIn: [] },
   aws_role_reference: { method: null, a: ['Resource'], b: ['Principal'], same: 'exact', evidence: 'stated', makes: 'link', nowIn: [] },
   credential_tenant: { method: null, a: ['Credential'], b: ['Tenant'], same: 'exact', evidence: 'stated', makes: 'link', nowIn: [] },
@@ -1117,6 +1120,12 @@ export const CROSSWALK_FIELDS: ReadonlyArray<{ kind: string; side: string; provi
   { kind: 'automation_trigger_source', side: 'b', provider: 'github', objectType: 'Repository', path: 'properties.full_name' },
   { kind: 'automation_runs_as', side: 'a', provider: 'aws', objectType: 'CodeBuildProject', path: 'properties.service_role' },
   { kind: 'automation_runs_as', side: 'b', provider: 'aws', objectType: 'IAMRole', path: 'properties.arn' },
+  { kind: 'automation_connection_account_salesforce', side: 'a', provider: 'gws', objectType: 'WorkspaceStudioFlow', path: 'properties.run_accounts_salesforce' },
+  { kind: 'automation_connection_account_atlassian', side: 'a', provider: 'gws', objectType: 'WorkspaceStudioFlow', path: 'properties.run_accounts_jira' },
+  { kind: 'automation_connection_account_slack', side: 'a', provider: 'gws', objectType: 'WorkspaceStudioFlow', path: 'properties.run_accounts_slack' },
+  { kind: 'automation_connection_account_salesforce', side: 'b', provider: 'salesforce', objectType: 'User', path: 'identifiers.email' },
+  { kind: 'automation_connection_account_atlassian', side: 'b', provider: 'atlassian', objectType: 'User', path: 'identifiers.email' },
+  { kind: 'automation_connection_account_slack', side: 'b', provider: 'slack', objectType: 'user', path: 'properties.email' },
   { kind: 'tenant_pointer', side: 'a', provider: 'gcp', objectType: 'WorkloadIdentityPoolProvider', path: 'properties.aws_account_id' },
   { kind: 'tenant_pointer', side: 'a', provider: 'aws', objectType: 'ChatbotSlackChannelConfiguration', path: 'properties.slack_team_id' },
   { kind: 'tenant_pointer', side: 'b', provider: 'slack', objectType: 'workspace', path: 'identifiers.id' },

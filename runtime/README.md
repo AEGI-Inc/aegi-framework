@@ -68,12 +68,17 @@ SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 
 수집은 자동으로 반복되지 않는다. SaaS 설정이 바뀐 것을 화면에 반영하려면 수집을 다시 실행하세요. 방법은 처음 수집과 같다(화면의 「이 SaaS 수집 실행」, `collect.cmd`, `aegi collect`).
 
-- 다시 수집할 때마다 처음부터 전부 읽는다. 지난 수집 이후 바뀐 것만 읽는 증분 수집은 없다.
+- 지난 수집 이후 바뀐 것만 읽는 증분 수집은 없다. 다만 시간 상한이나 중지로 끊긴 수집은 다음 수집에서 이어 받는다(아래). 이어 받지 않고 모두 새로 받으려면 화면의 「처음부터 다시 받기」를 켜거나 `aegi collect --no-resume` 으로 실행하세요.
 - 감사 로그처럼 기간이 있는 호출은 `AEGI_COLLECT_DAYS`(기본 30)일 전부터 읽는다. 시작 시각을 고정하려면 `AEGI_COLLECT_SINCE`(예: `2026-11-01T00:00:00Z`)를 두세요.
 - 수집 시간은 사용자·그룹 수에 비례한다(Okta 사용자 4,700·그룹 6,500 규모에서 약 3시간). SaaS 하나의 단계(1단계 설정, 2단계 로그 각각)마다 기본 120분 시간 상한이 걸린다. 우선순위는 `AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER>`(예: `AEGI_COLLECT_TIME_LIMIT_MINUTES_OKTA`) → `AEGI_COLLECT_TIME_LIMIT_MINUTES` → 기본 120분이며, `0` 또는 `off` 로 상한을 끈다. 상한에 걸린 SaaS는 받은 데까지 게시하고 다음 SaaS로 넘어가며, `AEGI_COLLECT_RESUME_HOURS`(기본 72시간, 0이면 끔) 동안 요청이 동일한 페이지는 다음 수집에서 이어 받는다. 수집 기간이 달라진 감사 로그 요청은 새로 실행한다.
 - 이어 받기는 원래 수집 시각이 허용 시간 안이고 현재 요청과 인증 정보가 같은 페이지에 적용된다. 인증 정보가 바뀌거나 원본이 만료되면 새로 받는다. 테넌트 확인 호출도 항상 새로 받는다.
-- 큰 테넌트에서 양을 제한하려면 `AEGI_COLLECT_FANOUT_LIMIT`(fanout 부모 수 상한), `AEGI_COLLECT_MAX_PAGES`(호출당 최대 쪽 수 상한)를 둔다(비거나 0이면 상한 없음).
-- 끝나면 새 스냅샷을 게시한다. 열려 있는 화면은 새로 고치면 새 스냅샷을 읽는다.
+- 큰 테넌트에서 양을 제한하려면 `AEGI_COLLECT_FANOUT_LIMIT`(fanout 부모 수 상한), `AEGI_COLLECT_MAX_PAGES`(호출당 최대 쪽 수 상한)를 둔다(비거나 0이면 상한 없음). GitHub 수집 API 목록 호출(Actions 아티팩트 목록 등)은 따로 기본 100쪽(1만 건)에서 멈추고 partial 로 남으며 `AEGI_COLLECT_GITHUB_MAX_PAGES` 로 바꾼다. Actions 아티팩트 목록은 최신순이라 한 쪽이 모두 수집 기간보다 앞서면 거기서 멈춘다(멈춘 저장소는 호출 기록에 `period_stop` 으로 남는다). 호출 한도나 서버 오류로 10초 넘게 기다리면 수집 로그에 `[대기]` 줄이 남는다.
+- 수집은 두 단계다. 1단계에서 고른 SaaS 의 설정을 차례로 받고, 모두 끝나면 한 번 게시한다. 2단계에서 감사 로그를 받고, 끝나면 1단계 결과와 합쳐 다시 게시한다. SaaS 하나가 끝날 때마다 게시하지는 않는다. 열려 있는 화면은 새로 고치면 새 스냅샷을 읽는다.
+- 수집 중지(화면의 「수집 중지」)는 누른 때에 따라 다르다.
+  - 수집 중: 받던 SaaS 는 끝난 호출까지, 앞서 끝난 SaaS 는 전부 게시하고 멈춘다. 다음 수집은 받은 데부터 이어 받는다.
+  - 정규화 중: 이번 단계는 게시하지 않고 멈춘다. 앞서 게시한 결과(예: 1단계)는 그대로 남는다.
+  - 게시 중: 중지할 수 없다.
+- 시간 상한이나 중지로 덜 받은 SaaS 는 수집 완료 화면에 「시간 상한으로 덜 받은 SaaS」로 따로 보인다. 끝까지 받지 못한 호출에 기대는 점검은 「없음」이나 「실패」로 단정하지 않는다. 예를 들어 다중 인증 점검(R6)은 인증 수단을 받는 호출(Okta `OK-04` 등)이 끝나지 않았으면, 수단이 안 보이는 사람을 실패 대신 「수집 미완료」로 낸다.
 - 스냅샷은 최근 3개만 남긴다. 위협과 컴플라이언스 예외와 조치 진행 상태는 스냅샷과 따로 저장돼 다시 수집해도 남는다.
 - Splunk 로그 조회 캐시는 비운다. 객체 키가 바뀔 수 있기 때문이다.
 - SaaS 하나만 다시 수집하면(화면의 SaaS별 버튼, `--only`), 나머지 SaaS는 가장 최근에 받은 원본을 붙여 함께 게시한다. 그래프에서 다른 SaaS가 빠지지 않는다.
@@ -159,6 +164,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.
 - 다른 PC에서 열려면 `.env`에 `AEGI_HOST=0.0.0.0`과 `AEGI_PASSWORD`를 두세요. 비밀번호가 없으면 열지 않는다. 예전 이름 `AEGI_DEMO_PASSWORD`도 읽는다.
+- 비밀번호로 열면 한 주소에서 15분 안에 10번 틀린 뒤로는 남은 시간 동안 로그인을 막는다(429, `Retry-After`). 서버를 다시 켜면 초기화된다.
 - 배포본에는 외부 앱의 비밀키(Client Secret, GitHub App 개인키)를 포함하지 않는다.
 - 각 SaaS는 **OAuth 연결**과 **API Key, 토큰 직접 입력**을 모두 지원한다. OAuth 연결은 자체 등록 OAuth 앱의 Client ID와 Secret을 넣고, Salesforce는 PKCE 무비밀 패키지를 지원한다. GitHub 직접 입력에는 사내 전용 App Manifest 1-클릭 생성이 들어 있다.
 - 직접 등록한 OAuth 앱의 Redirect URI에는 `http://127.0.0.1:5199/__aegi/oauth/callback`을 등록하세요. Salesforce는 `http://localhost:5199/__aegi/oauth/callback`, Slack은 `https://127.0.0.1:5199/__aegi/oauth/callback`이다.
@@ -223,7 +229,7 @@ Timeline 과 Event Board 는 `sourcetype` 이름으로 해석기를 고른다. �
 | `npm run publish` (D1 REST) | `src/publish.ts` | 엔진 `computeSnapshot`, `loadSnapshot`, 번들 대조, `setHead` 를 같은 순서로 |
 | Pages + Function, 지역 AI Worker | Node HTTP 서버 하나 (`src/server.ts`) | 대시보드 `handleMeasured` 를 그대로 부르고 바인딩만 로컬로 |
 | KV 로그인 기록 | 메모리 | 비밀번호가 없으면 서버가 서명한 세션을 붙인다. 운영의 공개 접속은 로그 검색을 막기 때문이다 |
-| Splunk Connector (EC2) | 같은 프로세스의 로그 서비스 (`src/logs.ts`, `src/splunk.ts`) | 운영 Connector(`servicesFromEnv`)와 같은 조립. 엔진 `QueryService`, `EventService` 가 `SearchTransport` 를 거쳐 회사 Splunk 검색 REST 를 부른다 |
+| Splunk Connector (EC2) | 같은 프로세스의 로그 서비스 (`src/logs.ts`, `src/splunk.ts`) | 운영 Connector 와 같은 서비스를 같은 프로세스에서 조립한다. 엔진 `QueryService`, `EventService` 가 `SearchTransport` 를 거쳐 회사 Splunk 검색 REST 를 부른다 |
 
 Timeline, AI `search_logs`/`read_logs` 는 운영과 같은 코드가 같은 Splunk REST 요청을 보낸다.
 
