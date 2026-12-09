@@ -58,4 +58,8 @@ test('OverlayMap 은 표를 복사해 누구나 공유 읽기를 합친 것과 �
   }
   // 원본 표는 그대로다
   assert.deepEqual([...own.keys()], ['a', 's1', 'b', 's2', 'c'])
+  // 읽기 전용: 쓰면 조용히 무시하지 않고 오류를 낸다
+  assert.throws(() => (view as Map<string, Acc>).set('x', [1, 0]))
+  assert.throws(() => view.delete('a'))
+  assert.throws(() => view.clear())
 })

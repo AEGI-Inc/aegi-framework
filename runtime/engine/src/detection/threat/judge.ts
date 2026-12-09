@@ -361,6 +361,10 @@ export class OverlayMap extends Map<string, Acc> {
   override forEach(fn: (v: Acc, k: string, m: Map<string, Acc>) => void, thisArg?: unknown): void {
     for (const [k, v] of this.entries()) fn.call(thisArg, v, k, this)
   }
+  // Map 을 상속해 덮지 않으면 set 이 빈 바탕 표에 들어가 get 에 안 보인다. 조용히 무시되지 않게 막는다
+  override set(): never { throw new Error('읽기 전용 표') }
+  override delete(): never { throw new Error('읽기 전용 표') }
+  override clear(): never { throw new Error('읽기 전용 표') }
   private iter<T>(pick: (k: string, v: Acc) => T): MapIterator<T> {
     const self = this
     function* gen(): Generator<T, undefined, undefined> {
