@@ -337,6 +337,40 @@ class MaxView extends Map<string, Acc> {
   }
 }
 
+/**
+ * 내 직접 권한 표 위에 누구나 공유 읽기를 덮어 본 읽기 전용 표. 사람마다 표를 복사하지 않는다.
+ * 복사본과 같은 순서로 돈다(own 키 순서, 그다음 own 에 없는 shared 키 순서). 값은 mx(own, [읽기, 0])
+ */
+class OverlayMap extends Map<string, Acc> {
+  constructor(private readonly own: AccMap, private readonly shared: ReadonlyMap<string, number>) { super() }
+  override get(k: string): Acc | undefined {
+    const v = this.own.get(k)
+    const r = this.shared.get(k)
+    return r === undefined ? v : mx(v ?? Z, [r, 0])
+  }
+  override has(k: string): boolean { return this.own.has(k) || this.shared.has(k) }
+  override get size(): number {
+    let n = this.own.size
+    for (const k of this.shared.keys()) if (!this.own.has(k)) n++
+    return n
+  }
+  override keys(): MapIterator<string> { return this.iter((k) => k) }
+  override values(): MapIterator<Acc> { return this.iter((k, v) => v) }
+  override entries(): MapIterator<[string, Acc]> { return this.iter((k, v) => [k, v]) }
+  override [Symbol.iterator](): MapIterator<[string, Acc]> { return this.entries() }
+  override forEach(fn: (v: Acc, k: string, m: Map<string, Acc>) => void, thisArg?: unknown): void {
+    for (const [k, v] of this.entries()) fn.call(thisArg, v, k, this)
+  }
+  private iter<T>(pick: (k: string, v: Acc) => T): MapIterator<T> {
+    const self = this
+    function* gen(): Generator<T, undefined, undefined> {
+      for (const k of self.own.keys()) yield pick(k, self.get(k)!)
+      for (const k of self.shared.keys()) if (!self.own.has(k)) yield pick(k, self.get(k)!)
+    }
+    return gen() as MapIterator<T>
+  }
+}
+
 /** 위협 유형 이름(aegi-knowledge threat_types.yaml, 생성 src/ontology/generated.ts) */
 const TYPE_NAME = Object.fromEntries(THREAT_TYPES.map(t => [t.id, t.name])) as Record<ThreatTypeId, ThreatTypeName>
 const UNAUTH = TYPE_NAME.unauthorized_access
@@ -697,7 +731,7 @@ export interface JudgeResult {
    */
   derivedAt(account: string, cap: 'read' | 'write' | 'admin', t: string): DerivedAnswer | undefined
   /** 사람마다 직접 권한이나 파생 접근이 닿는 모든 대상(게시 접근 표). 물을 때 센다. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다 */
-  access(): JudgedAccess[]
+  access(): Iterable<JudgedAccess>
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
   /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
@@ -803,10 +837,8 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
       if (!ix) autoIx.set(part, (ix = new Index(part)))
       return autoDerivedAt(ix, account, cap, t)
     },
-    access: () => {
-      const out: JudgedAccess[] = []
-      for (const r of comps) for (const a of r.access()) out.push(a)
-      return out
+    access: function* () {
+      for (const r of comps) yield* r.access()
     },
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
     trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
@@ -858,13 +890,13 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const everyone = EVERYONE in g.nodes ? (DP.get(EVERYONE) ?? ix.direct(EVERYONE)) : undefined
   const DE: AccMap = everyone?.sure ?? new Map()
   const Dself = table<AccMap>(p => DP.get(p)!.sure)
+  const deRead = new Map([...DE].filter(([, l]) => l[0]).map(([t, l]) => [t, l[0]] as const))
   const D = table<AccMap>(p => {
     const own = Dself.get(p)!
     if (!DE.size || p === EVERYONE) return own
-    const m = new Map(own)
     // 누구나 공유는 읽기만 합친다(공개 문서). 누구나 게시(폼 제출)를 쓰기로 합치면 파생으로 얻은 진짜 편집이 새 쓰기로 안 잡힌다
-    for (const [t, l] of DE) if (l[0]) m.set(t, mx(get(m, t), [l[0], 0]))
-    return m
+    // 표를 복사하지 않고 덮어 본다(읽기 전용, 아래에서 D 를 고치는 곳 없음)
+    return deRead.size ? new OverlayMap(own, deRead) : own
   })
   /**
    * 관리자 신뢰(2026-11-16 결정, 2026-12-07 같은 SaaS 로 되돌림): 테넌트에서 설정 관리까지 받은 조직 안 관리자가 그 SaaS 안에서 얻는 파생 접근은 위협이 아니다.
@@ -1854,8 +1886,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     return gained
   }
-  const access = (): JudgedAccess[] => {
-    const out: JudgedAccess[] = []
+  const access = function* (): Generator<JudgedAccess, void> {
     for (const p of P) {
       const all = ix.directReach(`person~${p}`, accountsOf(p))
       const sure = Dself.get(p)!
@@ -1875,10 +1906,9 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
         if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
         for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
-        out.push({ person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) })
+        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) }
       }
     }
-    return out
   }
   // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
   const judged = new Set(PJ)
