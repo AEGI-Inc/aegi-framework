@@ -79,6 +79,18 @@ export function buildNormalizeChildArgv(baseArgv: string[], opts?: HeapResolveOp
   return { argv, heapLimitMb, totalMemGb, lowMemory }
 }
 
+/**
+ * 우리가 Node 를 직접 띄우지 않는 자식(Python 판정기가 다시 띄우는 Node)에 넘길 NODE_OPTIONS.
+ * argv 에 붙이는 것과 같은 힙 한도를 덧붙이고, 이미 있던 옵션은 그대로 둔다. 힙 한도가 이미 있으면 건드리지 않는다.
+ * 넘길 것이 없으면 undefined
+ */
+export function nodeOptionsWithHeap(opts?: HeapResolveOptions): string | undefined {
+  const current = readNodeOptions(opts).trim()
+  const heapLimitMb = resolveMaxHeapMb(opts)
+  if (heapLimitMb === null) return current || undefined
+  return `${current} --max-old-space-size=${heapLimitMb}`.trim()
+}
+
 /** 정규화·판정 자식 프로세스 실행 시 남길 메모리 한도 로그 문구를 만든다. */
 export function formatHeapLimitLog(info: Pick<NormalizeChildArgv, 'heapLimitMb' | 'totalMemGb' | 'lowMemory'>, opts?: HeapResolveOptions): string {
   const gbLabel = Number.isInteger(info.totalMemGb) ? String(info.totalMemGb) : info.totalMemGb.toFixed(1)

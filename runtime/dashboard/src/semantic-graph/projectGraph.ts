@@ -1,9 +1,9 @@
 import type { Provider } from '../model/object'
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FindingV2 } from '../model/findingV2'
-import type { SemanticLevel, ProjectedGraphData } from './types'
+import type { SemanticLevel, ProjectedGraphData, SemanticHierarchy } from './types'
 import { buildObjectHierarchy } from './hierarchy'
-import { computeSemanticAnchors } from './layoutAnchors'
+import { computeSemanticAnchors, type Point } from './layoutAnchors'
 import { projectNodes } from './projectNodes'
 import { projectEdges } from './projectEdges'
 import { aggregateFindings } from './aggregateFindings'
@@ -23,7 +23,13 @@ export interface GraphFilterOptions {
   selectedFindingIds?: string[]
   relationLens?: RelationLens
   includeIdentityLinks?: boolean
+  objectKeys?: ReadonlySet<string>
 }
+
+const graphLayoutCache = new WeakMap<
+  GraphStore | GraphStoreV2,
+  { hierarchyMap: Map<string, SemanticHierarchy>; anchors: Map<string, Point> }
+>()
 
 /**
  * Core projection pipeline:
@@ -35,18 +41,33 @@ export function projectSemanticGraph(
   level: SemanticLevel,
   filters?: GraphFilterOptions
 ): ProjectedGraphData {
-  // 1. Build hierarchy for all objects
-  const hierarchyMap = buildObjectHierarchy(graph as any)
+  // 1-2. Build hierarchy and stable layout anchors once per graph instance
+  let cached = graphLayoutCache.get(graph)
+  if (!cached) {
+    const hierarchyMap = buildObjectHierarchy(graph as any)
+    const anchors = computeSemanticAnchors(graph as any, hierarchyMap)
+    cached = { hierarchyMap, anchors }
+    graphLayoutCache.set(graph, cached)
+  }
+  const { hierarchyMap, anchors } = cached
 
-  // 2. Compute stable layout anchors
-  const anchors = computeSemanticAnchors(graph as any, hierarchyMap)
+  const scopedObjectKeys = level === 'object' ? filters?.objectKeys : undefined
 
   // 3. Project nodes for requested level
-  const rawNodes = projectNodes(graph as any, hierarchyMap, level, anchors).filter(n=>!n.memberObjectKeys.length||!n.memberObjectKeys.every(k=>graph.objectsByKey.get(k)?.canonical.properties.presentation_role==='intermediary'))
+  const rawNodes = projectNodes(graph as any, hierarchyMap, level, anchors, scopedObjectKeys).filter(n=>!n.memberObjectKeys.length||!n.memberObjectKeys.every(k=>graph.objectsByKey.get(k)?.canonical.properties.presentation_role==='intermediary'))
   const displayedNodeIds=new Set(rawNodes.map(n=>n.id))
 
   // 4. Project edge bundles for requested level
-  const rawEdges = filterEdgesByLens(projectEdges(graph as any, hierarchyMap, level, filters?.identityEdges, filters?.extraLinks), filters?.relationLens ?? 'all', filters?.includeIdentityLinks ?? true, new Map(Array.from(graph.relationsByKey.values(), r => [r.relationKey, r.relationType]))).filter(e=>displayedNodeIds.has(e.sourceSemanticNodeId)&&displayedNodeIds.has(e.targetSemanticNodeId))
+  const lens = filters?.relationLens ?? 'all'
+  const includeIdentityLinks = filters?.includeIdentityLinks ?? true
+  const projectedEdges = projectEdges(graph as any, hierarchyMap, level, filters?.identityEdges, filters?.extraLinks, scopedObjectKeys)
+  const relationTypeByKey = lens === 'all' && includeIdentityLinks
+    ? undefined
+    : new Map(projectedEdges.flatMap(e => e.relationKeys.flatMap(rk => {
+      const type = graph.relationsByKey.get(rk)?.relationType
+      return type === undefined ? [] : [[rk, type] as const]
+    })))
+  const rawEdges = filterEdgesByLens(projectedEdges, lens, includeIdentityLinks, relationTypeByKey).filter(e=>displayedNodeIds.has(e.sourceSemanticNodeId)&&displayedNodeIds.has(e.targetSemanticNodeId))
 
   // 5. Aggregate findings hierarchically
   const { nodes: aggregatedNodes, edges: aggregatedEdges, globalFindings, v2Findings } = aggregateFindings(

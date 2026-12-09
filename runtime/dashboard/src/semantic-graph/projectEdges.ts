@@ -28,7 +28,8 @@ export function projectEdges(
   hierarchyMap: Map<string, SemanticHierarchy>,
   level: SemanticLevel,
   identityEdges?: IdentityEvidenceEdge[],
-  extraLinks?: ExtraLinkEdge[]
+  extraLinks?: ExtraLinkEdge[],
+  objectKeys?: ReadonlySet<string>
 ): SemanticEdge[] {
   function getNodeForObject(objKey: string): string | null {
     const h = hierarchyMap.get(objKey)
@@ -42,6 +43,7 @@ export function projectEdges(
   function servicePathEdges():SemanticEdge[]{
     const groups=new Map<string,SemanticEdge>()
     for(const p of persistedServicePaths(graph)){
+      if(objectKeys&&level==='object'&&(!objectKeys.has(p.source_object_key)||!objectKeys.has(p.target_object_key)))continue
       const source=getNodeForObject(p.source_object_key),target=getNodeForObject(p.target_object_key)
       if(!source||!target||source===target)continue
       const id=level==='object'?p.id:`service-path:${source}->${target}`
@@ -56,25 +58,29 @@ export function projectEdges(
     // 1. Canonical relations
     if (graph.relationsByKey) {
       for (const rel of graph.relationsByKey.values()) {
-        edges.push({
-          id: rel.relationKey,
-          sourceSemanticNodeId: rel.sourceKey,
-          targetSemanticNodeId: rel.targetKey,
-          relationTypes: [rel.relationType],
-          relationKeys: [rel.relationKey],
-          resolutionIds: [],
-          relationCount: 1,
-          resolutionCount: 0,
-          findingIds: [],
-          findingCount: 0,
-          kind: 'canonical_bundle',
-        })
+        if (objectKeys && !objectKeys.has(rel.sourceKey) && !objectKeys.has(rel.targetKey)) continue
+        if (!objectKeys || (objectKeys.has(rel.sourceKey) && objectKeys.has(rel.targetKey))) {
+          edges.push({
+            id: rel.relationKey,
+            sourceSemanticNodeId: rel.sourceKey,
+            targetSemanticNodeId: rel.targetKey,
+            relationTypes: [rel.relationType],
+            relationKeys: [rel.relationKey],
+            resolutionIds: [],
+            relationCount: 1,
+            resolutionCount: 0,
+            findingIds: [],
+            findingCount: 0,
+            kind: 'canonical_bundle',
+          })
+        }
 
         // 근거 객체(역할, 배정 행) -> 시작, 끝 보조 간선. 역할은 옛 id(:role->src)를 유지한다
         for (const basisKey of basisObjectKeys(rel, graph.objectsByKey)) {
+          if (objectKeys && !objectKeys.has(basisKey)) continue
           const tag = basisKey === rel.roleKey ? 'role' : `basis:${basisKey}`
           // Connect Role -> Source (Role assigned to Team / Principal). 근거가 끝점 자신이면 자기 고리라 그리지 않는다
-          if (basisKey !== rel.sourceKey) edges.push({
+          if (basisKey !== rel.sourceKey && (!objectKeys || objectKeys.has(rel.sourceKey))) edges.push({
             id: `${rel.relationKey}:${tag}->src`,
             sourceSemanticNodeId: basisKey,
             targetSemanticNodeId: rel.sourceKey,
@@ -88,7 +94,7 @@ export function projectEdges(
             kind: 'policy_assignment',
           })
           // Connect Role -> Target (Role granting access to Resource / Tenant)
-          if (basisKey !== rel.targetKey) edges.push({
+          if (basisKey !== rel.targetKey && (!objectKeys || objectKeys.has(rel.targetKey))) edges.push({
             id: `${rel.relationKey}:${tag}->tgt`,
             sourceSemanticNodeId: basisKey,
             targetSemanticNodeId: rel.targetKey,
@@ -109,6 +115,7 @@ export function projectEdges(
     if (extraLinks?.length) {
       const pairs = new Set(edges.flatMap(e => [`${e.sourceSemanticNodeId}|${e.targetSemanticNodeId}`, `${e.targetSemanticNodeId}|${e.sourceSemanticNodeId}`]))
       for (const [index, link] of extraLinks.entries()) {
+        if (objectKeys && (!objectKeys.has(link.from) || !objectKeys.has(link.to))) continue
         if (!graph.objectsByKey.has(link.from) || !graph.objectsByKey.has(link.to) || pairs.has(`${link.from}|${link.to}`)) continue
         pairs.add(`${link.from}|${link.to}`).add(`${link.to}|${link.from}`)
         edges.push({ id: `extra-link:${index}:${link.from}->${link.to}`, sourceSemanticNodeId: link.from, targetSemanticNodeId: link.to,
@@ -120,6 +127,7 @@ export function projectEdges(
     // 2. Identity Links (v2)
     if (identityEdges !== undefined) {
       for (const [index, edge] of identityEdges.entries()) {
+        if (objectKeys && (!objectKeys.has(edge.from) || !objectKeys.has(edge.to))) continue
         const link = graph.linksById?.get(edge.linkId)
         if (!link || !graph.objectsByKey.has(edge.from) || !graph.objectsByKey.has(edge.to)) continue
         const raw = link.meta?.edges
@@ -132,6 +140,7 @@ export function projectEdges(
       for (const link of graph.linksById.values()) {
         const members = link.set ?? []
         for (let i = 0; i < members.length - 1; i++) {
+          if (objectKeys && (!objectKeys.has(members[i].object_key) || !objectKeys.has(members[i + 1].object_key))) continue
           edges.push({
             id: `${link.link_id}-${i}`,
             sourceSemanticNodeId: members[i].object_key,
@@ -155,6 +164,7 @@ export function projectEdges(
         if (res.members && res.members.length >= 2) {
           const keys = res.members.map(m => m.fixture_key)
           for (let i = 0; i < keys.length - 1; i++) {
+            if (objectKeys && (!objectKeys.has(keys[i]) || !objectKeys.has(keys[i + 1]))) continue
             edges.push({
               id: `${res.resolution_id}-${i}`,
               sourceSemanticNodeId: keys[i],

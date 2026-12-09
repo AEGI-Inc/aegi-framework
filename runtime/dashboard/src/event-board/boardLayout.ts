@@ -135,8 +135,8 @@ export function layoutBoard(
 
   // 첫 이벤트 시각 오름차순으로 레인 정렬
   const providerList = [...groupsByProvider.keys()].sort((a, b) => {
-    const minA = Math.min(...groupsByProvider.get(a)!.map(g => g.t))
-    const minB = Math.min(...groupsByProvider.get(b)!.map(g => g.t))
+    const minA = groupsByProvider.get(a)!.map(g => g.t).reduce((m, v) => Math.min(m, v), Infinity)
+    const minB = groupsByProvider.get(b)!.map(g => g.t).reduce((m, v) => Math.min(m, v), Infinity)
     return minA - minB || a.localeCompare(b)
   })
 

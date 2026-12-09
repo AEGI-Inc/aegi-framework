@@ -18,9 +18,11 @@ const TARGET_DIRS = [
   'engine/scripts/lineage',
   'engine/scripts/threat',
   'engine/scripts/compliance',
+  'dashboard/src',
+  'dashboard/server',
 ]
 
-const TARGET_EXTS = new Set(['.ts', '.mjs', '.js', '.cjs'])
+const TARGET_EXTS = new Set(['.ts', '.tsx', '.mjs', '.js', '.cjs'])
 const SKIP_PATH_SEGMENTS = ['/perf/', '/apiWatch/', '/fixtures/']
 const DATASET_FILE_RE = /\b(objects|relations|links|observations|evidence_links|activities|effective_access|lineage_events)\.json\b/
 

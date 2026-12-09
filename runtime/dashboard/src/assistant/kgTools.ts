@@ -660,9 +660,9 @@ export function logToolExecution(context: KgContext, name: string, index: number
 export function mergeKgResults(results: AssistantResult[]): AssistantResult {
   const base = empty('')
   for (const r of results) {
-    base.evidence.push(...r.evidence)
-    base.graph.objectKeys.push(...r.graph.objectKeys); base.graph.relationKeys.push(...r.graph.relationKeys); base.graph.linkIds.push(...r.graph.linkIds)
-    base.graph.identityEdges.push(...r.graph.identityEdges)
+    for (const item of r.evidence) base.evidence.push(item)
+    for (const item of r.graph.objectKeys) base.graph.objectKeys.push(item); for (const item of r.graph.relationKeys) base.graph.relationKeys.push(item); for (const item of r.graph.linkIds) base.graph.linkIds.push(item)
+    for (const item of r.graph.identityEdges) base.graph.identityEdges.push(item)
     base.focus = { ...base.focus, ...r.focus }
     if (r.paths) { base.paths = r.paths; base.pathsTruncated = r.pathsTruncated }
     if (r.credentials) base.credentials = r.credentials

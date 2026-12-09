@@ -3,7 +3,7 @@
  * 스냅샷 전체를 한 문자열·한 객체로 만들지 않고, 부분(part)별·쪽(page)별로 나눠 보낸다.
  */
 import type { D1Like } from './exceptions'
-import { resolveDoc } from './snapshotBundle'
+import { ACCESS_TABLE_HEAD, accessTableHead, accessTableRowId, resolveDoc } from './snapshotBundle'
 import { currentSnapshotId, inChunks, rowsById } from './snapshotGraph'
 import type { FixtureObject } from '../src/model/object'
 import { isNameKeyRole, type FixtureRelation } from '../src/model/relation'
@@ -240,6 +240,37 @@ async function loadAccessTableEntries(db: D1Like, snapshotId: string): Promise<{
   return { version: parsed.version, accounts: parsed.accounts, targets: entries }
 }
 
+/**
+ * 접근 표 한 쪽(대상마다 한 행으로 실린 스냅샷). offset 번째 대상부터 end 앞까지에서 글자 예산에 드는 만큼만 읽는다.
+ * 먼저 길이만 물어 몇 개를 읽을지 정한다. 예산을 넘는 행을 읽고 나서 버리지 않는다
+ */
+async function accessTablePage(db: D1Like, snapshotId: string, offset: number, end: number): Promise<string[]> {
+  if (end <= offset) return []
+  const sizes = (await db.prepare('SELECT id, LENGTH(detail) AS n FROM snap_documents WHERE snapshot_id = ? AND id >= ? AND id < ? ORDER BY id')
+    .bind(snapshotId, accessTableRowId(offset), accessTableRowId(end)).all<{ id: string; n: number }>()).results
+  // 1MB 를 넘는 대상은 조각 행(id#순번)이 따로 있다. 대상 번호로 묶어 센다
+  const charsOf = new Map<string, number>()
+  for (const r of sizes) {
+    const rowId = r.id.split('#')[0]
+    charsOf.set(rowId, (charsOf.get(rowId) ?? 0) + r.n)
+  }
+  let take = 0
+  let approxChars = 0
+  for (let i = offset; i < end; i++) {
+    const n = charsOf.get(accessTableRowId(i))
+    if (n === undefined) throw new Error(`스냅샷 접근 표 행 누락: ${accessTableRowId(i)}`)
+    if (take > 0 && approxChars + n + 1 > ACCESS_TABLE_PAGE_BUDGET_CHARS) break
+    take++
+    approxChars += n + 1
+  }
+  const rows = (await db.prepare('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id >= ? AND id < ? ORDER BY id')
+    .bind(snapshotId, accessTableRowId(offset), accessTableRowId(offset + take)).all<{ id: string; detail: string }>()).results
+  const docs = new Map(rows.map(r => [r.id, r.detail]))
+  const items: string[] = []
+  for (let i = offset; i < offset + take; i++) items.push((await resolveDoc(docs, accessTableRowId(i)))!)
+  return items
+}
+
 export function checkResponseSize(label: string, text: string): string {
   if (text.length > WARN_RESPONSE_CHARS) {
     console.warn(`[view-api] response exceeded 50MB (${text.length} chars): ${label}`)
@@ -263,7 +294,7 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
   if (accessTableCache && accessTableCache.snapshotId !== snapshotId) dropAccessTableCache()
 
   const [docsRows, aggRows, countsRows, latestByProvider] = await Promise.all([
-    db.prepare("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table#%' ORDER BY ord")
+    db.prepare("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table#%' AND NOT (id >= 'access_table@0' AND id < 'access_table@:') ORDER BY ord")
       .bind(snapshotId).all<{ id: string; detail: string }>(),
     db.prepare('SELECT id, detail FROM snap_aggregates WHERE snapshot_id = ? ORDER BY ord')
       .bind(snapshotId).all<{ id: string; detail: string }>(),
@@ -300,7 +331,12 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
   }
 
   let accessTableCount = 0
-  if (docs.has('access_table')) {
+  const accessHead = await accessTableHead(docs)
+  if (accessHead) {
+    accessTableCount = accessHead.count
+    small.access_table_meta = accessHead.meta
+  } else if (docs.has('access_table')) {
+    // 옛 스냅샷: 표 전체가 문서 하나
     const at = await loadAccessTableEntries(db, snapshotId)
     if (at) {
       accessTableCount = at.targets.length
@@ -351,6 +387,14 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), spec.max_limit) : spec.page_size
 
   if (name === 'access_table') {
+    const headRows = (await db.prepare('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND (id = ? OR id LIKE ?)')
+      .bind(currentId, ACCESS_TABLE_HEAD, `${ACCESS_TABLE_HEAD}#%`).all<{ id: string; detail: string }>()).results
+    const head = await accessTableHead(new Map(headRows.map(r => [r.id, r.detail])))
+    if (head) {
+      const items = await accessTablePage(db, currentId, offset, Math.min(offset + limit, head.count))
+      return { status: 200, body: checkResponseSize(`view/part:${name}`, `{"snapshot_id":${JSON.stringify(currentId)},"name":"access_table","offset":${offset},"items":[${items.join(',')}]}`) }
+    }
+    // 옛 스냅샷: 표 전체가 문서 하나
     if (!accessTableCache || accessTableCache.snapshotId !== currentId || accessTableCache.expiresAt <= Date.now()) {
       const at = await loadAccessTableEntries(db, currentId)
       setAccessTableCache(currentId, at ? at.targets : [])
@@ -420,18 +464,22 @@ export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: 
   const objRows = await rowsById(db, snapshotId, 'snap_objects', keys)
   const objects = objRows.map(r => JSON.parse(r.detail) as FixtureObject)
 
+  const keyed = (await db.prepare("SELECT json_extract(counts, '$.snap_observation_keys') AS n FROM graph_snapshots WHERE id = ?").bind(snapshotId).all<{ n: number | null }>()).results[0]?.n != null
   const [obsRows, evRows] = await Promise.all([
     inChunks(keys, async chunk => {
       const ph = chunk.map(() => '?').join(', ')
-      return (await db.prepare(
-        `SELECT DISTINCT id, ord, detail FROM snap_observations WHERE snapshot_id = ? AND EXISTS (SELECT 1 FROM json_each(detail, '$.objectKeys') k WHERE k.value IN (${ph}))`,
-      ).bind(snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
+      // 키 색인(snap_observation_keys)이 있는 스냅샷은 키로 찾는다. 색인 전에 게시한 스냅샷은 관찰 전체를 훑는다
+      const sql = keyed
+        ? `SELECT DISTINCT o.id, o.ord, o.detail FROM snap_observation_keys k JOIN snap_observations o ON o.snapshot_id = k.snapshot_id AND o.id = k.observation_id WHERE k.snapshot_id = ? AND k.object_key IN (${ph})`
+        : `SELECT DISTINCT id, ord, detail FROM snap_observations WHERE snapshot_id = ? AND EXISTS (SELECT 1 FROM json_each(detail, '$.objectKeys') k WHERE k.value IN (${ph}))`
+      return (await db.prepare(sql).bind(snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
     }),
     inChunks(keys, async chunk => {
       const ph = chunk.map(() => '?').join(', ')
       return (await db.prepare(
-        `SELECT DISTINCT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND (json_extract(detail, '$.from.id') IN (${ph}) OR json_extract(detail, '$.to.id') IN (${ph}) OR json_extract(detail, '$.from') IN (${ph}) OR json_extract(detail, '$.to') IN (${ph}))`,
-      ).bind(snapshotId, ...chunk, ...chunk, ...chunk, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
+        // 끝점 키는 로더가 문자열 끝점과 { id } 끝점 모두 from_key/to_key 에 채운다(0003 부터). 양 끝이 같은 행은 아래 dedupSort 가 한 번만 남긴다
+        `SELECT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND from_key IN (${ph}) UNION ALL SELECT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND to_key IN (${ph})`,
+      ).bind(snapshotId, ...chunk, snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
     }),
   ])
 

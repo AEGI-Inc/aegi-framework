@@ -488,7 +488,7 @@ export function buildAxis(
       { start: seg.start, end: seg.end, x0: seg.x0, x1: Math.max(seg.x0 + 1, seg.x1 - tailPx) },
       x,
     )
-    allTicks.push(...segTicks)
+    for (const item of segTicks) allTicks.push(item)
   }
 
   return {

@@ -110,14 +110,14 @@ const REF_KINDS = new Set(['observation', 'evidence', 'evidence_link', 'link', '
 function linkPath(sg: ScenarioGraph, account: string | null, items: Found[], resources: string[], ctx: LinkContext): InvestigationPath {
   const flow = flowOf(items[0].hops).map(s => s.key)
   const hops = items.flatMap(f => f.hops)
-  if (account) hops.push(...(sg.firstHops(account, new Set([account])).find(l => l.to === flow[0])?.hops ?? []))
-  if (ctx.link && ctx.users.length) hops.push(...sg.allHops().filter(h => h.to === ctx.link && h.kinds.includes('G') && ctx.users.includes(h.from)))
-  if (ctx.link) hops.push(...sg.hopCard(ctx.link).identities.filter(h => ctx.identities.includes(h.to)))
+  if (account) for (const item of (sg.firstHops(account, new Set([account])).find(l => l.to === flow[0])?.hops ?? [])) hops.push(item)
+  if (ctx.link && ctx.users.length) for (const item of sg.allHops().filter(h => h.to === ctx.link && h.kinds.includes('G') && ctx.users.includes(h.from))) hops.push(item)
+  if (ctx.link) for (const item of sg.hopCard(ctx.link).identities.filter(h => ctx.identities.includes(h.to))) hops.push(item)
   // 토큰 줄: 주인과 쓰는 쪽을 토큰과 잇는 간선
   if (ctx.link && (ctx.owners.length || ctx.usedBy.length)) {
-    hops.push(...sg.allHops().filter(h => (h.to === ctx.link && [...ctx.owners, ...ctx.usedBy].includes(h.from)) || (h.from === ctx.link && ctx.owners.includes(h.to))))
+    for (const item of sg.allHops().filter(h => (h.to === ctx.link && [...ctx.owners, ...ctx.usedBy].includes(h.from)) || (h.from === ctx.link && ctx.owners.includes(h.to)))) hops.push(item)
   }
-  for (const r of resources) hops.push(...(flow.map(k => sg.hopCard(k).actions.find(l => l.to === r)).find(Boolean)?.hops ?? []))
+  for (const r of resources) for (const item of (flow.map(k => sg.hopCard(k).actions.find(l => l.to === r)).find(Boolean)?.hops ?? [])) hops.push(item)
   const path = chainPath(sg.graph, [...ctx.owners, ...ctx.users, ...(account ? [account] : []), ...flow, ...ctx.identities, ...resources, ...ctx.usedBy], [...new Set(relationsOf(sg, hops))])
   // 수집된 관계로 못 이은 홉(엔진이 관측, 규칙으로 만든 간선)도 그래프가 선으로 그리게 넘긴다. 선 이름은 관계 이름, 없으면 간선 종류 말
   const seen = new Set<string>()

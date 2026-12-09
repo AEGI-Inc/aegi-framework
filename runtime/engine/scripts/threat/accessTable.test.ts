@@ -141,16 +141,19 @@ test('계정이 둘 이상인 사람은 accounts 에 같은 사람 묶음을 싣
   for (const [p, acc] of Object.entries(table.accounts ?? {})) for (const k of acc) assert.equal(rep(k), p, k)
 })
 
-test('게시: 접근 표는 계산 문서 access_table 과 derived.access_table 로 싣는다', async () => {
+test('게시: 접근 표는 계산 문서 access_table(머리 행과 대상 행)과 derived.access_table 로 싣는다', async () => {
   const accessTableDoc: AccessTable = { version: 1, targets: { doc: [{ person: 'alice', direct: [1, 0], directSure: [1, 0] }] } }
   const base = {
     threatsV2: [], blast: [], aggregates: [], accessTable: accessTableDoc, datasetSha256: 'a'.repeat(64), engineSha256: 'b'.repeat(64),
     files: { objects: [], relations: [], links: [], observations: [], evidence_links: [], manifest: { created_at: '2026-11-18T00:00:00Z' } },
   } as unknown as ComputedSnapshot
   const docs = snapshotRows(base).snap_documents.rows
-  const row = docs.find(r => r[0] === 'access_table')
-  assert.ok(row, 'access_table 문서')
-  assert.deepEqual(JSON.parse(String(row![2])), accessTableDoc)
+  // 표 전체를 한 문서로 싣지 않는다: 머리 행(대상 수) 하나와 대상마다 한 행
+  const row = docs.find(r => r[0] === 'access_table@head')
+  assert.ok(row, 'access_table 머리 행')
+  assert.deepEqual(JSON.parse(String(row![2])), { version: 1, $targets: 1 })
+  const { accessTableRows } = await import('../loader/snapshot.ts')
+  assert.deepEqual([...accessTableRows(base)].map(r => [r[0], JSON.parse(r[2])]), [['access_table@00000000', { target: 'doc', rows: accessTableDoc.targets.doc }]])
   assert.equal(new Set(docs.map(r => r[1])).size, docs.length, '문서 ord 는 겹치지 않는다')
   const { derivedOf } = await import('../loader/derivedFile.ts')
   assert.deepEqual(derivedOf(base).access_table, accessTableDoc)

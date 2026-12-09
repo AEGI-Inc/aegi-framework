@@ -250,7 +250,7 @@ export function computeProviderClusters(
   }
 
   const columnWidths = CLUSTER_COLUMNS.map(members =>
-    Math.max(cellWidth, ...members.map(provider => draft.get(provider)?.width ?? 0)) + CLUSTER_PAD * 2
+    Math.max(cellWidth, members.map(provider => draft.get(provider)?.width ?? 0).reduce((m, v) => Math.max(m, v), -Infinity)) + CLUSTER_PAD * 2
   )
 
   const columnX: number[] = []
@@ -265,8 +265,8 @@ export function computeProviderClusters(
     const grid = draft.get(provider)
     return grid ? sum + CLUSTER_HEADER + grid.height + CLUSTER_PAD : sum
   }, 0))
-  const rowGap = labelSafeRowGap(CLUSTER_GUTTER, totalWidth, Math.max(...columnContentHeights),
-    Math.max(...CLUSTER_COLUMNS.map(members => members.filter(provider => draft.has(provider)).length)) - 1)
+  const rowGap = labelSafeRowGap(CLUSTER_GUTTER, totalWidth, columnContentHeights.reduce((m, v) => Math.max(m, v), -Infinity),
+    CLUSTER_COLUMNS.map(members => members.filter(provider => draft.has(provider)).length).reduce((m, v) => Math.max(m, v), -Infinity) - 1)
 
   const result = new Map<string, ClusterGrid>()
   let totalHeight = 0

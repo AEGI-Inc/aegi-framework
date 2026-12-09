@@ -420,7 +420,7 @@ export function useExceptions(dataset: ExceptionDataset, backend: ExceptionBacke
           let skipped = 0
           for (let i = 0; i < newItems.length; i += 500) {
             const result = await remote.insert(dataset, 'import', newItems.slice(i, i + 500))
-            saved.push(...result.items)
+            for (const item of result.items) saved.push(item)
             result.inserted.forEach(id => inserted.add(id))
             skipped += result.skipped.length
           }

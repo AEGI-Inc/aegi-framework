@@ -259,7 +259,7 @@ function providerCenters(pack: ObjectCirclePack, links: ProviderLink[]): Map<str
   const out = new Map<string, { x: number; y: number }>()
   let y = 0
   for (const row of providerRows(present)) {
-    const height = Math.max(0, ...row.map(provider => 2 * (pack.providers.get(provider)?.pr ?? 0)))
+    const height = Math.max(0, row.map(provider => 2 * (pack.providers.get(provider)?.pr ?? 0)).reduce((m, v) => Math.max(m, v), -Infinity))
     let x = 0
     for (const provider of row) {
       const pr = pack.providers.get(provider)?.pr ?? 0

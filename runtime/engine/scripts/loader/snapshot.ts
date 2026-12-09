@@ -9,9 +9,42 @@ import { insertStatements, MAX_ROW_BYTES, rowBytes, type SqlExecutor, type State
 
 export const SNAPSHOT_TABLES = [
   'snap_objects', 'snap_relations', 'snap_links', 'snap_observations', 'snap_evidence_links', 'snap_findings',
-  'snap_expected_findings', 'snap_effective_access', 'snap_blast_radius', 'snap_aggregates', 'snap_documents',
+  'snap_expected_findings', 'snap_effective_access', 'snap_blast_radius', 'snap_aggregates', 'snap_documents', 'snap_observation_keys',
 ] as const
 export type SnapshotTable = typeof SNAPSHOT_TABLES[number]
+
+/** 접근 표의 머리 행 id. 대상 수와 version·accounts 를 싣는다 */
+export const ACCESS_TABLE_HEAD = 'access_table@head'
+/** 접근 표의 대상 한 행의 id. 차례(대상 키 순)대로 정렬되게 자릿수를 맞춘다. 서버는 이 id 범위로 한 쪽을 읽는다 */
+export const accessTableRowId = (index: number) => `access_table@${String(index).padStart(8, '0')}`
+/** 접근 표 대상 행의 ord 시작. 다른 문서 행 뒤에 온다 */
+const ACCESS_TABLE_ORD = 1_000_000
+
+/**
+ * 접근 표의 대상 행. 대상마다 한 행({ target, rows })이고, 한 행 한도에 가까우면 조각 행(id#순번)으로 나눈다.
+ * 큰 테넌트에서는 합이 GB 단위라 한꺼번에 만들지 않고 하나씩 낸다. 적재기는 묶음마다 넣고 버린다
+ */
+export function* accessTableRows(c: ComputedSnapshot): Generator<[string, number, string]> {
+  if (!c.accessTable) return
+  const targets = c.accessTable.targets
+  let ord = ACCESS_TABLE_ORD
+  // 코드 단위 순서로 세운다. localeCompare 는 PC 의 로캘에 따라 순서가 달라 같은 입력의 행 번호가 달라질 수 있다
+  const keys = Object.keys(targets).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  for (let i = 0; i < keys.length; i++) {
+    const id = accessTableRowId(i)
+    const detail = JSON.stringify({ target: keys[i], rows: targets[keys[i]] })
+    if (Buffer.byteLength(detail) <= DOCUMENT_PART_BYTES) { yield [id, ord++, detail]; continue }
+    const parts = splitDocument(detail)
+    yield [id, ord++, JSON.stringify({ $parts: parts.length, sha256: crypto.createHash('sha256').update(detail).digest('hex') })]
+    for (let seq = 0; seq < parts.length; seq++) yield [`${id}#${seq}`, ord++, parts[seq]]
+  }
+}
+
+/** 문서 한 행이 이 크기를 넘으면 조각으로 나눈다. 행 한도(MAX_ROW_BYTES)는 id 등 다른 칸까지 더해 재므로 그보다 작게 둔다 */
+const DOCUMENT_PART_BYTES = 900_000
+
+/** 접근 표 대상 행을 이 글자 수만큼 모아 한 번에 넣는다 */
+const ACCESS_TABLE_GROUP_CHARS = 16 * 1024 * 1024
 
 /** 환경마다 남기는 ready 스냅샷 수 (current 포함) */
 export const KEEP_READY = 3
@@ -56,6 +89,16 @@ const str = (v: unknown) => (v === undefined || v === null ? null : String(v))
 const endpointKey = (v: unknown) => str(v !== null && typeof v === 'object' ? (v as { id?: unknown }).id : v)
 
 /** 스냅샷 한 개의 표별 행. snapshot_id 열은 적재할 때 앞에 붙인다 */
+/** 관찰이 가리키는 객체 키마다 한 행(관찰 안에서 겹치는 키는 한 번). 객체 상세가 키로 관찰을 찾는 색인이다 */
+function observationKeyRows(observations: any[]): unknown[][] {
+  const rows: unknown[][] = []
+  for (const o of observations) {
+    if (!Array.isArray(o.objectKeys)) continue
+    for (const key of new Set<unknown>(o.objectKeys)) if (typeof key === 'string') rows.push([String(rows.length), rows.length, key, String(o.id)])
+  }
+  return rows
+}
+
 export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRows> {
   const f = c.files
   const relKey = (r: any) => r.fixture_key ?? r.id
@@ -78,6 +121,10 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
     snap_observations: {
       columns: ['id', 'ord', 'kind', 'detail'],
       rows: f.observations.map((o: any, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
+    },
+    snap_observation_keys: {
+      columns: ['id', 'ord', 'object_key', 'observation_id'],
+      rows: observationKeyRows(f.observations),
     },
     snap_evidence_links: {
       columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
@@ -124,14 +171,16 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
         if (c.displayText) {
           items.push({ id: 'display_text', ord: DOCUMENT_FILES.length + 1, detail: JSON.stringify(c.displayText) })
         }
-        // 대상마다 접근 표(계산 문서, 데이터셋 파일이 아니라 _files 에 없다). 대시보드는 derived.access_table 로 받는다
+        // 대상마다 접근 표(계산 문서, 데이터셋 파일이 아니라 _files 에 없다). 대시보드는 derived.access_table 로 받는다.
+        // 표 전체를 문자열 하나로 만들면 큰 테넌트에서 V8 문자열 한도를 넘는다. 여기에는 머리 행만 싣고, 대상 행은 accessTableRows 가 따로 낸다
         if (c.accessTable) {
-          items.push({ id: 'access_table', ord: DOCUMENT_FILES.length + 2, detail: JSON.stringify(c.accessTable) })
+          const { targets, ...meta } = c.accessTable
+          items.push({ id: ACCESS_TABLE_HEAD, ord: DOCUMENT_FILES.length + 2, detail: JSON.stringify({ ...meta, $targets: Object.keys(targets).length }) })
         }
 
         const chunkRows: Array<[string, number, string]> = []
         for (const item of items) {
-          if (Buffer.byteLength(item.detail) > 1_000_000) {
+          if (Buffer.byteLength(item.detail) > DOCUMENT_PART_BYTES) {
             const parts = splitDocument(item.detail)
             const sha256 = crypto.createHash('sha256').update(item.detail).digest('hex')
             baseRows.push([item.id, item.ord, JSON.stringify({ $parts: parts.length, sha256 })])
@@ -148,26 +197,78 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
   }
 }
 
+/** 한도를 넘어 관찰 기록을 줄여 게시한 객체 */
+export interface TrimmedObject { id: string; bytes: number; kept: number; omitted: number; object: Record<string, unknown> }
+
 /**
- * 한 행 한도를 넘는 객체 행을 뺀다. 객체 하나 때문에 게시 전체가 멈추지 않게 한다.
- * 위협 판정은 데이터셋 파일로 이미 끝난 뒤라 바뀌지 않는다. 뺀 객체는 대시보드와 기준별 판정(스냅샷을 읽는다)에 나오지 않는다.
+ * 관찰 기록(canonical.source.observations)을 줄여 행을 한도 안에 넣는다. 같은 객체가 호출 인자만 다른 응답마다 한 건씩 붙어
+ * 상한 없이 쌓이므로(예: 모든 계정이 속한 그룹), 객체를 통째로 빼는 대신 최근 기록만 남긴다.
+ * 꼭 남기는 것: 가장 늦은 기록(최신 수집 시각), 가장 이른 기록(시각이 하나뿐인지 보는 판정이 바뀌지 않게), 맨 앞 기록(observations[0] 을 읽는 곳).
+ * 수집 시각은 응답 쪽마다 찍혀 기록마다 다른 것이 보통이라, 시각마다 하나씩 남기면 줄일 수 없다. 나머지는 늦은 순서로 들어가는 만큼 남긴다.
+ * 남긴 기록은 원래 순서를 지킨다. 뺀 건수는 canonical.source.observations_omitted 에 둔다. 줄여도 넘으면 null
  */
-export function dropOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): Array<{ id: string; bytes: number }> {
-  const dropped: Array<{ id: string; bytes: number }> = []
-  rows.snap_objects.rows = rows.snap_objects.rows.filter(row => {
-    const bytes = rowBytes([snapshotId, ...row])
-    if (bytes <= MAX_ROW_BYTES) return true
-    dropped.push({ id: String(row[0]), bytes })
-    return false
-  })
-  return dropped
+function trimObservations(o: any, snapshotId: string, row: unknown[]): { row: unknown[]; kept: number; omitted: number; object: any } | null {
+  const obs = o?.canonical?.source?.observations
+  if (!Array.isArray(obs) || obs.length < 2) return null
+  const order = obs.map((x: any, i: number) => i).sort((a: number, b: number) => String(obs[b]?.collected_at ?? '').localeCompare(String(obs[a]?.collected_at ?? '')) || a - b)
+  const must = new Set<number>([order[0], order[order.length - 1], 0])
+  const build = (k: number) => {
+    const keep = new Set<number>(must)
+    for (const i of order) { if (keep.size >= Math.max(k, must.size)) break; keep.add(i) }
+    const kept = obs.filter((_: unknown, i: number) => keep.has(i))
+    const object = { ...o, canonical: { ...o.canonical, source: { ...o.canonical.source, observations: kept, observations_omitted: obs.length - kept.length } } }
+    const next = [...row]; next[next.length - 1] = JSON.stringify(object)
+    return { row: next, kept: kept.length, omitted: obs.length - kept.length, object }
+  }
+  const fits = (r: unknown[]) => rowBytes([snapshotId, ...r]) <= MAX_ROW_BYTES
+  if (!fits(build(must.size).row)) return null
+  let lo = must.size, hi = obs.length - 1
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(build(mid).row)) lo = mid; else hi = mid - 1 }
+  return build(lo)
 }
 
-/** 게시에서 뺀 객체를 데이터셋 파일로 만든 번들에서도 뺀다. 스냅샷에서 만든 번들과 견줄 때 쓴다 */
-export function bundleWithoutObjects(bundle: Record<string, unknown>, dropped: Array<{ id: string }>): Record<string, unknown> {
-  if (!dropped.length || !Array.isArray(bundle.objects)) return bundle
+/**
+ * 한 행 한도를 넘는 객체 행을 줄이거나 뺀다. 객체 하나 때문에 게시 전체가 멈추지 않게 한다.
+ * 관찰 기록이 쌓여 넘친 객체는 기록을 줄여 남기고(trimmed), 속성 자체가 커서 넘친 객체는 뺀다(dropped).
+ * 위협 판정은 데이터셋 파일로 이미 끝난 뒤라 바뀌지 않는다. 뺀 객체는 대시보드와 기준별 판정(스냅샷을 읽는다)에 나오지 않는다.
+ */
+export function fitOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): { dropped: Array<{ id: string; bytes: number }>; trimmed: TrimmedObject[] } {
+  const dropped: Array<{ id: string; bytes: number }> = []
+  const trimmed: TrimmedObject[] = []
+  const out: unknown[][] = []
+  for (const row of rows.snap_objects.rows) {
+    const bytes = rowBytes([snapshotId, ...row])
+    if (bytes <= MAX_ROW_BYTES) { out.push(row); continue }
+    let parsed: any = null
+    try { parsed = JSON.parse(String(row[row.length - 1])) } catch { parsed = null }
+    const t = parsed ? trimObservations(parsed, snapshotId, row) : null
+    if (t) {
+      trimmed.push({ id: String(row[0]), bytes, kept: t.kept, omitted: t.omitted, object: t.object })
+      out.push(t.row)
+    } else {
+      dropped.push({ id: String(row[0]), bytes })
+    }
+  }
+  rows.snap_objects.rows = out
+  return { dropped, trimmed }
+}
+
+/** 예전 이름. 줄일 수 없는 객체만 빼던 동작과 달리 이제는 줄일 수 있으면 줄인다 */
+export function dropOversizedObjects(rows: Record<SnapshotTable, TableRows>, snapshotId: string): Array<{ id: string; bytes: number }> {
+  return fitOversizedObjects(rows, snapshotId).dropped
+}
+
+/** 게시에서 빼거나 줄인 객체를 데이터셋 파일로 만든 번들에도 똑같이 적용한다. 스냅샷에서 만든 번들과 견줄 때 쓴다 */
+export function bundleWithoutObjects(bundle: Record<string, unknown>, dropped: Array<{ id: string }>, trimmed: TrimmedObject[] = []): Record<string, unknown> {
+  if ((!dropped.length && !trimmed.length) || !Array.isArray(bundle.objects)) return bundle
   const ids = new Set(dropped.map(d => d.id))
-  return { ...bundle, objects: bundle.objects.filter((o: any) => !ids.has(String(o.fixture_key ?? o.id))) }
+  const replaced = new Map(trimmed.map(t => [t.id, t.object]))
+  return {
+    ...bundle,
+    objects: bundle.objects
+      .filter((o: any) => !ids.has(String(o.fixture_key ?? o.id)))
+      .map((o: any) => replaced.get(String(o.fixture_key ?? o.id)) ?? o),
+  }
 }
 
 export function countsOf(rows: Record<SnapshotTable, TableRows>): Record<SnapshotTable, number> {
@@ -210,12 +311,13 @@ export interface LoadOptions {
  * 스냅샷을 적재하고 검증한다. 포인터는 바꾸지 않는다.
  * 같은 데이터셋의 ready 스냅샷이 이미 있으면 다시 넣지 않는다. loading, failed 로 남은 것은 지우고 다시 넣는다.
  */
-export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number; droppedObjects: Array<{ id: string; bytes: number }> }> {
+export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number; droppedObjects: Array<{ id: string; bytes: number }>; trimmedObjects: TrimmedObject[] }> {
   const now = opts.now ?? (() => new Date().toISOString())
   const log = opts.log ?? (() => {})
   const id = snapshotIdOf(c.files.manifest?.created_at, c.datasetSha256, c.engineSha256, c.inputsSha256)
   const rows = snapshotRows(c)
-  const droppedObjects = dropOversizedObjects(rows, id)
+  const { dropped: droppedObjects, trimmed: trimmedObjects } = fitOversizedObjects(rows, id)
+  for (const t of trimmedObjects) log(`행 한도(${MAX_ROW_BYTES}바이트)를 넘어 관찰 기록을 줄여 게시한 객체: ${t.id} (${t.bytes}바이트, 기록 ${t.kept}건 남김, ${t.omitted}건 뺌)`)
   for (const d of droppedObjects) log(`행 한도(${MAX_ROW_BYTES}바이트)를 넘어 게시에서 뺀 객체: ${d.id} (${d.bytes}바이트)`)
   const counts = countsOf(rows)
   // 문장은 loading 행을 넣기 전에 만든다. 행 한도로 던지면 loading 행이 남지 않는다
@@ -231,7 +333,7 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
   if (existing?.status === 'ready') {
     if (existing.dataset_sha256 !== c.datasetSha256) throw new Error(`스냅샷 ${id} 의 데이터셋 지문이 다르다`)
     log(`이미 적재된 스냅샷: ${id}`)
-    return { id, reused: true, statements: 0, droppedObjects }
+    return { id, reused: true, statements: 0, droppedObjects, trimmedObjects }
   }
   if (existing) {
     log(`남은 ${existing.status} 스냅샷을 지우고 다시 넣는다: ${id}`)
@@ -247,24 +349,62 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
 
   try {
     await exec.batch(statements)
+    // 접근 표의 대상 행은 묶음마다 만들어 넣는다. 한꺼번에 만들면 큰 테넌트에서 힙이 넘친다
+    let group: unknown[][] = []
+    let groupBytes = 0
+    let accessRows = 0
+    const flush = async () => {
+      if (!group.length) return
+      await exec.batch(insertStatements('snap_documents', ['snapshot_id', 'id', 'ord', 'detail'], group))
+      counts.snap_documents += group.length
+      group = []
+      groupBytes = 0
+    }
+    for (const row of accessTableRows(c)) {
+      group.push([id, ...row])
+      accessRows++
+      groupBytes += row[2].length
+      if (groupBytes >= ACCESS_TABLE_GROUP_CHARS) await flush()
+    }
+    await flush()
+    if (c.accessTable) await exec.query('UPDATE graph_snapshots SET counts = ? WHERE id = ?', [JSON.stringify(counts), id])
     log(`적재: ${statements.length}문장 (${Object.entries(counts).filter(([, n]) => n).map(([t, n]) => `${t.replace('snap_', '')} ${n}`).join(', ')})`)
     await exec.query(`UPDATE graph_snapshots SET status = 'verifying' WHERE id = ?`, [id])
-    const problems = await verifySnapshotRows(exec, id, rows)
+    const problems = await verifySnapshotRows(exec, id, rows, accessTargetsOf(c), accessRows)
     if (problems.length) throw new Error(`스냅샷 검증 실패: ${problems.slice(0, 5).join('; ')}`)
     await exec.query(`UPDATE graph_snapshots SET status = 'ready', loaded_at = ? WHERE id = ?`, [now(), id])
   } catch (err) {
     await exec.query(`UPDATE graph_snapshots SET status = 'failed', note = ? WHERE id = ?`, [String((err as Error).message).slice(0, 500), id]).catch(() => {})
     throw err
   }
-  return { id, reused: false, statements: statements.length, droppedObjects }
+  return { id, reused: false, statements: statements.length, droppedObjects, trimmedObjects }
 }
 
-/** 표마다 건수와 id 집합이 계산한 행과 같은지 본다. 문제 목록을 돌려준다 */
-export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>): Promise<string[]> {
+/** 접근 표의 대상 수 (없으면 0) */
+export const accessTargetsOf = (c: ComputedSnapshot) => (c.accessTable ? Object.keys(c.accessTable.targets).length : 0)
+
+/**
+ * 표마다 건수와 id 집합이 계산한 행과 같은지 본다. 문제 목록을 돌려준다.
+ * 접근 표의 대상 행은 rows 에 없다(accessTableRows 가 따로 낸다). 대상 행이 0 번부터 빠짐없이 accessTargets 개인지 보고,
+ * accessRows(조각 행까지 넣은 행 수)를 주면 그 수도 맞춰 본다. 묶음 일부만 들어간 스냅샷이 ready 가 되지 않게 한다
+ */
+export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>, accessTargets = 0, accessRows?: number): Promise<string[]> {
   const problems: string[] = []
+  const targetRow = /^access_table@\d{8}(#\d+)?$/
   for (const table of SNAPSHOT_TABLES) {
     const expected = rows[table].rows.map(r => String(r[0]))
-    const actual = (await exec.query<{ id: string }>(`SELECT id FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => r.id)
+    let actual = (await exec.query<{ id: string }>(`SELECT id FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => r.id)
+    if (table === 'snap_documents') {
+      const all = actual.filter(a => targetRow.test(a))
+      const stored = all.filter(a => !a.includes('#'))
+      if (stored.length !== accessTargets) problems.push(`접근 표 대상 행 ${stored.length} (기대 ${accessTargets})`)
+      else {
+        const gap = stored.findIndex((a, i) => a !== accessTableRowId(i))
+        if (gap >= 0) problems.push(`접근 표 ${gap}번째 대상 행 id ${stored[gap]} (기대 ${accessTableRowId(gap)})`)
+      }
+      if (accessRows !== undefined && all.length !== accessRows) problems.push(`접근 표 행 ${all.length} (조각 포함 기대 ${accessRows})`)
+      actual = actual.filter(a => !targetRow.test(a))
+    }
     if (actual.length !== expected.length) {
       problems.push(`${table} 건수 ${actual.length} (기대 ${expected.length})`)
       continue
@@ -347,7 +487,8 @@ export async function pruneSnapshots(exec: SqlExecutor, keep = KEEP_READY): Prom
 export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishedAt = new Date().toISOString()): Promise<Record<string, unknown>> {
   const read = async (table: SnapshotTable) =>
     (await exec.query<{ detail: string }>(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => JSON.parse(r.detail))
-  const rawRows = await exec.query<{ id: string; detail: string }>('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? ORDER BY ord', [id])
+  // 접근 표의 대상 행은 번들 파일이 아니다. 큰 테넌트에서는 수백 MB 라 읽지 않는다
+  const rawRows = await exec.query<{ id: string; detail: string }>("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table@%' ORDER BY ord", [id])
   const rawMap = new Map(rawRows.map(r => [r.id, r.detail]))
 
   const unpackDoc = (name: string): string | undefined => {

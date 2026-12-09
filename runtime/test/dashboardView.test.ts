@@ -10,6 +10,10 @@ import { AUTH_KEY, handleMeasured, issueSession, SESSION_COOKIE, type MeasuredEn
 import { createDatasetSession } from '../dashboard/src/data/datasetSession.ts'
 import { clearDetailCache, fetchObjectDetail, isSummaryBlast } from '../dashboard/src/data/detail.ts'
 import { PART_SPEC } from '../dashboard/server/snapshotView.ts'
+import { bundleFromD1Snapshot, clearSnapshotBundleCache } from '../dashboard/server/snapshotBundle.ts'
+import type { ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
+import { accessTableRows, snapshotRows } from '../engine/scripts/loader/snapshot.ts'
+import { insertStatements } from '../engine/scripts/loader/sql.ts'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../dashboard/src/data/datasetStore.ts'
 import { withoutUnusedPlatformDefaults } from '../dashboard/src/model/platformDefaults.ts'
 import { blastRadii, seedBlastRadii } from '../dashboard/src/blast-radius/useBlastRadii.ts'
@@ -667,4 +671,90 @@ test('9. 실측·브라우저 결함 보완: access_table 바이트 예산 분�
   assert.doesNotThrow(() => runAssistantQuery(graph, evidence, findings, { intent: 'finding_explain', findingId: 'finding-1' }))
   const kgOut = executeKgTool({ graph, evidence, findings }, { id: 'c1', function: { name: 'search_objects', arguments: JSON.stringify({ provider: 'okta' }) } } as never, 0)
   assert.ok(kgOut.result.evidence.length > 0)
+})
+
+/** 엔진이 만든 접근 표 행(머리 행 + 대상마다 한 행)을 그대로 넣는다. 쓰는 쪽과 읽는 쪽을 같이 본다 */
+function loadAccessTable(db: ReturnType<typeof fakeD1>['db'], accessTable: unknown) {
+  const computed = {
+    findings: [], threatsV2: [], blast: [], aggregates: [], accessTable,
+    files: { manifest: {}, objects: [], relations: [], links: [], observations: [], evidence_links: [] },
+  } as unknown as ComputedSnapshot
+  const { columns, rows } = snapshotRows(computed).snap_documents
+  const docs: unknown[][] = [...rows.filter(r => String(r[0]).startsWith('access_table')), ...accessTableRows(computed)]
+  // 한 행 한도(1MB)를 넘는 행이 있으면 여기서 던진다
+  insertStatements('snap_documents', ['snapshot_id', ...columns], docs.map(r => [SNAPSHOT_ID, ...r]))
+  const s = db.prepare('INSERT INTO snap_documents (snapshot_id, id, ord, detail) VALUES (?, ?, ?, ?)')
+  for (const r of docs) s.run(SNAPSHOT_ID, ...(r as never[]))
+  return docs.map(r => String(r[0]))
+}
+
+test('10. access_table 은 대상마다 한 행으로 실리고, 쪽 조회와 번들이 원래 표를 그대로 돌려준다', async () => {
+  // 대상 7개: 한 행 한도에 가까운 것(999KB), 넘는 것(1.5MB)을 섞는다. 키는 넣은 순서와 정렬 순서가 다르다
+  const targets: Record<string, unknown> = {}
+  const keys = ['im:okta:App:g', 'im:okta:App:b', 'im:okta:App:가', 'im:okta:App:a', 'im:okta:App:f', 'im:okta:App:c', 'im:okta:App:e']
+  keys.forEach((k, i) => { targets[k] = [{ person: `p-${i}`, direct: [1, 0], pad: i === 1 ? 'x'.repeat(999_000) : i === 4 ? '한'.repeat(600_000) : '' }] })
+  const table = { version: 1, targets, accounts: { 'p-0': ['im:okta:User:u-0'] } }
+  const sorted = [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+
+  const { d1, db } = fakeD1()
+  loadSnapshot(db, makeLargeSyntheticDataset(5, 3))
+  const ids = loadAccessTable(db, table)
+  assert.equal(ids.filter(id => /^access_table@\d{8}$/.test(id)).length, 7)
+  assert.ok(ids.some(id => id.includes('#')), '한도에 가깝거나 넘는 대상은 조각으로 나뉜다')
+  const env = makeEnv(d1)
+
+  // 뼈대: 대상 수와 머리 값만. 대상 행을 읽지 않는다
+  const manifest = await (await handleMeasured(await authedReq('/api/measured/view/manifest'), env, { now: NOW })).json() as { parts: { access_table: { count: number } }; small: { access_table_meta: unknown } }
+  assert.equal(manifest.parts.access_table.count, 7)
+  assert.deepEqual(manifest.small.access_table_meta, { version: 1, accounts: table.accounts })
+
+  // 쪽: 가운데부터 끊어 읽어도 정렬 순서 그대로
+  const page = await (await handleMeasured(await authedReq(`/api/measured/view/part?name=access_table&snapshot=${encodeURIComponent(SNAPSHOT_ID)}&offset=2&limit=3`), env, { now: NOW })).json() as { items: Array<{ target: string; rows: unknown }> }
+  assert.deepEqual(page.items.map(i => i.target), sorted.slice(2, 5))
+  assert.deepEqual(page.items[0].rows, targets[sorted[2]])
+
+  // 쪽으로 다 받아 조립한 표가 원래 표와 같다
+  let registered: Record<string, unknown> | null = null
+  const session = createDatasetSession(null, raw => { registered = raw as Record<string, unknown> }, async input => {
+    if (String(input) === '/api/measured/dataset-v2') return new Response(null, { status: 413 })
+    return handleMeasured(await authedReq(String(input)), env, { now: NOW })
+  })
+  assert.equal(await session.bootstrap(), 'ready')
+  assert.deepEqual((registered as { derived?: { access_table?: unknown } } | null)?.derived?.access_table, table)
+
+  // 작은 스냅샷이 쓰는 번들 경로도 같은 표를 준다
+  clearSnapshotBundleCache()
+  const bundle = await bundleFromD1Snapshot(d1) as { derived?: { access_table?: unknown } }
+  assert.deepEqual(bundle.derived?.access_table, table)
+})
+
+test('11. access_table 쪽은 글자 예산만큼만 읽는다 (대상 하나가 커도 한 쪽에 하나는 준다)', async () => {
+  const targets: Record<string, unknown> = {}
+  for (let i = 0; i < 5; i++) targets[`im:okta:App:big-${i}`] = [{ p: 'x'.repeat(4_500_000) }]
+  const { d1, db } = fakeD1()
+  loadSnapshot(db, makeLargeSyntheticDataset(5, 3))
+  loadAccessTable(db, { version: 1, targets })
+  const env = makeEnv(d1)
+  const text = await (await handleMeasured(await authedReq(`/api/measured/view/part?name=access_table&snapshot=${encodeURIComponent(SNAPSHOT_ID)}&offset=0&limit=500`), env, { now: NOW })).text()
+  assert.ok(text.length <= 18 * 1024 * 1024, `expected <= 18MB, got ${text.length}`)
+  const items = (JSON.parse(text) as { items: Array<{ target: string }> }).items
+  assert.deepEqual(items.map(i => i.target), ['im:okta:App:big-0', 'im:okta:App:big-1', 'im:okta:App:big-2'])
+})
+
+test('12. access_table 머리 행이 조각으로 나뉘어도(accounts 가 큰 표) 뼈대·쪽·번들이 그대로 읽는다', async () => {
+  const accounts = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`person-${i}`, [`im:okta:User:${'u'.repeat(400)}-${i}`]]))
+  const table = { version: 1, targets: { 'im:okta:App:a': [{ person: 'person-0', direct: [1, 0] }], 'im:okta:App:b': [{ person: 'person-1', direct: [0, 2] }] }, accounts }
+  const { d1, db } = fakeD1()
+  loadSnapshot(db, makeLargeSyntheticDataset(5, 3))
+  const ids = loadAccessTable(db, table)
+  assert.ok(ids.includes('access_table@head#0'), '머리 행이 조각으로 나뉘었다')
+  const env = makeEnv(d1)
+  const manifest = await (await handleMeasured(await authedReq('/api/measured/view/manifest'), env, { now: NOW })).json() as { parts: { access_table: { count: number } }; small: { access_table_meta: unknown } }
+  assert.equal(manifest.parts.access_table.count, 2)
+  assert.deepEqual(manifest.small.access_table_meta, { version: 1, accounts })
+  const page = await (await handleMeasured(await authedReq(`/api/measured/view/part?name=access_table&snapshot=${encodeURIComponent(SNAPSHOT_ID)}&offset=0&limit=500`), env, { now: NOW })).json() as { items: Array<{ target: string }> }
+  assert.deepEqual(page.items.map(i => i.target), ['im:okta:App:a', 'im:okta:App:b'])
+  clearSnapshotBundleCache()
+  const bundle = await bundleFromD1Snapshot(d1) as { derived?: { access_table?: unknown } }
+  assert.deepEqual(bundle.derived?.access_table, table)
 })

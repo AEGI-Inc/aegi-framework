@@ -35,6 +35,8 @@ CREATE TABLE snap_blast_radius (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord
   detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_aggregates (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_documents (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
+CREATE TABLE snap_observation_keys (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, object_key TEXT NOT NULL, observation_id TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
+CREATE INDEX idx_sobk_key ON snap_observation_keys(snapshot_id, object_key);
 `
 
 export function fakeD1(): { d1: D1Like; db: DatabaseSync } {
@@ -46,7 +48,7 @@ export function fakeD1(): { d1: D1Like; db: DatabaseSync } {
     const plain = sql.replace(/\?(\d+)/g, (_, n: string) => { numbered.push(values[Number(n) - 1]); return '?' })
     const params = (plain === sql ? values : numbered) as never[]
     // 쓰지 않는 값이 묶이면 SQLite 처럼 거절한다. 번호를 풀며 남는 값을 버리면 실제 실행에서만 깨진다
-    const highest = Math.max(0, ...[...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1])))
+    const highest = Math.max(0, [...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1])).reduce((m, v) => Math.max(m, v), -Infinity))
     const checked = () => { if (plain !== sql && values.length > highest) throw new Error(`column index out of range: ${values.length} values for ?${highest}`) }
     return {
       bind: (...next: unknown[]) => stmt(sql, next),
@@ -103,7 +105,9 @@ export function loadSnapshot(db: DatabaseSync, ds: Dataset, snapshotId = SNAPSHO
     [r.fixture_key, i, r.canonical.relation_type, String(r.canonical.references.source.value), String(r.canonical.references.target.value), JSON.stringify(r)]))
   insert('snap_links', ['id', 'ord', 'from_key', 'to_key', 'detail'], ds.links.map((l, i) => [l.link_id, i, l.set[0]?.object_key ?? null, l.set[1]?.object_key ?? null, JSON.stringify(l)]))
   insert('snap_observations', ['id', 'ord', 'kind', 'detail'], ds.observations.map((o, i) => [o.id, i, null, JSON.stringify(o)]))
-  insert('snap_evidence_links', ['id', 'ord', 'detail'], ds.evidenceLinks.map((l, i) => [l.id, i, JSON.stringify(l)]))
+  // 실제 로더(engine/scripts/loader/snapshot.ts 의 endpointKey)처럼 문자열 끝점과 { id } 끝점의 키를 채운다
+  const endpointKey = (v: unknown) => { const k = v !== null && typeof v === 'object' ? (v as { id?: unknown }).id : v; return k === undefined || k === null ? null : String(k) }
+  insert('snap_evidence_links', ['id', 'ord', 'from_key', 'to_key', 'detail'], ds.evidenceLinks.map((l, i) => [l.id, i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]))
   insert('snap_blast_radius', ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'], blast.map((b, i) =>
     [b.key, i, b.provider, b.token.highest?.level ?? null, b.account.highest?.level ?? null, JSON.stringify(b)]))
   insert('snap_aggregates', ['id', 'ord', 'kind', 'detail'], [['threat_access_gap', 0, 'summary', JSON.stringify(EMPTY_GAP_SUMMARY)]])

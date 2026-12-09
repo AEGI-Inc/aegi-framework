@@ -79,10 +79,10 @@ export function semanticNodeVisualSize(level: SemanticLevel): { width: number; h
 export function computeProjectedBounds(nodes: SemanticNode[], frames: WorldRect[] = [], nodeBox = true): GraphBounds | null {
   if (nodes.length === 0) return null
   if (!nodeBox && frames.length) return {
-    minX: Math.min(...frames.map(frame => frame.x)),
-    minY: Math.min(...frames.map(frame => frame.y)),
-    maxX: Math.max(...frames.map(frame => frame.x + frame.width)),
-    maxY: Math.max(...frames.map(frame => frame.y + frame.height)),
+    minX: frames.map(frame => frame.x).reduce((m, v) => Math.min(m, v), Infinity),
+    minY: frames.map(frame => frame.y).reduce((m, v) => Math.min(m, v), Infinity),
+    maxX: frames.map(frame => frame.x + frame.width).reduce((m, v) => Math.max(m, v), -Infinity),
+    maxY: frames.map(frame => frame.y + frame.height).reduce((m, v) => Math.max(m, v), -Infinity),
   }
   let minX = Number.POSITIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY

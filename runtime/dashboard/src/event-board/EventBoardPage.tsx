@@ -2138,8 +2138,8 @@ export default function EventBoardPage({
       return
     }
 
-    const minT = Math.min(...times)
-    const maxT = Math.max(...times)
+    const minT = times.reduce((m, v) => Math.min(m, v), Infinity)
+    const maxT = times.reduce((m, v) => Math.max(m, v), -Infinity)
     const from = new Date(minT).toISOString().replace(/\.\d{3}Z$/, 'Z')
     const to = new Date(maxT).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
@@ -3542,8 +3542,8 @@ export default function EventBoardPage({
                 const times = visibleEvents
                   .map(e => (e.occurred_at ? Date.parse(e.occurred_at) : NaN))
                   .filter(t => !Number.isNaN(t))
-                const fromIso = times.length ? new Date(Math.min(...times)).toISOString() : new Date().toISOString()
-                const toIso = times.length ? new Date(Math.max(...times)).toISOString() : new Date().toISOString()
+                const fromIso = times.length ? new Date(times.reduce((m, v) => Math.min(m, v), Infinity)).toISOString() : new Date().toISOString()
+                const toIso = times.length ? new Date(times.reduce((m, v) => Math.max(m, v), -Infinity)).toISOString() : new Date().toISOString()
                 const sum = summarize(visibleEvents, {
                   from: fromIso,
                   to: toIso,
@@ -4140,8 +4140,8 @@ export default function EventBoardPage({
                     .map(e => (e.occurred_at ? Date.parse(e.occurred_at) : NaN))
                     .filter(t => !Number.isNaN(t))
                   if (times.length > 0) {
-                    const minT = Math.min(...times)
-                    const maxT = Math.max(...times)
+                    const minT = times.reduce((m, v) => Math.min(m, v), Infinity)
+                    const maxT = times.reduce((m, v) => Math.max(m, v), -Infinity)
                     setNewRange({ start: minT, end: maxT, until: Date.now() + 3000 })
                   }
                   setBoard(b => ({

@@ -307,7 +307,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
   for (const d of EXAMPLES.filter(e => e.basis === '실제 사례')) { const k = techByKey(d.cell) ? d.cell! : undefined; if (k) caseByTech.set(k, [...(caseByTech.get(k) ?? []), d]) }
   /** 판에 칠할 값: 매트릭스 탭 = 담당자가 쓴 시나리오 수, AEGI 시나리오 탭 = AEGI 시험 환경 시나리오 수 */
   const valueOf = (k: string) => (aegi ? teamByCell.get(k)?.length ?? 0 : byCell.get(k)?.length ?? 0)
-  const heatMax = Math.max(1, ...TECHNIQUES.map(x => valueOf(techKey(x))))
+  const heatMax = Math.max(1, TECHNIQUES.map(x => valueOf(techKey(x))).reduce((m, v) => Math.max(m, v), -Infinity))
   /** 진하기: 이 회사에서 가장 큰 칸 대비(고정 구간 아님) */
   const heatOf = (v: number) => (v === 0 ? 0 : v / heatMax <= 1 / 3 ? 1 : v / heatMax <= 2 / 3 ? 2 : 3)
   const colValue = (colId: string) => {

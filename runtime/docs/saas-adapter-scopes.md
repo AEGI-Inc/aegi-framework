@@ -665,8 +665,8 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 
 | 우선순위 | 연결 방식 | 구분 | 필수 권한 / 설정 | 대응 수집 항목 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1순위** | **전용 읽기 전용 IAM 역할 + `ExternalId` 위임 (`AssumeRole`)**<br>(`AWS_ROLE_ARN`, `AWS_EXTERNAL_ID`, `CRED-AWS-01`) | **역할: 신뢰 정책 + 최소 권한 정책 / IAM 사용자: `sts:AssumeRole` 정책만** | 대시보드 **[SaaS 연결 → AWS]** 의 **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 IAM 역할(`arn:aws:iam::111122223333:role/...`)에 붙이고, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙임 | `AWS-01~16` (선택한 묶음 전체) |
-| **2순위** | **전용 IAM 사용자 액세스 키**<br>(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CRED-AWS-01`) | **최소 권한 정책** | 역할 위임이 어려운 경우에만 위 최소 권한 정책을 붙인 **수집 전용 IAM 사용자**의 액세스 키 발급 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**) | `AWS-01~16` (선택한 묶음 전체) |
+| **1순위** | **전용 읽기 전용 IAM 역할 + `ExternalId` 위임 (`AssumeRole`)**<br>임시 자격증명은 만료 5분 전에 자동 재발급<br>(`AWS_ROLE_ARN`, `AWS_EXTERNAL_ID`, `CRED-AWS-01`) | **역할: 신뢰 정책 + 최소 권한 정책 / IAM 사용자: `sts:AssumeRole` 정책만** | 대시보드 **[SaaS 연결 → AWS]** 의 **[최소 권한 정책 복사]**(역할)·**[신뢰 정책 복사]**(역할 신뢰 관계)를 전용 IAM 역할(`arn:aws:iam::111122223333:role/...`)에 붙이고, 액세스 키를 가진 호출자 IAM 사용자에는 읽기 정책이 아니라 **[호출 주체 정책 복사]**(`sts:AssumeRole`)만 붙임 | `AWS-01~16` (선택한 묶음 전체) |
+| **2순위** | **전용 IAM 사용자 액세스 키**<br>(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `CRED-AWS-01`) | **최소 권한 정책** | 역할 위임이 어려운 경우에만(임시 키는 갱신되지 않음) 위 최소 권한 정책을 붙인 **수집 전용 IAM 사용자**의 액세스 키 발급 (**루트 계정 키·`AdministratorAccess` 관리자 키 절대 금지**) | `AWS-01~16` (선택한 묶음 전체) |
 
 ### 수집 범위(묶음)별 IAM Action (`awsScope.ts` 기준)
 

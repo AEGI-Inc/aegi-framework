@@ -13,6 +13,8 @@ import { CollectStore, type Envelope } from './lib/store'
 import { CallError, Runner, type CallDef } from './lib/runner'
 import { slackCalls } from './providers/slack'
 import { oktaCalls, OktaPacer, OKTA_FANOUT_CONCURRENCY, oktaRateBucket } from './providers/okta'
+import { atlassianCalls, ATLASSIAN_FANOUT_CONCURRENCY } from './providers/atlassian'
+import { microsoftCalls, M365_FANOUT_CONCURRENCY } from './providers/microsoft'
 import { mapLimit } from './lib/concurrency'
 import { fanoutReadsPage } from './api-list/params'
 import { gwsCalls } from './providers/gws'
@@ -342,6 +344,140 @@ test('8. parseEnvFile 과 atomicUpdateEnvFile 은 줄 앞 export KEY=값 을 허
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('JI-03: 그룹 구성원 조회를 ATLASSIAN_FANOUT_CONCURRENCY 개씩 보내고, 받는 요청과 쪽은 차례로 보낼 때와 같다', async () => {
+  let inFlight = 0
+  const seen = { max: 0, urls: [] as string[] }
+  const transport: Transport = async req => {
+    seen.urls.push(req.url)
+    inFlight++
+    seen.max = Math.max(seen.max, inFlight)
+    await new Promise(r => setTimeout(r, 5))
+    inFlight--
+    const u = new URL(req.url)
+    const startAt = Number(u.searchParams.get('startAt') ?? 0)
+    if (u.pathname === '/rest/api/3/group/bulk') return json(200, { values: Array.from({ length: 20 }, (_, i) => ({ groupId: `g${i}` })), isLast: true })
+    if (u.pathname !== '/rest/api/3/group/member') return json(404, {})
+    // 그룹마다 구성원 두 쪽
+    const g = u.searchParams.get('groupId')
+    return json(200, { values: Array.from({ length: startAt ? 1 : 50 }, (_, i) => ({ accountId: `${g}-u${startAt + i}` })), startAt, maxResults: 50, total: 51, isLast: startAt > 0 })
+  }
+  const ctx: ProviderContext = {
+    config: { ...CONFIG, atlassian: { jira: true, confluence: false, audit: false } } as ProviderContext['config'],
+    creds: new Credentials({ ATLASSIAN_SITE_URL: 'https://site.atlassian.test', ATLASSIAN_COLLECTOR_EMAIL: 'c@example.test', ATLASSIAN_COLLECTOR_API_TOKEN: 'fake-token' }, '/'),
+    transport,
+  }
+  const runner = new Runner({ store: new CollectStore(null, 'run-atlassian-fanout'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+  const run = await runner.runAll(atlassianCalls(ctx).filter(c => c.id === 'JI-03'), {})
+  const rec = run.calls[0]
+  assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+  assert.equal(seen.max, ATLASSIAN_FANOUT_CONCURRENCY)
+  // 그룹 목록 1 + 그룹 20개 × 구성원 2쪽
+  assert.equal(seen.urls.length, 41)
+  assert.equal(new Set(seen.urls).size, 41)
+  assert.equal(rec.pages, 41)
+  assert.equal(rec.record_count, 20 + 20 * 51)
+})
+
+test('M365-03·04: 사용자·그룹별 조회를 M365_FANOUT_CONCURRENCY 개씩 보내고, 인증 수단 조회는 한 번에 하나씩 보낸다', async () => {
+  let inFlight = 0
+  let authInFlight = 0
+  const seen = { max: 0, authMax: 0, urls: [] as string[] }
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (u.hostname === 'login.microsoftonline.com') return json(200, { access_token: 'fake-token', expires_in: 3600 })
+    const auth = u.pathname.endsWith('/authentication/methods')
+    seen.urls.push(req.url)
+    inFlight++
+    if (auth) authInFlight++
+    seen.max = Math.max(seen.max, inFlight)
+    seen.authMax = Math.max(seen.authMax, authInFlight)
+    await new Promise(r => setTimeout(r, 5))
+    inFlight--
+    if (auth) authInFlight--
+    if (u.pathname === '/v1.0/users') return json(200, { value: Array.from({ length: 12 }, (_, i) => ({ id: `u${i}` })) })
+    if (u.pathname === '/v1.0/groups') return json(200, { value: Array.from({ length: 20 }, (_, i) => ({ id: `g${i}` })) })
+    if (u.pathname.endsWith('/manager')) return json(200, { id: 'boss' })
+    return json(200, { value: [{ id: 'x' }] })
+  }
+  const ctx: ProviderContext = {
+    config: { ...CONFIG, microsoft: { tenantId: 'tenant-1' } } as ProviderContext['config'],
+    creds: new Credentials({ M365_TENANT_ID: 'tenant-1', M365_CLIENT_ID: 'client-1', M365_CLIENT_SECRET: 'fake-secret' }, '/'),
+    transport,
+  }
+  const runner = new Runner({ store: new CollectStore(null, 'run-m365-fanout'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+  const run = await runner.runAll(microsoftCalls(ctx).filter(c => ['M365-02', 'M365-03', 'M365-04'].includes(c.id)), {})
+  for (const rec of run.calls) assert.equal(rec.completeness, 'full', `${rec.id}: ${rec.reasons.join('; ')}`)
+  assert.equal(seen.max, M365_FANOUT_CONCURRENCY)
+  assert.equal(seen.authMax, 1)
+  // 사용자 목록 1 + 사용자 12명 × 3 + 그룹 목록 1 + 그룹 20개 × 2
+  assert.equal(seen.urls.length, 1 + 12 * 3 + 1 + 20 * 2)
+  assert.equal(new Set(seen.urls).size, seen.urls.length)
+})
+
+test('한도 응답(429)을 받으면 같은 호스트로 가는 다른 요청도 풀릴 때까지 기다린다', async () => {
+  // a.test 는 다섯 번째 요청부터 60ms 동안 오는 요청에 바로 429 를 준다. Retry-After 1 은 retryDelayMs 100 이라 100ms 다.
+  // 응답 시간을 요청마다 달리해 네 작업이 서로 엇갈려 보내게 한다
+  let n = 0
+  let closedUntil = 0
+  let limited = 0
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (u.host !== 'a.test') return json(200, { ok: true })
+    const arrived = Date.now()
+    if (++n === 5) closedUntil = arrived + 60
+    if (arrived < closedUntil) { limited++; return json(429, {}, { 'retry-after': '1' }) }
+    await new Promise(r => setTimeout(r, 4 + (Number(u.pathname.split('/').pop()) % 4) * 6))
+    return json(200, { ok: true })
+  }
+  const http = new HttpLayer({ transport, retryDelayMs: 100 })
+  const done: number[] = []
+  const other: number[] = []
+  const started = Date.now()
+  let otherDoneAt = 0
+  await Promise.all([
+    mapLimit(Array.from({ length: 20 }, (_, i) => i), 4, async i => { const res = await http.send(`https://a.test/items/${i}`, null); if (res.status === 200) done.push(i) }),
+    // 다른 호스트는 막히지 않는다
+    mapLimit(Array.from({ length: 8 }, (_, i) => i), 4, async i => { const res = await http.send(`https://b.test/items/${i}`, null); if (res.status === 200) other.push(i) }).then(() => { otherDoneAt = Date.now() }),
+  ])
+  assert.equal(done.length, 20)
+  assert.equal(other.length, 8)
+  assert.ok(otherDoneAt - started < 60, `다른 호스트가 같이 기다렸다: ${otherDoneAt - started}ms`)
+  // 따로 기다리면 나머지 작업이 닫힌 동안 계속 보내 429 를 더 받는다
+  assert.equal(limited, 1)
+})
+
+test('M365: 사용자마다 도는 무거운 호출(15, 29, 03)은 맨 뒤에 돌아서, 시간 상한에 걸려도 관계와 정책 호출은 먼저 받는다', async () => {
+  // 인증 수단 조회 하나가 10분 걸리는 것처럼 시계를 돌린다. 상한은 30분
+  let nowMs = Date.UTC(2026, 8, 27, 0, 0, 0)
+  const deadline = new Date(nowMs + 30 * 60_000)
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    if (u.hostname === 'login.microsoftonline.com') return json(200, { access_token: 'fake-token', expires_in: 3600 * 24 })
+    if (u.pathname.endsWith('/authentication/methods')) nowMs += 10 * 60_000
+    if (u.pathname === '/v1.0/users') return json(200, { value: Array.from({ length: 12 }, (_, i) => ({ id: `u${i}` })) })
+    if (u.pathname.endsWith('/manager')) return json(200, { id: 'boss' })
+    return json(200, { value: [{ id: 'x' }] })
+  }
+  const ctx: ProviderContext = {
+    config: { ...CONFIG, microsoft: { tenantId: 'tenant-1' } } as ProviderContext['config'],
+    creds: new Credentials({ M365_TENANT_ID: 'tenant-1', M365_CLIENT_ID: 'client-1', M365_CLIENT_SECRET: 'fake-secret' }, '/'),
+    transport,
+  }
+  // 호출은 정의 순서대로 돈다. 로그 호출(src/pipeline.ts 의 AUDIT_LOG_CALL_IDS)을 뺀 설정 호출 목록 전체에서 무거운 호출 셋이 맨 뒤여야 한다
+  const LOG = new Set(['M365-16', 'M365-17'])
+  const configIds = microsoftCalls(ctx).map(c => c.id).filter(id => !LOG.has(id))
+  assert.deepEqual(configIds.slice(-3), ['M365-15', 'M365-29', 'M365-03'])
+  const ids = ['M365-02', 'M365-03', 'M365-04', 'M365-05', 'M365-06', 'M365-07', 'M365-08', 'M365-11', 'M365-14']
+  const calls = microsoftCalls(ctx).filter(c => ids.includes(c.id))
+  const runner = new Runner({ store: new CollectStore(null, 'run-m365-order'), http: new HttpLayer({ transport, retryDelayMs: 0, now: () => nowMs }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date(nowMs), deadline, timeLimitMinutes: 30 })
+  const run = await runner.runAll(calls, {})
+  const byId = new Map(run.calls.map(c => [c.call_id, c]))
+  for (const id of ['M365-02', 'M365-04', 'M365-05', 'M365-06', 'M365-07', 'M365-08', 'M365-11', 'M365-14']) assert.equal(byId.get(id)?.completeness, 'full', `${id}: ${byId.get(id)?.reasons.join('; ')}`)
+  const m03 = byId.get('M365-03')!
+  assert.notEqual(m03.completeness, 'full')
+  assert.ok(m03.reasons.some(r => r.startsWith('time_limit:')), m03.reasons.join('; '))
 })
 
 /** 응답이 늦는 가짜 Okta. 그룹 n 개, 그룹마다 구성원 두 쪽. 동시에 떠 있는 요청 수의 최댓값을 잰다 */

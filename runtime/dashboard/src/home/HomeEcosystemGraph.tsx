@@ -44,14 +44,14 @@ function ringPosition(index: number, count: number) {
 export default function HomeEcosystemGraph({ projected, onOpenGraph }: HomeEcosystemGraphProps) {
   const nodes = useMemo(() => projected.nodes.map((node, index, all) => ({ ...node, ...ringPosition(index, all.length) })), [projected])
   const nodesById = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes])
-  const maxFindings = useMemo(() => Math.max(0, ...nodes.map(node => node.findingCount)), [nodes])
+  const maxFindings = useMemo(() => Math.max(0, nodes.map(node => node.findingCount).reduce((m, v) => Math.max(m, v), -Infinity)), [nodes])
   const VIEW = useMemo(() => {
     const xs = nodes.map(node => node.x)
     const ys = nodes.map(node => node.y)
     if (!xs.length) return { x: 600, y: 450, width: 1200, height: 920 }
-    const x = Math.min(...xs) - VIEW_PAD.left
-    const y = Math.min(...ys) - VIEW_PAD.top
-    return { x, y, width: Math.max(...xs) + VIEW_PAD.right - x, height: Math.max(...ys) + VIEW_PAD.bottom - y }
+    const x = xs.reduce((m, v) => Math.min(m, v), Infinity) - VIEW_PAD.left
+    const y = ys.reduce((m, v) => Math.min(m, v), Infinity) - VIEW_PAD.top
+    return { x, y, width: xs.reduce((m, v) => Math.max(m, v), -Infinity) + VIEW_PAD.right - x, height: ys.reduce((m, v) => Math.max(m, v), -Infinity) + VIEW_PAD.bottom - y }
   }, [nodes])
 
   /* 그림은 칸에 맞춰 줄어들므로, 칸이 작으면 이름 글자를 키워 화면에서 MIN_LABEL_PX 아래로 줄지 않게 한다 */

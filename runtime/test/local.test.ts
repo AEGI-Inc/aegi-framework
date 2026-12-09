@@ -657,6 +657,33 @@ test('기준별 판정은 결과 파일이 있으면 비정상 종료도 게시�
   }
 })
 
+test('기준별 판정은 Python 판정기에 힙 한도가 든 NODE_OPTIONS 를 환경으로 넘긴다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-standards-env-'))
+  const local = openDb(path.join(dir, 'aegi.sqlite'))
+  await migrate(local)
+  const saved = process.env.NODE_OPTIONS
+  const seen: Array<NodeJS.ProcessEnv> = []
+  const run = (_python: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => { seen.push(options.env); return { status: 1, stdout: '' } }
+  const judge = () => judgeStandards(local, dir, 'env', dir, null, () => {}, { python: 'test-python', run })
+  try {
+    // 힙 한도가 없으면 붙여 넘기고, 있던 옵션은 그대로 둔다
+    process.env.NODE_OPTIONS = '--no-warnings'
+    await judge()
+    assert.match(seen[0]!.NODE_OPTIONS!, /^--no-warnings --max-old-space-size=\d+$/)
+    assert.equal(seen[0]!.PYTHONIOENCODING, 'utf-8')
+
+    // 사용자가 준 힙 한도는 바꾸지 않는다
+    process.env.NODE_OPTIONS = '--max-old-space-size=1234'
+    await judge()
+    assert.equal(seen[1]!.NODE_OPTIONS, '--max-old-space-size=1234')
+  } finally {
+    if (saved === undefined) delete process.env.NODE_OPTIONS
+    else process.env.NODE_OPTIONS = saved
+    local.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('비동기 수집: 202 즉시 반환, 진행 상태 API, 중복 실행 차단(409), 수집 중 서버 응답, 비밀값 마스킹', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-async-collect-'))
   const envFile = process.env.AEGI_ENV_FILE!
