@@ -1,0 +1,1 @@
+import"./errors-Dk3hB3_M.js";var e=async(e,t,n)=>(n?.throwIfAborted(),{events:[],links:null,total:0,available:!1});export{e as readLocalEvents};
