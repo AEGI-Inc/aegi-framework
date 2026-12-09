@@ -236,8 +236,8 @@ export function runProfileRules(api) {
             const k = evalExpr(def.key, s); if (!present(k)) continue
             const v = evalExpr(def.value, s), ks = String(k)
             if (def.mode === 'first') { if (!m.has(ks)) m.set(ks, v) }
-            else if (def.mode === 'list') m.set(ks, [...(m.get(ks) ?? []), v])
-            else if (def.mode === 'concat') m.set(ks, [...(m.get(ks) ?? []), ...list(v)])
+            else if (def.mode === 'list') { const l = m.get(ks); if (l) l.push(v); else m.set(ks, [v]) }
+            else if (def.mode === 'concat') { let l = m.get(ks); if (!l) m.set(ks, (l = [])); for (const x of list(v)) l.push(x) }
             else m.set(ks, v)
           }
         }

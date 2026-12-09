@@ -27,6 +27,7 @@ import { holds, MatchCtx, resolve, roleMatchKey, type MatchObject, type MatchRel
 import { RELATION_EFFECTS, RELATION_RESOLVERS, RESOURCE_SET_COVERAGE, ROLE_RANK_ORDER, type EffectEmit, type RelationEffects } from '../../../ontology/generated'
 import { CONTAINER_BOUND_AUTOMATIONS, roleCapability, type Capability } from './accessModel'
 import type { EngineOverrides } from './types'
+import { addTo } from '../../../utils/multimap'
 
 /** 누구나 (anyone 공유 · 폼 응답자) */
 export const EVERYONE = '@everyone'
@@ -73,7 +74,7 @@ export class RelationEffectReader {
       for (const r of list) {
         const m: MatchRelation = { rt: r.relationType, s: r.sourceKey, d: r.targetKey, role: roleMatchKey(r), props: r.properties }
         this.relations.push(m)
-        this.relationsFrom.set(m.s, [...(this.relationsFrom.get(m.s) ?? []), m])
+        addTo(this.relationsFrom, m.s, m)
       }
     }
   }

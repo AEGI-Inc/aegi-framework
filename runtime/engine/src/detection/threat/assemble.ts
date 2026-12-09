@@ -4,6 +4,8 @@
 // 대표 유형은 aegi-knowledge threat_types.yaml order 순서(데이터 반출, 권한 상승, 비인가 접근, 추적성 상실)의 첫 유형. 추적성 상실은 고정 실행 신원으로 도는 자동화(자격증명은 그 신원)마다 한 건.
 import type { Entry, Extent, JudgeEdge, JudgeGraph, JudgeResult, JudgedThreat, JudgedTrace, Hop, Lent } from './judge'
 import { HIDDEN } from './judge'
+import { edgesFrom } from './edgeIndex'
+import { addTo } from '../../utils/multimap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER } from '../../ontology/generated'
 import { gainedOf, gapOf, headcountOf, mergeGaps } from './threatGap'
 import type { AccessLevel, HopRef, ThreatHop, ThreatSubject, ThreatType, ThreatV2 } from './contract'
@@ -76,7 +78,7 @@ function collapseTargets(g: JudgeGraph, threats: JudgedThreat[]): Map<string, st
   const rep = new Map<string, string>()
   // 같은 연동 지점에서 한 테넌트의 다른 사람 계정 여럿을 대상으로 얻으면 테넌트 하나로 묶는다.
   // 사람마다 자기 계정은 대상에서 빠져 모양이 달라지므로 모양과 상관없이 묶는다
-  const tenantOf = (t: string) => g.nodes[t]?.kind === 'person' ? g.edges.find(e => e.kind === '소속' && e.from === t && g.nodes[e.to]?.kind === 'tenant')?.to : undefined
+  const tenantOf = (t: string) => g.nodes[t]?.kind === 'person' ? edgesFrom(g, '소속', t).find(e => g.nodes[e.to]?.kind === 'tenant')?.to : undefined
   const people = new Map<string, string[]>()
   for (const k of byTarget.keys()) {
     const [point, target] = [k.slice(0, k.indexOf(SEP)), k.slice(k.indexOf(SEP) + 1)]
@@ -137,7 +139,7 @@ function pathTo(g: JudgeGraph, parents: Map<string, string[]>, children: Map<str
   for (const r of rows) for (const h of r.hops) {
     if (!h.lent?.length) continue
     const k = `${h.from}${SEP}${h.to}`
-    lent.set(k, [...(lent.get(k) ?? []), ...h.lent])
+    for (const x of h.lent) addTo(lent, k, x)
   }
   const hopOf = (h: Hop, from: string, to: string, tos: string[] = [to]): ThreatHop => {
     const refs = refsOf(tos.flatMap(x => edgesFor(g, parents, outOf, byEnds, h, x, need)))
@@ -465,13 +467,13 @@ export function mergeLeftover(g: JudgeGraph, threats: ThreatV2[], leftover: Read
   }
   for (const t of threats) {
     const a = accountOf(t)
-    if (a) groups.set(a, [...(groups.get(a) ?? []), t])
+    if (a) addTo(groups, a, t)
   }
   if (!groups.size) return threats
   const merged = new Map<string, ThreatV2>()
   for (const [account, list] of groups) {
     const provider = g.nodes[account]?.provider
-    const member = g.edges.find(e => e.kind === '소속' && e.from === account && g.nodes[e.to]?.kind === 'tenant' && g.nodes[e.to]?.provider === provider)
+    const member = edgesFrom(g, '소속', account).find(e => g.nodes[e.to]?.kind === 'tenant' && g.nodes[e.to]?.provider === provider)
     const target = member?.to ?? account
     const hop: ThreatHop = member ? { kind: '소속', from: account, to: target, ...(member.refs?.length ? { refs: member.refs } : {}) } : list[0].path.hops[0]
     // 사람마다 유형과 수준을 합친다. 확정 미확정은 어느 위협에서든 확정이면 확정, 미확정 유형과 수준은 나온 모든 위협에서 미확정일 때만

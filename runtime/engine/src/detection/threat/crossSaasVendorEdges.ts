@@ -5,6 +5,7 @@
 import type { GraphStoreV2 } from '../../model/graph'
 import type { FixtureObject } from '../../model/object'
 import type { JudgeGraph } from './judge'
+import { edgesFrom, hasEdge as edgeExists } from './edgeIndex'
 import { linkPairGrade } from '../v2/identity'
 import {
   CROSSWALK_CROSS_SAAS_FIELDS,
@@ -151,7 +152,7 @@ class CrosswalkEdgeProjector {
   }
 
   private hasEdge(kind: JudgeGraph['edges'][number]['kind'], from: string, to: string): boolean {
-    return this.g.edges.some(e => e.kind === kind && e.from === from && e.to === to)
+    return edgeExists(this.g, kind, from, to)
   }
 
   private promoteAuto(key: string): void {
@@ -170,12 +171,12 @@ class CrosswalkEdgeProjector {
       if (!tenantKey) return []
       return this.objectsOf('microsoft', 'ServicePrincipal').filter(sp => {
         const isMsGraph = propsOf(sp).appId === '00000003-0000-0000-c000-000000000000'
-        return !isMsGraph && this.g.edges.some(e => e.kind === '권한' && e.from === sp.fixture_key && e.to === tenantKey)
+        return !isMsGraph && edgeExists(this.g, '권한', sp.fixture_key, tenantKey)
       })
     }
     if (provider === 'slack') {
       return [...this.objectsOf('slack', 'App'), ...this.objectsOf('slack', 'Bot')]
-        .filter(o => this.g.edges.some(e => e.kind === '권한' && e.from === o.fixture_key))
+        .filter(o => edgesFrom(this.g, '권한', o.fixture_key).length > 0)
     }
     if (provider === 'snowflake') {
       return this.objectsOf('snowflake', 'User').filter(o => {

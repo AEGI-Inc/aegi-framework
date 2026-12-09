@@ -16,6 +16,7 @@ import { EVERYONE, OBS_PREFIX } from './edges'
 import { needOf } from './semantic/ceiling'
 import type { Edge } from './types'
 import { delegatedCalls } from './semantic/facts'
+import { addTo } from '../../../utils/multimap'
 
 /** 엔진이 읽는 사건 기록 칸만 (scripts/collect/shared/activities.ts Activity 의 부분) */
 export interface ActivityLike {
@@ -186,7 +187,7 @@ export function collectLogUsage(engine: AccessEngine, activities: Iterable<Activ
   for (const o of graph.objectsByKey.values()) {
     if (!ix.isTenant(o.fixture_key)) continue
     const p = o.canonical.provider
-    tenantsOf.set(p, [...(tenantsOf.get(p) ?? []), o.fixture_key])
+    addTo(tenantsOf, p, o.fixture_key)
   }
   const OPEN = { cost: 0, path: [], reasons: [], observed: false }
   // 위임 호출(identity caller): 호출 간선(T)이 없고, 호출 사건은 부른 사람이 그 출발의 구성원(M*)이면 설명된다
