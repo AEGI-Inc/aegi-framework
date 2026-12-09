@@ -192,6 +192,8 @@ export interface FindingV2 {
   threatEveryone?: string
   /** 위협 판정 V2 조치 후보(엔진 계약 cuts). 화면에 보이지 않고 AI 조치 도구(threat_remediation)만 읽는다. 다시 판정으로 해결을 확인한 것이 앞 */
   threatCuts?: ThreatCutV2[]
+  /** 시간·다시 판정 횟수 상한으로 조치 지점 검증을 건너뛴 이유 */
+  threatCutsSkipped?: 'budget'
   /** 위협 판정 V2 요약 문장의 조각. 위협 상세 제목 아래 문장에서 이름을 굵게, 유형을 배지로 보인다. 대상이 연동 지점 자신이면 target 은 빈 글. 추적성 상실은 없다 */
   threatHeadline?: { people: number; count: string; point: string; target: string; types: string[]; /** 접속자 권한 차용이면 권한을 빌려 주는 쪽(「관리자 2명」, 모르면 「사람」) */ lentFrom?: string }
   /** 위협 판정 V2 Access Gap 벤(엔진 계약 accessGap). Access Gaps 화면이 쓴다 */

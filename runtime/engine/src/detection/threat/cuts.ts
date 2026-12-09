@@ -162,6 +162,12 @@ const DIRECT_KINDS: ReadonlySet<string> = new Set(['소속', '권한', '범위']
 
 /** 조합에 넣는 간선 수 상한 */
 const MAX_WITH = 3
+/** 위협 하나당 다시 판정 횟수 상한 */
+export const MAX_REJUDGES_PER_THREAT = 200
+/** 전체 검증 시간 상한 기본값(10분) */
+const DEFAULT_CUTS_BUDGET_MS = 10 * 60 * 1000
+
+class BudgetExceeded extends Error {}
 
 /** 점에서 무방향으로 닿는 노드만 남긴 그래프. 판정은 연결 요소마다 따로라 결과가 같다 */
 function componentOf(g: JudgeGraph, start: string, adj: Map<string, string[]>): JudgeGraph {
@@ -229,6 +235,12 @@ export interface CutOptions {
   trusted?: TrustCheck
   /** 퇴사 뒤 남은 활성 계정(boundary.ts). 이 계정으로 묶은 위협은 계정 비활성화로 확인한다 */
   leftover?: ReadonlySet<string>
+  /** 다시 판정 그래프 범위(기본 threat: 위협 부분 그래프, component: 연결 요소 전체 — 시험 비교용) */
+  scope?: 'threat' | 'component'
+  /** 위협 하나당 다시 판정 횟수 상한(기본 MAX_REJUDGES_PER_THREAT) */
+  maxRejudges?: number
+  /** 전체 검증 시간 상한 ms(기본 AEGI_CUTS_BUDGET_MS 또는 10분) */
+  budgetMs?: number
 }
 
 export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {}): void {
@@ -236,23 +248,152 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
     for (const t of threats) t.cuts = []
     return
   }
+  const scope = opts.scope ?? 'threat'
+  const maxRejudges = opts.maxRejudges ?? MAX_REJUDGES_PER_THREAT
+  const envBudget = process.env.AEGI_CUTS_BUDGET_MS
+  const budgetMs = opts.budgetMs ?? (envBudget !== undefined && envBudget !== '' && Number.isFinite(Number(envBudget)) ? Number(envBudget) : DEFAULT_CUTS_BUDGET_MS)
+  const startedAt = Date.now()
   const whole = opts.callers && opts.trusted ? undefined : judge(g)
   const callers = opts.callers ?? whole!.callers
   const trusted = opts.trusted ?? whole!.trusted
-  const adj = adjacency(g)
+  const adj = scope === 'component' ? adjacency(g) : undefined
   const comps = new Map<string, JudgeGraph>()
   const compOf = (k: string) => {
     let c = comps.get(k)
-    if (!c) { c = componentOf(g, k, adj); for (const n of Object.keys(c.nodes)) comps.set(n, c) }
+    if (!c) { c = componentOf(g, k, adj!); for (const n of Object.keys(c.nodes)) comps.set(n, c) }
     return c
   }
   const { fwd, bwd } = arcs(g, callers)
-  // 다시 판정 결과를 (연결 요소, 판정할 계정, 지운 간선)마다 한 번만 낸다. 한 간선만 지운 판정은 묶음 나누기 끝과 남은 연동 지점 확인이,
+
+  // 부분 그래프 구성을 위한 그래프 색인(한 번만 생성)
+  const edgesByFrom = new Map<string, JudgeEdge[]>()
+  const edgesByTo = new Map<string, JudgeEdge[]>()
+  const directFwd = new Map<string, string[]>()
+  const directBwd = new Map<string, string[]>()
+  const scopeChildren = new Map<string, string[]>()
+  const sameAdj = new Map<string, string[]>()
+  if (scope === 'threat') {
+    for (const e of g.edges) {
+      push(edgesByFrom, e.from, e)
+      push(edgesByTo, e.to, e)
+      if (DIRECT_KINDS.has(e.kind)) {
+        const [a, b] = ends(e)
+        push(directFwd, a, b)
+        push(directBwd, b, a)
+      }
+      if (e.kind === '범위') push(scopeChildren, e.to, e.from)
+    }
+    for (const [k, n] of Object.entries(g.nodes)) {
+      for (const q of others(n.same)) { push(sameAdj, k, q); push(sameAdj, q, k) }
+    }
+  }
+
+  // 담당(stewardOf)의 tenantWide 판정 보조: 테넌트 전체 그룹이 아니면 테넌트마다 비소속 증인 1명만 넣는다
+  const tenantWideMemo = new Map<string, { wide: boolean; witnesses: [string, string][] }>()
+  const tenantWideInfo = (grp: string): { wide: boolean; witnesses: [string, string][] } => {
+    let info = tenantWideMemo.get(grp)
+    if (info) return info
+    const mem = new Set((edgesByTo.get(grp) ?? []).filter(e => e.kind === '소속').map(e => e.from))
+    const tenants = new Set<string>()
+    for (const m of mem) for (const e of edgesByFrom.get(m) ?? []) if (e.kind === '소속' && g.nodes[e.to]?.kind === 'tenant') tenants.add(e.to)
+    let wide = false
+    const witnesses: [string, string][] = []
+    for (const tn of tenants) {
+      const tPersons = (edgesByTo.get(tn) ?? []).filter(e => e.kind === '소속' && g.nodes[e.from]?.kind === 'person')
+      const nonMember = tPersons.find(e => !mem.has(e.from))
+      if (!nonMember) { wide = true; break }
+      witnesses.push([nonMember.from, tn])
+    }
+    info = { wide, witnesses: wide ? [] : witnesses }
+    tenantWideMemo.set(grp, info)
+    return info
+  }
+
+  /**
+   * 위협 하나를 다시 판정할 최소 부분 그래프.
+   * judge(g, { persons: accounts, keepAll: true, callers, threatsOnly: true, directFrom }) 가 읽는 모든 노드·간선을 포함한다:
+   *  1. F ∩ B: 사람 계정에서 접근이 퍼져 대상에 닿는 모든 경로(파생 접근, 호출자 차용, 데이터 흐름 via, 범위 조상, 관리자 신뢰 테넌트)
+   *  2. same(대칭·이행): 같은 사람 대표(hub/키 순)와 경계(left/org/approved/owner) 유지
+   *  3. weak(및 그 same): 조직 안 사람의 약한 연결 기준선 합치기(demote)와 직접 수준 모름(unknownD) 유지
+   *  4. EVERYONE(@everyone)과 직접 권한(소속·권한·범위): DE 기준선, 공개 접수(publicIntake), 제어 객체 아래 내용(hides = scopeChildren) 유지
+   *  5. 담당(stewardOf): 자동화 owners 와 GWS 조직 단위·초대 그룹 소속 및 tenantWide 증인 유지
+   */
+  const threatSubgraph = (accounts: Set<string>, targets: Set<string>, F: Set<string>, B: Set<string>): JudgeGraph => {
+    const subNodes = new Set<string>()
+    for (const k of accounts) subNodes.add(k)
+    for (const u of F) if (B.has(u)) subNodes.add(u)
+    for (const t of targets) subNodes.add(t)
+
+    // 제어 객체 아래 내용(gapsOf hides)을 위한 범위 자손
+    const descTargets = reach(targets, scopeChildren)
+    for (const x of descTargets) subNodes.add(x)
+
+    // 약하게 이어진 사람과 그 same 계정
+    const weakAccounts = new Set<string>()
+    for (const k of accounts) {
+      for (const q of others(g.nodes[k]?.weak)) {
+        if (!g.nodes[q] || weakAccounts.has(q)) continue
+        for (const sq of reach([q], sameAdj)) if (g.nodes[sq]) { weakAccounts.add(sq); subNodes.add(sq) }
+      }
+    }
+
+    if (EVERYONE in g.nodes) subNodes.add(EVERYONE)
+
+    // accounts/weak/EVERYONE 의 B ∪ descTargets 에 대한 직접 권한(소속·권한·범위) 경로
+    const directStarts = new Set<string>([...accounts, ...weakAccounts, ...(EVERYONE in g.nodes ? [EVERYONE] : [])])
+    const dF = reach(directStarts, directFwd)
+    const directTargets = new Set<string>([...B, ...descTargets])
+    const dB = reach(directTargets, directBwd)
+    for (const u of dF) if (dB.has(u)) subNodes.add(u)
+
+    // 담당(stewardOf) 판단에 쓰이는 자동화 owners 와 GWS 조직 단위·그룹
+    const stewardPeople = new Set<string>()
+    let hasAuto = false
+    for (const u of [...subNodes]) {
+      const n = g.nodes[u]
+      if (n?.kind !== 'auto') continue
+      hasAuto = true
+      for (const ow of n.owners ?? []) {
+        if (!g.nodes[ow]) continue
+        for (const sow of reach([ow], sameAdj)) if (g.nodes[sow]) { stewardPeople.add(sow); subNodes.add(sow) }
+      }
+    }
+    if (hasAuto) {
+      for (const k of [...accounts, ...stewardPeople]) {
+        for (const e of edgesByFrom.get(k) ?? []) {
+          if (e.kind !== '소속') continue
+          const toNode = g.nodes[e.to]
+          if (toNode?.provider !== 'gws') continue
+          if (toNode.type === 'orgunit') { subNodes.add(e.to); continue }
+          if (toNode.kind === 'group' && (e.addedBy === 'admin' || toNode.join === 'invited')) {
+            subNodes.add(e.to)
+            const tw = tenantWideInfo(e.to)
+            if (tw.wide) {
+              for (const te of edgesByFrom.get(k) ?? []) if (te.kind === '소속' && g.nodes[te.to]?.kind === 'tenant') subNodes.add(te.to)
+            } else {
+              for (const [w, tn] of tw.witnesses) { subNodes.add(w); subNodes.add(tn) }
+            }
+          }
+        }
+      }
+    }
+
+    const nodes: JudgeGraph['nodes'] = {}
+    for (const u of subNodes) if (g.nodes[u]) nodes[u] = g.nodes[u]
+    const subEdges: JudgeEdge[] = []
+    for (const u of subNodes) {
+      for (const e of edgesByFrom.get(u) ?? []) if (subNodes.has(e.to)) subEdges.push(e)
+    }
+    return { nodes, edges: sortEdges(subEdges), ...(g.direct ? { direct: g.direct } : {}), ...(g.logged ? { logged: g.logged } : {}) }
+  }
+
+  // 다시 판정 결과를 (그래프, 판정할 계정, 지운 간선)마다 한 번만 낸다. 한 간선만 지운 판정은 묶음 나누기 끝과 남은 연동 지점 확인이,
   // 같은 사람의 다른 위협은 처음 묶음이 같은 그래프를 다시 판정한다. 판정은 입력이 같으면 결과가 같다
-  // 직접 권한이 읽는 간선을 지우지 않은 다시 판정은 연결 요소 전체 색인의 직접 권한 계산을 함께 쓴다(Index 의 direct)
+  // 직접 권한이 읽는 간선을 지우지 않은 다시 판정은 그래프 색인의 직접 권한 계산을 함께 쓴다(Index 의 direct)
   const rejudged = new Map<JudgeGraph, { no: Map<JudgeEdge, number>; rows: Map<string, JudgedThreat[]>; ix?: Index }>()
   // 간선을 지운 다시 판정 결과는 지금 위협을 처리하는 동안만 두고 다음 위협으로 넘어갈 때 비운다
   const threatRows = new Map<JudgeGraph, Map<string, JudgedThreat[]>>()
+  let threatRejudgeCount = 0
   const rejudge = (comp: JudgeGraph, accounts: Set<string>, removed: Set<JudgeEdge>): JudgedThreat[] => {
     let c = rejudged.get(comp)
     if (!c) rejudged.set(comp, (c = { no: new Map(comp.edges.map((e, i) => [e, i])), rows: new Map() }))
@@ -266,6 +407,8 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
     }
     let rows = cache.get(k)
     if (!rows) {
+      if (threatRejudgeCount >= maxRejudges || Date.now() - startedAt > budgetMs) throw new BudgetExceeded()
+      threatRejudgeCount++
       const directFrom = [...removed].some(e => DIRECT_KINDS.has(e.kind)) ? undefined : (c.ix ??= new Index(comp))
       rows = judge({ ...comp, edges: removed.size ? comp.edges.filter(e => !removed.has(e)) : comp.edges }, { persons: accounts, keepAll: true, callers, threatsOnly: true, directFrom }).threats
       cache.set(k, rows)
@@ -274,14 +417,24 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
   }
 
   for (const t of threats) {
+    threatRejudgeCount = 0
     try {
     // 추적성 상실은 조치 지점 대신 기록 이름과 실행 가능 인원(trace)을 보인다(2026-12-02 결정)
     if (t.primaryType === '추적성 상실') continue
-    const comp = compOf(t.point)
+    if (Date.now() - startedAt > budgetMs) {
+      t.cuts = []
+      t.cutsSkipped = 'budget'
+      continue
+    }
     const persons = [...new Set(t.subjects.map(s => s.person))]
-    const accounts = new Set(persons.flatMap(p => [p, ...others(g.nodes[p]?.same)]))
+    const accounts = scope === 'threat'
+      ? reach(persons, sameAdj)
+      : new Set(persons.flatMap(p => [p, ...others(g.nodes[p]?.same)]))
     const targets = new Set(t.targets)
     const of = persons.length
+    const F = reach(accounts, fwd)
+    const B = reach(targets, bwd)
+    const comp = scope === 'threat' ? threatSubgraph(accounts, targets, F, B) : compOf(t.point)
 
     // 퇴사 뒤 남은 활성 계정: 그 계정에서 나가는 간선을 모두 지운 판정(계정 비활성화)으로 닫히는지 본다
     const own = t.path.hops[0]
@@ -294,8 +447,6 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
     }
 
     // 1. 후보: 사람에서 퍼져 닿고 대상까지 이어지는 노드 사이의 간선, 같은 두 객체 사이 같은 종류는 한 묶음
-    const F = reach(accounts, fwd)
-    const B = reach(targets, bwd)
     const hops = new Map<string, JudgeEdge[]>()
     for (const e of comp.edges) {
       const [a, b] = ends(e)
@@ -395,7 +546,15 @@ export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {
       }
     }
     t.cuts = cuts
-    } finally { threatRows.clear() }
+    } catch (e) {
+      if (e instanceof BudgetExceeded) {
+        t.cuts = []
+        t.cutsSkipped = 'budget'
+      } else throw e
+    } finally {
+      threatRows.clear()
+      if (scope === 'threat') rejudged.clear()
+    }
   }
   // 같은 간선(조합)이 모두 닫는 다른 위협 수. 조치 하나로 함께 닫히는 위협을 보인다
   const sig = (c: ThreatCutV2) => [c.at, ...(c.with ?? []).map(w => w.at)].map(hopKey).sort().join('')

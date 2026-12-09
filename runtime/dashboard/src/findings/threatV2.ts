@@ -38,6 +38,8 @@ export interface ThreatV2 {
   headcount?: ThreatHeadcountV2
   /** 조치 후보(엔진 cuts.ts). 형식은 model/findingV2.ts ThreatCutV2 */
   cuts?: ThreatCutV2[]
+  /** 시간·다시 판정 횟수 상한으로 조치 지점 검증을 건너뛴 이유 */
+  cutsSkipped?: 'budget'
   /** Access Gap 벤(엔진 threatGap.ts). 비인가 접근, 권한 상승, 데이터 반출 위협에만 */
   accessGap?: ThreatAccessGapV2
   /**
@@ -201,6 +203,7 @@ export function threatV2ToFinding(t: ThreatV2, graph: GraphStoreV2, evidenceStor
     ...(trace ? {} : { threatHeadline: { people: t.headcount?.people ?? t.subjects.length, count, point, target, types: t.types.filter(ty => !t.unconfirmedTypes?.includes(ty)), ...(lentFrom && target ? { lentFrom } : {}) } }),
     // 추적성 상실은 조치 후보가 없다(2026-12-02 결정). 재게시 전 행에 남은 것도 버린다
     threatCuts: t.primaryType === '추적성 상실' ? [] : sortedCuts(t),
+    ...(t.cutsSkipped ? { threatCutsSkipped: t.cutsSkipped } : {}),
     ...(t.accessGap ? { threatAccessGap: t.accessGap } : {}),
     ...(t.trace ? { threatTrace: traceView(t.trace, graph, name) } : {}),
     fingerprint: t.fingerprint,
