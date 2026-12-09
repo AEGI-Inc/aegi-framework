@@ -477,8 +477,9 @@ export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: 
     inChunks(keys, async chunk => {
       const ph = chunk.map(() => '?').join(', ')
       return (await db.prepare(
-        `SELECT DISTINCT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND (json_extract(detail, '$.from.id') IN (${ph}) OR json_extract(detail, '$.to.id') IN (${ph}) OR json_extract(detail, '$.from') IN (${ph}) OR json_extract(detail, '$.to') IN (${ph}))`,
-      ).bind(snapshotId, ...chunk, ...chunk, ...chunk, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
+        // 끝점 키는 로더가 문자열 끝점과 { id } 끝점 모두 from_key/to_key 에 채운다(0003 부터). 양 끝이 같은 행은 아래 dedupSort 가 한 번만 남긴다
+        `SELECT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND from_key IN (${ph}) UNION ALL SELECT id, ord, detail FROM snap_evidence_links WHERE snapshot_id = ? AND to_key IN (${ph})`,
+      ).bind(snapshotId, ...chunk, snapshotId, ...chunk).all<{ id: string; ord: number; detail: string }>()).results
     }),
   ])
 
