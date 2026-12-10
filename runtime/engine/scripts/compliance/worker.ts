@@ -28,7 +28,7 @@ export async function processOne(db: SqlExecutor, workspace: string, evaluate: E
 }
 /**
  * 검사에 넘길 객체. 배열이거나, 객체 JSON 문자열을 하나씩 내는 것(스냅샷 detail 을 파싱하지 않고 그대로 넘길 때).
- * 큰 테넌트(토스 Okta 객체 16만, 526MB)에서 서버가 객체 전부를 들고 있지 않게 한다.
+ * 큰 테넌트(객체 수십만 개)에서 서버가 객체 전부를 들고 있지 않게 한다.
  */
 export type CheckObjects = unknown[] | { jsonLines: AsyncIterable<string> | Iterable<string> }
 export type Evaluate = (check: string, objects: CheckObjects, policy: unknown) => Promise<unknown>

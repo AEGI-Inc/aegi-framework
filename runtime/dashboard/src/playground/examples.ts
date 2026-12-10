@@ -46,7 +46,7 @@ const RAW: ScenarioDef[] = [
     'Salesloft Drift 연동 토큰 탈취, 2025. 8. 탈취한 연동 토큰으로 여러 기업 Salesforce의 고객 연락처, 영업 계정, 지원 문의 내용 유출',
     { who: 'outsider', whoSaas: ANY, means: 'token', asset: 'record', assetSaas: 'salesforce', action: 'exfil', condition: '외부 연동 앱이 보관하던 토큰' }),
   ex('ex-bot-token', '현업 제안', '봇 토큰 유출 시 메시지 열람',
-    '토스 CISO 미팅(11/20) 제안: 봇 토큰 유출 후 회사 IP 밖 호출',
+    '현업 보안 담당자 제안: 봇 토큰 유출 후 회사 IP 밖 호출',
     { who: 'outsider', whoSaas: 'slack', means: 'token', asset: 'message', action: 'read', condition: '회사 IP 밖에서 호출' }),
   ex('ex-vault', '발표 시나리오', 'CI 자동화 경유 비밀값 반출',
     '2차 발표 9~10쪽 금고 반출 시나리오 (GitHub Actions + 1Password)',
