@@ -1206,6 +1206,18 @@ export async function importCollection(local: LocalDb, rawDir: string, runId: st
   return normalizeAndPublish(local, rawDir, run.run_id, log, 1)
 }
 
+/**
+ * 정규화를 돌리고 건수만 돌려준다. 정규화 결과(객체·관계 전체, EA 행)를 받는 await 를 이 함수 안에 가둔다.
+ * 부른 쪽 async 함수에서 바로 await 하면 V8 이 멈춘 함수의 레지스터에 결과를 남겨 다음 await(판정·게시) 내내 쥔다(1배에서 약 3.5GB)
+ */
+export async function normalizeCounts(
+  options: Parameters<typeof normalizeProfiles>[0],
+  run: (o: Parameters<typeof normalizeProfiles>[0]) => Promise<{ report: { counts: Record<string, number> } }> = normalizeProfiles,
+): Promise<Record<string, number>> {
+  const { report } = await run(options)
+  return report.counts
+}
+
 export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: string, runId: string, log: Log, step: number, skipPrune = false): Promise<PublishResult> {
   const total = step + 1
   log(`${step}/${total} 정규화 (run ${runId})`)
@@ -1214,11 +1226,13 @@ export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: strin
   // 엔진 정규화(IM Profile)를 같은 프로세스에서 부른다. CLI(npm run normalize)와 같은 옵션 검사를 거친다
   const options = parseOptions(['--raw', rawDir, '--run', runId, '--out', out, '--model', IM_MODEL_DIR])
   // 정규화 결과(files)는 객체·관계 전체라 받지 않고 건수만 남긴다. 판정은 데이터셋 파일을 다시 읽는다(같은 프로세스에서 메모리를 두 벌 쓰지 않게)
-  const c = (await normalizeProfiles(options)).report.counts
+  // 결과를 받는 await 는 normalizeCounts 안에 가둔다. 여기서 바로 await 하면 V8 이 이 함수의 레지스터에 결과를 남겨 판정·게시 내내 쥔다
+  const c = await normalizeCounts(options)
   log(`객체 ${c.objects}, 관계 ${c.relations}, 동일인 연결 ${c.links}, 증거 ${c.observations} (원본 기록 ${c.records})`)
 
   log(`${step + 1}/${total} 판정과 게시`)
-  const result = await publishDataset(local.exec, out, { name: `collected/${runId}`, log, computeEa: true, skipPrune })
+  // 이 데이터셋의 EA 는 방금 같은 코드로 정규화가 쓴 것이라 게시의 EA 편차 검사는 건너뛴다. 그 검사는 데이터셋 전체를 다시 읽고 EA 를 처음부터 다시 계산하므로 1배에서는 판정에 닿기 전에 힙이 바닥난다. 이미 있던 옛 데이터셋을 다시 게시할 때만 쓴다
+  const result = await publishDataset(local.exec, out, { name: `collected/${runId}`, log, skipPrune })
 
   // 기준별 판정은 수집 원본을 읽는다. 실패해도 그래프 게시는 그대로 둔다
   const standards = await judgeStandards(local, rawDir, runId, out, result.snapshotId, log)
