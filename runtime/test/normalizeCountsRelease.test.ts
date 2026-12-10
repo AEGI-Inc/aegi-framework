@@ -25,19 +25,24 @@ test('normalizeCounts: 정규화 결과는 돌려준 뒤 수거되고 건수만 
   assert.equal(ref.deref(), undefined, '정규화 결과가 수거되지 않고 남아 있음')
 })
 
-test('pipeline.ts 는 normalizeProfiles 결과를 인라인 await 로 받지 않는다', () => {
-  const src = fs.readFileSync(new URL('../src/pipeline.ts', import.meta.url), 'utf8')
-  assert.ok(!src.includes('(await normalizeProfiles('), '인라인 await 는 멈춘 함수의 레지스터에 결과를 남긴다. normalizeCounts 를 쓴다')
-})
-
-test('normalizeAndPublishInProcess 는 EA 편차 검사(computeEa)를 켜지 않는다', () => {
-  const src = fs.readFileSync(new URL('../src/pipeline.ts', import.meta.url), 'utf8')
-  const lines = src.split('\n')
+/** normalizeAndPublishInProcess 의 본문 */
+function publishInProcessBody(): string {
+  const lines = fs.readFileSync(new URL('../src/pipeline.ts', import.meta.url), 'utf8').split('\n')
   const start = lines.findIndex(l => l.startsWith('export async function normalizeAndPublishInProcess'))
   assert.ok(start >= 0, 'normalizeAndPublishInProcess 를 찾지 못함')
   let end = lines.findIndex((l, i) => i > start && (l.startsWith('export ') || l.startsWith('const RESULT_PREFIX')))
   if (end < 0) end = lines.length
-  const body = lines.slice(start, end).join('\n')
+  return lines.slice(start, end).join('\n')
+}
+
+test('normalizeAndPublishInProcess 는 normalizeProfiles 를 직접 부르지 않는다', () => {
+  const body = publishInProcessBody()
+  assert.ok(body.includes('await normalizeCounts('), 'normalizeCounts 호출을 찾지 못함')
+  assert.ok(!body.includes('normalizeProfiles('), '여기서 결과를 받으면(인라인 await 이든 변수든) 판정·게시 내내 쥔다. normalizeCounts 를 쓴다')
+})
+
+test('normalizeAndPublishInProcess 는 EA 편차 검사(computeEa)를 켜지 않는다', () => {
+  const body = publishInProcessBody()
   assert.ok(body.includes('publishDataset('), 'publishDataset 호출을 찾지 못함')
   assert.ok(!body.includes('computeEa'), '정규화 직후 게시에서 computeEa 를 켜면 1배에서 힙이 바닥난다')
 })
