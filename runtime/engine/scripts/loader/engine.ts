@@ -87,14 +87,14 @@ export interface ComputedSnapshot {
   inputsSha256?: string
   /**
    * 데이터셋 파일 내용. computeSnapshot 은 effective_access 의 행을 싣지 않는다(rows: [], 머리 칸만).
-   * 행은 forEachEffectiveAccessRow 로 파일을 다시 흘려 읽는다
+   * 행은 effectiveAccessRows 로 파일을 다시 흘려 읽는다
    */
   files: DatasetFiles
   /**
-   * 파일에서 EA 행을 하나씩 흘려 읽는다. 있으면 files.effective_access.rows 대신 이것을 쓴다(snapshotRows).
+   * 파일에서 EA 행을 하나씩 흘려 읽는 반복자를 만든다. 있으면 files.effective_access.rows 대신 이것을 쓴다(snapshotTable).
    * 게시가 끝날 때까지 데이터셋 폴더의 파일을 다시 연다. 그 사이 폴더를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋난다
    */
-  forEachEffectiveAccessRow?: (fn: (row: EffectiveAccessRow) => void) => void
+  effectiveAccessRows?: () => Iterable<EffectiveAccessRow>
   /** 위협 판정 V2 결과. snap_findings 에는 이것만 싣는다(0008 migration 의 네 열 포함) */
   threatsV2: ThreatV2[]
   blast: CredentialBlast[]
@@ -201,7 +201,7 @@ export function selfKeysFromEnv(file = process.env.AEGI_SELF_KEYS_FILE): Set<str
 }
 
 /** JSON 파일의 첫 공백 아닌 문자를 확인한다. 없으면 null */
-function firstJsonChar(file: string): string | null {
+export function firstJsonChar(file: string): string | null {
   const fd = fs.openSync(file, 'r')
   try {
     const buf = Buffer.alloc(1024)
@@ -223,8 +223,9 @@ function firstJsonChar(file: string): string | null {
 /**
  * 큰 JSON 객체 파일(effective_access.json 의 rows 등)을 한 문자열로 읽지 않고 속성별로 나눠 읽는다.
  * 최상위 속성이 배열이면 원소마다 JSON.parse 해 모으고, 그 외 속성은 해당 속성 값만 파싱한다.
+ * streamKey 를 주면 그 키의 배열 원소는 모으지 않고 하나씩 yield 한다. 끝나면 나머지를 return 한다(그 키는 빈 배열, 키 순서는 파일과 같다)
  */
-function readJsonObject(file: string, chunkBytes = 1 << 20, onItem?: (key: string, item: unknown) => boolean): Record<string, unknown> {
+function* walkJsonObject(file: string, chunkBytes = 1 << 20, streamKey?: string): Generator<unknown, Record<string, unknown>> {
   const fd = fs.openSync(file, 'r')
   try {
     const buf = Buffer.alloc(Math.max(1, chunkBytes))
@@ -296,8 +297,8 @@ function readJsonObject(file: string, chunkBytes = 1 << 20, onItem?: (key: strin
           else if (depth === 0 && (c === ',' || c === ']')) {
             elem += text.slice(from, i)
             from = i + 1
-            // onItem 이 true 를 돌려주면 그 원소는 호출자가 가져간 것이라 모으지 않는다
-            if (elem.trim()) { const item = JSON.parse(elem); if (!onItem?.(key, item)) arr.push(item) }
+            // streamKey 의 원소는 호출자가 가져가므로 모으지 않는다
+            if (elem.trim()) { const item = JSON.parse(elem); if (key === streamKey) yield item; else arr.push(item) }
             elem = ''
             if (c === ']') {
               out[key] = arr
@@ -340,6 +341,19 @@ function readJsonObject(file: string, chunkBytes = 1 << 20, onItem?: (key: strin
   }
 }
 
+/** 제너레이터를 끝까지 돌려 return 값을 돌려준다. yield 한 원소는 onItem 에 넘긴다 */
+function drainGenerator<Y, R>(gen: Generator<Y, R>, onItem?: (item: Y) => void): R {
+  for (;;) {
+    const step = gen.next()
+    if (step.done) return step.value
+    onItem?.(step.value)
+  }
+}
+
+function readJsonObject(file: string, chunkBytes = 1 << 20): Record<string, unknown> {
+  return drainGenerator(walkJsonObject(file, chunkBytes))
+}
+
 /**
  * 큰 JSON 파일(배열 또는 큰 배열 속성을 가진 객체)을 한 문자열로 읽지 않고 파싱한다.
  * V8 문자열 한도(약 512MB)를 넘는 objects.json, relations.json, effective_access.json 등에 쓴다.
@@ -367,21 +381,24 @@ export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes =
 }
 
 /**
+ * effective_access.json 의 행을 하나씩 yield 한다. 끝나면 행을 뺀 머리(rows: [], 키 순서는 파일과 같다)를 return 한다.
+ * 객체가 아니면(옛 모양) 통째로 읽어 행을 하나씩 내보낸다
+ */
+export function* iterEffectiveAccess(file: string, chunkBytes = 1 << 20): Generator<EffectiveAccessRow, EffectiveAccessFile> {
+  if (firstJsonChar(file) !== '{') {
+    const whole = readJsonFile(file, chunkBytes) as EffectiveAccessFile
+    for (const row of whole.rows ?? []) yield row
+    return { ...whole, rows: [] }
+  }
+  return (yield* walkJsonObject(file, chunkBytes, 'rows') as Generator<EffectiveAccessRow, Record<string, unknown>>) as unknown as EffectiveAccessFile
+}
+
+/**
  * effective_access.json 을 한 번 흘려 읽는다. 행은 하나씩 onRow 로 넘기고 모으지 않는다.
  * 돌려주는 값은 행을 뺀 머리(rows: [], 키 순서는 파일과 같다). 객체가 아니면(옛 모양) 통째로 읽어 행을 하나씩 넘긴다
  */
 export function streamEffectiveAccess(file: string, onRow: (row: EffectiveAccessRow) => void, chunkBytes = 1 << 20): EffectiveAccessFile {
-  if (firstJsonChar(file) !== '{') {
-    const whole = readJsonFile(file, chunkBytes) as EffectiveAccessFile
-    for (const row of whole.rows ?? []) onRow(row)
-    return { ...whole, rows: [] }
-  }
-  const head = readJsonObject(file, chunkBytes, (key, item) => {
-    if (key !== 'rows') return false
-    onRow(item as EffectiveAccessRow)
-    return true
-  })
-  return head as unknown as EffectiveAccessFile
+  return drainGenerator(iterEffectiveAccess(file, chunkBytes), onRow)
 }
 
 export interface ReadDatasetOptions {
@@ -523,8 +540,8 @@ export function approvalsSha256(rows: ApprovalRow[]): string {
  * EA 파일을 한 행씩 다시 읽는 함수. 결과(ComputedSnapshot)에 담겨 게시가 끝날 때까지 산다.
  * computeSnapshot 안에서 만들면 V8 이 그 함수 문맥(그래프, 접근 엔진, 판정 그래프)을 같이 쥐므로 경로만 쥐게 밖에서 만든다
  */
-function effectiveAccessReader(eaFile: string): (fn: (row: EffectiveAccessRow) => void) => void {
-  return fn => { streamEffectiveAccess(eaFile, fn) }
+function effectiveAccessReader(eaFile: string): () => Iterable<EffectiveAccessRow> {
+  return () => iterEffectiveAccess(eaFile)
 }
 
 export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): ComputedSnapshot {
@@ -539,7 +556,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   const eaFile = path.join(dir, 'effective_access.json')
   const hasEa = fs.existsSync(eaFile)
   // 게시가 끝날 때까지 이 파일을 다시 연다. 그 사이 같은 폴더에 EA 를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋나니 쓰지 않는다
-  const forEachEa = effectiveAccessReader(eaFile)
+  const eaIter = effectiveAccessReader(eaFile)
   let eaRows: EffectiveAccessRow[] = []
   if (hasEa) {
     const problems: string[] = []
@@ -602,14 +619,14 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers, trusted, leftover })
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined
-  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, ...(hasEa ? { forEachEffectiveAccessRow: forEachEa } : {}), threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
+  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, ...(hasEa ? { effectiveAccessRows: eaIter } : {}), threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
   // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
   if (usage) {
     const withUsage = attachEdgeUsage(access.engine.ix.edges.values(), usage)
     const providerOf = (k: string) => graph.objectsByKey.get(k)?.canonical.provider
     out.logUsage = usage
     const eaUsage: Record<string, EaExercise> = {}
-    if (hasEa) forEachEa(r => { const x = eaExerciseOf(r, usage, providerOf); if (x) eaUsage[r.id] = x })
+    if (hasEa) for (const r of eaIter()) { const x = eaExerciseOf(r, usage, providerOf); if (x) eaUsage[r.id] = x }
     out.activityUsage = {
       activities: usage.activities,
       windows: usage.windows,
