@@ -29,3 +29,15 @@ test('pipeline.ts 는 normalizeProfiles 결과를 인라인 await 로 받지 않
   const src = fs.readFileSync(new URL('../src/pipeline.ts', import.meta.url), 'utf8')
   assert.ok(!src.includes('(await normalizeProfiles('), '인라인 await 는 멈춘 함수의 레지스터에 결과를 남긴다. normalizeCounts 를 쓴다')
 })
+
+test('normalizeAndPublishInProcess 는 EA 편차 검사(computeEa)를 켜지 않는다', () => {
+  const src = fs.readFileSync(new URL('../src/pipeline.ts', import.meta.url), 'utf8')
+  const lines = src.split('\n')
+  const start = lines.findIndex(l => l.startsWith('export async function normalizeAndPublishInProcess'))
+  assert.ok(start >= 0, 'normalizeAndPublishInProcess 를 찾지 못함')
+  let end = lines.findIndex((l, i) => i > start && (l.startsWith('export ') || l.startsWith('const RESULT_PREFIX')))
+  if (end < 0) end = lines.length
+  const body = lines.slice(start, end).join('\n')
+  assert.ok(body.includes('publishDataset('), 'publishDataset 호출을 찾지 못함')
+  assert.ok(!body.includes('computeEa'), '정규화 직후 게시에서 computeEa 를 켜면 1배에서 힙이 바닥난다')
+})
