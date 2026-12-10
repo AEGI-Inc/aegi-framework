@@ -25,6 +25,8 @@ export async function compareAccess(r: JudgeResult, src: AccessSource, label: st
     if (list) list.push({ target, row })
     else byPerson.set(row.person, [{ target, row }])
   }
+  // 확정 파생 접근은 파생 접근을 넘지 않는다. 예외 줄은 파생 접근이 있는 대상만 훑으므로 이것이 깨지면 확정만 있는 줄이 빠진다
+  for (const x of r.access()) assert.ok(x.derivedSure[0] <= x.derived[0] && x.derivedSure[1] <= x.derived[1], `${label} ${x.person} ${x.target}: 확정 파생 ${x.derivedSure} > 파생 ${x.derived}`)
   let rows = 0
   for (const [person, want] of byPerson) {
     assert.equal(JSON.stringify(await personAccess(src, person)), JSON.stringify(want), `${label} 사람 ${person}`)
@@ -43,10 +45,15 @@ export async function compareAccess(r: JudgeResult, src: AccessSource, label: st
 export const S = { provider: 's' }
 export const res = (cls: 'content' | 'control' = 'content') => ({ kind: 'res' as const, cls, ...S })
 
+/** 시드로 정하는 난수 (mulberry32) */
+const random = (seed: number): (() => number) => {
+  let a = seed
+  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+
 /** 시험용 작은 무작위 그래프(소속, 중첩 그룹, 역할 제외, 수준 모름, 불확실, 테넌트 문턱, 누구나, 같은 사람, 조직 밖 사람) */
 export function randomGraph(seed: number): JudgeGraph {
-  let a = seed
-  const r = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const r = random(seed)
   const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]
   const P = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'], G = ['g0', 'g1', 'g2', 'g3'], T = ['t0'], R = Array.from({ length: 8 }, (_, i) => `r${i}`)
   const nodes: JudgeGraph['nodes'] = {}
@@ -81,3 +88,43 @@ export function randomGraph(seed: number): JudgeGraph {
   }
 }
 
+/**
+ * 큰 무작위 그래프: 사람 150, 그룹 25(겹침), 테넌트 3, 대상 60, 자동화 12. 거의 모두가 드는 그룹(hub)과 여러 그룹이 권한을 받는 대상(r0)이 있고,
+ * 호출, 실행 신원, 데이터 흐름으로 파생 접근(예외 줄)이 많이 생긴다
+ */
+export function largeGraph(seed: number): JudgeGraph {
+  const r = random(seed)
+  const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]
+  const names = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
+  const P = names('p', 150), G = ['hub', ...names('g', 24)], T = names('t', 3), R = names('r', 60), A = names('a', 12), I = names('i', 6)
+  const nodes: JudgeGraph['nodes'] = {}
+  for (const p of P) nodes[p] = { kind: 'person', ...S, ...(r() < 0.1 ? { org: 'out' as const } : {}) } as JudgeNode
+  for (let i = 0; i < P.length; i += 10) nodes[P[i]].same = P[i + 1]
+  for (const x of G) nodes[x] = { kind: 'group', ...S }
+  for (const x of T) nodes[x] = { kind: 'tenant', ...S }
+  for (const x of R) nodes[x] = res(r() < 0.8 ? 'content' : 'control')
+  for (const x of A) nodes[x] = { kind: 'auto', ...S } as JudgeNode
+  for (const x of I) nodes[x] = { kind: 'identity', ...S } as JudgeNode
+  const edges: JudgeGraph['edges'] = []
+  const add = (e: JudgeEdge) => edges.push(e)
+  for (const p of P) {
+    if (r() < 0.9) add({ kind: '소속', from: p, to: 'hub' })
+    add({ kind: '소속', from: p, to: pick(G) })
+    add({ kind: '소속', from: p, to: pick(T) })
+  }
+  for (const g of G) if (r() < 0.4) add({ kind: '소속', from: g, to: pick(G) })
+  for (const x of R) add({ kind: '범위', from: x, to: r() < 0.4 ? pick(T) : pick(R) })
+  const level = () => pick(['read', 'write', 'admin'] as const)
+  for (const g of G) if (r() < 0.7) add({ kind: '권한', from: g, to: 'r0', level: level() })
+  for (let i = 0; i < 90; i++) add({ kind: '권한', from: r() < 0.6 ? pick(G) : pick(P), to: pick([...R, ...A]), level: level(), ...(r() < 0.1 ? { grantUnsure: ['u'] } : {}) })
+  for (const a of A) {
+    if (r() < 0.2) add({ kind: '실행 신원', from: a, to: a, mode: 'caller' })
+    else add({ kind: '실행 신원', from: a, to: pick(I) })
+    add({ kind: '호출', from: pick([...G, ...P]), to: a, ...(r() < 0.3 ? { uncertain: ['허용 호출자 모름'] } : {}) })
+    if (r() < 0.5) add({ kind: '데이터 흐름', from: pick(R), to: a })
+    if (r() < 0.5) add({ kind: '데이터 흐름', from: a, to: pick(R) })
+  }
+  for (const i of I) for (let k = 0; k < 4; k++) add({ kind: '권한', from: i, to: pick(R), level: level(), ...(r() < 0.2 ? { uncertain: ['수준 모름'] } : {}) })
+  edges.forEach((e, i) => { e.id = `e${i}` })
+  return { nodes, edges }
+}

@@ -6,9 +6,11 @@ import { resolveDoc } from './snapshotBundle'
 interface LevelRow { dr: number; dw: number; sr: number; sw: number }
 const pair = (r: number, w: number): Pair => [r, w]
 
-export function accessSourceOf(db: D1Like, snapshotId: string): AccessSource {
+/** published: 이 스냅샷을 접근 표 v2 로 게시했는가(계정 묶음 문서는 사람이 없어도 늘 싣는다) */
+export function accessSourceOf(db: D1Like, snapshotId: string): AccessSource & { published(): Promise<boolean> } {
   const all = async <T>(sql: string, ...params: unknown[]): Promise<T[]> => (await db.prepare(sql).bind(...params).all<T>()).results
   return {
+    published: async () => (await all<{ id: string }>("SELECT id FROM snap_documents WHERE snapshot_id = ? AND id = 'access_v2'", snapshotId)).length > 0,
     // 사람이 소속으로 닿은 보유 주체(같은 보유 주체가 계정 둘로 닿아도 한 번)를 대상별로 접는다
     personLevels: async person => (await all<LevelRow & { target: string }>(
       `SELECT h.target AS target, MAX(h.direct_r) AS dr, MAX(h.direct_w) AS dw, MAX(h.sure_r) AS sr, MAX(h.sure_w) AS sw
