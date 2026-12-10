@@ -1,0 +1,151 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Role",
+  "interfaces": [
+    "Policy"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": {
+          "template": "team:{role}"
+        },
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Role-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "team_roles",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-members",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "team:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "team:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "role": "role",
+        "scope": {
+          "const": "team"
+        }
+      },
+      "require": {
+        "path": "role",
+        "present": true
+      },
+      "display": "{role}"
+    },
+    {
+      "id": "project_roles",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-projectMembers",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "project:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "project:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "role": "role",
+        "scope": {
+          "const": "project"
+        }
+      },
+      "require": {
+        "path": "role",
+        "present": true
+      },
+      "display": "{role}"
+    },
+    {
+      "id": "group_project_roles",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-groupProjects",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "project:{role}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "project:{role}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "role": "role",
+        "scope": {
+          "const": "project"
+        }
+      },
+      "require": {
+        "path": "role",
+        "present": true
+      },
+      "display": "{role}"
+    }
+  ]
+}

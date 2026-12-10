@@ -109,6 +109,9 @@
   "snowflake": {
     "accountIdentifier": "ORG-ACCT"
   },
+  "vercel": {
+    "teamId": "team_example"
+  },
   "normalize": {
     "people": {
       "admin": "<관리자 이메일>",

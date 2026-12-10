@@ -442,8 +442,8 @@
           <span class="badge badge-success">Least Privilege</span>
           <div class="card-title" style="margin-top: 8px;">읽기 전용 최소 권한 원칙</div>
           <p style="font-size: 0.85rem; color: var(--text-muted);">
-            모든 SaaS 어댑터는 쓰기(Write) 권한을 요구하지 않습니다. 
-            OAuth 스코프는 <code>.readonly</code> 또는 <code>read</code> 계열만을 요청하여 고객사 테넌트의 기존 구성을 절대 변경하지 않습니다.
+            모든 SaaS 어댑터는 읽기 요청(GET과 허용된 읽기용 POST)만 보내며, 테넌트의 기존 구성을 바꾸지 않습니다.
+            다만 읽기 전용 범위가 없거나 조회 API가 요구해서, 받는 권한 범위(Scope)에는 쓰기가 포함된 것이 있습니다. 해당 범위는 <code>saas-adapter-scopes.md</code>에 ✏️로 표시되어 있습니다.
           </p>
         </div>
       </div>

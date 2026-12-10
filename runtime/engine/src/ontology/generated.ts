@@ -532,6 +532,14 @@ export const CROSSWALK_CROSS_SAAS_FIELDS: readonly CrosswalkCrossSaasField[] = [
   { kind: 'credential_endpoint', provider: 'salesforce', object_type: 'NamedCredential', path: 'properties.Endpoint.host', transform: [{ map: { 'graph.microsoft.com': 'microsoft' } }], to: { provider: 'microsoft', object_type: 'Tenant' } },
   { kind: 'credential_endpoint', provider: 'salesforce', object_type: 'ExternalCredential', path: 'properties.endpoint', transform: ['url_host', { map: { 'slack.com': 'slack', 'api.slack.com': 'slack' } }], to: { provider: 'slack', object_type: ['workspace', '200.team'] } },
   { kind: 'credential_endpoint', provider: 'salesforce', object_type: 'ExternalCredential', path: 'properties.endpoint', transform: ['url_host', { require_suffix: '.snowflakecomputing.com' }], to: { provider: 'snowflake', object_type: 'Account' } },
+  { kind: 'request_resource', provider: 'github', object_type: 'WorkflowRequestEndpoint', path: 'properties.url_host', to: { provider: 'vercel', object_type: 'Project' } },
+  { kind: 'request_resource', provider: 'atlassian', object_type: 'AutomationRequestEndpoint', path: 'properties.url_host', to: { provider: 'vercel', object_type: 'Project' } },
+  { kind: 'request_resource', provider: 'slack', object_type: 'Slash Command Request Endpoint', path: 'properties.url_host', to: { provider: 'vercel', object_type: 'Project' } },
+  { kind: 'credential_endpoint', provider: 'salesforce', object_type: 'NamedCredential', path: 'properties.Endpoint.host', to: { provider: 'vercel', object_type: 'Project' } },
+  { kind: 'request_host', provider: 'vercel', object_type: 'Webhook', path: 'properties.host', transform: [{ require_suffix: '.atlassian.net' }], to: { provider: 'atlassian', object_type: ['site', 'ServerInformation'] } },
+  { kind: 'request_host', provider: 'vercel', object_type: 'Webhook', path: 'properties.host', transform: [{ require_suffix: '.my.salesforce.com' }], to: { provider: 'salesforce', object_type: 'Organization' } },
+  { kind: 'request_host', provider: 'vercel', object_type: 'Webhook', path: 'properties.host', transform: [{ require_suffix: '.okta.com' }], to: { provider: 'okta', object_type: 'org' } },
+  { kind: 'request_host', provider: 'vercel', object_type: 'Webhook', path: 'properties.host', transform: [{ require_suffix: '.workflows.okta.com' }], to: { provider: 'okta', object_type: 'org' } },
 ]
 export type TriggerMode =
   | 'invoke'
@@ -1329,6 +1337,18 @@ export const CROSSWALK_FIELDS: ReadonlyArray<{ kind: string; side: string; provi
   { kind: 'log_correlation', side: 'record' },
   { kind: 'log_correlation', side: 'a', provider: 'okta', objectType: 'Application', path: 'properties.client_id' },
   { kind: 'log_correlation', side: 'b', provider: 'slack', objectType: 'user', path: 'properties.app_id' },
+  { kind: 'automation_trigger_source', side: 'a', provider: 'vercel', objectType: 'ProjectBuildAutomation', path: 'properties.git_repo_id' },
+  { kind: 'automation_trigger_source', side: 'b', provider: 'github', objectType: 'Repository', path: 'identifiers.id' },
+  { kind: 'request_resource', side: 'a', provider: 'github', objectType: 'WorkflowRequestEndpoint', path: 'properties.url_host' },
+  { kind: 'request_resource', side: 'a', provider: 'atlassian', objectType: 'AutomationRequestEndpoint', path: 'properties.url_host' },
+  { kind: 'request_resource', side: 'a', provider: 'slack', objectType: 'Slash Command Request Endpoint', path: 'properties.url_host' },
+  { kind: 'request_resource', side: 'b', provider: 'vercel', objectType: 'ProjectDomain', path: 'properties.name' },
+  { kind: 'credential_endpoint', side: 'a', provider: 'salesforce', objectType: 'NamedCredential', path: 'properties.Endpoint.host' },
+  { kind: 'credential_endpoint', side: 'b', provider: 'vercel', objectType: 'ProjectDomain', path: 'properties.name' },
+  { kind: 'request_host', side: 'a', provider: 'vercel', objectType: 'Webhook', path: 'properties.host' },
+  { kind: 'request_host', side: 'a', provider: 'vercel', objectType: 'Webhook', path: 'properties.host' },
+  { kind: 'request_host', side: 'a', provider: 'vercel', objectType: 'Webhook', path: 'properties.host' },
+  { kind: 'request_host', side: 'a', provider: 'vercel', objectType: 'Webhook', path: 'properties.host' },
 ]
 
 // ---- 사건 사전 (activity_types.yaml). 사건 기록(Activity)은 scripts/collect/shared/activities.ts 가 이 표로 만든다

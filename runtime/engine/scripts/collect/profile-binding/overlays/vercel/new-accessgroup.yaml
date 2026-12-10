@@ -1,0 +1,78 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "AccessGroup",
+  "interfaces": [
+    "Principal"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "accessGroupId",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-AccessGroup-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-groups",
+          "items": "items"
+        }
+      ],
+      "id_expr": "accessGroupId",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "accessGroupId",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "isDsyncManaged": "isDsyncManaged",
+        "membersCount": "membersCount",
+        "projectsCount": "projectsCount",
+        "teamRoles": "teamRoles",
+        "teamPermissions": "teamPermissions"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}

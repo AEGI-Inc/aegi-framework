@@ -14,6 +14,7 @@ import { gcpCalls } from './providers/gcp'
 import { microsoftCalls } from './providers/microsoft'
 import { onepasswordCalls } from './providers/onepassword'
 import { snowflakeLogCalls } from './providers/snowflakeLogs'
+import { vercelCalls } from './providers/vercel'
 import { guardTenants } from './tenant'
 
 export const PROVIDERS: Record<Provider, CallFactory> = {
@@ -29,6 +30,7 @@ export const PROVIDERS: Record<Provider, CallFactory> = {
   microsoft: microsoftCalls,
   onepassword: ctx => onepasswordCalls(ctx),
   snowflake: ctx => snowflakeLogCalls(ctx),
+  vercel: vercelCalls,
 }
 
 export function newRunId(now = new Date()): string {

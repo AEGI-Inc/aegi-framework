@@ -1,7 +1,7 @@
 # AEGI 로컬 런타임 (`runtime/`)
 
 회사 PC 한 대에 AEGI를 설치해 쓰는 판이다. 클라우드나 DB 서버 없이 그 PC 안에서 모두 돈다.
-- 10개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password, AWS
+- 11개 SaaS 수집: Okta, Google Workspace, GitHub, Slack, Salesforce, Atlassian(Jira, Confluence), Gemini Enterprise, Microsoft 365, 1Password, AWS, Vercel
 - 정규화와 위협 판정
 - 대시보드
 - AI 질문
@@ -55,12 +55,14 @@ SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 - [docs/saas-permission-api-list.md](docs/saas-permission-api-list.md)
 - [docs/saas-adapter-guide.html](docs/saas-adapter-guide.html): 브라우저로 여세요.
 
+Vercel은 Adapters의 Vercel 카드에서 Team ID와 그 팀의 모든 프로젝트로 범위를 제한한 Access Token을 등록합니다. 토큰을 만들 때 만료일을 지정하세요. 팀 범위 토큰에는 해당 팀에 대한 쓰기 권한이 있을 수 있으며, AEGI 수집기는 조회 요청(GET)만 보냅니다. 조회 가능한 항목은 Vercel 플랜과 계정 역할에 따라 달라집니다. 환경변수 이름은 VERCEL_TEAM_ID와 VERCEL_ACCESS_TOKEN입니다. 프로젝트, 배포, 도메인, 권한과 연동 설정을 읽고 배포 생성 URL의 공개 가능성을 표시합니다. Vercel 감사 로그와 전용 위협 판정은 지원 범위 밖입니다. [Vercel Access Token 안내](https://vercel.com/docs/accounts/access-tokens)
+
 ### 4. 수집
 
 - **화면에서**: Adapters의 「이 SaaS 수집 실행」을 누르세요.
 - **터미널에서**: `collect.cmd`(macOS, Linux는 `./collect.sh`)를 실행하세요.
 
-수집, 정규화, 판정, 게시가 이어서 돌고 그래프, Threat, Compliance가 채워진다. 수집은 읽기 전용 API만 부른다.
+수집, 정규화, 판정, 게시가 이어서 돌고 그래프, Threat, Compliance가 채워진다. 수집은 읽기 요청만 보낸다(받는 권한 범위에 쓰기가 포함된 것은 [saas-adapter-scopes.md](docs/saas-adapter-scopes.md)의 ✏️ 표시).
 
 먼저 화면을 둘러보려면 빈 그래프의 「샘플로 둘러보기」를 누르세요. 합성 샘플 회사(메일 도메인 `example.com`)가 올라온다.
 
@@ -238,7 +240,7 @@ Compliance: 「관리자 인증 보호」 검사는 수집 데이터로 로컬�
 
 ## 지금 판에 없는 것
 
-- **수집 SaaS**: 이 판은 10개를 수집한다. Snowflake 수집은 넣지 않았다.
+- **수집 SaaS**: 이 판은 11개를 수집한다. Snowflake 수집은 넣지 않았다.
 - **연결 문서**: Gemini Enterprise, Microsoft 365, 1Password 연결 방법은 `docs/` 문서에 아직 없다. Adapters의 연결 창 안내를 따른다.
 - **감사 로그 샘플**: 합성 샘플에는 감사 로그가 없다. 로그 화면은 Splunk를 연결해야 채워진다.
 - **규모**: 화면이 그래프 전체를 브라우저로 받는다. 수천 명 규모 tenant는 무거울 수 있다.

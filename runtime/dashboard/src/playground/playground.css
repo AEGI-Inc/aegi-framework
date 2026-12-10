@@ -271,7 +271,7 @@
 .pg-chain-q { display: block; }
 .pg-cell.is-pending { }
 
-/* 매트릭스 (토스 Insider Threat 탭 배치 참고): 머리 줄, 탭 줄, 열 머리 + 같은 높이 칸, 진하기 = 시나리오 수 */
+/* 매트릭스 (Insider Threat 탭 배치): 머리 줄, 탭 줄, 열 머리 + 같은 높이 칸, 진하기 = 시나리오 수 */
 .pg-tm-top { display: flex; align-items: flex-end; gap: 8px; padding-bottom: 12px; }
 .pg-tm-title h2 { margin: 0; font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); color: var(--color-text-primary); }
 .pg-tm-title span { display: block; margin-top: 2px; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
@@ -297,13 +297,13 @@
 /* 판: 화면 폭을 다 씀. 열 머리 = 큰 이름 + 한 줄 뜻, 카드 = 사람 행동 한 줄 */
 .pg-tm-count { flex: none; min-width: 22px; padding: 0 6px; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); text-align: center; border: 1px solid currentColor; }
 
-/* 토스 Attack Matrix 모양: 연한 열 머리, 칸은 촘촘히 쌓고 칸마다 시나리오 수, 색 = 시나리오 수 */
+/* Attack Matrix 모양: 연한 열 머리, 칸은 촘촘히 쌓고 칸마다 시나리오 수, 색 = 시나리오 수 */
 .pg-tm-head b { font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); }
 .pg-tm-head > span { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
 .pg-tm-head > .pg-tm-sub { font-size: var(--font-size-xs); }
 .pg-tm-yes { font-style: normal; font-weight: var(--font-weight-bold); color: var(--color-danger-text); }
 .pg-unknown { color: var(--color-text-secondary); }
-/* 토스 Attack Matrix 방식: 열이 화면 폭을 다 채움, 칸 = 높은 블록(이름 + 수 한 줄), 열 사이 가는 세로선 */
+/* Attack Matrix 방식: 열이 화면 폭을 다 채움, 칸 = 높은 블록(이름 + 수 한 줄), 열 사이 가는 세로선 */
 .pg-tm { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 0; align-items: stretch; }
 .pg-tm-col { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 6px; border-left: 1px solid var(--color-card-line); }
 .pg-tm-col:first-child { border-left: 0; padding-left: 0; }

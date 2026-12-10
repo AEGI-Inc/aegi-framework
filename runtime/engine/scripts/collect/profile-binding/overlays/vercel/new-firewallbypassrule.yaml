@@ -1,0 +1,79 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "FirewallBypassRule",
+  "interfaces": [
+    "Policy"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "Id",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-FirewallBypassRule-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-firewallBypass",
+          "items": "items"
+        }
+      ],
+      "id_expr": "Id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "Id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "domain": "Domain",
+        "ip": "Ip",
+        "action": "Action",
+        "actor_id": "ActorId",
+        "project_id": "projectId",
+        "is_project_rule": "IsProjectRule",
+        "created_at": "CreatedAt"
+      },
+      "relations": [
+        {
+          "type": "applies_to",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "projectId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}

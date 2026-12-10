@@ -1,4 +1,4 @@
-# 10개 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
+# 11개 SaaS 어댑터 우선순위별 필수 권한 스코프(Scope) 정리
 
 수집 엔진과 카탈로그 수집기가 요구하는 **SaaS별 · 연결 우선순위별 권한 스코프** 전체 목록입니다.
 
@@ -690,3 +690,20 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 * **비밀·쓰기 권한 제외**: `secretsmanager:GetSecretValue`, `kms:Decrypt`, `s3:GetObject` 와 쓰기 권한(`Put*`, `Create*`, `Delete*`, `Update*`, `Attach*`, `Tag*`)은 포함하지 않습니다.
 * **리전**: 기본 리전(`AWS_REGION`, 기본 `ap-northeast-2`)으로 STS 를 호출하고, `AWS_REGIONS` 가 비어 있으면 `ec2:DescribeRegions` 로 켜진 리전 전체를 수집합니다(SCP 등으로 막힌 리전은 건너뛰고 기록만 남김). IAM·S3 목록은 전역 1회만 호출하며, S3 버킷 정책·퍼블릭 액세스 차단은 `s3:GetBucketLocation` 결과 리전으로 호출합니다.
 * **알려진 한계**: 단일 계정(`AWS_ACCOUNT_ID` 또는 STS 계정)만 수집하며, 상용 `aws` 파티션(`arn:aws:...`)만 지원합니다(`aws-cn`, `aws-us-gov` 미지원). 조직 SCP·권한 경계가 막는 호출은 `partial`/`failed` 로 남으며, 수집된 IAM·버킷 정책 해석은 `Allow` 문 위주로 펼칩니다.
+
+---
+
+## 11. Vercel
+
+`CRED-VC-01`은 팀 범위의 Access Token(`VERCEL_ACCESS_TOKEN`)과 `VERCEL_TEAM_ID`를 사용합니다. 토큰으로 가능한 작업은 팀 내 계정 역할을 따릅니다. 아래 호출은 모두 GET입니다. [토큰 범위](https://vercel.com/docs/accounts/access-tokens) · [연결 및 문제 해결](saas-collection-guide.md#saas-8-vercel)
+
+| 호출 | REST 경로 | 필요한 범위 |
+| --- | --- | --- |
+| `VC-team`, `VC-members` | `/v2/teams/{teamId}`, `/v3/teams/{teamId}/members` | 팀 및 멤버 조회 |
+| `VC-projects`, `VC-project`, `VC-environments`, `VC-projectMembers` | `/v10/projects`, `/v9/projects/{id}`, `/v9/projects/{id}/custom-environments`, `/v1/projects/{id}/members` | 프로젝트와 각 설정 조회. 플랜과 역할에 따라 일부 제한 |
+| `VC-groups`, `VC-groupMembers`, `VC-groupProjects` | `/v1/access-groups`, `/v1/access-groups/{id}/members`, `/v1/access-groups/{id}/projects` | Enterprise Access Groups 조회 |
+| `VC-domains`, `VC-projectDomains`, `VC-aliases`, `VC-deployments` | `/v5/domains`, `/v9/projects/{id}/domains`, `/v4/aliases`, `/v4/aliases/{domain}`, `/v7/deployments`, `/v13/deployments/{id}` | 팀·프로젝트의 도메인과 배포 조회 |
+| `VC-firewall`, `VC-firewallBypass`, `VC-connectNetworks` | `/v1/security/firewall/config`, `/v1/security/firewall/bypass`, `/v1/connect/networks` | 프로젝트 방화벽 조회. 시스템 우회 규칙은 Pro·Enterprise, Secure Compute는 Enterprise 유료 옵션 |
+| `VC-integrations`, `VC-webhooks`, `VC-drains`, `VC-token` | `/v1/integrations/configurations`, `/v1/webhooks`, `/v1/drains`, `/v5/user/tokens/current` | 연동 및 현재 토큰의 메타데이터 조회. Log Drains는 Pro·Enterprise |
+
+Vercel 감사 로그는 위 호출 범위에 포함되지 않습니다. [Vercel REST API](https://vercel.com/docs/rest-api) · [감사 로그](https://vercel.com/docs/audit-log) · [Log Drains](https://vercel.com/docs/drains/using-drains)
