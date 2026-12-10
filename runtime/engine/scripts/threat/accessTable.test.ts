@@ -1,4 +1,4 @@
-// 게시 접근 표 시험(src/detection/threat/accessTable.ts, aegi-adapter-engine#462).
+// 게시 접근 표 시험(src/detection/threat/accessTable.ts: v1 사람 × 대상 표 만들기, 이제 v2 의 기준 구현과 시험이 쓴다. aegi-adapter-engine#462).
 // 표는 판정 값을 옮길 뿐이다. 사례 그래프 전부에서 파생 접근이 derivedAt 과, 확정 직접 권한이 holders 와 같아야 한다.
 // 조직 밖 사람의 holders 는 직접 공유 가운데 기준선(승인 목록 밖은 없음, 안은 읽기) 안의 수준만이다(2026-11-18 결정)
 import test from 'node:test'
@@ -10,6 +10,7 @@ import { judge, type JudgeEdge, type JudgeGraph, type JudgeNode } from '../../sr
 import { accessTable } from '../../src/detection/threat/accessTable.ts'
 import { GAP_TYPES, gainedOf } from '../../src/detection/threat/threatGap.ts'
 import type { AccessTable, AccessTableRow } from '../../src/detection/threat/contract.ts'
+import type { AccessV2Rows } from '../../src/detection/threat/accessV2.ts'
 import { snapshotRows } from '../loader/snapshot.ts'
 import type { ComputedSnapshot } from '../loader/engine.ts'
 
@@ -141,20 +142,28 @@ test('계정이 둘 이상인 사람은 accounts 에 같은 사람 묶음을 싣
   for (const [p, acc] of Object.entries(table.accounts ?? {})) for (const k of acc) assert.equal(rep(k), p, k)
 })
 
-test('게시: 접근 표는 계산 문서 access_table(머리 행과 대상 행)과 derived.access_table 로 싣는다', async () => {
-  const accessTableDoc: AccessTable = { version: 1, targets: { doc: [{ person: 'alice', direct: [1, 0], directSure: [1, 0] }] } }
+test('게시: 접근 표 v2 는 snap_access_* 표와 문서 access_v2(계정 묶음), derived.access_v2(로컬 개발)로 싣는다', async () => {
+  const rows: AccessV2Rows = {
+    holders: () => [{ holder: 'grp', target: 'doc', direct: [1, 0], directSure: [1, 0] }],
+    members: () => [{ person: 'alice', ord: 0, account: 'alice', holder: 'grp' }],
+    exceptions: () => [{ person: 'alice', target: 'doc', row: { derived: [1, 0] } }],
+    accounts: () => ({ alice: ['alice', 'alice2'] }),
+  }
   const base = {
-    threatsV2: [], blast: [], aggregates: [], accessTable: accessTableDoc, datasetSha256: 'a'.repeat(64), engineSha256: 'b'.repeat(64),
+    threatsV2: [], blast: [], aggregates: [], accessV2: rows, datasetSha256: 'a'.repeat(64), engineSha256: 'b'.repeat(64),
     files: { objects: [], relations: [], links: [], observations: [], evidence_links: [], manifest: { created_at: '2026-11-18T00:00:00Z' } },
   } as unknown as ComputedSnapshot
   const docs = snapshotRows(base).snap_documents.rows
-  // 표 전체를 한 문서로 싣지 않는다: 머리 행(대상 수) 하나와 대상마다 한 행
-  const row = docs.find(r => r[0] === 'access_table@head')
-  assert.ok(row, 'access_table 머리 행')
-  assert.deepEqual(JSON.parse(String(row![2])), { version: 1, $targets: 1 })
-  const { accessTableRows } = await import('../loader/snapshot.ts')
-  assert.deepEqual([...accessTableRows(base)].map(r => [r[0], JSON.parse(r[2])]), [['access_table@00000000', { target: 'doc', rows: accessTableDoc.targets.doc }]])
+  // 줄은 문서가 아니라 표에 싣고, 문서에는 계정 묶음만 싣는다
+  assert.deepEqual(JSON.parse(String(docs.find(r => r[0] === 'access_v2')![2])), { version: 2, accounts: { alice: ['alice', 'alice2'] } })
+  assert.ok(!docs.some(r => String(r[0]).startsWith('access_table')), 'v1 접근 표 문서는 없다')
   assert.equal(new Set(docs.map(r => r[1])).size, docs.length, '문서 ord 는 겹치지 않는다')
+  const { accessV2TableRows } = await import('../loader/snapshot.ts')
+  assert.deepEqual([...accessV2TableRows(base, 'snap_access_holders')], [['grp', 'doc', 1, 0, 1, 0]])
+  assert.deepEqual([...accessV2TableRows(base, 'snap_access_members')], [['alice', 0, 'alice', 'grp']])
+  assert.deepEqual([...accessV2TableRows(base, 'snap_access_exceptions')], [['alice', 'doc', '{"derived":[1,0]}']])
   const { derivedOf } = await import('../loader/derivedFile.ts')
-  assert.deepEqual(derivedOf(base).access_table, accessTableDoc)
+  assert.deepEqual(derivedOf(base).access_v2, {
+    version: 2, holders: { grp: { doc: [[1, 0], [1, 0]] } }, members: { alice: [['alice', 'grp']] }, exceptions: { alice: { doc: { derived: [1, 0] } } }, accounts: { alice: ['alice', 'alice2'] },
+  })
 })

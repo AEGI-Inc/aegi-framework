@@ -31,6 +31,7 @@ import { timedD1, type D1Stat } from './d1Timing'
 import type { AssistantEnv, PlannerDeps } from './assistant/planner'
 import { handleExceptions, type D1Like } from './exceptions'
 import { handleGraphRequest } from './graph'
+import { handleAccess } from './accessV2'
 import { bundleTextForSnapshot } from './snapshotBundle'
 import { isSnapshotTooLargeForBundle, viewBlastDetail, viewManifest, viewObjectDetail, viewPart } from './snapshotView'
 import { createSplunkTransport, splunkMode, usesSplunk, type SplunkEnv } from './splunkTransport'
@@ -188,6 +189,7 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
   if (route === 'object-sensitivity') return teamDbRoute(request, url, route, env, now, 'object-sensitivity')
   if (route === 'compliance-exceptions') return teamDbRoute(request, url, route, env, now, 'compliance-exceptions')
   if (route === 'investigations') return teamDbRoute(request, url, route, env, now, 'investigations')
+  if (route.startsWith('access/')) return accessRoute(request, url, route.slice('access/'.length), env, now)
   if (route === 'graph' || route.startsWith('graph/')) return graphRoute(request, url, route.slice('graph'.length).replace(/^\/+/, ''), env, now, deps)
   if (route === 'assistant/plan' || route === 'assistant/chat') {
     if (request.method !== 'POST') return json(405, { error: 'method_not_allowed' }, { Allow: 'POST' })
@@ -286,6 +288,26 @@ async function assistantLogs(request: Request, env: MeasuredEnv, auth: AuthRecor
     const transport = createSplunkTransport(env, mode === 'connector' ? deps.splunkRelay ?? new D1Relay(env.EXCEPTIONS_DB) : undefined, deps.assistant?.fetch)
     return { transport, db: env.EXCEPTIONS_DB, scope: { workspace: env.AEGI_SPLUNK_WORKSPACE!, principal, policyVersion: env.AEGI_SPLUNK_POLICY_VERSION! } }
   } catch { return undefined }
+}
+
+/** 접근 표 v2 읽기 — 실측 데이터라 실측 번들과 같은 세션이 있어야 한다. 읽기만 한다(targets 는 POST 지만 질의만 한다) */
+async function accessRoute(request: Request, url: URL, subPath: string, env: MeasuredEnv, now: number): Promise<Response> {
+  const method = subPath === 'targets' ? 'POST' : 'GET'
+  if (!['accounts', 'person', 'target', 'targets'].includes(subPath)) return json(404, { error: 'not_found' })
+  if (request.method !== method) return json(405, { error: 'method_not_allowed' }, { Allow: method })
+  const kv = env.MEASURED_KV
+  const auth = kv ? await readAuth(kv) : null
+  if (!kv || !auth) return json(503, { error: 'not_configured' })
+  if (!(await signedIn(request, auth, now))) return json(401, { error: 'login_required' })
+  if (method === 'POST' && !sameOriginJson(request, url)) return json(403, { error: 'bad_request_origin' })
+  if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
+  try {
+    return await handleAccess(request, url, subPath, env.EXCEPTIONS_DB, json)
+  } catch (err) {
+    // 접근 표 v2 표가 아직 없는 DB(마이그레이션 전) 등. 원인 문장은 로그에만 남긴다
+    console.error('access api', err)
+    return json(503, { error: 'access_unavailable' })
+  }
 }
 
 /** D1 그래프 저장소 — 실측 데이터라 실측 번들과 같은 세션이 있어야 한다. 읽기만 한다 (tools 는 POST 지만 질의만 한다) */

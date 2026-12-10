@@ -3,7 +3,7 @@
  * 스냅샷 전체를 한 문자열·한 객체로 만들지 않고, 부분(part)별·쪽(page)별로 나눠 보낸다.
  */
 import type { D1Like } from './exceptions'
-import { ACCESS_TABLE_HEAD, accessTableHead, accessTableRowId, resolveDoc } from './snapshotBundle'
+import { resolveDoc } from './snapshotBundle'
 import { currentSnapshotId, d1Query, inChunks, rowsById } from './snapshotGraph'
 import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
 import type { FixtureObject } from '../src/model/object'
@@ -14,7 +14,6 @@ import type { BlastNode, BlastRadius } from '../src/detection/v2/blastRadius'
 export const DATASET_V2_MAX_ROWS = 50_000
 const DATASET_V2_MAX_DOCUMENT_CHARS = 32 * 1024 * 1024
 const WARN_RESPONSE_CHARS = 50 * 1024 * 1024
-const ACCESS_TABLE_PAGE_BUDGET_CHARS = 16 * 1024 * 1024
 const MAX_OBJECT_KEYS = 50
 
 export type ViewPartName =
@@ -26,7 +25,6 @@ export type ViewPartName =
   | 'effective_access'
   | 'findings'
   | 'blast_summary'
-  | 'access_table'
 
 export const PART_SPEC: Record<ViewPartName, { page_size: number; max_limit: number }> = {
   objects: { page_size: 5000, max_limit: 5000 },
@@ -37,7 +35,6 @@ export const PART_SPEC: Record<ViewPartName, { page_size: number; max_limit: num
   effective_access: { page_size: 5000, max_limit: 5000 },
   findings: { page_size: 2000, max_limit: 2000 },
   blast_summary: { page_size: 5000, max_limit: 5000 },
-  access_table: { page_size: 500, max_limit: 1000 },
 }
 
 const TABLE_FOR_PART: Partial<Record<ViewPartName, string>> = {
@@ -52,31 +49,8 @@ const TABLE_FOR_PART: Partial<Record<ViewPartName, string>> = {
 }
 
 const latestCollectedCache = new Map<string, Record<string, string>>()
-const ACCESS_TABLE_CACHE_TTL_MS = 60_000
-let accessTableCache: { snapshotId: string; targets: Array<[string, unknown]>; expiresAt: number } | null = null
-let accessTableCacheTimer: ReturnType<typeof setTimeout> | null = null
-
-function setAccessTableCache(snapshotId: string, targets: Array<[string, unknown]>): void {
-  if (accessTableCacheTimer) clearTimeout(accessTableCacheTimer)
-  accessTableCache = { snapshotId, targets, expiresAt: Date.now() + ACCESS_TABLE_CACHE_TTL_MS }
-  accessTableCacheTimer = setTimeout(() => {
-    accessTableCache = null
-    accessTableCacheTimer = null
-  }, ACCESS_TABLE_CACHE_TTL_MS)
-  accessTableCacheTimer.unref?.()
-}
-
-function dropAccessTableCache(): void {
-  if (accessTableCacheTimer) {
-    clearTimeout(accessTableCacheTimer)
-    accessTableCacheTimer = null
-  }
-  accessTableCache = null
-}
-
 export function clearSnapshotViewCache(): void {
   latestCollectedCache.clear()
-  dropAccessTableCache()
 }
 
 /** 뼈대 객체: 목록·집계·그래프 그리기에 필요한 필드만 남기고 상세 source와 im_profile을 뺀다. */
@@ -236,46 +210,6 @@ async function computeLatestCollectedByProvider(db: D1Like, snapshotId: string):
   return latest
 }
 
-async function loadAccessTableEntries(db: D1Like, snapshotId: string): Promise<{ version: number; accounts?: Record<string, string[]>; targets: Array<[string, unknown]> } | null> {
-  const docs = new Map((await db.prepare("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND (id = 'access_table' OR id LIKE 'access_table#%') ORDER BY ord").bind(snapshotId).all<{ id: string; detail: string }>()).results.map(r => [r.id, r.detail]))
-  const text = await resolveDoc(docs, 'access_table')
-  if (!text) return null
-  const parsed = JSON.parse(text) as { version: number; targets: Record<string, unknown>; accounts?: Record<string, string[]> }
-  const entries = Object.entries(parsed.targets ?? {}).sort((a, b) => a[0].localeCompare(b[0]))
-  return { version: parsed.version, accounts: parsed.accounts, targets: entries }
-}
-
-/**
- * 접근 표 한 쪽(대상마다 한 행으로 실린 스냅샷). offset 번째 대상부터 end 앞까지에서 글자 예산에 드는 만큼만 읽는다.
- * 먼저 길이만 물어 몇 개를 읽을지 정한다. 예산을 넘는 행을 읽고 나서 버리지 않는다
- */
-async function accessTablePage(db: D1Like, snapshotId: string, offset: number, end: number): Promise<string[]> {
-  if (end <= offset) return []
-  const sizes = (await db.prepare('SELECT id, LENGTH(detail) AS n FROM snap_documents WHERE snapshot_id = ? AND id >= ? AND id < ? ORDER BY id')
-    .bind(snapshotId, accessTableRowId(offset), accessTableRowId(end)).all<{ id: string; n: number }>()).results
-  // 1MB 를 넘는 대상은 조각 행(id#순번)이 따로 있다. 대상 번호로 묶어 센다
-  const charsOf = new Map<string, number>()
-  for (const r of sizes) {
-    const rowId = r.id.split('#')[0]
-    charsOf.set(rowId, (charsOf.get(rowId) ?? 0) + r.n)
-  }
-  let take = 0
-  let approxChars = 0
-  for (let i = offset; i < end; i++) {
-    const n = charsOf.get(accessTableRowId(i))
-    if (n === undefined) throw new Error(`스냅샷 접근 표 행 누락: ${accessTableRowId(i)}`)
-    if (take > 0 && approxChars + n + 1 > ACCESS_TABLE_PAGE_BUDGET_CHARS) break
-    take++
-    approxChars += n + 1
-  }
-  const rows = (await db.prepare('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id >= ? AND id < ? ORDER BY id')
-    .bind(snapshotId, accessTableRowId(offset), accessTableRowId(offset + take)).all<{ id: string; detail: string }>()).results
-  const docs = new Map(rows.map(r => [r.id, r.detail]))
-  const items: string[] = []
-  for (let i = offset; i < offset + take; i++) items.push((await resolveDoc(docs, accessTableRowId(i)))!)
-  return items
-}
-
 export function checkResponseSize(label: string, text: string): string {
   if (text.length > WARN_RESPONSE_CHARS) {
     console.warn(`[view-api] response exceeded 50MB (${text.length} chars): ${label}`)
@@ -296,10 +230,9 @@ export async function isSnapshotTooLargeForBundle(db: D1Like, snapshotId: string
 export async function viewManifest(db: D1Like): Promise<{ status: number; body: string }> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
-  if (accessTableCache && accessTableCache.snapshotId !== snapshotId) dropAccessTableCache()
 
   const [docsRows, aggRows, countsRows, latestByProvider] = await Promise.all([
-    db.prepare("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table#%' AND NOT (id >= 'access_table@0' AND id < 'access_table@:') ORDER BY ord")
+    db.prepare('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? ORDER BY ord')
       .bind(snapshotId).all<{ id: string; detail: string }>(),
     db.prepare('SELECT id, detail FROM snap_aggregates WHERE snapshot_id = ? ORDER BY ord')
       .bind(snapshotId).all<{ id: string; detail: string }>(),
@@ -318,9 +251,9 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
   ])
 
   const docs = new Map(docsRows.results.map(r => [r.id, r.detail]))
-  const [manifest, coverage, displayText, effectiveAccess] = await Promise.all([
+  const [manifest, coverage, displayText, effectiveAccess, accessV2] = await Promise.all([
     resolveDoc(docs, 'manifest'), resolveDoc(docs, 'coverage'),
-    resolveDoc(docs, 'display_text'), resolveDoc(docs, 'effective_access'),
+    resolveDoc(docs, 'display_text'), resolveDoc(docs, 'effective_access'), resolveDoc(docs, 'access_v2'),
   ])
   const small: Record<string, unknown> = {
     manifest: manifest ? JSON.parse(manifest) : {},
@@ -335,20 +268,8 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
     small.effective_access_meta = eaMeta
   }
 
-  let accessTableCount = 0
-  const accessHead = await accessTableHead(docs)
-  if (accessHead) {
-    accessTableCount = accessHead.count
-    small.access_table_meta = accessHead.meta
-  } else if (docs.has('access_table')) {
-    // 옛 스냅샷: 표 전체가 문서 하나
-    const at = await loadAccessTableEntries(db, snapshotId)
-    if (at) {
-      accessTableCount = at.targets.length
-      small.access_table_meta = { version: at.version, ...(at.accounts ? { accounts: at.accounts } : {}) }
-      setAccessTableCache(snapshotId, at.targets)
-    }
-  }
+  // 접근 표 v2: 줄은 쪽으로 싣지 않는다(서버 API /api/measured/access/*). 계정 묶음만 manifest 에 싣는다
+  if (accessV2) small.access_v2 = JSON.parse(accessV2)
 
   const parts: Record<string, { count: number; page_size: number; max_limit: number }> = {
     objects: { count: countsRows?.objects ?? 0, ...PART_SPEC.objects },
@@ -359,7 +280,6 @@ export async function viewManifest(db: D1Like): Promise<{ status: number; body: 
     effective_access: { count: countsRows?.effective_access ?? 0, ...PART_SPEC.effective_access },
     findings: { count: countsRows?.findings ?? 0, ...PART_SPEC.findings },
     blast_summary: { count: countsRows?.blast_summary ?? 0, ...PART_SPEC.blast_summary },
-    access_table: { count: accessTableCount, ...PART_SPEC.access_table },
   }
 
   const text = checkResponseSize('view/manifest', JSON.stringify({
@@ -390,40 +310,6 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   const rawLimit = Number(url.searchParams.get('limit') ?? String(spec.page_size))
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), spec.max_limit) : spec.page_size
-
-  if (name === 'access_table') {
-    const headRows = (await db.prepare('SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND (id = ? OR id LIKE ?)')
-      .bind(currentId, ACCESS_TABLE_HEAD, `${ACCESS_TABLE_HEAD}#%`).all<{ id: string; detail: string }>()).results
-    const head = await accessTableHead(new Map(headRows.map(r => [r.id, r.detail])))
-    if (head) {
-      const items = await accessTablePage(db, currentId, offset, Math.min(offset + limit, head.count))
-      return { status: 200, body: checkResponseSize(`view/part:${name}`, `{"snapshot_id":${JSON.stringify(currentId)},"name":"access_table","offset":${offset},"items":[${items.join(',')}]}`) }
-    }
-    // 옛 스냅샷: 표 전체가 문서 하나
-    if (!accessTableCache || accessTableCache.snapshotId !== currentId || accessTableCache.expiresAt <= Date.now()) {
-      const at = await loadAccessTableEntries(db, currentId)
-      setAccessTableCache(currentId, at ? at.targets : [])
-    }
-    const cache = accessTableCache!
-    const end = Math.min(offset + limit, cache.targets.length)
-    const parts: string[] = []
-    let approxChars = 0
-    for (let i = offset; i < end; i++) {
-      const [target, rows] = cache.targets[i]
-      const itemJson = JSON.stringify({ target, rows })
-      if (parts.length > 0 && approxChars + itemJson.length + 1 > ACCESS_TABLE_PAGE_BUDGET_CHARS) break
-      parts.push(itemJson)
-      approxChars += itemJson.length + 1
-    }
-    if (offset + parts.length >= cache.targets.length) {
-      dropAccessTableCache()
-    }
-    const text = checkResponseSize(
-      `view/part:${name}`,
-      `{"snapshot_id":${JSON.stringify(currentId)},"name":"access_table","offset":${offset},"items":[${parts.join(',')}]}`,
-    )
-    return { status: 200, body: text }
-  }
 
   const table = TABLE_FOR_PART[name]!
   const cursor = url.searchParams.get('after')

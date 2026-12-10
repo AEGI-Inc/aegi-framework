@@ -68,7 +68,7 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
       blast: [],
       aggregates: aggregatesOf(files, [], []),
       displayText: composeDisplayText([], loadCanonical(), readCache()),
-      accessTable: { version: 1, targets: {} },
+      accessV2: { holders: () => [], members: () => [], exceptions: () => [], accounts: () => ({}) },
     }
   } else {
     // 운영 게시(engine scripts/loader/publish.ts)와 같이 대시보드 승인 목록을 판정에 넣고 차단 지점을 다시 판정해 확인한다

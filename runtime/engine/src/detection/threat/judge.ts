@@ -8,6 +8,7 @@ import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, g
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
 import { HolderDirect, HolderIndex, accOf, type Direct } from './holderDirect'
+import { exceptionOf, pairOf, type AccessV2Rows, type ExceptionRow, type HolderRow, type MemberRow } from './accessV2'
 import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER, type ThreatTypeId, type ThreatTypeName } from '../../ontology/generated'
@@ -692,6 +693,13 @@ export interface JudgeResult {
   derivedAt(account: string, cap: 'read' | 'write' | 'admin', t: string): DerivedAnswer | undefined
   /** 사람마다 직접 권한이나 파생 접근이 닿는 모든 대상(게시 접근 표). 물을 때 센다. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다 */
   access(): Iterable<JudgedAccess>
+  /**
+   * 게시 접근 표 v2(accessV2.ts): 같은 값을 보유 주체 줄, 소속 줄, 예외 줄로 낸다. 한꺼번에 만들지 않고 하나씩 낸다.
+   * access() 의 줄 = 사람의 보유 주체 수준 최댓값 + 예외 줄. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다
+   */
+  accessV2(): AccessV2Rows
+  /** accessV2() 가 내는 값을 판정 상태와 떼어 낸 조각(내부용). 여러 성분을 합칠 때 쓴다 */
+  accessV2Part?(): DetachedAccessV2
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
   /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
@@ -715,6 +723,41 @@ const cmpStr = (a: string | undefined, b: string | undefined): number => { const
 const edgeCmp = (a: JudgeEdge, b: JudgeEdge): number =>
   cmpStr(a.kind, b.kind) || cmpStr(a.from, b.from) || cmpStr(a.to, b.to) || cmpStr(a.via, b.via) || cmpStr(a.level, b.level) ||
   cmpStr(a.need, b.need) || cmpStr(a.mode, b.mode) || (a === b ? 0 : cmpStr(JSON.stringify(a), JSON.stringify(b)))
+
+/** 게시 접근 표 v2 를 판정 상태와 떼어 낸 조각: 보유 주체 표(all, sure), 소속 줄, 예외 줄, 계정 묶음 */
+export interface DetachedAccessV2 {
+  holders: Array<{ key: string; all: AccMap; sure: AccMap }>
+  members: MemberRow[]
+  exceptions: ExceptionRow[]
+  accounts: Record<string, string[]>
+}
+
+/**
+ * 조각들로 접근 표 v2 줄을 낸다. 모듈 수준 함수라 판정 함수(judge, judgeComponent)의 변수를 붙잡지 않는다.
+ * 클로저는 같은 함수의 문맥을 같이 쥐므로, 판정 안에서 만든 생성기를 내보내면 판정 상태 전부가 살아 있게 된다
+ */
+function detachedAccessV2(parts: DetachedAccessV2[]): AccessV2Rows {
+  return {
+    holders: function* (): Generator<HolderRow> {
+      for (const part of parts) {
+        for (const { key, all, sure } of part.holders) {
+          for (const t of all.keys()) {
+            const ds = get(sure, t)
+            const d = mx(get(all, t), ds)
+            if (d[0] || d[1]) yield { holder: key, target: t, direct: pairOf(d), directSure: pairOf(ds) }
+          }
+          for (const [t, ds] of sure) {
+            if (all.has(t) || (!ds[0] && !ds[1])) continue
+            yield { holder: key, target: t, direct: pairOf(ds), directSure: pairOf(ds) }
+          }
+        }
+      }
+    },
+    members: function* () { for (const part of parts) yield* part.members },
+    exceptions: function* () { for (const part of parts) yield* part.exceptions },
+    accounts: () => Object.fromEntries(parts.flatMap(part => Object.entries(part.accounts)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))),
+  }
+}
 
 /**
  * 간선을 정해진 순서로 둔다. 이미 그 순서면 그대로 돌려준다.
@@ -800,6 +843,7 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     access: function* () {
       for (const r of comps) yield* r.access()
     },
+    accessV2: () => detachedAccessV2(comps.map(r => r.accessV2Part!())),
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
     trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
   }
@@ -1855,6 +1899,17 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     return gained
   }
+  /** 사람 하나의 대상 하나에서 파생 접근을 준 연동 지점 */
+  const pointsOf = (p: string, t: string, x: Acc, xs: Acc, fl: FlagMaps | undefined, fls: FlagMaps | undefined): JudgedAccess['points'] => {
+    const points: JudgedAccess['points'] = {}
+    // 판정 행과 같은 고리 정리
+    if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
+    if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
+    if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
+    if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
+    for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
+    return points
+  }
   const access = function* (): Generator<JudgedAccess, void> {
     for (const p of P) {
       const all = ix.directReach(`person~${p}`, accountsOf(p))
@@ -1868,24 +1923,55 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         const d = mx(get(all, t), ds)
         const x = get(dv, t), xs = get(dvs, t)
         if (!d[0] && !d[1] && !x[0] && !x[1]) continue
-        const points: JudgedAccess['points'] = {}
-        // 판정 행과 같은 고리 정리
-        if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
-        if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
-        if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
-        if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
-        for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
-        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) }
+        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained: gainOf(p, t, x, xs, fl) }
       }
     }
   }
+  // 판정 상태(파생 표, 기억 표, 색인)를 붙잡지 않는 조각으로 떼어 낸다. 보유 주체 표(all, sure), 소속 줄, 예외 줄, 계정 묶음만 담는다
+  const accessV2Part = (): DetachedAccessV2 => {
+    // 보유 주체마다 한 번: 닿는 대상과 수준(확정과 모름 근거 전부 direct, 확정만 directSure)
+    const holders: DetachedAccessV2['holders'] = []
+    const seen = new Set<object>()
+    for (const p of P) {
+      for (const { holder } of DP.get(p)!.contribs) {
+        if (seen.has(holder)) continue
+        seen.add(holder)
+        holders.push({ key: holder.key, all: holder.all, sure: holder.sure })
+      }
+    }
+    const members: MemberRow[] = []
+    for (const p of P) {
+      const cs = DP.get(p)!.contribs
+      for (let i = 0; i < cs.length; i++) members.push({ person: p, ord: i, account: cs[i].account, holder: cs[i].holder.key })
+    }
+    // 보유 주체로 만들 수 없는 값: 파생 접근, 연동 지점, 신규 권한. 신규 권한은 파생 접근이 있거나(조직 안),
+    // 조직 밖 사람이 직접 공유(share)로 선 수준이 있을 때만 생기므로 그 대상만 본다
+    const exceptions: ExceptionRow[] = []
+    for (const p of P) {
+      const tb = tables(p)
+      const dv = tb?.dv, dvs = tb?.dvs, fl = tb?.fl, fls = tb?.fls
+      const targets = new Set<string>(dv?.keys() ?? [])
+      if (boundary(p) !== 'in') for (const t of DP.get(p)!.table().keys()) targets.add(t)
+      for (const t of targets) {
+        const x = get(dv, t), xs = get(dvs, t)
+        const gained = gainOf(p, t, x, xs, fl)
+        // 파생 접근이 없고 신규 권한도 없는 대상은 줄이 직접 권한뿐이다(보유 주체 줄로 풀린다)
+        if (!x[0] && !x[1] && !Object.keys(gained).length) continue
+        const row = exceptionOf({ derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained })
+        if (row) exceptions.push({ person: p, target: t, row })
+      }
+    }
+    const accounts = Object.fromEntries(P.filter(p => accountsOf(p).length > 1).sort().map(p => [p, [...accountsOf(p)].sort()]))
+    return { holders, members, exceptions, accounts }
+  }
+  const accessV2 = (): AccessV2Rows => detachedAccessV2([accessV2Part()])
   // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
   const judged = new Set(PJ)
   const trustedAt: TrustCheck = (a, at) => {
     const p = rep.get(a)
     return !!p && judged.has(p) && trusted(p, at)
   }
-  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accountsOf, trusted: trustedAt }
+  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accessV2, accessV2Part, accountsOf, trusted: trustedAt }
 }
 
 /**
