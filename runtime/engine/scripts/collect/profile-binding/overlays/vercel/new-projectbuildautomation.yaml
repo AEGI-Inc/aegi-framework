@@ -1,0 +1,104 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "ProjectBuildAutomation",
+  "interfaces": [
+    "Automation"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": {
+          "template": "{id}:github:{git.repoId}"
+        },
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-ProjectBuildAutomation-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-projects",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "{id}:github:{git.repoId}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "{id}:github:{git.repoId}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "project_id": "id",
+        "project_name": "name",
+        "git_type": "git.type",
+        "git_repo_id": "git.repoId",
+        "git_org": "git.org",
+        "git_repo": "git.repo",
+        "production_branch": "productionBranch"
+      },
+      "where": {
+        "all": [
+          {
+            "path": "git.type",
+            "eq": "github"
+          },
+          {
+            "path": "git.repoId",
+            "present": true
+          }
+        ]
+      },
+      "parent": {
+        "ref": {
+          "type": "Project",
+          "id": "id"
+        },
+        "when": "always"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "id"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}

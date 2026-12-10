@@ -71,7 +71,7 @@ import { flushSync } from 'react-dom'
 import ThreatViewSwitch, { type ThreatTab, type ThreatView } from './findings/ThreatViewSwitch'
 import SaasConnect from './credentials/SaasConnect'
 import DemoSettingsCards from './credentials/DemoSettingsCards'
-import { adapterCardState } from './credentials/adapterCardState'
+import { adapterCardState, vercelDeploymentSummary } from './credentials/adapterCardState'
 import { PageErrorBoundary } from './PageErrorBoundary'
 
 /* 화면 단위 코드 분할. 15KB 넘는 화면만 나눈다(작은 모듈은 요청 왕복이 더 비싸다).
@@ -203,6 +203,7 @@ const RISK_BACKEND = isPublicDemo() ? 'local' : EXCEPTION_BACKEND
  * 실측 수집 하나의 대장이다. dev 서버는 이 브라우저.
  */
 const CREDENTIAL_BACKEND = measuredV2Source === 'remote' ? 'remote' : 'local'
+const vercelDeployments = vercelDeploymentSummary(aegiData.graph.objectsByProvider.get('vercel') ?? [])
 
 /** 화면에 들어올 때만 대장을 불러온다 */
 function AdaptersScreen({ now, rows, collection }: { now: Date; rows: ProviderStat[]; collection: Map<string, ProviderCollection> }) {
@@ -1343,6 +1344,16 @@ function AdaptersHead({ rows, collection, connections, onConnectionChange, datas
                   <dd className={item.findings > 0 ? 'has-finding' : ''}>{item.findings}</dd>
                 </div>
               </dl>
+              {item.provider === 'vercel' && vercelDeployments && (
+                <section aria-label="Vercel 배포의 생성 URL">
+                  <h3>배포 생성 URL</h3>
+                  <dl className="integration-card-stats">
+                    <div><dt>공개 가능</dt><dd>{vercelDeployments.exposed}</dd></div>
+                    <div><dt>공개 조건 미충족</dt><dd>{vercelDeployments.notExposed}</dd></div>
+                    <div><dt>미확인</dt><dd>{vercelDeployments.unknown}</dd></div>
+                  </dl>
+                </section>
+              )}
               <SaasConnect
                 provider={item.provider}
                 name={item.name}

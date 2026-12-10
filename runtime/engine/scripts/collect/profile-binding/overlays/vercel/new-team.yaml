@@ -1,0 +1,68 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Team",
+  "interfaces": [
+    "Tenant"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "id",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Team-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-team",
+          "items": "(root)"
+        }
+      ],
+      "id_expr": "id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": "none",
+      "properties": {
+        "name": "name",
+        "slug": "slug",
+        "plan": "plan",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt",
+        "parentId": "parentId",
+        "orgRootTeamId": "orgRootTeamId",
+        "directorySyncType": "directorySyncType",
+        "requireVerifiedCommits": "requireVerifiedCommits",
+        "sso_enforced": "sso.enforced",
+        "sso_connection_state": "sso.connectionState",
+        "default_sso_protection_deployment_type": "defaultDeploymentProtection.ssoProtection.deploymentType",
+        "default_password_protection_deployment_type": "defaultDeploymentProtection.passwordProtection.deploymentType"
+      }
+    }
+  ]
+}

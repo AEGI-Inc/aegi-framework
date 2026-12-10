@@ -1,6 +1,6 @@
 import * as onto from '../ontology/generated'
 
-export type Provider = 'okta' | 'github' | 'slack' | 'gws' | 'atlassian' | 'salesforce' | 'aws' | 'cloudflare' | 'microsoft'
+export type Provider = 'okta' | 'github' | 'slack' | 'gws' | 'atlassian' | 'salesforce' | 'aws' | 'cloudflare' | 'microsoft' | 'vercel'
 
 /** interface 9종. 개념 사전(interfaces.yaml)에서 생성한 src/ontology/generated.ts 에서 온다 */
 export type InterfaceType = onto.InterfaceType

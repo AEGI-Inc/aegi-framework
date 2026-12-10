@@ -1,0 +1,94 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "SecureComputeNetwork",
+  "interfaces": [
+    "Resource"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "id",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-SecureComputeNetwork-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-connectNetworks",
+          "items": "items"
+        }
+      ],
+      "id_expr": "id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "region": "region",
+        "status": "status",
+        "aws_region": "awsRegion",
+        "aws_account_id": "awsAccountId",
+        "vpc_id": "vpcId",
+        "cidr": "cidr",
+        "project_ids": "projectIds",
+        "created_at": "createdAt"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        },
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "$item"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ],
+          "each": "projectIds"
+        }
+      ]
+    }
+  ]
+}

@@ -93,7 +93,14 @@ export default function ProviderLogo({ provider: given, className }: { provider:
     </svg>
   }
 
-  const labels: Record<Exclude<ProviderId,'okta'|'google-workspace'|'slack'|'github'|'atlassian'|'salesforce'|'aws'|'gcp'|'gemini'|'microsoft-365'|'onepassword'|'snowflake'>, string> = {
+  if (provider === 'vercel') {
+    // Vercel 공식 브랜드 자산의 삼각형 심볼. https://vercel.com/geist/brands
+    return <svg viewBox="-15 -22.5 145 145" role="img" aria-label="Vercel logo" className={className}>
+      <path fill="black" fillRule="evenodd" clipRule="evenodd" d="M57.5 0 115 100H0z"/>
+    </svg>
+  }
+
+  const labels: Record<Exclude<ProviderId,'okta'|'google-workspace'|'slack'|'github'|'atlassian'|'salesforce'|'aws'|'gcp'|'gemini'|'microsoft-365'|'onepassword'|'snowflake'|'vercel'>, string> = {
     cloudflare: 'CF',
     notion: 'N',
     zoom: 'Z',

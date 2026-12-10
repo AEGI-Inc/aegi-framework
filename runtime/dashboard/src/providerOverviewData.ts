@@ -18,4 +18,5 @@ export type ProviderId =
   | 'gemini'
   | 'onepassword'
   | 'snowflake'
+  | 'vercel'
 

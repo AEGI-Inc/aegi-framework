@@ -1032,6 +1032,39 @@
         "SharePointSettings.list",
         "GroupSetting.list"
       ]
+    },
+    "vercel": {
+      "root": {
+        "type": "Team",
+        "required": true
+      },
+      "order": [
+        "Team.list",
+        "Member.list",
+        "Project.list",
+        "Project.detail",
+        "ProjectBuildAutomation.list",
+        "Environment.list",
+        "AccessGroup.list",
+        "Role.team_roles",
+        "Role.project_roles",
+        "Role.group_project_roles",
+        "Assignment.team_members",
+        "Assignment.project_members",
+        "Assignment.group_projects",
+        "Assignment.group_members",
+        "Deployment.list",
+        "DeploymentAlias.list",
+        "Domain.list",
+        "ProjectDomain.list",
+        "Firewall.list",
+        "FirewallBypassRule.list",
+        "SecureComputeNetwork.list",
+        "Integration.list",
+        "Webhook.list",
+        "Drain.list",
+        "CollectorToken.list"
+      ]
     }
   },
   "aliases": {
@@ -1302,7 +1335,8 @@
       "aws",
       "gcp",
       "onepassword",
-      "microsoft"
+      "microsoft",
+      "vercel"
     ]
   }
 }

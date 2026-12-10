@@ -1,0 +1,130 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Deployment",
+  "interfaces": [
+    "Resource"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": {
+          "any": [
+            "uid",
+            "id"
+          ]
+        },
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Deployment-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-deployments",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "any": [
+          "uid",
+          "id"
+        ]
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "any": [
+                "uid",
+                "id"
+              ]
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "url": "url",
+        "projectId": "projectId",
+        "target": "target",
+        "source": "source",
+        "createdAt": "createdAt",
+        "ready": "ready",
+        "readyState": "readyState",
+        "state": "state",
+        "type": "type",
+        "creatorId": "creatorId",
+        "git_type": "git.type",
+        "git_repo_id": "git.repoId",
+        "git_sha": "git.sha",
+        "git_ref": "git.ref",
+        "customEnvironmentId": "customEnvironmentId",
+        "generated_url_exposure": "generatedUrlExposure"
+      },
+      "parent": {
+        "ref": {
+          "type": "Project",
+          "id": "projectId"
+        },
+        "when": "always"
+      },
+      "refs": {
+        "creator": {"ref": {"type": "Member", "id": "creatorId"}}
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "projectId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        },
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Environment",
+            "id": "customEnvironmentId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ],
+          "when": {
+            "path": "customEnvironmentId",
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}
