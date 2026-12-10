@@ -10,7 +10,7 @@ import { saveEnvValues } from './env.ts'
 import { buildNormalizeChildArgv, formatHeapLimitLog } from './heap.ts'
 import { fetchTransport } from '../engine/scripts/collect/lib/http.ts'
 import { selectCalls } from '../engine/scripts/collect/run.ts'
-import { getHead, pruneSnapshots, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
+import { getHead, pruneSnapshots, SNAPSHOT_TABLES, ACCESS_V2_TABLES } from '../engine/scripts/loader/snapshot.ts'
 import { collectorConfig, missingIdentifiers } from './collectorConfig.ts'
 import type { LocalDb } from './db.ts'
 import { clearLogCache } from './logs.ts'
@@ -297,7 +297,7 @@ export async function runCollector(
 
 async function deleteIntermediateSnapshot(local: LocalDb, snapshotId: string, restorePrevSnapshotId: string | null): Promise<void> {
   await local.exec.query(`UPDATE graph_head SET previous_snapshot_id = ? WHERE name = 'current'`, [restorePrevSnapshotId])
-  const statements = SNAPSHOT_TABLES.map(t => ({ sql: `DELETE FROM ${t} WHERE snapshot_id = ?`, params: [snapshotId] }))
+  const statements = [...SNAPSHOT_TABLES, ...ACCESS_V2_TABLES].map(t => ({ sql: `DELETE FROM ${t} WHERE snapshot_id = ?`, params: [snapshotId] }))
   const existing = await local.exec.query<{ name: string }>(
     `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('compliance_scope', 'compliance_scope_runs')`,
   )

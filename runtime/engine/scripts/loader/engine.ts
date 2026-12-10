@@ -29,8 +29,7 @@ import { addCuts } from '../../src/detection/threat/cuts.ts'
 import { applyApprovals, type ApprovalRow } from '../../src/detection/threat/approvals.ts'
 import { judge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge.ts'
 import { gapSummary } from '../../src/detection/threat/threatGap.ts'
-import { accessTable } from '../../src/detection/threat/accessTable.ts'
-import type { AccessTable } from '../../src/detection/threat/contract.ts'
+import type { AccessV2Rows } from '../../src/detection/threat/accessV2.ts'
 import { composeDisplayText } from '../displayText/compose.ts'
 import { CACHE_FILE, loadCanonical, readCache } from '../displayText/files.ts'
 
@@ -102,8 +101,11 @@ export interface ComputedSnapshot {
   aggregates: Aggregate[]
   /** 화면 설명 문구(display-text/ 정본 + AI 생성 캐시). 스냅샷 문서 display_text 로 싣는다 */
   displayText: DisplayTextDocument
-  /** 대상마다 사람별 직접 권한과 파생 접근(accessTable.ts). 스냅샷 문서 access_table 로 싣는다. Explorer, AI access 도구가 읽는다 */
-  accessTable: AccessTable
+  /**
+   * 게시 접근 표 v2(accessV2.ts): 보유 주체 줄, 소속 줄, 예외 줄. snap_access_* 표로 싣는다(snapshot.ts). Explorer, AI access 도구가 서버 API 로 읽는다.
+   * 판정 결과(judged)에서 하나씩 흘려 읽으므로 적재가 끝날 때까지 판정 결과를 잡고 있다
+   */
+  accessV2?: AccessV2Rows
   /**
    * 사건 기록(activities.json)으로 본 「실제로 쓰였나」(aegi-knowledge specs/Activity_Usage_v1.md). 사건이 없으면 없다.
    * 판정(위협, EA level)과 게시 내용(D1 적재 칸)은 바꾸지 않는다. EA 행 id 로 잇는 옆 표다
@@ -559,7 +561,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 침입 탐지: 감사 로그를 수집한 SaaS(수집 범위에 그 호출이 있고 비지 않음)
   judgeGraph.logged = auditLogged(files.coverage)
   // 판정 결과는 Access Gap 원천(holders, reach)과 사건 기록 대조의 파생 접근을 물을 때 쓰려고 파생 표를 붙잡는다.
-  // 둘 다 여기서 끝내고 버려 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
+  // 판정 결과(judged)는 접근 표 v2 를 흘려 게시하는 loadSnapshot 이 끝날 때까지 쥔다(accessV2 가 줄을 그때그때 만든다). 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
   // 조치 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
   // 피해 범위의 위임 쓰기는 판정 그래프(앱의 다른 SaaS 실행 신원)에서 읽는다
   const delegated = delegatedWrites(judgeGraph)
@@ -573,7 +575,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   eaRows = []
   // 대상이 자격증명인 위협의 심각도 범위는 그 자격증명 피해 범위(토큰 권한만 가정, 명세 「심각도」)
   const credentialExtent = new Map(blast.map(b => [b.key, blastExtent(b.token)]))
-  const { threatsV2, callers, trusted, usage, table } = (() => {
+  const { threatsV2, callers, trusted, usage, accessV2 } = (() => {
     const judged = judge(judgeGraph)
     // 사건 기록은 한 건씩 흘려 읽어 한 번 돈다. 0 건이면 대조하지 않는다(사건 기록이 없는 것과 같다)
     const acts = iterActivities(dir)
@@ -584,7 +586,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
     return {
       threatsV2: mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent), leftover, judged),
       callers: judged.callers, trusted: judged.trusted,
-      table: accessTable(judged.access(), judged.accountsOf),
+      accessV2: judged.accessV2(),
       usage,
     }
   })()
@@ -592,7 +594,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers, trusted, leftover })
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined
-  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, ...(hasEa ? { forEachEffectiveAccessRow: forEachEa } : {}), threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessTable: table }
+  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, ...(hasEa ? { forEachEffectiveAccessRow: forEachEa } : {}), threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
   // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
   if (usage) {
     const withUsage = attachEdgeUsage(access.engine.ix.edges.values(), usage)

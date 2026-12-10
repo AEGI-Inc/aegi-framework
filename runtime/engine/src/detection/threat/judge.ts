@@ -8,6 +8,7 @@ import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, g
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
 import { HolderDirect, HolderIndex, accOf, type Direct } from './holderDirect'
+import { exceptionOf, pairOf, type AccessV2Rows } from './accessV2'
 import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER, type ThreatTypeId, type ThreatTypeName } from '../../ontology/generated'
@@ -692,6 +693,11 @@ export interface JudgeResult {
   derivedAt(account: string, cap: 'read' | 'write' | 'admin', t: string): DerivedAnswer | undefined
   /** 사람마다 직접 권한이나 파생 접근이 닿는 모든 대상(게시 접근 표). 물을 때 센다. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다 */
   access(): Iterable<JudgedAccess>
+  /**
+   * 게시 접근 표 v2(accessV2.ts): 같은 값을 보유 주체 줄, 소속 줄, 예외 줄로 낸다. 한꺼번에 만들지 않고 하나씩 낸다.
+   * access() 의 줄 = 사람의 보유 주체 수준 최댓값 + 예외 줄. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다
+   */
+  accessV2(): AccessV2Rows
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
   /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
@@ -800,6 +806,12 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     access: function* () {
       for (const r of comps) yield* r.access()
     },
+    accessV2: () => ({
+      holders: function* () { for (const r of comps) yield* r.accessV2().holders() },
+      members: function* () { for (const r of comps) yield* r.accessV2().members() },
+      exceptions: function* () { for (const r of comps) yield* r.accessV2().exceptions() },
+      accounts: () => Object.fromEntries(comps.flatMap(r => Object.entries(r.accessV2().accounts())).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))),
+    }),
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
     trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
   }
@@ -1855,6 +1867,17 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     return gained
   }
+  /** 사람 하나의 대상 하나에서 파생 접근을 준 연동 지점 */
+  const pointsOf = (p: string, t: string, x: Acc, xs: Acc, fl: FlagMaps | undefined, fls: FlagMaps | undefined): JudgedAccess['points'] => {
+    const points: JudgedAccess['points'] = {}
+    // 판정 행과 같은 고리 정리
+    if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
+    if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
+    if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
+    if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
+    for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
+    return points
+  }
   const access = function* (): Generator<JudgedAccess, void> {
     for (const p of P) {
       const all = ix.directReach(`person~${p}`, accountsOf(p))
@@ -1868,24 +1891,64 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         const d = mx(get(all, t), ds)
         const x = get(dv, t), xs = get(dvs, t)
         if (!d[0] && !d[1] && !x[0] && !x[1]) continue
-        const points: JudgedAccess['points'] = {}
-        // 판정 행과 같은 고리 정리
-        if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
-        if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
-        if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
-        if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
-        for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
-        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) }
+        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained: gainOf(p, t, x, xs, fl) }
       }
     }
   }
+  const accessV2 = (): AccessV2Rows => ({
+    // 보유 주체마다 한 번: 닿는 대상과 수준(확정과 모름 근거 전부 direct, 확정만 directSure)
+    holders: function* () {
+      const seen = new Set<object>()
+      for (const p of P) {
+        for (const { holder } of DP.get(p)!.contribs) {
+          if (seen.has(holder)) continue
+          seen.add(holder)
+          const all = holder.all, sure = holder.sure
+          for (const t of all.keys()) {
+            const ds = get(sure, t)
+            const d = mx(get(all, t), ds)
+            if (d[0] || d[1]) yield { holder: holder.key, target: t, direct: pairOf(d), directSure: pairOf(ds) }
+          }
+          for (const [t, ds] of sure) {
+            if (all.has(t) || (!ds[0] && !ds[1])) continue
+            yield { holder: holder.key, target: t, direct: pairOf(ds), directSure: pairOf(ds) }
+          }
+        }
+      }
+    },
+    members: function* () {
+      for (const p of P) {
+        const cs = DP.get(p)!.contribs
+        for (let i = 0; i < cs.length; i++) yield { person: p, ord: i, account: cs[i].account, holder: cs[i].holder.key }
+      }
+    },
+    // 보유 주체로 만들 수 없는 값: 파생 접근, 연동 지점, 신규 권한. 신규 권한은 파생 접근이 있거나(조직 안),
+    // 조직 밖 사람이 직접 공유(share)로 선 수준이 있을 때만 생기므로 그 대상만 본다
+    exceptions: function* () {
+      for (const p of P) {
+        const tb = tables(p)
+        const dv = tb?.dv, dvs = tb?.dvs, fl = tb?.fl, fls = tb?.fls
+        const targets = new Set<string>(dv?.keys() ?? [])
+        if (boundary(p) !== 'in') for (const t of DP.get(p)!.table().keys()) targets.add(t)
+        for (const t of targets) {
+          const x = get(dv, t), xs = get(dvs, t)
+          const gained = gainOf(p, t, x, xs, fl)
+          // 파생 접근이 없고 신규 권한도 없는 대상은 줄이 직접 권한뿐이다(보유 주체 줄로 풀린다)
+          if (!x[0] && !x[1] && !Object.keys(gained).length) continue
+          const row = exceptionOf({ derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained })
+          if (row) yield { person: p, target: t, row }
+        }
+      }
+    },
+    accounts: () => Object.fromEntries(P.filter(p => accountsOf(p).length > 1).sort().map(p => [p, [...accountsOf(p)].sort()])),
+  })
   // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
   const judged = new Set(PJ)
   const trustedAt: TrustCheck = (a, at) => {
     const p = rep.get(a)
     return !!p && judged.has(p) && trusted(p, at)
   }
-  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accountsOf, trusted: trustedAt }
+  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accessV2, accountsOf, trusted: trustedAt }
 }
 
 /**

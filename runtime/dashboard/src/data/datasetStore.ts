@@ -266,7 +266,7 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
 
   const derivedRaw = src.derived && typeof src.derived === 'object' ? (src.derived as Record<string, unknown>) : undefined
   setDisplayText(derivedRaw?.display_text ?? src.display_text)
-  setAccessTable(derivedRaw?.access_table)
+  setAccessTable(derivedRaw?.access_v2)
   const graph = buildGraphStoreV2(objects, relations, links)
   if (src.latest_collected_by_provider) registerLatestCollected(graph, src.latest_collected_by_provider)
   const evidenceStore = buildEvidenceStore(observations, evidenceLinks)

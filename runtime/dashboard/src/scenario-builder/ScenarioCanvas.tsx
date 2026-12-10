@@ -4,6 +4,7 @@ import { providerLogoId, providerName } from '../findings/providers'
 import type { Leg, PathStep, ScenarioGraph } from './scenarioGraph'
 import EffectPanel from './EffectPanel'
 import OrbGraph, { type OrbItem } from './OrbGraph'
+import { useAccess } from '../data/useAccess'
 import { finalGrade, finalScore, impactPreview, lookAhead, scopeOf, type Grade } from './pathRisk'
 
 /*
@@ -73,7 +74,7 @@ export default function ScenarioCanvas({ sg, provider, setProvider, path, setPat
         title: `${sg.typeLabel(s.key)} (${sg.objectType(s.key)})\n${sg.name(s.key)}\n${leg}\n트리거 ${names(card.triggers.map(h => h.from))}\n동작 ${names(card.actions.map(l => l.to))}`,
       })
     }
-    const fin = i === path.length - 1 ? finalScore(sg, path) : null
+    const fin = i === path.length - 1 ? finalEnd : null
     return nodeOrb(s.key, id, {
       title: `${sg.typeLabel(s.key)} (${sg.objectType(s.key)})\n${sg.name(s.key)}\n${leg}`,
       badge: fin?.grade, tone: fin ? `scb-risk-${fin.grade}` : undefined,
@@ -81,7 +82,8 @@ export default function ScenarioCanvas({ sg, provider, setProvider, path, setPat
   }
 
   // 다음 후보: 진입점 다음은 첫 홉, 홉 다음은 다음 홉과 영향, 영향 다음은 없다
-  const candidates = useMemo((): Array<{ leg: Leg; kind: '홉' | '영향'; risk?: Grade }> => {
+  const finalEnd = useAccess(() => (path.length ? finalScore(sg, path) : null), [sg, path])
+  const candidates = useAccess((): Array<{ leg: Leg; kind: '홉' | '영향'; risk?: Grade }> => {
     if (!path.length) return []
     const onPath = new Set(path.map(s => s.key))
     const last = path[path.length - 1]

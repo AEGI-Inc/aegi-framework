@@ -1,5 +1,6 @@
 import { kindName, type PathStep, type ScenarioGraph } from './scenarioGraph'
 import { effectDetails } from './pathRisk'
+import { useAccess } from '../data/useAccess'
 import { named, withJosa } from './plainText'
 
 /** 문장 주어: 한 사람이면 「이름」은(는), 여럿이면 다섯까지 적고 나머지는 「외 n명」 */
@@ -15,7 +16,7 @@ function subject(people: Array<{ name: string; inferred: boolean }>): string {
  * 엔진 근거(접근 표의 직접 권한과 파생 접근, 경로 간선)는 접어 둔다.
  */
 export default function EffectPanel({ sg, path }: { sg: ScenarioGraph; path: PathStep[] }) {
-  const details = effectDetails(sg, path)
+  const details = useAccess(() => effectDetails(sg, path), [sg, path])
   if (!details.length) return null
   const dest = sg.name(path[path.length - 1].key)
   return (
