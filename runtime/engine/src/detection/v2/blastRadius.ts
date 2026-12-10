@@ -719,11 +719,175 @@ function eaSourceIndex(rows: readonly EffectiveAccessRow[]): Map<string, Effecti
   return m
 }
 
+/** EA 행 하나가 홉이 될 때의 값. 행과 그래프만으로 정해져 탐색마다 다시 만들지 않는다 */
+interface EaStep { rowWeak: boolean; level: BlastLevel; roleName: string | undefined; relationKeys: string[]; linkId: string | undefined; linkLevel: string | undefined }
+const eaStepCache = new WeakMap<GraphStoreV2, WeakMap<EffectiveAccessRow, EaStep>>()
+function eaStep(graph: GraphStoreV2, row: EffectiveAccessRow): EaStep {
+  let byRow = eaStepCache.get(graph)
+  if (!byRow) eaStepCache.set(graph, byRow = new WeakMap())
+  let step = byRow.get(row)
+  if (step) return step
+  const linkVias = row.via.filter(v => v.kind === 'link')
+  const lastRole = [...row.via].reverse().find(v => v.kind === 'relation' && v.relation_type === 'has_role_on')
+  const roleRel = lastRole?.kind === 'relation' ? graph.relationsByKey.get(lastRole.ref) : undefined
+  const reading = roleRel ? readRole(roleRel, graph) : null
+  step = {
+    rowWeak: linkVias.some(v => v.kind === 'link' && levelGrade(v.level) !== 'strong'),
+    level: reading?.level ?? 'use',
+    roleName: reading?.roleName,
+    relationKeys: row.via.filter(v => v.kind === 'relation').map(v => v.ref),
+    linkId: linkVias[0]?.ref,
+    linkLevel: linkVias[0]?.kind === 'link' ? linkVias[0].level : undefined,
+  }
+  byRow.set(row, step)
+  return step
+}
+
+type CredentialOwner = NonNullable<ReturnType<typeof credentialOwner>>
+
+/** 탐색 결과(요약 전). notes 는 중복 제거 전, 잘림 안내까지 든 것 */
+interface BlastRaw {
+  nodes: Map<string, BlastNode>
+  hops: Map<string, BlastHop>
+  notes: BlastNote[]
+  owner: CredentialOwner | null
+}
+
+/** 같은 주인을 나눠 쓰는 탐색의 견본 실행. 자격증명 자리에 가짜 키를 두고, 노드 수 한도에 막힌 대상을 기록한다 */
+interface TemplateRun { owner: CredentialOwner; provider: Provider; rejected: Set<string> }
+const TEMPLATE_KEY = '\u0000blast-template'
+
 export function computeBlastRadius(credKey: string, mode: BlastMode, input: BlastInput): BlastRadius {
-  const { graph, eaRows, delegated } = input
+  const { graph } = input
   const maxNodes = input.maxNodes ?? 400
   const cred = graph.objectsByKey.get(credKey)
   if (!cred) throw new Error(`자격증명을 찾지 못했다: ${credKey}`)
+  const shared = mode === 'account' ? sharedAccountRun(credKey, cred, input, maxNodes) : null
+  if (shared) return shared
+  return computeBlastRadiusUnshared(credKey, mode, input)
+}
+
+/** 같은 주인 나눠 쓰기 없이 자격증명 하나를 직접 계산한다. computeBlastRadius 와 결과가 같다(시험의 기준) */
+export function computeBlastRadiusUnshared(credKey: string, mode: BlastMode, input: BlastInput): BlastRadius {
+  const maxNodes = input.maxNodes ?? 400
+  const cred = input.graph.objectsByKey.get(credKey)
+  if (!cred) throw new Error(`자격증명을 찾지 못했다: ${credKey}`)
+  const raw = runBlast(credKey, cred, mode, input, maxNodes)
+  return summarize(credKey, cred.canonical.provider, mode, raw.owner?.key ?? null, [...raw.nodes.values()], [...raw.hops.values()], raw.notes)
+}
+
+/* ───────────── 같은 주인의 계정 장악 탐색 나눠 쓰기 ─────────────
+ * account 모드는 주인(owner)에서 출발해 퍼지므로 같은 주인의 자격증명은 탐색 결과가 같다. 다른 것은 시작 노드, 주인으로 가는 첫 홉, 비활성 안내뿐이다.
+ * 주인의 자격증명 하나를 처음 부르면 자격증명 자리에 가짜 키를 둔 견본을 한 번 돌리고, 같은 주인의 자격증명 결과를 그 견본에서 위 셋만 바꿔 미리 만들어 두었다가
+ * 부를 때 내준다. 노드와 홉 객체는 같은 주인의 결과끼리 나눠 쓴다(결과를 읽기만 하는 곳에서 쓴다. 노드와 홉을 고쳐 쓰면 안 된다).
+ * 자격증명이 탐색 중 대상이 된 적이 있으면(노드에 들었거나 노드 수 한도에 막혔으면) 시작 노드가 미리 있는 것과 결과가 갈릴 수 있어 부를 때 직접 돌린다.
+ * 웹훅(receives_into)은 시작 때 노드를 먼저 더하고, 사람 계정(Principal)은 관리자 차지가 훑어서 나누지 않는다 */
+/** 아직 부르지 않은 자격증명의 결과를 미리 만들어 둘 수 있는 최대 수(그 이상은 부를 때 만든다) */
+const PENDING_MAX = 50_000
+
+/** 견본: 주인 한 명의 탐색 결과 */
+interface Template {
+  /** 견본의 노드 목록(첫 칸은 가짜 시작 노드)과 쓰이는 홉 */
+  nodes: BlastNode[]; hops: BlastHop[]; notes: BlastNote[]
+  /** 주인으로 가는 첫 홉을 노드(via)와 홉 목록에서 찾은 칸. 없으면 -1 */
+  ownerNode: number; holderHop: number
+  /** 자격증명의 SaaS 마다 한 번만 만드는 요약 */
+  summaries: Map<Provider, BlastSummary>
+}
+/** 만들어 두고 아직 안 부른 결과. 인자(eaRows, delegated, maxNodes)가 같을 때만 쓴다 */
+interface Pending { eaRows: BlastInput['eaRows']; delegated: BlastInput['delegated']; maxNodes: number; result: BlastRadius | null }
+interface ShareState { groups: Map<string, FixtureObject[]>; pending: Map<string, Pending> }
+const shareCache = new WeakMap<GraphStoreV2, ShareState>()
+
+function shareable(graph: GraphStoreV2, cred: FixtureObject): boolean {
+  if (cred.canonical.interfaces.includes('Principal')) return false
+  return !(graph.outgoingRelationsByObject.get(cred.fixture_key) ?? []).some(r => r.relationType === 'receives_into')
+}
+
+function shareState(graph: GraphStoreV2): ShareState {
+  let st = shareCache.get(graph)
+  if (st) return st
+  st = { groups: new Map(), pending: new Map() }
+  // 주인별로 나눌 수 있는 자격증명. 둘 미만이면 나눌 것이 없다
+  for (const cred of listCredentials(graph)) {
+    if (!shareable(graph, cred)) continue
+    const owner = credentialOwner(cred.fixture_key, graph)
+    if (!owner || owner.key === cred.fixture_key) continue
+    const group = st.groups.get(owner.key)
+    if (group) group.push(cred); else st.groups.set(owner.key, [cred])
+  }
+  shareCache.set(graph, st)
+  return st
+}
+
+function sharedAccountRun(credKey: string, cred: FixtureObject, input: BlastInput, maxNodes: number): BlastRadius | null {
+  const { graph } = input
+  if (!shareable(graph, cred)) return null
+  const owner = credentialOwner(credKey, graph)
+  if (!owner || owner.key === credKey) return null
+  const st = shareState(graph)
+  const group = st.groups.get(owner.key)
+  if (!group || group.length < 2) return null
+  const ready = st.pending.get(credKey)
+  if (ready) {
+    st.pending.delete(credKey)
+    if (ready.eaRows === input.eaRows && ready.delegated === input.delegated && ready.maxNodes === maxNodes) return ready.result
+  }
+  // 탐색 중 대상이 된 적이 있는 키: 노드 수 한도에 막힌 것(rejected)과 노드에 든 것
+  const touched = new Set<string>()
+  const raw = runBlast(TEMPLATE_KEY, cred, 'account', input, maxNodes, { owner: { key: owner.key, kind: 'holder' }, provider: cred.canonical.provider, rejected: touched })
+  for (const key of raw.nodes.keys()) touched.add(key)
+  const nodes = [...raw.nodes.values()]
+  const hops = usedHopsOf(nodes, [...raw.hops.values()])
+  const holderId = `holder:${TEMPLATE_KEY}>${owner.key}`
+  const t: Template = { nodes, hops, notes: raw.notes, ownerNode: nodes.findIndex(n => n.via === holderId), holderHop: hops.findIndex(h => h.id === holderId), summaries: new Map() }
+  let mine: BlastRadius | null = null
+  for (const member of group) {
+    // 대상이 된 적 있는 자격증명은 시작 노드가 미리 있는 것과 결과가 갈릴 수 있어 부를 때 직접 돌린다
+    const own = member.fixture_key === credKey
+    if (!own && st.pending.size >= PENDING_MAX && !st.pending.has(member.fixture_key)) continue
+    // 주인으로 가는 첫 홉 종류와 관계 키는 자격증명마다 다르다
+    const result = touched.has(member.fixture_key) ? null : fromTemplate(member.fixture_key, member, own ? owner : credentialOwner(member.fixture_key, graph)!, t)
+    if (own) mine = result
+    else st.pending.set(member.fixture_key, { eaRows: input.eaRows, delegated: input.delegated, maxNodes, result })
+  }
+  return mine
+}
+
+/**
+ * 견본에서 이 자격증명의 결과를 만든다. 시작 노드, 주인 노드의 들어온 홉, 첫 홉, 비활성 안내만 이 자격증명 것이고 나머지 노드와 홉 객체는 같은 주인의 결과끼리 나눠 쓴다
+ * (결과를 읽기만 하는 곳에서 쓴다. 노드와 홉을 고쳐 쓰면 안 된다)
+ */
+function fromTemplate(credKey: string, cred: FixtureObject, owner: CredentialOwner, t: Template): BlastRadius {
+  const provider = cred.canonical.provider
+  const id = `${owner.kind}:${credKey}>${owner.key}`
+  const nodes = t.nodes.slice()
+  nodes[0] = { key: credKey, provider, depth: 0, certainty: 'confirmed', tenantWide: false, controlled: false, via: null }
+  if (t.ownerNode >= 0) nodes[t.ownerNode] = { ...t.nodes[t.ownerNode], via: id }
+  const hops = t.hops.slice()
+  if (t.holderHop >= 0) hops[t.holderHop] = { from: credKey, to: owner.key, kind: owner.kind, certainty: 'confirmed', level: 'use', relationKeys: owner.relationKey ? [owner.relationKey] : [], id }
+  let sum = t.summaries.get(provider)
+  if (!sum) t.summaries.set(provider, sum = summaryOf(TEMPLATE_KEY, provider, owner.key, t.nodes, t.notes))
+  const notes = isActiveCredential(cred) ? sum.notes.map(n => ({ ...n })) : [{ code: 'credential_inactive' as const, objectKey: credKey }, ...sum.notes.map(n => ({ ...n }))]
+  return {
+    credentialKey: credKey,
+    mode: 'account',
+    ownerKey: owner.key,
+    nodes,
+    hops,
+    providers: sum.providers.map(p => ({ ...p })),
+    crossProvider: sum.crossProvider,
+    highest: sum.highest,
+    tenantAdmins: [...sum.tenantAdmins],
+    certainty: sum.certainty,
+    incomplete: sum.incomplete,
+    notes,
+  }
+}
+
+function runBlast(credKey: string, cred: FixtureObject, mode: BlastMode, input: BlastInput, maxNodes: number, template?: TemplateRun): BlastRaw {
+  const { graph, eaRows, delegated } = input
+  const rejected = template?.rejected
 
   const runId = ++runSeq
   const notes: BlastNote[] = []
@@ -738,10 +902,11 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   // 컨테이너마다 지금까지 펼친 가장 나은 (확실성, 수준, 깊이). 그보다 낫지 않은 호출은 어느 노드도 바꾸지 못한다
   const expandedContents = new Map<string, { certainty: BlastCertainty; level: BlastLevel; depth: number }>()
 
-  if (!isActiveCredential(cred)) notes.push({ code: 'credential_inactive', objectKey: credKey })
+  // 견본은 자격증명이 없어 안내는 만들 때 붙인다
+  if (!template && !isActiveCredential(cred)) notes.push({ code: 'credential_inactive', objectKey: credKey })
 
   nodes.set(credKey, {
-    key: credKey, provider: cred.canonical.provider, depth: 0, certainty: 'confirmed',
+    key: credKey, provider: template?.provider ?? cred.canonical.provider, depth: 0, certainty: 'confirmed',
     tenantWide: false, controlled: false, via: null,
   })
 
@@ -758,6 +923,7 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
       // 노드 상한이 차면 새 노드는 더하지 못한다(reach 와 같이 객체가 있을 때만 잘림 표시)
       if (nodes.size >= maxNodes && graph.objectsByKey.has(to)) {
         truncated = true
+        rejected?.add(to)
         return true
       }
       return false
@@ -792,6 +958,7 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     }
     if (!prev && nodes.size >= maxNodes) {
       truncated = true
+      rejected?.add(hop.to)
       return false
     }
     const id = `${hop.kind}:${hop.from}>${hop.to}${hop.eaRowId ? `#${hop.eaRowId}` : ''}`
@@ -823,7 +990,7 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   }
 
   /* 시작: 자격증명 → 주인 */
-  const owner = credentialOwner(credKey, graph)
+  const owner = template ? template.owner : credentialOwner(credKey, graph)
   // 계정 장악 가정에서는 인증 요소와 함께 비밀번호까지, 웹훅이면 웹훅을 만든 앱까지 새었다고 본다
   const tokenCap = mode === 'account' ? FULL : tokenCapability(cred, notes)
   const startCap = mode === 'account' || tokenCap === NONE ? tokenCap : { ...tokenCap, tokenProvider: cred.canonical.provider }
@@ -935,21 +1102,19 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     if (cap.effectiveAccess && eaRows) {
       for (const row of eaSourceIndex(eaRows).get(key) ?? []) {
         if (row.level === 'denied') continue
-        const linkVias = row.via.filter(v => v.kind === 'link')
-        const rowWeak = linkVias.some(v => v.kind === 'link' && levelGrade(v.level) !== 'strong')
-        if (weak && rowWeak) {
+        const step = eaStep(graph, row)
+        if (weak && step.rowWeak) {
           notes.push({ code: 'weak_link_stopped', objectKey: row.references.target })
           continue
         }
-        const c: BlastCertainty = certainty === 'confirmed' && !rowWeak && row.level !== 'indeterminate' ? 'confirmed' : 'inferred'
-        const lastRole = [...row.via].reverse().find(v => v.kind === 'relation' && v.relation_type === 'has_role_on')
-        const roleRel = lastRole?.kind === 'relation' ? graph.relationsByKey.get(lastRole.ref) : undefined
-        const reading = roleRel ? readRole(roleRel, graph) : null
+        const c: BlastCertainty = certainty === 'confirmed' && !step.rowWeak && row.level !== 'indeterminate' ? 'confirmed' : 'inferred'
+        // reach 를 불러도 바뀌는 것이 없으면 홉 객체를 만들지 않는다
+        if (settled(row.references.target, c, step.level, next, false)) continue
         reach({
           from: key, to: row.references.target, kind: 'effective_access', certainty: c,
-          level: reading?.level ?? 'use', roleName: reading?.roleName,
-          relationKeys: row.via.filter(v => v.kind === 'relation').map(v => v.ref),
-          linkId: linkVias[0]?.ref, linkLevel: linkVias[0]?.kind === 'link' ? linkVias[0].level : undefined,
+          level: step.level, roleName: step.roleName,
+          relationKeys: [...step.relationKeys],
+          linkId: step.linkId, linkLevel: step.linkLevel,
           eaRowId: row.id,
         }, next, false)
       }
@@ -1062,12 +1227,19 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   }
 
   if (truncated) notes.push({ code: 'truncated', detail: String(maxNodes) })
+  return { nodes, hops, notes, owner }
+}
 
-  /* 남은 노드와 홉: 노드가 실제로 쓰는 홉만 */
-  const nodeList = [...nodes.values()]
-  const usedHops = new Set(nodeList.map(n => n.via).filter((v): v is string => !!v))
-  const hopList = [...hops.values()].filter(h => usedHops.has(h.id))
+/** 노드가 실제로 쓰는 홉만 */
+function usedHopsOf(nodeList: BlastNode[], allHops: BlastHop[]): BlastHop[] {
+  const used = new Set(nodeList.map(n => n.via).filter((v): v is string => !!v))
+  return allHops.filter(h => used.has(h.id))
+}
 
+type BlastSummary = Pick<BlastRadius, 'providers' | 'crossProvider' | 'highest' | 'tenantAdmins' | 'certainty' | 'incomplete' | 'notes'>
+
+/** 노드 목록에서 요약 칸을 만든다. 시작 자격증명과 주인 키, 자격증명의 SaaS 만 결과에 영향을 준다 */
+function summaryOf(credKey: string, credProvider: Provider, ownerKey: string | null, nodeList: BlastNode[], notes: BlastNote[]): BlastSummary {
   const reached = nodeList.filter(n => n.key !== credKey && (n.controlled || n.level !== undefined))
   const byProvider = new Map<Provider, BlastProviderSummary>()
   for (const n of reached) {
@@ -1077,13 +1249,13 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     byProvider.set(n.provider, row)
   }
 
-  const scored = reached.filter(n => n.level && n.level !== 'use' && !(n.key === owner?.key))
+  const scored = reached.filter(n => n.level && n.level !== 'use' && !(n.key === ownerKey))
   // 정렬해서 맨 앞을 고르는 것과 같다(안정 정렬이라 같으면 앞의 것). 한 번 훑어 고른다
   const compareHighest = (a: BlastNode, b: BlastNode) =>
     blastLevelRank(b.level) - blastLevelRank(a.level) ||
     Number(b.tenantWide) - Number(a.tenantWide) ||
     (a.certainty === b.certainty ? 0 : a.certainty === 'confirmed' ? -1 : 1) ||
-    Number(b.provider !== cred.canonical.provider) - Number(a.provider !== cred.canonical.provider) ||
+    Number(b.provider !== credProvider) - Number(a.provider !== credProvider) ||
     a.depth - b.depth
   let highest: BlastNode | null = null
   for (const n of scored) if (!highest || compareHighest(n, highest) < 0) highest = n
@@ -1099,18 +1271,33 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
   const incompleteCodes = new Set<BlastNoteCode>(['scope_unknown', 'role_permissions_unknown', 'sso_account_unknown', 'weak_link_stopped', 'truncated'])
 
   return {
-    credentialKey: credKey,
-    mode,
-    ownerKey: owner?.key ?? null,
-    nodes: nodeList,
-    hops: hopList,
     providers: [...byProvider.values()].sort((a, b) => b.count - a.count),
-    crossProvider: reached.some(n => n.provider !== cred.canonical.provider),
+    crossProvider: reached.some(n => n.provider !== credProvider),
     highest,
     tenantAdmins: [...tenantAdmins.values()],
     certainty: highest?.certainty ?? 'confirmed',
     incomplete: uniqueNotes.some(n => incompleteCodes.has(n.code)),
     notes: uniqueNotes,
+  }
+}
+
+/** 탐색 결과를 피해 범위로 요약한다 */
+function summarize(credKey: string, credProvider: Provider, mode: BlastMode, ownerKey: string | null, nodeList: BlastNode[], allHops: BlastHop[], notes: BlastNote[]): BlastRadius {
+  const hopList = usedHopsOf(nodeList, allHops)
+  const sum = summaryOf(credKey, credProvider, ownerKey, nodeList, notes)
+  return {
+    credentialKey: credKey,
+    mode,
+    ownerKey,
+    nodes: nodeList,
+    hops: hopList,
+    providers: sum.providers,
+    crossProvider: sum.crossProvider,
+    highest: sum.highest,
+    tenantAdmins: sum.tenantAdmins,
+    certainty: sum.certainty,
+    incomplete: sum.incomplete,
+    notes: sum.notes,
   }
 }
 
