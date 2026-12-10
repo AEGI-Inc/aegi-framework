@@ -304,6 +304,7 @@ test('수준 쌍은 같은 값이면 얼린 한 배열을 같이 쓴다. mx, mn,
   assert.equal(mx(acc(1, 3), acc(0, 2)), acc(1, 3))
   assert.ok(Object.isFrozen(acc(1, 2)))
   assert.deepEqual(acc(5, 9).slice(), [5, 9])
+  assert.ok(Object.isFrozen(acc(5, 9)), '범위 밖 쌍도 얼린다')
   for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++) {
     assert.deepEqual(mx(acc(a, b), acc(c, d)).slice(), [Math.max(a, c), Math.max(b, d)])
     assert.deepEqual(mn(acc(a, b), acc(c, d)).slice(), [Math.min(a, c), Math.min(b, d)])
