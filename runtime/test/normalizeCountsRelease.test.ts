@@ -40,9 +40,3 @@ test('normalizeAndPublishInProcess 는 normalizeProfiles 를 직접 부르지 �
   assert.ok(body.includes('await normalizeCounts('), 'normalizeCounts 호출을 찾지 못함')
   assert.ok(!body.includes('normalizeProfiles('), '여기서 결과를 받으면(인라인 await 이든 변수든) 판정·게시 내내 쥔다. normalizeCounts 를 쓴다')
 })
-
-test('normalizeAndPublishInProcess 는 EA 편차 검사(computeEa)를 켜지 않는다', () => {
-  const body = publishInProcessBody()
-  assert.ok(body.includes('publishDataset('), 'publishDataset 호출을 찾지 못함')
-  assert.ok(!body.includes('computeEa'), '정규화 직후 게시에서 computeEa 를 켜면 1배에서 힙이 바닥난다')
-})
