@@ -583,6 +583,25 @@ function contentSteps(graph: GraphStoreV2, containerKey: string): ContentStep[] 
   return steps
 }
 
+/**
+ * 컨테이너 걷기 결과에서 대상 키 → 차례(at)와, 대상이 자격증명인 차례(credentials). 걷기는 대상마다 한 번만 지나니(seen) 대상이 겹치지 않는다.
+ * 노드 상한이 찬 뒤에만 만든다
+ */
+interface ContentStepIndex { at: Map<string, number>; credentials: number[] }
+const contentStepIndexCache = new WeakMap<ContentStep[], ContentStepIndex>()
+function contentStepIndex(graph: GraphStoreV2, steps: ContentStep[]): ContentStepIndex {
+  let index = contentStepIndexCache.get(steps)
+  if (!index) {
+    index = { at: new Map(), credentials: [] }
+    for (let i = 0; i < steps.length; i++) {
+      index.at.set(steps[i].to, i)
+      if (graph.objectsByKey.get(steps[i].to)?.canonical.interfaces.includes('Credential')) index.credentials.push(i)
+    }
+    contentStepIndexCache.set(steps, index)
+  }
+  return index
+}
+
 const isTenant = (obj: FixtureObject | undefined) => !!obj?.canonical.interfaces.includes('Tenant')
 
 function tenantOf(obj: FixtureObject): string | undefined {
@@ -997,9 +1016,35 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     const prev = expandedContents.get(containerKey)
     if (prev && !better({ certainty, level, depth }, prev)) return
     expandedContents.set(containerKey, { certainty, level, depth })
-    for (const step of contentSteps(graph, containerKey)) {
-      if (settled(step.to, certainty, level, depth + step.offset, false)) continue
+    const steps = contentSteps(graph, containerKey)
+    const visit = (step: ContentStep) => {
+      if (settled(step.to, certainty, level, depth + step.offset, false)) return
       reach({ from: step.from, to: step.to, kind: 'contains', certainty, level, relationKeys: [step.relationKey, viaRelation] }, depth + step.offset, false)
+    }
+    for (let i = 0; i < steps.length; i++) {
+      if (nodes.size >= maxNodes) {
+        // 노드 상한이 차면 새 노드는 더 생기지 않는다(노드는 지우지 않는다). 남은 걷기를 끝까지 돌지 않고,
+        // 이미 닿은 노드로 가는 단계만 걷기 차례대로 본다(더 나은 경로로 바뀔 수 있다).
+        // 닿지 않은 대상이 하나라도 남았으면 settled 가 하던 대로 잘림만 표시한다(걷기 대상은 모두 그래프에 있는 객체다).
+        // 대상이 자격증명이면 닿지 않았어도 settled 를 거친다. 상한에 막힌 자격증명을 기록해 쓰는 쪽(같은 주인 나눠 쓰기, #175)이 그것을 본다
+        const index = contentStepIndex(graph, steps)
+        // 남은 단계와 닿은 노드 중 적은 쪽을 훑는다(작은 폴더에서 노드 전체를 보지 않게)
+        const rest: number[] = []
+        if (steps.length - i <= nodes.size) {
+          for (let at = i; at < steps.length; at++) if (nodes.has(steps[at].to)) rest.push(at)
+        } else {
+          for (const key of nodes.keys()) {
+            const at = index.at.get(key)
+            if (at !== undefined && at >= i) rest.push(at)
+          }
+        }
+        if (rest.length < steps.length - i) truncated = true
+        for (const at of index.credentials) if (at >= i && !nodes.has(steps[at].to)) rest.push(at)
+        rest.sort((a, b) => a - b)
+        for (const at of rest) visit(steps[at])
+        return
+      }
+      visit(steps[i])
     }
   }
 
