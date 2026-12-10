@@ -4,9 +4,11 @@
 // SaaS 이름, 정책 id 를 쓰지 않는다. 판정 그래프는 사례 시험(cases.ts)과 실데이터 어댑터가 같이 만든다.
 import type { EdgeName } from './vocabulary'
 import type { AccessGain, AccessLevel, ExcludedReason, HopRef } from './contract'
-import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, grantUnsure, reachedGrants, spreadOf, type DirectLevel, type DirectSource, type GrantView, type ObjectClass } from '../v2/engine/directAccess'
+import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, grantUnsure, spreadOf, type DirectLevel, type DirectSource, type GrantView, type ObjectClass } from '../v2/engine/directAccess'
 import { EVERYONE } from '../v2/engine/relationEffects'
-import { L, Z, eq, get, mx, type Acc, type AccMap } from './access'
+import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
+import { HolderDirect, HolderIndex, accOf, type Direct } from './holderDirect'
+import { exceptionOf, pairOf, type AccessV2Rows, type ExceptionRow, type HolderRow, type MemberRow } from './accessV2'
 import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER, type ThreatTypeId, type ThreatTypeName } from '../../ontology/generated'
@@ -396,40 +398,21 @@ export class Index {
   readonly byKind = new Map<EdgeName, JudgeEdge[]>()
   private readonly grantCache: Map<string, AccMap>
   private readonly directCache: Map<string, Direct>
-  private readonly reachCache: Map<GrantView, [string, Acc][]>
+  private holderCache?: HolderDirect
 
-  /** 권한 간선 하나가 신원에게 주는 수준. 간선마다 한 번만 */
-  private grantReach(g: GrantView): [string, Acc][] {
-    let out = this.reachCache.get(g)
-    if (out) return out
-    out = []
-    for (const [t, r] of spreadOf(this.src, g)) {
-      if (!g.known && t !== g.to && this.src.isTenant(g.to) && this.src.objectClass(t) === 'account') continue
-      const bits = g.known ? r.bits : r.bits ? READ_BIT : 0
-      if (bits) out.push([t, accOf(bits)])
-    }
-    this.reachCache.set(g, out)
-    return out
-  }
+  /** 보유 주체 단위 직접 권한(holderDirect.ts). 같은 소속, 권한, 범위 입력을 쓰는 다른 색인과 나눠 쓴다 */
+  get holder(): HolderDirect { return (this.holderCache ??= new HolderDirect(this.src)) }
+
   /**
    * 계정들(같은 사람)의 권한 간선이 닿는 모든 대상의 수준. 확정과 모름 근거 전부(수준 모르는 권한은 읽기, identityGrant 와 같은 셈).
    * 누구나 공유는 넣지 않는다. 게시 접근 표(accessTable.ts)만 쓴다
    */
   directReach(key: string, accounts: string[] = [key]): AccMap {
-    const m: AccMap = new Map()
-    for (const g of this.direct(key, accounts).reached) for (const [t, l] of this.grantReach(g)) m.set(t, mx(get(m, t), l))
-    return m
+    return this.direct(key, accounts).reach()
   }
   /** 계정들 가운데 대상에 확정 직접 권한(sure 와 같은 근거)을 받은 계정. 키 순 */
   directAccountsAt(key: string, accounts: string[], t: string): string[] {
-    const d = this.direct(key, accounts)
-    const out = new Set<string>()
-    d.reached.forEach((g, i) => {
-      if (out.has(d.by[i]) || grantUnsure(g)) return
-      const r = spreadOf(this.src, g).get(t)
-      if (r && !r.reasons.length && r.bits) out.add(d.by[i])
-    })
-    return [...out].sort()
+    return this.direct(key, accounts).accountsAt(t)
   }
   private stored?: Map<string, string[]>
   private readonly descCache = new Map<string, Set<string>>()
@@ -441,8 +424,7 @@ export class Index {
   constructor(readonly g: JudgeGraph, direct?: Index) {
     this.grantCache = direct?.grantCache ?? new Map()
     this.directCache = direct?.directCache ?? new Map()
-    this.reachCache = direct?.reachCache ?? new Map()
-    if (direct) this.srcCache = direct.src
+    if (direct) { this.srcCache = direct.src; this.holderCache = direct.holder }
     for (const e of g.edges) {
       let o = this.out.get(e.kind)
       if (!o) this.out.set(e.kind, (o = new Map()))
@@ -524,29 +506,15 @@ export class Index {
 
   /**
    * 계정들(같은 사람)의 직접 권한. 확정 근거만 수준 표에 넣고, 「모름」 권한은 따로 둬 대상마다 그때 묻는다(사람마다 표를 다 만들지 않게).
-   * 누구나 공유는 넣지 않는다(판정이 누구나 노드 것을 따로 합친다)
+   * 누구나 공유는 넣지 않는다(판정이 누구나 노드 것을 따로 합친다).
+   * 사람마다 닿은 보유 주체 목록만 남기고, 대상별 수준 표는 물을 때 편다(holderDirect.ts)
    */
   direct(key: string, accounts: string[] = [key]): Direct {
     let d = this.directCache.get(key)
-    if (d) return d
-    const reached = reachedGrants(this.src, { kind: 'identity', key, accounts: accounts.map(k => ({ key: k, link: 'strong' as const })) }, { everyone: false })
-    const sure: AccMap = new Map()
-    const unsure: GrantView[] = []
-    for (const { grant: g } of reached) {
-      if (grantUnsure(g)) { unsure.push(g); continue }
-      let partial = false
-      for (const [t, r] of spreadOf(this.src, g)) {
-        if (r.reasons.length) { partial = true; continue }
-        sure.set(t, mx(get(sure, t), accOf(r.bits)))
-      }
-      if (partial) unsure.push(g)
+    if (!d) {
+      d = this.holder.direct(key, accounts)
+      this.directCache.set(key, d)
     }
-    const src = this.src
-    d = {
-      reached: reached.map(r => r.grant), by: reached.map(r => r.account.key), sure,
-      unknownAt: t => unsure.some(g => { const r = spreadOf(src, g).get(t); return !!r && (grantUnsure(g) || r.reasons.length > 0) }),
-    }
-    this.directCache.set(key, d)
     return d
   }
 
@@ -557,13 +525,22 @@ export class Index {
   identityGrant(identity: string): AccMap {
     let m = this.grantCache.get(identity)
     if (!m) {
-      m = new Map()
-      for (const g of this.direct(identity).reached) for (const [t, l] of this.grantReach(g)) m.set(t, mx(get(m, t), l))
+      m = this.direct(identity).reach()
       this.grantCache.set(identity, m)
     }
     return m
   }
+  /** identityGrant(identity) 의 대상 하나 값. 표를 이미 폈으면 그것, 아니면 표를 펴지 않고 보유 주체에서 바로 센다(대상 하나만 묻는 쪽이 신원마다 표를 쌓지 않게). 같은 값 */
+  identityAt(identity: string, t: string): Acc {
+    const m = this.grantCache.get(identity)
+    return m ? get(m, t) : this.direct(identity).reachAt(t)
+  }
   private readonly foreignCache = new Map<string, Set<string>>()
+  /** 신원 권한 표와 다른 SaaS 만 닿는 대상 집합을 놓는다. 판정이 끝나면 더 안 쓴다. 나중에 물으면 같은 값을 다시 센다 */
+  releaseGrants(): void {
+    this.grantCache.clear()
+    this.foreignCache.clear()
+  }
   /**
    * 신원과 다른 SaaS 의 주체가 받은 권한으로만 닿는 대상(다른 SaaS 그룹, 주체에 소속돼 닿은 것). 신원 자신이나 같은 SaaS 주체가 받은 권한으로도
    * 닿으면 넣지 않는다. 신원이 다른 SaaS 대상에 직접 받은 권한(벤더가 적어 준 자격증명의 대상 등)도 넣지 않는다. 신원의 SaaS 를 모르면 비어 있다
@@ -575,9 +552,9 @@ export class Index {
     const own = new Set<string>()
     const idProvider = this.g.nodes[identity]?.provider
     if (idProvider) {
-      for (const g of this.direct(identity).reached) {
-        const holder = this.g.nodes[g.from]?.provider
-        for (const [t] of this.grantReach(g)) (holder && holder !== idProvider ? s : own).add(t)
+      for (const { holder: h } of this.direct(identity).contribs) {
+        const holder = this.g.nodes[h.grants[0].from]?.provider
+        for (const t of h.all.keys()) (holder && holder !== idProvider ? s : own).add(t)
       }
       for (const t of own) s.delete(t)
     }
@@ -602,19 +579,8 @@ function lazyTable<V>(people: readonly string[], make: (p: string) => V): Person
   }
 }
 
-/** 계정들의 직접 권한(판정용). by: reached 와 같은 차례로 그 권한을 받은 계정. sure: 확정 수준. unknownAt: 그 대상에 「모름」 근거가 닿는가 */
-interface Direct {
-  reached: GrantView[]
-  by: string[]
-  sure: AccMap
-  unknownAt(t: string): boolean
-}
-
 /** 범위 위 자원을 읽어 꺼내 쓸 수 있는 자격증명. 실물이 SaaS 밖에 있으면 못 꺼낸다 */
 const extractable = (n: JudgeNode | undefined): boolean => !!n?.credential && !n.heldElsewhere
-
-/** 수준 비트 → [읽기, 쓰기(2)/관리(3)] */
-const accOf = (bits: number): Acc => [bits & READ_BIT ? 1 : 0, bits & ADMIN_BIT ? 3 : bits & WRITE_BIT ? 2 : 0]
 
 /** 판정 그래프 간선 수준이 이 수준을 내나 */
 const LEVEL_BITS: Record<Level, number> = { read: READ_BIT, write: READ_BIT | WRITE_BIT, admin: READ_BIT | WRITE_BIT | ADMIN_BIT, post: WRITE_BIT }
@@ -698,6 +664,8 @@ export interface JudgeOptions {
   persons?: Set<string>
   keepAll?: boolean
   callers?: Map<string, Set<string>>
+  /** 시험용. 파생 서명이 같은 사람도 사람마다 따로 푼다. 같이 풀었을 때와 결과가 같은지 볼 때 쓴다 */
+  soloPersons?: boolean
   /** 시험용. 노드와 간선을 정렬하지 않고 받은 차례로 본다. 파생 계산 자체가 계산 차례와 상관없는지 볼 때 쓴다 */
   keepOrder?: boolean
   /**
@@ -736,6 +704,13 @@ export interface JudgeResult {
   derivedAt(account: string, cap: 'read' | 'write' | 'admin', t: string): DerivedAnswer | undefined
   /** 사람마다 직접 권한이나 파생 접근이 닿는 모든 대상(게시 접근 표). 물을 때 센다. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다 */
   access(): Iterable<JudgedAccess>
+  /**
+   * 게시 접근 표 v2(accessV2.ts): 같은 값을 보유 주체 줄, 소속 줄, 예외 줄로 낸다. 한꺼번에 만들지 않고 하나씩 낸다.
+   * access() 의 줄 = 사람의 보유 주체 수준 최댓값 + 예외 줄. 조치 지점 확인처럼 일부 사람만 판정한 결과에는 쓰지 않는다
+   */
+  accessV2(): AccessV2Rows
+  /** accessV2() 가 내는 값을 판정 상태와 떼어 낸 조각(내부용). 여러 성분을 합칠 때 쓴다 */
+  accessV2Part?(): DetachedAccessV2
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
   /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
@@ -759,6 +734,41 @@ const cmpStr = (a: string | undefined, b: string | undefined): number => { const
 const edgeCmp = (a: JudgeEdge, b: JudgeEdge): number =>
   cmpStr(a.kind, b.kind) || cmpStr(a.from, b.from) || cmpStr(a.to, b.to) || cmpStr(a.via, b.via) || cmpStr(a.level, b.level) ||
   cmpStr(a.need, b.need) || cmpStr(a.mode, b.mode) || (a === b ? 0 : cmpStr(JSON.stringify(a), JSON.stringify(b)))
+
+/** 게시 접근 표 v2 를 판정 상태와 떼어 낸 조각: 보유 주체 표(all, sure), 소속 줄, 예외 줄, 계정 묶음 */
+export interface DetachedAccessV2 {
+  holders: Array<{ key: string; all: AccMap; sure: AccMap }>
+  members: MemberRow[]
+  exceptions: ExceptionRow[]
+  accounts: Record<string, string[]>
+}
+
+/**
+ * 조각들로 접근 표 v2 줄을 낸다. 모듈 수준 함수라 판정 함수(judge, judgeComponent)의 변수를 붙잡지 않는다.
+ * 클로저는 같은 함수의 문맥을 같이 쥐므로, 판정 안에서 만든 생성기를 내보내면 판정 상태 전부가 살아 있게 된다
+ */
+function detachedAccessV2(parts: DetachedAccessV2[]): AccessV2Rows {
+  return {
+    holders: function* (): Generator<HolderRow> {
+      for (const part of parts) {
+        for (const { key, all, sure } of part.holders) {
+          for (const t of all.keys()) {
+            const ds = get(sure, t)
+            const d = mx(get(all, t), ds)
+            if (d[0] || d[1]) yield { holder: key, target: t, direct: pairOf(d), directSure: pairOf(ds) }
+          }
+          for (const [t, ds] of sure) {
+            if (all.has(t) || (!ds[0] && !ds[1])) continue
+            yield { holder: key, target: t, direct: pairOf(ds), directSure: pairOf(ds) }
+          }
+        }
+      }
+    },
+    members: function* () { for (const part of parts) yield* part.members },
+    exceptions: function* () { for (const part of parts) yield* part.exceptions },
+    accounts: () => Object.fromEntries(parts.flatMap(part => Object.entries(part.accounts)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))),
+  }
+}
 
 /**
  * 간선을 정해진 순서로 둔다. 이미 그 순서면 그대로 돌려준다.
@@ -808,6 +818,8 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
   const excluded: JudgedThreat[] = []
   /** 대상이 든 묶음의 판정. Access Gap 원천을 물을 때 그 묶음에 묻는다 */
   const compOf = new Map<string, JudgeResult>()
+  /** 관리자 신뢰 확인에 쓰는 값만 묶음마다 모은다. 확인 함수가 묶음 판정 전체를 붙잡지 않게 한다 */
+  const trustAll = new Map<string, readonly ReadonlySet<string>[]>()
   const comps: JudgeResult[] = []
   /** 사람이 없는 묶음. 판정할 위협은 없지만 자동화의 파생 접근은 묻는다(사건 기록 대조). 물을 때 색인을 한 번 만든다 */
   const autoOnly = new Map<string, JudgeGraph>()
@@ -825,6 +837,7 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     for (const [a, qs] of r.callers) callers.set(a, qs)
     for (const t of r.excluded) excluded.push(t)
     for (const k of Object.keys(part.nodes)) compOf.set(k, r)
+    for (const [k, v] of trustBy.get(r.trusted) ?? []) trustAll.set(k, v)
   }
   // 파생 계산 차례와 상관없게 사람, 대상, 유형, 확실성 순으로 둔다(게시 위협 순서가 이 순서를 따른다)
   const key = (t: JudgedThreat) => `${t.person}\u0001${t.target}\u0001${t.types.join('+')}\u0001${t.certainty}`
@@ -844,10 +857,16 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     access: function* () {
       for (const r of comps) yield* r.access()
     },
+    accessV2: () => detachedAccessV2(comps.map(r => r.accessV2Part!())),
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
-    trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
+    trusted: trustCheckOf(trustAll),
   }
 }
+
+/** 관리자 신뢰 확인. 계정마다 그 사람이 관리하는 테넌트 범위(대상 집합)만 쥔다 */
+const trustCheckOf = (by: ReadonlyMap<string, readonly ReadonlySet<string>[]>): TrustCheck => (a, at) => !!by.get(a)?.some(s => s.has(at))
+/** 판정 결과의 확인 함수 → 그 함수가 쥔 계정별 범위. 바깥 판정이 묶음 결과를 쥐지 않고 값만 모은다 */
+const trustBy = new WeakMap<TrustCheck, ReadonlyMap<string, readonly ReadonlySet<string>[]>>()
 
 function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const ix = new Index(g, opts.directFrom)
@@ -892,8 +911,12 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const table = <V>(make: (p: string) => V): PersonTable<V> => (opts.threatsOnly ? lazyTable(P, make) : new Map(P.map(p => [p, make(p)])))
   const DP = table<Direct>(p => ix.direct(`person~${p}`, accountsOf(p)))
   const everyone = EVERYONE in g.nodes ? (DP.get(EVERYONE) ?? ix.direct(EVERYONE)) : undefined
-  const DE: AccMap = everyone?.sure ?? new Map()
+  // 누구나 공유는 사람 하나라 표를 그대로 둔다(모든 사람의 기준선에 덮어 본다)
+  const DE: AccMap = everyone?.build() ?? new Map()
   const Dself = table<AccMap>(p => DP.get(p)!.sure)
+  // 대상 → 보유 주체 → 사람 역색인. 대상마다 사람 전원의 직접 권한 표를 훑지 않는다
+  const holderIndex = new HolderIndex(P, p => DP.get(p)!)
+  const rankOf = new Map(P.map((p, i) => [p, i] as const))
   const deRead = new Map([...DE].filter(([, l]) => l[0]).map(([t, l]) => [t, l[0]] as const))
   const D = table<AccMap>(p => {
     const own = Dself.get(p)!
@@ -912,7 +935,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     let ts = trustMemo.get(p)
     if (ts) return ts
     ts = []
-    for (const gv of DP.get(p)!.reached) {
+    for (const gv of DP.get(p)!.grants()) {
       if (node(gv.to)?.kind !== 'tenant' || grantUnsure(gv) || (gv.reach?.config ?? Infinity) < LEVEL_RANK.admin) continue
       const r = spreadOf(ix.src, gv).get(gv.to)
       if (r && !r.reasons.length && r.bits & ADMIN_BIT) ts.push(gv.to)
@@ -944,7 +967,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const unknownD = (p: string, t: string) => !!DP.get(p)?.unknownAt(t) || !!everyone?.unknownAt(t)
 
   // 파생 접근(derived.ts): 사람마다 파생 수준, 판정 이유와 연동 지점, 호출자
-  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers })
+  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers, solo: opts.soloPersons })
 
   const accountBoundary = (k: string): Boundary => {
     const nd = node(k)!
@@ -964,14 +987,14 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
 
   /** 승인 범위(승인 목록에 있는 조직 밖 사람의 기준선). 승인은 읽기만 가린다(사례 N20, 2026-11-18 결정) */
-  const APPROVED_SCOPE: Acc = [1, 0]
+  const APPROVED_SCOPE: Acc = acc(1, 0)
   const allowedOf = (p: string): Acc => (accountsOf(p).some(k => node(k)!.approved !== undefined) ? APPROVED_SCOPE : Z)
   /**
    * 조직 밖 사람의 직접 공유(누구나 공유를 뺀 확정 직접 권한). 읽기 없는 게시도 넣는다(쓰기 차원의 유형만).
    * 누구나 노드의 읽기 없는 게시(공개 폼 응답)는 넣지 않는다(2026-11-18 결정)
    */
   const shareOf = (p: string, t: string): Acc => { const s = get(Dself.get(p), t); return p === EVERYONE && s[0] < 1 ? Z : s }
-  const lower = (a: Acc, b: Acc): Acc => [Math.min(a[0], b[0]), Math.min(a[1], b[1])]
+  const lower = mn
   /**
    * Access Gap 대상 분류. 본인 객체(같은 사람 계정에 딸린 객체, 1절), 조직 밖 객체, 분류 없는 노드는 대상이 아니다.
    * 계정과 그룹, 신원은 제어 객체(규칙 3). 다른 사람 계정도 제어 객체지만 읽기는 프로필 내용(profile). 같은 사람 계정은 뺀다.
@@ -1107,7 +1130,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     const { t } = g
     const got = mx(g.share, der)
     const { sR, sW, fR, fW } = srcOf(g, fl, der)
-    const sh: Acc = [sR ? g.share[0] : 0, sW ? g.share[1] : 0]
+    const sh = acc(sR ? g.share[0] : 0, sW ? g.share[1] : 0)
     const at = { base: g.base, dl: g.held, sure }
     const rRow: Row = { t, ty: tyR, f: new Set(fR), dim: 'r', got: [got[0], 0], sh: [sh[0], 0], ...at, st: stepOf(fR) }
     const wRow: Row = { t, ty: tyW, f: new Set(fW), dim: 'w', got: [0, got[1]], sh: [0, sh[1]], ...at, st: stepOf(fW) }
@@ -1422,7 +1445,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
       v = Z
       for (const gv of tenantGrants) {
         const r = spreadOf(ix.src, gv).get(x)
-        if (r?.bits) v = mx(v, gv.known ? accOf(r.bits) : [1, 0])
+        if (r?.bits) v = mx(v, gv.known ? accOf(r.bits) : L.read)
       }
       tenantAtMemo.set(x, v)
     }
@@ -1646,7 +1669,9 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     // 파생 수준은 대상마다 그 대상을 가진 묶음만 접어 묻는다(dvAt). 사람 표 전체를 합치지 않는다(파생 표 묶음 참조)
     for (const [t, list] of readers) {
       const lv = dvAt(t)
-      for (const p of P) if (mx(get(Dself.get(p), t), lv(p) ?? Z)[0] >= 1) list.push(p)
+      // 직접 수준은 대상에 닿는 보유 주체에서 사람을 풀어 본다(사람마다 표를 펴지 않는다)
+      const direct = holderIndex.at(t)
+      for (const p of P) if (mx(direct.get(p) ?? Z, lv(p) ?? Z)[0] >= 1) list.push(p)
     }
     for (const list of readers.values()) list.sort()
     for (const e of scopes) {
@@ -1674,7 +1699,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     // 계정이 하나면 바로 그 계정. 여럿일 때만 계정마다 권한을 펼친다(테넌트 전체 권한이 있으면 비싸다)
     if (flags.includes('직접 공유')) {
       const accts = accountsOf(th.p)
-      const from = accts.length > 1 ? accts.find(k => get(ix.identityGrant(k), th.t)[0] >= 1) ?? th.p : accts[0] ?? th.p
+      const from = accts.length > 1 ? accts.find(k => ix.identityAt(k, th.t)[0] >= 1) ?? th.p : accts[0] ?? th.p
       return { hops: [{ kind: '권한', from, to: th.t }] }
     }
     if (!th.st) return { hops: [{ kind: '권한', from: point, to: th.t }] }
@@ -1718,7 +1743,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     let s = tenantMemo.get(id)
     if (!s) {
       s = new Set()
-      for (const gv of ix.direct(id).reached) if (node(gv.to)?.kind === 'tenant') for (const [t, r] of spreadOf(ix.src, gv)) if (r.bits) s.add(t)
+      for (const gv of ix.direct(id).grants()) if (node(gv.to)?.kind === 'tenant') for (const [t, r] of spreadOf(ix.src, gv)) if (r.bits) s.add(t)
       tenantMemo.set(id, s)
     }
     return s
@@ -1790,8 +1815,11 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   // Access Gap 직접 권한 원: 대상에 확정 직접 권한(누구나 공유 뺌)이 기준선 안에 있는 사람. 승인 목록 밖 조직 밖 사람의 직접 공유는 원 밖
   const holders = (t: string): ReadonlyMap<string, Acc> | undefined => {
     let m: Map<string, Acc> | undefined
-    for (const p of P) {
-      let l = Dself.get(p)!.get(t)
+    const direct = holderIndex.at(t)
+    // 사람 순서(P)대로
+    const order = [...direct.keys()].sort((a, b) => rankOf.get(a)! - rankOf.get(b)!)
+    for (const p of order) {
+      let l: Acc | undefined = direct.get(p)
       if (l && boundary(p) !== 'in' && gapClass(p, t, k => isMember(p, k))) l = lower(l, allowedOf(p))
       if (l && (l[0] >= 1 || l[1] >= 2)) (m ??= new Map()).set(p, l)
     }
@@ -1890,10 +1918,21 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     return gained
   }
+  /** 사람 하나의 대상 하나에서 파생 접근을 준 연동 지점 */
+  const pointsOf = (p: string, t: string, x: Acc, xs: Acc, fl: FlagMaps | undefined, fls: FlagMaps | undefined): JudgedAccess['points'] => {
+    const points: JudgedAccess['points'] = {}
+    // 판정 행과 같은 고리 정리
+    if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
+    if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
+    if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
+    if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
+    for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
+    return points
+  }
   const access = function* (): Generator<JudgedAccess, void> {
     for (const p of P) {
       const all = ix.directReach(`person~${p}`, accountsOf(p))
-      const sure = Dself.get(p)!
+      const sure = DP.get(p)!.table()
       // 표 전체를 사람 하나씩 합쳐 쓴다(파생 표 묶음 참조). 파생을 계산하지 않은 사람은 표가 없다
       const tb = tables(p)
       const dv = tb?.dv, dvs = tb?.dvs, fl = tb?.fl, fls = tb?.fls
@@ -1903,24 +1942,73 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         const d = mx(get(all, t), ds)
         const x = get(dv, t), xs = get(dvs, t)
         if (!d[0] && !d[1] && !x[0] && !x[1]) continue
-        const points: JudgedAccess['points'] = {}
-        // 판정 행과 같은 고리 정리
-        if (x[0]) points.r = pointAt(p, t, fl?.r.get(t), false)
-        if (x[1]) points.w = pointAt(p, t, fl?.w.get(t), false)
-        if (xs[0]) points.rs = pointAt(p, t, fls?.r.get(t), true)
-        if (xs[1]) points.ws = pointAt(p, t, fls?.w.get(t), true)
-        for (const k of Object.keys(points) as Array<keyof typeof points>) if (points[k] === undefined) delete points[k]
-        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points, gained: gainOf(p, t, x, xs, fl) }
+        yield { person: p, target: t, direct: d, directSure: ds, derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained: gainOf(p, t, x, xs, fl) }
       }
     }
   }
-  // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
-  const judged = new Set(PJ)
-  const trustedAt: TrustCheck = (a, at) => {
-    const p = rep.get(a)
-    return !!p && judged.has(p) && trusted(p, at)
+  // 판정 상태(파생 표, 기억 표, 색인)를 붙잡지 않는 조각으로 떼어 낸다. 보유 주체 표(all, sure), 소속 줄, 예외 줄, 계정 묶음만 담는다
+  const accessV2Part = (): DetachedAccessV2 => {
+    // 보유 주체마다 한 번: 닿는 대상과 수준(확정과 모름 근거 전부 direct, 확정만 directSure)
+    const holders: DetachedAccessV2['holders'] = []
+    const seen = new Set<object>()
+    for (const p of P) {
+      for (const { holder } of DP.get(p)!.contribs) {
+        if (seen.has(holder)) continue
+        seen.add(holder)
+        holders.push({ key: holder.key, all: holder.all, sure: holder.sure })
+      }
+    }
+    const members: MemberRow[] = []
+    for (const p of P) {
+      const cs = DP.get(p)!.contribs
+      for (let i = 0; i < cs.length; i++) members.push({ person: p, ord: i, account: cs[i].account, holder: cs[i].holder.key })
+    }
+    // 보유 주체로 만들 수 없는 값: 파생 접근, 연동 지점, 신규 권한. 신규 권한은 파생 접근이 있거나(조직 안),
+    // 조직 밖 사람이 직접 공유(share)로 선 수준이 있을 때만 생기므로 그 대상만 본다
+    const exceptions: ExceptionRow[] = []
+    for (const p of P) {
+      const tb = tables(p)
+      const dv = tb?.dv, dvs = tb?.dvs, fl = tb?.fl, fls = tb?.fls
+      const targets = new Set<string>(dv?.keys() ?? [])
+      if (boundary(p) !== 'in') for (const t of DP.get(p)!.table().keys()) targets.add(t)
+      for (const t of targets) {
+        const x = get(dv, t), xs = get(dvs, t)
+        const gained = gainOf(p, t, x, xs, fl)
+        // 파생 접근이 없고 신규 권한도 없는 대상은 줄이 직접 권한뿐이다(보유 주체 줄로 풀린다)
+        if (!x[0] && !x[1] && !Object.keys(gained).length) continue
+        const row = exceptionOf({ derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained })
+        if (row) exceptions.push({ person: p, target: t, row })
+      }
+    }
+    const accounts = Object.fromEntries(P.filter(p => accountsOf(p).length > 1).sort().map(p => [p, [...accountsOf(p)].sort()]))
+    return { holders, members, exceptions, accounts }
   }
-  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accountsOf, trusted: trustedAt }
+  const accessV2 = (): AccessV2Rows => detachedAccessV2([accessV2Part()])
+  // 신원 권한 표는 판정이 끝나면 놓는다(규모가 크면 신원마다 한 벌씩 쌓인다). 조치 지점 확인은 이 색인의 표를 나눠 쓰므로 그때는 놓지 않는다
+  if (!opts.directFrom) ix.releaseGrants()
+  // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
+  // 판정하는 사람마다 관리하는 테넌트 안 대상(같은 SaaS)을 미리 모은다. 결과가 직접 권한 표, 파생 표 같은 판정 중간 값을 붙잡지 않는다
+  const trustScope = new Map<string, Set<string>>()
+  const scopeOfTenant = (a: string): Set<string> => {
+    let sc = trustScope.get(a)
+    if (!sc) {
+      sc = new Set(tenantDesc(a))
+      for (const m of membersOf(a)) if (node(m)?.provider === node(a)?.provider) sc.add(m)
+      trustScope.set(a, sc)
+    }
+    return sc
+  }
+  const trustByAccount = new Map<string, Set<string>[]>()
+  for (const p of PJ) {
+    if (p === EVERYONE || boundary(p) !== 'in') continue
+    const ts = adminTenants(p)
+    if (!ts.length) continue
+    const scopes = ts.map(scopeOfTenant)
+    for (const k of accountsOf(p)) trustByAccount.set(k, scopes)
+  }
+  const trustedAt = trustCheckOf(trustByAccount)
+  trustBy.set(trustedAt, trustByAccount)
+  return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accessV2, accessV2Part, accountsOf, trusted: trustedAt }
 }
 
 /**
@@ -1934,7 +2022,7 @@ function autoDerivedAt(ix: Index, account: string, cap: 'read' | 'write' | 'admi
   let best: DerivedAnswer | undefined
   for (const r of ix.outOf('실행 신원', account)) {
     if (!isFixed(r)) continue
-    const has = get(ix.identityGrant(r.to), t)[d] >= lim
+    const has = ix.identityAt(r.to, t)[d] >= lim
     if (!has && !ix.direct(r.to).unknownAt(t)) continue
     const sure = has && !r.chainUnsure?.length && get(ix.direct(r.to).sure, t)[d] >= lim
     if (best && (best.sure || !sure)) continue

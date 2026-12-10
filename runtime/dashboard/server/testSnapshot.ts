@@ -39,6 +39,12 @@ CREATE TABLE snap_observation_keys (snapshot_id TEXT NOT NULL, id TEXT NOT NULL,
 CREATE INDEX idx_sobk_key ON snap_observation_keys(snapshot_id, object_key);
 CREATE TABLE snap_object_sources (snapshot_id TEXT NOT NULL, object_key TEXT NOT NULL, ord INTEGER NOT NULL, provider TEXT, api TEXT, call_id TEXT, params_json TEXT, record TEXT, collected_at TEXT, detail TEXT, PRIMARY KEY (snapshot_id, object_key, ord)) WITHOUT ROWID;
 CREATE INDEX idx_sos_provider_collected ON snap_object_sources(snapshot_id, provider, collected_at);
+CREATE TABLE snap_access_holders (snapshot_id TEXT NOT NULL, holder TEXT NOT NULL, target TEXT NOT NULL, direct_r INTEGER NOT NULL, direct_w INTEGER NOT NULL, sure_r INTEGER NOT NULL, sure_w INTEGER NOT NULL, PRIMARY KEY (snapshot_id, holder, target)) WITHOUT ROWID;
+CREATE INDEX idx_saholders_target ON snap_access_holders(snapshot_id, target, holder);
+CREATE TABLE snap_access_members (snapshot_id TEXT NOT NULL, person TEXT NOT NULL, ord INTEGER NOT NULL, account TEXT NOT NULL, holder TEXT NOT NULL, PRIMARY KEY (snapshot_id, person, ord)) WITHOUT ROWID;
+CREATE INDEX idx_samembers_holder ON snap_access_members(snapshot_id, holder, person);
+CREATE TABLE snap_access_exceptions (snapshot_id TEXT NOT NULL, person TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, person, target)) WITHOUT ROWID;
+CREATE INDEX idx_saexceptions_target ON snap_access_exceptions(snapshot_id, target, person);
 `
 
 export function fakeD1(): { d1: D1Like; db: DatabaseSync } {

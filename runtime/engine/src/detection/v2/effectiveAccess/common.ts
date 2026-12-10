@@ -319,6 +319,16 @@ export interface RowDraft {
   capability?: EffectiveAccessRow['x_capability']
 }
 
+// 행의 source 칸은 (계산 맥락, 규칙)마다 같아 하나만 만들어 행끼리 나눠 쓴다(행은 이 칸을 고치지 않는다)
+const sourceOf = new WeakMap<RowContext, Map<string, EffectiveAccessRow['source']>>()
+function rowSource(rule: EffectiveAccessRow['source']['rule'], ctx: RowContext): EffectiveAccessRow['source'] {
+  let byRule = sourceOf.get(ctx)
+  if (!byRule) sourceOf.set(ctx, byRule = new Map())
+  let source = byRule.get(rule)
+  if (!source || source.computed_at !== ctx.computedAt || source.inputs_view_version !== ctx.inputsViewVersion) byRule.set(rule, source = { rule, view_version: EA_VIEW_VERSION, computed_at: ctx.computedAt, inputs_view_version: ctx.inputsViewVersion })
+  return source
+}
+
 export function makeRow(d: RowDraft, ctx: RowContext): EffectiveAccessRow {
   return {
     id: rowIdentity(d.source, d.target, d.rule, d.via, (d.holders ?? []).map(h => h.grant).sort()),
@@ -329,7 +339,7 @@ export function makeRow(d: RowDraft, ctx: RowContext): EffectiveAccessRow {
     via: d.via,
     cut: d.cut,
     undecomposed: d.undecomposed,
-    source: { rule: d.rule, view_version: EA_VIEW_VERSION, computed_at: ctx.computedAt, inputs_view_version: ctx.inputsViewVersion },
+    source: rowSource(d.rule, ctx),
     x_asked_by: d.asked_by,
     ...(d.observations?.length ? { x_observations: d.observations } : {}),
     ...(d.holders?.length ? { x_holders: d.holders } : {}),

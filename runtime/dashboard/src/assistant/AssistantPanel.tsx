@@ -32,6 +32,7 @@ import { getConversation, openConversation, setActiveTurnId, startNewConversatio
 import { showPlatformDefaults } from '../model/platformDefaults'
 import { publishedBlastFor } from '../blast-radius/useBlastRadii'
 import { isSummaryBlast, useBlastRadius } from '../data/detail'
+import { useAccess } from '../data/useAccess'
 import './assistant.css'
 
 const ERRORS = ASSISTANT_ERRORS
@@ -228,7 +229,8 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   const sourceChoice = !!plan && 'entity' in plan && (!selectedKey || !candidates.keys.includes(selectedKey)) && (candidates.keys.length > 1 || candidates.truncated)
   const targetChoice = !!plan && 'target' in plan && plan.target && (!targetKey || !targetCandidates.keys.includes(targetKey)) && (targetCandidates.keys.length > 1 || targetCandidates.truncated)
   const needsChoice = sourceChoice || targetChoice
-  const summaryResult = useMemo(() => {
+  // 접근 표 줄(권한 분석)은 서버에서 받아야 할 수 있다. useAccess 가 받은 뒤 다시 계산한다
+  const summaryResult = useAccess(() => {
     if (chatResult) {
       if (pathPlan && pathIndex > 0) return { ...chatResult, graph: runAssistantQuery(graph, context.evidenceStore, scopedFindings, pathPlan, undefined, { focus: activeFocus, pathIndex }).graph }
       return chatResult

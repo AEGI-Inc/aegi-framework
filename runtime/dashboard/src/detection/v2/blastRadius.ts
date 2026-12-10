@@ -428,6 +428,7 @@ export function listCredentials(graph: GraphStoreV2): FixtureObject[] {
 
 // EA 행을 출발 신원별로 묶는다(행 배열마다 한 번만, 묶음 안 차례는 입력 차례 그대로)
 // 엔진 `runtime/engine/src/detection/v2/blastRadius.ts` 와 같은 코드다. 한쪽을 고치면 같이 고친다.
+// 단, 엔진 사본의 그래프별 캐시와 거르기(#170: keyInfo, 그룹 다시 펼치기·settled·SSO 거르기)는 일부러 옮기지 않았다. 대시보드는 한 번에 자격증명 하나만 계산한다
 const eaBySource = new WeakMap<readonly EffectiveAccessRow[], Map<string, EffectiveAccessRow[]>>()
 function eaSourceIndex(rows: readonly EffectiveAccessRow[]): Map<string, EffectiveAccessRow[]> {
   let m = eaBySource.get(rows)

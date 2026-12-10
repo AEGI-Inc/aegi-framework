@@ -3,7 +3,7 @@
  * 읽을 스냅샷 id(graph_head current, 고정 스냅샷이 있으면 그것. snapshotGraph.ts currentSnapshotId)로 snap_* 표와 snap_documents 에서 원본 번들을 조합한다.
  *
  * Workers 무료 플랜(요청당 CPU 10ms) 때문에 행마다 JSON 을 풀지 않는다. 저장된 JSON 문자열을 그대로 이어 붙인다.
- * `derived` 에는 적재 때 엔진이 계산한 판정 결과(위협, 자격증명 피해 범위, 화면 집계), 화면 설명 문구(display_text), 대상마다 접근 표(access_table)를 싣는다.
+ * `derived` 에는 적재 때 엔진이 계산한 판정 결과(위협, 자격증명 피해 범위, 화면 집계), 화면 설명 문구(display_text), 접근 표 v2 의 계정 묶음(access_v2)을 싣는다.
  * 위협마다 Access Gap 벤은 위협 detail 의 accessGap 에 있다. 옛 다리 단위 snap_access_gaps 는 읽지 않는다.
  * 화면은 이것을 읽고 브라우저에서 다시 판정하지 않는다.
  *
@@ -15,8 +15,8 @@ import type { D1Like } from './exceptions'
 import { currentSnapshotId, d1Query } from './snapshotGraph'
 import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
 
-/** 번들 형식 판. 번들 조립이 내는 모양을 바꾸면 하나 올린다(캐시 열쇠에 들어간다). 2: derived.access_table */
-const BUNDLE_FORMAT = 2
+/** 번들 형식 판. 번들 조립이 내는 모양을 바꾸면 하나 올린다(캐시 열쇠에 들어간다). 3: derived.access_v2(계정 묶음만, 줄은 서버 API) */
+const BUNDLE_FORMAT = 3
 
 export const REQUIRED_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 /** 옛 스냅샷의 _files 에 남은 finding_rules, expected_findings, scenario_bindings 는 읽지 않는다(합성 데이터셋 전용이던 파일) */
@@ -76,7 +76,7 @@ async function details(db: D1Like, table: string, snapshotId: string): Promise<s
 }
 
 /** 판정 결과 표를 읽지 못하면(표가 없는 옛 DB) null. 그러면 번들에 derived 를 싣지 않고 화면은 위협 없이 보인다 */
-async function derivedText(db: D1Like, snapshotId: string, displayText?: string, accessTable?: string): Promise<string | null> {
+async function derivedText(db: D1Like, snapshotId: string, displayText?: string, accessV2?: string): Promise<string | null> {
   try {
     const tables = Object.entries(DERIVED_TABLES)
     const [values, aggregates] = await Promise.all([
@@ -87,44 +87,13 @@ async function derivedText(db: D1Like, snapshotId: string, displayText?: string,
     derived.push(`"aggregates":{${aggregates.results.map(a => `${JSON.stringify(a.id)}:${a.detail}`).join(',')}}`)
     // 화면 설명 문구. 엔진이 snap_documents 의 display_text 로 싣는다(데이터셋 파일이 아니라 _files 에는 없다)
     if (displayText) derived.push(`"display_text":${displayText}`)
-    // 대상마다 접근 표. Explorer 분석 칸과 AI access 도구가 읽는다(엔진 snap_documents 의 access_table 머리 행과 대상 행)
-    if (accessTable) derived.push(`"access_table":${accessTable}`)
+    // 접근 표 v2 의 계정 묶음(엔진 snap_documents 의 access_v2). 줄은 싣지 않는다: 화면은 서버 API(/api/measured/access/*)로 사람, 대상 하나씩 받는다
+    if (accessV2) derived.push(`"access_v2":${accessV2}`)
     return `{${derived.join(',')}}`
   } catch (err) {
     console.warn('bundleTextFromD1Snapshot derived:', err)
     return null
   }
-}
-
-/** 접근 표의 대상 한 행의 id (엔진 loader/snapshot.ts 의 accessTableRowId 와 같다). 차례대로 정렬되게 자릿수를 맞춘다 */
-export const accessTableRowId = (index: number) => `access_table@${String(index).padStart(8, '0')}`
-
-/** 접근 표의 머리 행 id (엔진 loader/snapshot.ts 의 ACCESS_TABLE_HEAD 와 같다) */
-export const ACCESS_TABLE_HEAD = 'access_table@head'
-
-/**
- * 접근 표의 머리 행(대상 수와 version·accounts). 엔진은 표를 머리 행 하나와 대상마다 한 행으로 싣는다.
- * 옛 스냅샷은 머리 행이 없고 표 전체가 access_table 문서 하나(1MB 넘으면 조각)라 null 을 돌려준다
- */
-export async function accessTableHead(docs: Map<string, string>): Promise<{ count: number; meta: Record<string, unknown> } | null> {
-  const text = await resolveDoc(docs, ACCESS_TABLE_HEAD)
-  if (text === undefined) return null
-  const { $targets, ...meta } = JSON.parse(text) as Record<string, unknown>
-  return { count: Number($targets), meta }
-}
-
-/** 번들에 싣는 접근 표 전체. 작은 스냅샷에서만 부른다(큰 스냅샷은 번들을 만들지 않고 쪽으로 읽는다) */
-async function accessTableText(docs: Map<string, string>): Promise<string | undefined> {
-  const head = await accessTableHead(docs)
-  if (!head) return resolveDoc(docs, 'access_table')
-  const targets: Record<string, unknown> = {}
-  for (let i = 0; i < head.count; i++) {
-    const text = await resolveDoc(docs, accessTableRowId(i))
-    if (text === undefined) throw new Error(`스냅샷 접근 표 행 누락: ${accessTableRowId(i)}`)
-    const item = JSON.parse(text) as { target: string; rows: unknown }
-    targets[item.target] = item.rows
-  }
-  return JSON.stringify({ ...head.meta, targets })
 }
 
 export async function resolveDoc(docs: Map<string, string>, name: string): Promise<string | undefined> {
@@ -171,7 +140,7 @@ async function buildBundleText(db: D1Like, snapshotId: string, publishedAt: stri
       }
       return docText
     })),
-    Promise.all([resolveDoc(docs, 'display_text'), accessTableText(docs)]).then(([dt, at]) => derivedText(db, snapshotId, dt, at)),
+    Promise.all([resolveDoc(docs, 'display_text'), resolveDoc(docs, 'access_v2')]).then(([dt, av]) => derivedText(db, snapshotId, dt, av)),
   ])
 
   const parts = ['"format":"aegi-measured-bundle/v1"', '"variant":"v2"', `"published_at":${JSON.stringify(publishedAt)}`]
