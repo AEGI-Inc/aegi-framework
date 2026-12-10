@@ -12,7 +12,7 @@ import { publishDataset } from '../src/publish.ts'
 import { SAMPLE_DIR } from '../src/paths.ts'
 import { computeSnapshot, iterEffectiveAccess, readJsonFile, streamEffectiveAccess, type ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
 import { bundleFromFiles, sameBundle } from '../engine/scripts/loader/kv.ts'
-import { ACCESS_V2_TABLES, bundleFromSnapshot, loadSnapshot, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
+import { ACCESS_V2_TABLES, bundleFromSnapshot, loadSnapshot, ordPages, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
 import { snapshotDiffersFromFiles } from '../engine/scripts/loader/snapshotCompare.ts'
 import { rowBytes, type SqlExecutor } from '../engine/scripts/loader/sql.ts'
 
@@ -225,5 +225,55 @@ test('iterEffectiveAccess: 아주 작은 조각 크기(7바이트)와 한글·�
     assert.deepEqual(head, { ...whole, rows: [] })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('적재 검증: 건수가 같아도 두 행의 id 가 바뀌어 있으면 표 이름과 함께 실패하고 ready 가 되지 않는다', async () => {
+  const c = computeSnapshot(SAMPLE_DATASET, { verdicts: 'integration' })
+  // 파일과 견주지 않는 표는 이 검증만 본다. snap_documents 는 id 로 찾는 문서라 함께 본다
+  for (const table of ['snap_findings', 'snap_blast_radius', 'snap_observation_keys', 'snap_objects', 'snap_documents']) {
+    const local = openDb(':memory:')
+    try {
+      await migrate(local)
+      let swapped = false
+      // 적재가 끝나고 검증을 시작하는 때(status 를 verifying 으로 바꾸는 문장)에 앞 두 행의 id 를 맞바꾼다
+      const exec: SqlExecutor = {
+        ...local.exec,
+        query: async (sql, params) => {
+          if (sql.includes("status = 'verifying'")) {
+            const [a, b] = await local.exec.query<{ id: string; ord: number }>(`SELECT id, ord FROM ${table} ORDER BY ord LIMIT 2`)
+            assert.ok(a && b, `${table}: 표본에 행이 둘 이상 있어야 한다`)
+            for (const [id, ord] of [['x-tmp', a.ord], [a.id, b.ord], [b.id, a.ord]]) await local.exec.query(`UPDATE ${table} SET id = ? WHERE ord = ?`, [id, ord])
+            swapped = true
+          }
+          return local.exec.query(sql, params)
+        },
+      }
+      await assert.rejects(loadSnapshot(exec, c), new RegExp(`${table} id 차례가 다르다`), table)
+      assert.ok(swapped)
+      const [{ status }] = await local.exec.query<{ status: string }>('SELECT status FROM graph_snapshots')
+      assert.equal(status, 'failed', table)
+    } finally {
+      local.close()
+    }
+  }
+})
+
+test('ord 쪽 읽기는 모든 표에서 색인을 타고 쪽마다 정렬하지 않는다', async () => {
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    // snap_object_sources 는 ord 가 객체마다 다시 시작해 ord 쪽으로 읽지 않는다
+    for (const table of SNAPSHOT_TABLES.filter(t => t !== 'snap_object_sources')) {
+      let sql = ''
+      const exec: SqlExecutor = { ...local.exec, query: async (text, params) => { sql = text; return local.exec.query(text, params) } }
+      for await (const _ of ordPages(exec, table, 'x', 'id', 10)) { /* 빈 표라 쪽이 없다. 실제로 보낸 문장만 본다 */ }
+      const plan = (await local.exec.query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ['x', 0, 10])).map(r => r.detail).join(' / ')
+      assert.match(plan, /USING (COVERING )?INDEX/, `${table}: ${plan}`)
+      // 문서(조각 포함), 집계, 기대 결과(합성 정답) 표는 1배에서도 한 쪽에 다 들어가 정렬이 한 번뿐이다
+      if (!['snap_documents', 'snap_aggregates', 'snap_expected_findings'].includes(table)) assert.doesNotMatch(plan, /TEMP B-TREE/, `${table}: ${plan}`)
+    }
+  } finally {
+    local.close()
   }
 })
