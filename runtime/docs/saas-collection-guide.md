@@ -98,6 +98,30 @@
 
 ---
 
+## SaaS 8. Vercel
+
+### 팀 연결과 첫 수집
+
+1. Vercel에서 수집할 팀으로 전환해 **Settings → General → Team ID**에서 `team_…` 값을 확인합니다. Framework 변수는 `VERCEL_TEAM_ID`입니다. [Vercel Team ID 안내](https://vercel.com/docs/accounts#find-your-team-id)
+2. 대상 팀에서 필요한 항목을 조회할 수 있는 계정으로 [Account Settings → Tokens](https://vercel.com/account/tokens)를 엽니다. Scope에서 대상 팀을 지정하고 프로젝트 선택이 나오면 **All Projects**를 고릅니다. 만료일을 지정해 발급하고, 한 번 표시되는 토큰을 승인된 비밀 보관함에 저장합니다. [Vercel 토큰 발급 안내](https://vercel.com/docs/accounts/access-tokens#create-an-access-token)
+3. 로컬 Framework의 **Adapters → Vercel**에서 **Team ID**와 **Access Token**(`VERCEL_ACCESS_TOKEN`)을 입력합니다. **연결 확인**은 팀 조회 응답의 ID를 확인합니다. 성공하면 **키 저장 → 이 SaaS 수집 실행**을 눌러 Vercel만 수집하고, 완료된 결과에서 프로젝트와 도메인 건수, 배포 목록, 부분 수집 항목을 확인합니다.
+
+팀 단위 수집에는 팀 범위 토큰이 필요합니다. 프로젝트 범위 토큰은 팀 리소스 조회 권한이 없습니다. 팀 범위 토큰으로 수행할 수 있는 작업은 발급 계정의 역할을 따릅니다. Framework의 수집기는 조회 요청(GET)만 보냅니다. Framework에 저장한 자격증명의 보관 방식은 [로컬 런타임 안내](../README.md#3-자격증명-넣기)를 참고하세요.
+
+### 수집 범위와 오류 확인
+
+| 범위 | 수집 및 확인 사항 |
+| --- | --- |
+| 기본 수집 | 팀·멤버, 프로젝트·도메인, 배포·별칭, 배포 보호 설정, 연동·웹훅·드레인 설정을 조회합니다. 조회된 GitHub 저장소 ID로 자동 배포 프로젝트를 연결하고, 배포에 출처와 커밋 정보가 있으면 함께 수집합니다. [호출과 권한](saas-adapter-scopes.md#11-vercel) |
+| 플랜·역할 제한 | Access Groups는 Enterprise 기능입니다. Trusted IPs는 Enterprise에서 제공하며, 방화벽 시스템 우회 규칙은 Pro와 Enterprise에서 제공됩니다. Secure Compute는 Enterprise 유료 옵션입니다. 플랜, 추가 옵션, 계정 역할에 따라 수집 항목이 달라집니다. [Access Groups](https://vercel.com/docs/rbac/access-groups) · [배포 보호](https://vercel.com/docs/deployment-protection) · [방화벽 우회](https://vercel.com/docs/vercel-firewall/vercel-waf/system-bypass-rules) · [Enterprise 플랜](https://vercel.com/docs/plans/enterprise) |
+| 연결 오류와 부분 수집 | 연결 확인이 실패하면 Team ID, 토큰의 팀 범위와 만료를 확인합니다. 일부 호출이 `403`이면 해당 항목의 계정 역할과 팀 접근 범위를 확인합니다. 방화벽 우회 조회가 `402`이면 팀 플랜과 기능 사용 권한을 확인합니다. 오류가 난 항목은 부분 수집으로 표시될 수 있습니다. `429`의 경우 [Vercel API의 한도 응답 헤더](https://vercel.com/docs/rest-api)를 확인합니다. |
+
+테스트 팀에서 팀·프로젝트·도메인을 수집했습니다. 배포 목록은 HTTP 200과 빈 배열을 반환했고, Access Groups와 방화벽 우회 조회는 각각 403과 402였습니다. Enterprise 실테넌트를 연결할 때는 실제 사용할 계정으로 그룹·멤버·프로젝트 관계, 방화벽 우회 규칙, 그리고 공개·보호된 배포의 판정 결과를 확인하세요.
+
+생성된 배포 URL의 공개 가능성은 수집된 배포 보호 설정으로 판정합니다. 판정에 필요한 설정이 부족하면 미확인으로 표시합니다. 익명 접속 여부와 사내 코드 반출 여부는 별도 확인이 필요합니다. 수집 범위는 연결된 팀까지이며, Vercel 전용 자동 위협 경보와 Enterprise 감사 로그 수집은 아직 지원하지 않습니다. [생성된 배포 URL](https://vercel.com/docs/deployments/generated-urls) · [Vercel 감사 로그](https://vercel.com/docs/audit-log)
+
+---
+
 ## 권한 회수와 호출 한도
 
 시험이 끝나거나 자격증명이 새었을 때 **어디서 권한을 거두는지**, 그리고 수집이 **어느 호출 한도에 걸리는지**를 SaaS 마다 적었습니다. 모두 벤더 공식 문서 기준이고, 공식 문서에서 찾지 못한 칸은 그렇게 적었습니다. 한도 숫자는 플랜과 계약에 따라 바뀔 수 있으니 실제 값은 각 콘솔에서 확인하세요.
@@ -111,3 +135,4 @@
 | **AWS** | • IAM 역할: **IAM > 역할**에서 신뢰 정책 삭제 또는 역할 삭제<br>• IAM 사용자 키: **IAM > 사용자 > 보안 자격 증명 > 액세스 키**에서 비활성화(Deactivate) 또는 삭제 | • IAM·STS·EC2·S3 등 서비스별 API 스로틀링(`Throttling`, `RequestLimitExceeded`, `SlowDown`, `TooManyRequestsException` 등 HTTP 400/503)<br>• 수집기는 AWS 스로틀링 응답을 지수 백오프로 재시도 | https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html<br>https://docs.aws.amazon.com/general/latest/gr/api-retries.html |
 | **Salesforce** | • 토큰: `POST https://<MyDomain>.my.salesforce.com/services/oauth2/revoke` 에 `token=` 을 보낸다. 갱신 토큰을 넣으면 딸린 접근 토큰까지 폐기된다<br>• 관리 화면에서 앱 접근을 거두는 메뉴 경로: 공식 문서에서 확인 못 함 | • 조직 전체 합계로 24시간마다 센다(사용자별 아님). Enterprise Edition 은 100,000 + (라이선스 수 × 라이선스당 회수, Salesforce 라이선스는 1,000) + 추가 구매분<br>• 20초 넘게 걸리는 동시 요청: 운영 조직·샌드박스 25개, Developer·Trial 5개 | https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_revoke_token.htm&type=5<br>https://developer.salesforce.com/docs/atlas.en-us.salesforce_app_limits_cheatsheet.meta/salesforce_app_limits_cheatsheet/salesforce_app_limits_platform_api.htm |
 | **Atlassian** | • 사이트 API 토큰: `https://id.atlassian.com/manage-profile/security/api-tokens` 에서 **Revoke**. 만료는 1~365일<br>• 조직 API 키: Atlassian Administration **Organization settings > API keys > Revoke**. 최대 1년, 폐기해도 멈추기까지 최대 10분<br>• 3LO 앱 동의 철회: 공식 문서에서 확인 못 함 | • Jira: 시간당 점수 한도(기본 전역 풀 65,000점/시간) + 초당 순간 한도(GET 기본 초당 100회). 넘으면 429 와 `Retry-After`<br>• 조직 감사 이벤트(AT-90, `/v1/orgs/{orgId}/events`): 사용자당 분당 10회, 경로당 분당 10회<br>• Confluence 한도: 공식 문서에서 확인 못 함 | https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/<br>https://support.atlassian.com/organization-administration/docs/manage-an-organization-with-the-admin-apis/<br>https://developer.atlassian.com/cloud/jira/platform/rate-limiting/<br>https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/ |
+| **Vercel** | Account Settings → **Tokens**에서 해당 수집 토큰을 폐기합니다. 교체할 때는 새 토큰으로 연결을 확인한 뒤 기존 토큰을 폐기합니다. | API별 응답 헤더 `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`을 확인합니다. 초과하면 HTTP 429가 반환됩니다. | [Vercel Access Tokens](https://vercel.com/docs/accounts/access-tokens) · [Vercel REST API](https://vercel.com/docs/rest-api) |

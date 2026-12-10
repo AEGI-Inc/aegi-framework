@@ -426,3 +426,11 @@ Microsoft Graph 29종과 Office 365 Management APIs 1종(`ActivityFeed.Read`)을
 | `eventbridge` | 끔 | `AWS-13`, `AWS-15` | `ec2:DescribeRegions`, `events:ListEventSources`, `events:ListEventBuses`, `events:ListApiDestinations`, `events:ListConnections` |
 | `sns` | 끔 | `AWS-14` | `ec2:DescribeRegions`, `sns:ListTopics`, `sns:ListSubscriptions` |
 | `codebuild` | 끔 | `AWS-16` | `ec2:DescribeRegions`, `codebuild:ListProjects`, `codebuild:BatchGetProjects` |
+
+---
+
+## Vercel
+
+| 권한 | 수집 API | 읽는 항목 |
+| --- | --- | --- |
+| 대상 팀 범위 Access Token의 계정 권한 | [Vercel 호출별 API 목록](saas-adapter-scopes.md#11-vercel) | 팀·프로젝트·배포, 보호·권한·연동 설정. 계정 역할과 플랜에 따라 조회할 수 있는 항목이 달라집니다. |
