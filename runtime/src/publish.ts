@@ -1,7 +1,8 @@
 /**
  * 데이터셋 폴더를 로컬 SQLite 에 게시한다. 운영 게시(engine scripts/loader/publish.ts)와 같은 함수를 같은 순서로 부른다:
  * 판정 계산 → 스냅샷 적재·검증 → 번들 대조 → current 포인터 변경 → 옛 스냅샷 정리.
- * 다른 점: 대상이 D1 이 아니라 로컬 파일이고, 데이터셋에 EA 가 없으면 지금 코드로 계산해 넣는다(운영은 경고만 한다).
+ * 다른 점: 대상이 D1 이 아니라 로컬 파일이고, 게시 전 EA 견주기(fromCurrent.ts effectiveAccessDrift)를 하지 않는다. 여기서 게시하는 데이터셋은
+ * 방금 같은 코드로 정규화한 것(EA 도 정규화가 쓴다)과 표본, 빈 데이터셋뿐이다. 견주기는 데이터셋 전체를 다시 읽고 EA 를 처음부터 계산해 1배에서 힙이 바닥난다
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -9,7 +10,6 @@ import path from 'node:path'
 import { aggregatesOf, computeSnapshot, engineSha256, type ComputedSnapshot, type DatasetFiles } from '../engine/scripts/loader/engine.ts'
 import { composeDisplayText } from '../engine/scripts/displayText/compose.ts'
 import { loadCanonical, readCache } from '../engine/scripts/displayText/files.ts'
-import { effectiveAccessDrift, refreshEffectiveAccess } from '../engine/scripts/loader/fromCurrent.ts'
 import { bundleFromFiles, sameBundle } from '../engine/scripts/loader/kv.ts'
 import { bundleFromSnapshot, getHead, loadSnapshot, pruneSnapshots, setHead } from '../engine/scripts/loader/snapshot.ts'
 import type { SqlExecutor } from '../engine/scripts/loader/sql.ts'
@@ -29,15 +29,8 @@ function runtimeVersion(): string | null {
 
 export interface PublishResult { snapshotId: string; reused: boolean; findings: number; accessGaps: number; blast: number }
 
-export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; computeEa?: boolean; skipPrune?: boolean } = {}): Promise<PublishResult> {
+export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; skipPrune?: boolean } = {}): Promise<PublishResult> {
   const log = opts.log ?? (() => undefined)
-  if (opts.computeEa) {
-    const drift = effectiveAccessDrift(datasetDir)
-    if (drift) {
-      const ea = refreshEffectiveAccess(datasetDir)
-      log(`유효 권한(EA) 계산: ${ea.after}행 (${drift})`)
-    }
-  }
   const t0 = Date.now()
   const objectsFile = path.join(datasetDir, 'objects.json')
   // 빈 데이터셋인지만 본다. 큰 objects.json 을 여기서 파싱해 판정 내내 들고 있지 않게 작은 파일만 읽는다

@@ -1,7 +1,7 @@
 /**
- * import(normalizeAndPublishInProcess)가 정규화 직후 게시 전 EA 견주기(publishDataset 의 computeEa)를 건너뛰는 근거를 지키는 시험(#164, #177).
+ * import(normalizeAndPublishInProcess)가 정규화 직후 게시 전 EA 견주기를 하지 않는 근거를 지키는 시험(#164, #177).
  * 정규화가 쓰는 effective_access.json(products.ts buildProducts, writeProducts)은 게시 전 견주기(effectiveAccessDrift)가
- * 다시 계산한 결과와 같아야 한다. 정규화가 EA 를 쓰는 방식이 바뀌어 이것이 깨지면 건너뛰기도 다시 봐야 한다.
+ * 다시 계산한 결과와 같아야 한다. 정규화가 EA 를 쓰는 방식이 바뀌어 이것이 깨지면 publishDataset 에 견주기를 다시 넣을지 봐야 한다.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
