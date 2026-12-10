@@ -517,6 +517,14 @@ export function approvalsSha256(rows: ApprovalRow[]): string {
   return crypto.createHash('sha256').update(lines.join(',')).digest('hex')
 }
 
+/**
+ * EA 파일을 한 행씩 다시 읽는 함수. 결과(ComputedSnapshot)에 담겨 게시가 끝날 때까지 산다.
+ * computeSnapshot 안에서 만들면 V8 이 그 함수 문맥(그래프, 접근 엔진, 판정 그래프)을 같이 쥐므로 경로만 쥐게 밖에서 만든다
+ */
+function effectiveAccessReader(eaFile: string): (fn: (row: EffectiveAccessRow) => void) => void {
+  return fn => { streamEffectiveAccess(eaFile, fn) }
+}
+
 export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): ComputedSnapshot {
   // effective_access 는 행이 가장 커서(큰 환경에서 GB) 통째로 파싱해 들고 있지 않고 아래에서 한 번 흘려 읽는다
   const files = readDatasetFiles(dir, undefined, { skip: ['effective_access'] })
@@ -529,7 +537,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   const eaFile = path.join(dir, 'effective_access.json')
   const hasEa = fs.existsSync(eaFile)
   // 게시가 끝날 때까지 이 파일을 다시 연다. 그 사이 같은 폴더에 EA 를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋나니 쓰지 않는다
-  const forEachEa = (fn: (row: EffectiveAccessRow) => void) => { streamEffectiveAccess(eaFile, fn) }
+  const forEachEa = effectiveAccessReader(eaFile)
   let eaRows: EffectiveAccessRow[] = []
   if (hasEa) {
     const problems: string[] = []
