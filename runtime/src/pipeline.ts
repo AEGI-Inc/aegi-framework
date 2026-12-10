@@ -1231,7 +1231,7 @@ export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: strin
   log(`객체 ${c.objects}, 관계 ${c.relations}, 동일인 연결 ${c.links}, 증거 ${c.observations} (원본 기록 ${c.records})`)
 
   log(`${step + 1}/${total} 판정과 게시`)
-  // 이 데이터셋의 EA 는 방금 같은 코드로 정규화가 쓴 것이라 게시의 EA 편차 검사는 건너뛴다. 그 검사는 데이터셋 전체를 다시 읽고 EA 를 처음부터 다시 계산하므로 1배에서는 판정에 닿기 전에 힙이 바닥난다. 이미 있던 옛 데이터셋을 다시 게시할 때만 쓴다
+  // 이 데이터셋의 EA 는 방금 같은 코드로 정규화가 쓴 것이라 게시에서 다시 견주지 않는다(publish.ts 머리말, 근거 시험 test/importEaFresh.test.ts)
   const result = await publishDataset(local.exec, out, { name: `collected/${runId}`, log, skipPrune })
 
   // 기준별 판정은 수집 원본을 읽는다. 실패해도 그래프 게시는 그대로 둔다
