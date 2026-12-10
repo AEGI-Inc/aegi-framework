@@ -62,7 +62,7 @@ Vercel은 Adapters의 Vercel 카드에서 Team ID와 그 팀의 모든 프로젝
 - **화면에서**: Adapters의 「이 SaaS 수집 실행」을 누르세요.
 - **터미널에서**: `collect.cmd`(macOS, Linux는 `./collect.sh`)를 실행하세요.
 
-수집, 정규화, 판정, 게시가 이어서 돌고 그래프, Threat, Compliance가 채워진다. 수집은 읽기 전용 API만 부른다.
+수집, 정규화, 판정, 게시가 이어서 돌고 그래프, Threat, Compliance가 채워진다. 수집은 읽기 요청만 보낸다(받는 권한 범위에 쓰기가 포함된 것은 [saas-adapter-scopes.md](docs/saas-adapter-scopes.md)의 ✏️ 표시).
 
 먼저 화면을 둘러보려면 빈 그래프의 「샘플로 둘러보기」를 누르세요. 합성 샘플 회사(메일 도메인 `example.com`)가 올라온다.
 
