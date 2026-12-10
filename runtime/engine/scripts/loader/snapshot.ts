@@ -177,6 +177,15 @@ function objectSourceRows(objects: any[]): unknown[][] {
   return rows
 }
 
+/** snap_effective_access 행. computeSnapshot 은 행을 들고 있지 않아 파일을 다시 흘려 읽는다(같은 파일, 같은 JSON 이라 행이 같다) */
+function effectiveAccessRows(c: ComputedSnapshot): unknown[][] {
+  const out: unknown[][] = []
+  const add = (r: any) => { out.push([r.id, out.length, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]) }
+  if (c.forEachEffectiveAccessRow) c.forEachEffectiveAccessRow(add)
+  else for (const r of c.files.effective_access?.rows ?? []) add(r)
+  return out
+}
+
 export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRows> {
   const f = c.files
   const relKey = (r: any) => r.fixture_key ?? r.id
@@ -225,7 +234,7 @@ export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRo
     },
     snap_effective_access: {
       columns: ['id', 'ord', 'subject_key', 'target_key', 'level', 'paths_json', 'detail'],
-      rows: (f.effective_access?.rows ?? []).map((r, i) => [r.id, i, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]),
+      rows: effectiveAccessRows(c),
     },
     snap_blast_radius: {
       columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'],
