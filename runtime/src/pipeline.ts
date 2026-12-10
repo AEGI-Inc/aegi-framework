@@ -1206,6 +1206,18 @@ export async function importCollection(local: LocalDb, rawDir: string, runId: st
   return normalizeAndPublish(local, rawDir, run.run_id, log, 1)
 }
 
+/**
+ * 정규화를 돌리고 건수만 돌려준다. 정규화 결과(객체·관계 전체, EA 행)를 받는 await 를 이 함수 안에 가둔다.
+ * 부른 쪽 async 함수에서 바로 await 하면 V8 이 멈춘 함수의 레지스터에 결과를 남겨 다음 await(판정·게시) 내내 쥔다(1배에서 약 3.5GB)
+ */
+export async function normalizeCounts(
+  options: Parameters<typeof normalizeProfiles>[0],
+  run: (o: Parameters<typeof normalizeProfiles>[0]) => Promise<{ report: { counts: Record<string, number> } }> = normalizeProfiles,
+): Promise<Record<string, number>> {
+  const { report } = await run(options)
+  return report.counts
+}
+
 export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: string, runId: string, log: Log, step: number, skipPrune = false): Promise<PublishResult> {
   const total = step + 1
   log(`${step}/${total} 정규화 (run ${runId})`)
@@ -1214,7 +1226,8 @@ export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: strin
   // 엔진 정규화(IM Profile)를 같은 프로세스에서 부른다. CLI(npm run normalize)와 같은 옵션 검사를 거친다
   const options = parseOptions(['--raw', rawDir, '--run', runId, '--out', out, '--model', IM_MODEL_DIR])
   // 정규화 결과(files)는 객체·관계 전체라 받지 않고 건수만 남긴다. 판정은 데이터셋 파일을 다시 읽는다(같은 프로세스에서 메모리를 두 벌 쓰지 않게)
-  const c = (await normalizeProfiles(options)).report.counts
+  // 결과를 받는 await 는 normalizeCounts 안에 가둔다. 여기서 바로 await 하면 V8 이 이 함수의 레지스터에 결과를 남겨 판정·게시 내내 쥔다
+  const c = await normalizeCounts(options)
   log(`객체 ${c.objects}, 관계 ${c.relations}, 동일인 연결 ${c.links}, 증거 ${c.observations} (원본 기록 ${c.records})`)
 
   log(`${step + 1}/${total} 판정과 게시`)
