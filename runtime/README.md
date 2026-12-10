@@ -55,7 +55,7 @@ SaaS별로 필요한 권한과 발급 방법은 다음 문서에 있다.
 - [docs/saas-permission-api-list.md](docs/saas-permission-api-list.md)
 - [docs/saas-adapter-guide.html](docs/saas-adapter-guide.html): 브라우저로 여세요.
 
-Vercel은 Adapters의 Vercel 카드에서 Team ID와 그 팀 범위의 Access Token을 등록합니다. 환경변수 이름은 VERCEL_TEAM_ID와 VERCEL_ACCESS_TOKEN입니다. 프로젝트, 배포, 도메인, 권한과 연동 설정을 읽고 배포 생성 URL의 공개 가능성을 표시합니다. Vercel 감사 로그와 전용 위협 판정은 지원 범위 밖입니다. [Vercel Access Token 안내](https://vercel.com/docs/accounts/access-tokens)
+Vercel은 Adapters의 Vercel 카드에서 Team ID와 그 팀의 모든 프로젝트로 범위를 제한한 Access Token을 등록합니다. 토큰을 만들 때 만료일을 지정하세요. 팀 범위 토큰에는 해당 팀에 대한 쓰기 권한이 있을 수 있으며, AEGI 수집기는 조회 요청(GET)만 보냅니다. 조회 가능한 항목은 Vercel 플랜과 계정 역할에 따라 달라집니다. 환경변수 이름은 VERCEL_TEAM_ID와 VERCEL_ACCESS_TOKEN입니다. 프로젝트, 배포, 도메인, 권한과 연동 설정을 읽고 배포 생성 URL의 공개 가능성을 표시합니다. Vercel 감사 로그와 전용 위협 판정은 지원 범위 밖입니다. [Vercel Access Token 안내](https://vercel.com/docs/accounts/access-tokens)
 
 ### 4. 수집
 
