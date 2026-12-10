@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { buildGraphStoreV2 } from '../../../../src/data/datasetStore'
+import { buildEvidenceStore, buildGraphStoreV2 } from '../../../../src/data/datasetStore'
+import { EdgeIndex } from '../../../../src/detection/v2/engine/edges'
 import { linkPairCounts } from '../../../../src/detection/v2/effectiveAccess/common'
 import { lineageFromDataset } from '../../../../src/lineage/build'
 import { cutActionsSummary, loadCutActions } from '../../../cutActions/shadow'
@@ -13,9 +14,15 @@ import type { DatasetFiles } from '../../../loader/engine'
 import { jsonChunks, writeJson } from './json-stream.mjs'
 
 export function buildProducts(files: DatasetFiles, raw: RawSet) {
-  // EA 는 게시, 검증과 같은 함수 하나로 만든다(형식 검사, 계산 시각까지). 바인딩은 쓰지 않는다
-  const effectiveAccess = datasetEffectiveAccess(files)
-  const lineage = lineageFromDataset(files)
+  // 그래프, 증거, 간선 색인은 한 번만 만들어 계보와 EA 가 나눠 쓴다(색인은 읽기만 한다). 계보를 먼저 만들어 EA 행이 쌓이기 전에 끝낸다
+  const { lineage, effectiveAccess } = (() => {
+    const graph = buildGraphStoreV2(files.objects, files.relations, files.links)
+    const evidenceStore = buildEvidenceStore(files.observations, files.evidence_links)
+    const index = new EdgeIndex(graph, evidenceStore)
+    const lineage = lineageFromDataset(files, index)
+    // EA 는 게시, 검증과 같은 함수 하나로 만든다(형식 검사, 계산 시각까지). 바인딩은 쓰지 않는다
+    return { lineage, effectiveAccess: datasetEffectiveAccess(files, { graph, evidenceStore, index }) }
+  })()
   const lineageProblems = validateLineageEvents(lineage.events)
   if (lineageProblems.length) throw new Error(`Lineage validation failed: ${lineageProblems.length}`)
   const hash = crypto.createHash('sha256')

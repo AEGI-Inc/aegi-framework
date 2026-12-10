@@ -532,6 +532,11 @@ export class Index {
     return m ? get(m, t) : this.direct(identity).reachAt(t)
   }
   private readonly foreignCache = new Map<string, Set<string>>()
+  /** 신원 권한 표와 다른 SaaS 만 닿는 대상 집합을 놓는다. 판정이 끝나면 더 안 쓴다. 나중에 물으면 같은 값을 다시 센다 */
+  releaseGrants(): void {
+    this.grantCache.clear()
+    this.foreignCache.clear()
+  }
   /**
    * 신원과 다른 SaaS 의 주체가 받은 권한으로만 닿는 대상(다른 SaaS 그룹, 주체에 소속돼 닿은 것). 신원 자신이나 같은 SaaS 주체가 받은 권한으로도
    * 닿으면 넣지 않는다. 신원이 다른 SaaS 대상에 직접 받은 권한(벤더가 적어 준 자격증명의 대상 등)도 넣지 않는다. 신원의 SaaS 를 모르면 비어 있다
@@ -655,6 +660,8 @@ export interface JudgeOptions {
   persons?: Set<string>
   keepAll?: boolean
   callers?: Map<string, Set<string>>
+  /** 시험용. 파생 서명이 같은 사람도 사람마다 따로 푼다. 같이 풀었을 때와 결과가 같은지 볼 때 쓴다 */
+  soloPersons?: boolean
   /** 시험용. 노드와 간선을 정렬하지 않고 받은 차례로 본다. 파생 계산 자체가 계산 차례와 상관없는지 볼 때 쓴다 */
   keepOrder?: boolean
   /**
@@ -807,6 +814,8 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
   const excluded: JudgedThreat[] = []
   /** 대상이 든 묶음의 판정. Access Gap 원천을 물을 때 그 묶음에 묻는다 */
   const compOf = new Map<string, JudgeResult>()
+  /** 관리자 신뢰 확인에 쓰는 값만 묶음마다 모은다. 확인 함수가 묶음 판정 전체를 붙잡지 않게 한다 */
+  const trustAll = new Map<string, readonly ReadonlySet<string>[]>()
   const comps: JudgeResult[] = []
   /** 사람이 없는 묶음. 판정할 위협은 없지만 자동화의 파생 접근은 묻는다(사건 기록 대조). 물을 때 색인을 한 번 만든다 */
   const autoOnly = new Map<string, JudgeGraph>()
@@ -824,6 +833,7 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     for (const [a, qs] of r.callers) callers.set(a, qs)
     for (const t of r.excluded) excluded.push(t)
     for (const k of Object.keys(part.nodes)) compOf.set(k, r)
+    for (const [k, v] of trustBy.get(r.trusted) ?? []) trustAll.set(k, v)
   }
   // 파생 계산 차례와 상관없게 사람, 대상, 유형, 확실성 순으로 둔다(게시 위협 순서가 이 순서를 따른다)
   const key = (t: JudgedThreat) => `${t.person}\u0001${t.target}\u0001${t.types.join('+')}\u0001${t.certainty}`
@@ -845,9 +855,14 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     },
     accessV2: () => detachedAccessV2(comps.map(r => r.accessV2Part!())),
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
-    trusted: (a, at) => compOf.get(a)?.trusted(a, at) ?? false,
+    trusted: trustCheckOf(trustAll),
   }
 }
+
+/** 관리자 신뢰 확인. 계정마다 그 사람이 관리하는 테넌트 범위(대상 집합)만 쥔다 */
+const trustCheckOf = (by: ReadonlyMap<string, readonly ReadonlySet<string>[]>): TrustCheck => (a, at) => !!by.get(a)?.some(s => s.has(at))
+/** 판정 결과의 확인 함수 → 그 함수가 쥔 계정별 범위. 바깥 판정이 묶음 결과를 쥐지 않고 값만 모은다 */
+const trustBy = new WeakMap<TrustCheck, ReadonlyMap<string, readonly ReadonlySet<string>[]>>()
 
 function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const ix = new Index(g, opts.directFrom)
@@ -948,7 +963,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const unknownD = (p: string, t: string) => !!DP.get(p)?.unknownAt(t) || !!everyone?.unknownAt(t)
 
   // 파생 접근(derived.ts): 사람마다 파생 수준, 판정 이유와 연동 지점, 호출자
-  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers })
+  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers, solo: opts.soloPersons })
 
   const accountBoundary = (k: string): Boundary => {
     const nd = node(k)!
@@ -1965,12 +1980,30 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     return { holders, members, exceptions, accounts }
   }
   const accessV2 = (): AccessV2Rows => detachedAccessV2([accessV2Part()])
+  // 신원 권한 표는 판정이 끝나면 놓는다(규모가 크면 신원마다 한 벌씩 쌓인다). 조치 지점 확인은 이 색인의 표를 나눠 쓰므로 그때는 놓지 않는다
+  if (!opts.directFrom) ix.releaseGrants()
   // 조치의 관리자 신뢰도 판정과 같은 규칙: 계정의 사람이 그 대상의 테넌트(같은 SaaS)를 관리할 때만. 같은 SaaS 의 다른 테넌트(다른 GCP 프로젝트) 권한은 조치 대상
-  const judged = new Set(PJ)
-  const trustedAt: TrustCheck = (a, at) => {
-    const p = rep.get(a)
-    return !!p && judged.has(p) && trusted(p, at)
+  // 판정하는 사람마다 관리하는 테넌트 안 대상(같은 SaaS)을 미리 모은다. 결과가 직접 권한 표, 파생 표 같은 판정 중간 값을 붙잡지 않는다
+  const trustScope = new Map<string, Set<string>>()
+  const scopeOfTenant = (a: string): Set<string> => {
+    let sc = trustScope.get(a)
+    if (!sc) {
+      sc = new Set(tenantDesc(a))
+      for (const m of membersOf(a)) if (node(m)?.provider === node(a)?.provider) sc.add(m)
+      trustScope.set(a, sc)
+    }
+    return sc
   }
+  const trustByAccount = new Map<string, Set<string>[]>()
+  for (const p of PJ) {
+    if (p === EVERYONE || boundary(p) !== 'in') continue
+    const ts = adminTenants(p)
+    if (!ts.length) continue
+    const scopes = ts.map(scopeOfTenant)
+    for (const k of accountsOf(p)) trustByAccount.set(k, scopes)
+  }
+  const trustedAt = trustCheckOf(trustByAccount)
+  trustBy.set(trustedAt, trustByAccount)
   return { threats: out, trace: [...traces.values()], callers, excluded, holders, holderAccounts, reach, derivedAt, access, accessV2, accessV2Part, accountsOf, trusted: trustedAt }
 }
 

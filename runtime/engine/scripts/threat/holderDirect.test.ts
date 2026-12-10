@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Index, judge, type JudgeGraph } from '../../src/detection/threat/judge'
-import { MatCache, accOf, eachSureWriter, sizeBelow } from '../../src/detection/threat/holderDirect'
+import { MatCache, accOf, eachSureWriter, levelOf, liveIn, sizeBelow } from '../../src/detection/threat/holderDirect'
 import { READ, grantUnsure, reachedGrants, spreadOf, type GrantView } from '../../src/detection/v2/engine/directAccess'
 import { Z, acc, get, mn, mx, type Acc, type AccMap } from '../../src/detection/threat/access'
 
@@ -308,5 +308,39 @@ test('수준 쌍은 같은 값이면 얼린 한 배열을 같이 쓴다. mx, mn,
   for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++) {
     assert.deepEqual(mx(acc(a, b), acc(c, d)).slice(), [Math.max(a, c), Math.max(b, d)])
     assert.deepEqual(mn(acc(a, b), acc(c, d)).slice(), [Math.min(a, c), Math.min(b, d)])
+  }
+})
+
+test('처음 볼 live 대상(liveIn), 항목 수 미만이면 대상(keysBelow), 대상 하나 값(levelOf)은 표를 펴서 센 것과 같다', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const { g, people } = randomGraph(seed, seed % 2 === 0)
+    const nodes = Object.keys(g.nodes)
+    let a = seed * 7919
+    const r = () => { a = (Math.imul(a, 1103515245) + 12345) >>> 0; return a / 4294967296 }
+    for (const [p, accounts] of Object.entries(people)) {
+      const key = `person~${p}`
+      const ref = new Index(g).direct(key, accounts).build()
+      for (let k = 0; k < 4; k++) {
+        // live 는 노드의 일부(순서는 무작위). 표보다 작을 때, 클 때 모두 나온다
+        const live = new Set(nodes.filter(() => r() < (k === 0 ? 0.1 : k === 1 ? 0.4 : k === 2 ? 0.8 : 1)).sort(() => r() - 0.5))
+        const want = ref.size < live.size ? [...ref.keys()].filter(x => live.has(x)) : [...live].filter(x => ref.has(x))
+        // 표를 편 뒤, 안 편 새 색인에서 물은 것 둘 다
+        const d = new Index(g).direct(key, accounts)
+        assert.deepEqual(liveIn(d.sure, live), want, `seed ${seed} ${p} live ${k} 표 전`)
+        assert.deepEqual(liveIn(ref, live), want, `seed ${seed} ${p} live ${k} Map`)
+        d.table()
+        assert.deepEqual(liveIn(d.sure, live), want, `seed ${seed} ${p} live ${k} 표 뒤`)
+      }
+      for (let n = 0; n <= ref.size + 2; n++) {
+        const cold = new Index(g).direct(key, accounts)
+        assert.deepEqual(cold.keysBelow(n), ref.size < n ? [...ref.keys()] : undefined, `seed ${seed} ${p} keysBelow ${n}`)
+      }
+      // 대상 하나씩 여러 번 물어 표를 펴게 돼도(비용 기준) 같은 값. 표를 안 펴는 읽기도 같다
+      const cold = new Index(g).direct(key, accounts)
+      for (let round = 0; round < 3; round++) for (const t of nodes) {
+        assert.deepEqual(cold.sure.get(t)?.slice(), ref.get(t)?.slice(), `seed ${seed} ${p} levelAt ${t}`)
+        assert.deepEqual(levelOf(new Index(g).direct(key, accounts).sure, t).slice(), get(ref, t).slice(), `seed ${seed} ${p} levelOf ${t}`)
+      }
+    }
   }
 })
