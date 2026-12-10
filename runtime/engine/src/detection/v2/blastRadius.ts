@@ -583,6 +583,18 @@ function contentSteps(graph: GraphStoreV2, containerKey: string): ContentStep[] 
   return steps
 }
 
+/** 컨테이너 걷기 결과에서 대상 키 → 차례. 걷기는 대상마다 한 번만 지나니(seen) 대상이 겹치지 않는다. 노드 상한이 찬 뒤에만 만든다 */
+const contentStepIndexCache = new WeakMap<ContentStep[], Map<string, number>>()
+function contentStepIndex(steps: ContentStep[]): Map<string, number> {
+  let index = contentStepIndexCache.get(steps)
+  if (!index) {
+    index = new Map()
+    for (let i = 0; i < steps.length; i++) index.set(steps[i].to, i)
+    contentStepIndexCache.set(steps, index)
+  }
+  return index
+}
+
 const isTenant = (obj: FixtureObject | undefined) => !!obj?.canonical.interfaces.includes('Tenant')
 
 function tenantOf(obj: FixtureObject): string | undefined {
@@ -997,9 +1009,28 @@ export function computeBlastRadius(credKey: string, mode: BlastMode, input: Blas
     const prev = expandedContents.get(containerKey)
     if (prev && !better({ certainty, level, depth }, prev)) return
     expandedContents.set(containerKey, { certainty, level, depth })
-    for (const step of contentSteps(graph, containerKey)) {
-      if (settled(step.to, certainty, level, depth + step.offset, false)) continue
+    const steps = contentSteps(graph, containerKey)
+    const visit = (step: ContentStep) => {
+      if (settled(step.to, certainty, level, depth + step.offset, false)) return
       reach({ from: step.from, to: step.to, kind: 'contains', certainty, level, relationKeys: [step.relationKey, viaRelation] }, depth + step.offset, false)
+    }
+    for (let i = 0; i < steps.length; i++) {
+      if (nodes.size >= maxNodes) {
+        // 노드 상한이 차면 새 노드는 더 생기지 않는다(노드는 지우지 않는다). 남은 걷기를 끝까지 돌지 않고,
+        // 이미 닿은 노드로 가는 단계만 걷기 차례대로 본다(더 나은 경로로 바뀔 수 있다).
+        // 닿지 않은 대상이 하나라도 남았으면 settled 가 하던 대로 잘림만 표시한다(걷기 대상은 모두 그래프에 있는 객체다)
+        const index = contentStepIndex(steps)
+        const rest: number[] = []
+        for (const key of nodes.keys()) {
+          const at = index.get(key)
+          if (at !== undefined && at >= i) rest.push(at)
+        }
+        if (rest.length < steps.length - i) truncated = true
+        rest.sort((a, b) => a - b)
+        for (const at of rest) visit(steps[at])
+        return
+      }
+      visit(steps[i])
     }
   }
 
