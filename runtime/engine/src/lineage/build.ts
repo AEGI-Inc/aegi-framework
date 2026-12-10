@@ -8,8 +8,7 @@
  * - 정규화 단계(scripts/lineage)가 돌려 데이터셋 폴더의 lineage_events.json 에 쓴다. 화면은 계산하지 않고 읽기만 한다.
  */
 import { buildEvidenceStore, buildGraphStoreV2 } from '../data/datasetStore'
-import { runAccessEngine } from '../detection/v2/engine'
-import { OBS_PREFIX } from '../detection/v2/engine/edges'
+import { EdgeIndex, OBS_PREFIX } from '../detection/v2/engine/edges'
 import type { Edge } from '../detection/v2/engine/types'
 import type { EvidenceObservation, FindingEvidenceLink } from '../model/evidence'
 import type { FixtureObject } from '../model/object'
@@ -479,7 +478,10 @@ export function buildLineage(input: LineageInput): LineageFile {
   }
 }
 
-/** 데이터셋 파일 그대로 받아 엔진을 돌리고 계보를 만든다 */
+/**
+ * 데이터셋 파일 그대로 받아 간선 색인을 만들고 계보를 만든다. 같은 파일로 이미 만든 간선 색인(ix)을 주면 다시 만들지 않는다.
+ * 색인은 읽기만 한다(범용 접근 엔진 AccessEngine 이 만드는 색인과 같은 인자라 같다)
+ */
 export function lineageFromDataset(raw: {
   manifest: { environment_id?: string; created_at?: string | null }
   objects: FixtureObject[]
@@ -487,15 +489,13 @@ export function lineageFromDataset(raw: {
   links: Parameters<typeof buildGraphStoreV2>[2]
   observations: EvidenceObservation[]
   evidence_links: FindingEvidenceLink[]
-}): LineageFile {
-  const graph = buildGraphStoreV2(raw.objects, raw.relations, raw.links)
-  const evidence = buildEvidenceStore(raw.observations, raw.evidence_links)
-  const { engine } = runAccessEngine({ graph, evidence })
+}, ix?: EdgeIndex): LineageFile {
+  const index = ix ?? new EdgeIndex(buildGraphStoreV2(raw.objects, raw.relations, raw.links), buildEvidenceStore(raw.observations, raw.evidence_links), { coverage: undefined, overrides: undefined })
   return buildLineage({
     objects: raw.objects,
     observations: raw.observations,
     evidenceLinks: raw.evidence_links,
-    edges: engine.ix.edges.values(),
+    edges: index.edges.values(),
     environment: raw.manifest.environment_id ?? 'aegi',
     createdAt: raw.manifest.created_at ?? null,
   })

@@ -199,6 +199,8 @@ function checkQuestion(rule: AccessRule, q: AccessQuestion): void {
 class Executor {
   private readonly objects: Record<string, MatchObject> = {}
   private readonly relations: MatchRelation[] = []
+  /** 관계 행마다 홉 객체를 하나만 만들어 행끼리 나눠 쓴다(같은 그룹 부여가 멤버 수만큼 행에 든다). 행은 홉을 고치지 않는다 */
+  private readonly viaOf = new Map<string, ReturnType<typeof relationVia>>()
   private readonly unknowns = new Set<string>()
   /** 조건식 in_table 이 보는 사전 표 (providers.yaml. 관계 갈래 contained_in.gws_project 가 container_bound_automations 를 본다) */
   private readonly tables: Record<string, Array<Record<string, any>>> = {
@@ -215,6 +217,12 @@ class Executor {
       this.objects[k] = { k, p: c.provider, t: c.object_type, i: [...c.interfaces], props: c.properties, ids: c.identifiers as Record<string, unknown>, judged: (c.judged ?? {}) as Record<string, unknown>, profile: { ...meta.model_v1?.profile_constants, ...meta.im_profile?.profile_constants }, meta }
     }
     for (const r of graph.relationsByType.values()) for (const rel of r) this.relations.push({ rt: rel.relationType, s: rel.sourceKey, d: rel.targetKey, role: roleMatchKey(rel), props: rel.properties })
+  }
+
+  private relationViaOnce(rel: ResolvedRelation): ReturnType<typeof relationVia> {
+    let v = this.viaOf.get(rel.relationKey)
+    if (!v) this.viaOf.set(rel.relationKey, v = relationVia(rel, this.graph))
+    return v
   }
 
   report(): string[] {
@@ -445,6 +453,8 @@ class Executor {
 
   run(rule: AccessRule, rowCtx: RowContext, q?: AccessQuestion): EffectiveAccessRow[] {
     const rows: EffectiveAccessRow[] = []
+    // 질문이 없으면 행마다 같은 질문 표시를 하나만 만들어 나눠 쓴다
+    const ownAsked = { rule_id: 'ACCESS_RULES', check_id: rule.id }
     for (const b of this.bind(rule, q)) {
       const distinct = (rule.distinct ?? []).map((v: string) => b.objs[v.slice(1)]).filter((k: string | undefined) => k !== undefined)
       if (new Set(distinct).size !== distinct.length) continue
@@ -461,7 +471,7 @@ class Executor {
           continue
         }
         at[s.name] = via.length
-        if (s.kind === 'relation') via.push(relationVia(b.hops[s.name].rel, this.graph))
+        if (s.kind === 'relation') via.push(this.relationViaOnce(b.hops[s.name].rel))
         else for (const v of b.links[s.name]) via.push(v)
       }
       const index = (h: string) => at[h]
@@ -510,7 +520,7 @@ class Executor {
         if (!line) return []
         return [{ type: String(line.props?.holder_type ?? ''), grant: line.k, permission: String(line.props?.permission ?? ''), evidence: `규칙 ${rule.id} 의 줄 ${name}` }]
       })
-      const askedBy = q?.askedBy ?? { rule_id: 'ACCESS_RULES', check_id: rule.id }
+      const askedBy = q?.askedBy ?? ownAsked
       const capability = Object.values(b.hops).find(h => h.capability)?.capability
       rows.push(makeRow({ rule: rule.id as never, effect_query: query, source, target, level: uncertain ? 'indeterminate' : cross ? 'computed_cross' : 'computed', via, cut, undecomposed, asked_by: askedBy, holders, capability }, rowCtx))
     }
