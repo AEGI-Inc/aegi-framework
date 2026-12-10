@@ -8,8 +8,8 @@ import { computeBlastRadius, listCredentials, type BlastMode } from './blastRadi
 const MODES: BlastMode[] = ['token', 'account']
 const key = (type: string, id: string) => `im:gws:${type}:${id}`
 
-/** gws 사람 USERS 명이 모두 한 폴더의 쓰기 역할과 drive 토큰을 가진다. 폴더 아래 하위 폴더 3개에 파일이 FILES 개씩 있다 */
-function folderGraph(USERS: number, FILES: number) {
+/** gws 사람 USERS 명이 모두 한 폴더의 쓰기 역할과 drive 토큰을 가진다. 폴더 아래 하위 폴더 3개에 파일이 FILES 개씩 있다. readerOn 을 주면 그 파일에 읽기 역할도 직접 가진다 */
+function folderGraph(USERS: number, FILES: number, readerOn?: string) {
   const objects: unknown[] = []
   const relations: unknown[] = []
   let relN = 0
@@ -49,6 +49,8 @@ function folderGraph(USERS: number, FILES: number) {
   }
   for (let u = 0; u < USERS; u++) {
     const user = obj('User', `u${u}`, ['Principal'], { status: 'ACTIVE' }, { principal_kind: 'human' }, tenant)
+    // 읽기 역할을 먼저 둔다(폴더 쓰기 역할이 먼저 펼쳐지면 그 사이 상한이 차서 이 파일에 닿지 못한다)
+    if (readerOn) rel('has_role_on', user, key('File', readerOn), 'reader')
     rel('has_role_on', user, root, 'writer')
     const token = obj('OAuthToken', `t${u}`, ['Credential'], { status: 'ACTIVE', scopes: ['https://www.googleapis.com/auth/drive'] })
     rel('authenticates_with', user, token)
@@ -76,4 +78,20 @@ test('노드 상한이 찬 뒤에는 폴더 아래 남은 파일을 하나씩 �
   assert.ok(contains > 0, '폴더 아래 경로를 실제로 탄다')
   // 고치기 전에는 결과마다 남은 파일 수(약 6,000)만큼 물었다(6명 × 2모드 = 약 7만 번)
   assert.ok(asks < USERS * MODES.length * MAX, `상한이 찬 뒤에도 남은 파일을 확인했다: ${asks}번`)
+})
+
+test('노드 상한이 찬 뒤에도 이미 닿은 파일은 폴더 아래 경로로 더 높은 수준이 된다: 남은 단계가 닿은 노드보다 많을 때', () => {
+  // 마지막 하위 폴더의 마지막 파일에 읽기 역할로 먼저 닿는다. 폴더 쓰기 역할로 내려가다 상한이 차도, 남은 단계(약 6,000)를 훑는 대신
+  // 닿은 노드(MAX 개)를 훑어 그 파일로 가는 단계를 찾아 쓰기로 올린다
+  const late = 's2f1999'
+  const graph = folderGraph(1, 2000, late)
+  const [cred] = listCredentials(graph)
+  for (const mode of MODES) {
+    const r = computeBlastRadius(cred.fixture_key, mode, { graph, maxNodes: 50 })
+    assert.ok(r.notes.some(n => n.code === 'truncated'), '잘림 안내가 있어야 한다')
+    const node = r.nodes.find(n => n.key === key('File', late))
+    assert.ok(node, `${mode}: 읽기 역할로 닿은 파일이 노드에 있어야 한다`)
+    assert.equal(node.level, 'write', `${mode}: 폴더 쓰기 역할이 내려와 쓰기가 되어야 한다`)
+    assert.ok(r.hops.some(h => h.kind === 'contains' && h.to === key('File', late)), `${mode}: 폴더 아래 경로(contains)가 있어야 한다`)
+  }
 })
