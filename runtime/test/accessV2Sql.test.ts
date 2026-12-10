@@ -186,3 +186,72 @@ test('화면 저장소(accessTableStore): 로컬 개발 모양은 동기로, 게
     local.close()
   }
 })
+
+test('서버 API: snapshot= 이 다르면 409 snapshot_changed, 같거나 없으면 200 (POST targets 는 쿼리나 본문)', async () => {
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const { id } = await publish(local, randomGraph(5))
+    await setHead(local.exec, id, 'test', undefined, null)
+    const env = envOf(local)
+    const call = async (path: string, init?: Parameters<typeof req>[1]) => handleMeasured(await req(path, init), env, { now: NOW })
+    const body = { keys: ['x'] }
+    for (const path of ['/api/measured/access/person?key=x', '/api/measured/access/target?key=x', '/api/measured/access/accounts']) {
+      const sep = path.includes('?') ? '&' : '?'
+      assert.equal((await call(`${path}${sep}snapshot=old`)).status, 409, path)
+      assert.equal((await (await call(`${path}${sep}snapshot=old`)).json() as { error: string }).error, 'snapshot_changed')
+      assert.equal((await call(`${path}${sep}snapshot=${id}`)).status, 200, path)
+      assert.equal((await call(path)).status, 200, path)
+    }
+    assert.equal((await call('/api/measured/access/targets?snapshot=old', { method: 'POST', body })).status, 409)
+    assert.equal((await call('/api/measured/access/targets', { method: 'POST', body: { ...body, snapshot: 'old' } })).status, 409)
+    assert.equal((await call(`/api/measured/access/targets?snapshot=${id}`, { method: 'POST', body })).status, 200)
+    assert.equal((await call('/api/measured/access/targets', { method: 'POST', body: { ...body, snapshot: id } })).status, 200)
+    assert.equal((await call('/api/measured/access/targets', { method: 'POST', body })).status, 200)
+  } finally {
+    local.close()
+  }
+})
+
+test('화면 저장소: 번들의 snapshot id 를 접근 API 에 붙이고, 409 면 snapshot_changed 로 던진다', async () => {
+  const { accessRows, setAccessTable, settleAccess } = await import('../dashboard/src/data/accessTableStore.ts')
+  const realFetch = globalThis.fetch
+  const urls: string[] = []
+  let status = 200
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    urls.push(String(input))
+    if (status !== 200) return new Response('{}', { status })
+    return new Response(JSON.stringify({ targets: { t1: { total: 1, rows: [{ person: 'p' }] } } }), { status: 200 })
+  }) as typeof fetch
+  try {
+    setAccessTable({ version: 2 }, 'snap-1')
+    await settleAccess(() => accessRows('t1'))
+    assert.ok(urls[0].includes('snapshot=snap-1'), urls[0])
+    status = 409
+    setAccessTable({ version: 2 }, 'snap-1')
+    await assert.rejects(settleAccess(() => accessRows('t1')), /snapshot_changed/)
+  } finally {
+    globalThis.fetch = realFetch
+    setAccessTable(undefined)
+  }
+})
+
+test('settleAccess: 한 번 계산에 읽은 줄이 CACHE_MAX 를 넘어도 빠지지 않는다(대상 401, 1000개). 끝나면 밀어내기 규칙으로 돌아간다', async () => {
+  const { accessRows, setAccessTable, settleAccess } = await import('../dashboard/src/data/accessTableStore.ts')
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { keys } = JSON.parse(String(init?.body)) as { keys: string[] }
+    return new Response(JSON.stringify({ targets: Object.fromEntries(keys.map(k => [k, { total: 1, rows: [{ person: `p-${k}` }] }])) }), { status: 200 })
+  }) as typeof fetch
+  try {
+    for (const count of [401, 1000]) {
+      setAccessTable({ version: 2 }, 's')
+      const keys = Array.from({ length: count }, (_, i) => `t${i}`)
+      const got = await settleAccess(() => keys.map(k => accessRows(k).length))
+      assert.equal(got.filter(n => n === 1).length, count, `${count}개`)
+    }
+  } finally {
+    globalThis.fetch = realFetch
+    setAccessTable(undefined)
+  }
+})

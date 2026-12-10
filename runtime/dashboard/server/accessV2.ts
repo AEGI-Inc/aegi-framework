@@ -7,6 +7,8 @@
  *   GET  access/target?key=&offset=&limit=   대상에 닿는 사람 줄. 사람 키 순
  *   POST access/targets {keys, limit?}       대상 여럿의 첫 쪽을 한 번에
  *   GET  access/accounts[?key=]              계정이 둘 이상인 사람의 계정(key 가 없으면 전부)
+ *
+ * snapshot=(POST targets 는 쿼리나 본문 snapshot)이 지금 머리 스냅샷과 다르면 409 snapshot_changed(view/object, view/part 와 같다). 없으면 지금 스냅샷
  */
 import { accessSourceOf } from './accessV2Source'
 import { personAccess, targetAccess, type AccessRow } from '../../engine/src/detection/threat/accessV2.ts'
@@ -46,6 +48,8 @@ const keyOf = (v: unknown): string | null => (typeof v === 'string' && v.length 
 export async function handleAccess(request: Request, url: URL, subPath: string, db: D1Like, json: Json): Promise<Response> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return json(404, { error: 'not_published' })
+  const expected = url.searchParams.get('snapshot')
+  if (expected && expected !== snapshotId) return json(409, { error: 'snapshot_changed' })
   const src = accessSourceOf(db, snapshotId)
   if (subPath === 'accounts') {
     const key = url.searchParams.get('key')
@@ -64,8 +68,9 @@ export async function handleAccess(request: Request, url: URL, subPath: string, 
     return json(200, { snapshot_id: snapshotId, key, total: all.length, offset, items: all.slice(offset, offset + limit) })
   }
   if (subPath === 'targets') {
-    let body: { keys?: unknown; limit?: unknown }
+    let body: { keys?: unknown; limit?: unknown; snapshot?: unknown }
     try { body = (await request.json()) as typeof body } catch { return json(400, { error: 'bad_request' }) }
+    if (typeof body.snapshot === 'string' && body.snapshot && body.snapshot !== snapshotId) return json(409, { error: 'snapshot_changed' })
     const keys = Array.isArray(body.keys) ? [...new Set(body.keys.map(keyOf))] : null
     if (!keys || keys.length > MAX_KEYS || keys.some(k => k === null)) return json(400, { error: 'bad_request' })
     const limit = typeof body.limit === 'number' && body.limit > 0 ? Math.min(Math.floor(body.limit), MAX_LIMIT) : DEFAULT_LIMIT
