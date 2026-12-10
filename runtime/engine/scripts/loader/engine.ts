@@ -561,7 +561,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 침입 탐지: 감사 로그를 수집한 SaaS(수집 범위에 그 호출이 있고 비지 않음)
   judgeGraph.logged = auditLogged(files.coverage)
   // 판정 결과는 Access Gap 원천(holders, reach)과 사건 기록 대조의 파생 접근을 물을 때 쓰려고 파생 표를 붙잡는다.
-  // 판정 결과(judged)는 접근 표 v2 를 흘려 게시하는 loadSnapshot 이 끝날 때까지 쥔다(accessV2 가 줄을 그때그때 만든다). 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
+  // 접근 표 v2 의 조각(보유 주체 표, 소속 줄, 예외 줄)은 판정 직후 판정 상태에서 떼어 내므로 판정 결과(judged)는 놓아 준다. 보유 주체 줄은 그 표에서 게시할 때 그때그때 만든다. 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
   // 조치 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
   // 피해 범위의 위임 쓰기는 판정 그래프(앱의 다른 SaaS 실행 신원)에서 읽는다
   const delegated = delegatedWrites(judgeGraph)

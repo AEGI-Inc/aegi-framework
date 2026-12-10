@@ -2,6 +2,8 @@
 // v1 접근 표(accessTable.ts)를 기준으로, v2(보유 주체 줄 + 소속 줄 + 예외 줄)를 풀어 모든 사람과 모든 대상의 줄이 순서까지 같은지 본다
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { judge, type JudgeGraph } from '../../src/detection/threat/judge.ts'
 import { accessV2File, memorySource } from '../../src/detection/threat/accessV2.ts'
 import { S, cases, compareAccess, judgeGraph, randomGraph, res } from './accessV2Compare.ts'
@@ -39,4 +41,31 @@ test('v2 줄은 보유 주체로 묶여 사람 줄보다 적다: 같은 그룹 �
   assert.deepEqual([...rows.holders()].map(h => [h.holder, h.target, h.direct, h.directSure]), [['grp', 'doc', [1, 2], [1, 2]]])
   assert.deepEqual([...rows.members()].map(m => [m.person, m.ord, m.account, m.holder]), [['a', 0, 'a', 'grp'], ['b', 0, 'b', 'grp']])
   assert.equal([...rows.exceptions()].length, 0)
+})
+
+test('v2 줄은 판정 상태를 붙잡지 않는다: accessV2() 반환값만 남기면 판정 입력 그래프와 판정 결과가 회수된다', async () => {
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc') as () => void
+  const build = (seed: number) => {
+    const graph = randomGraph(seed)
+    const judged = judge(graph)
+    const rows = judged.accessV2()
+    const snap = (r: typeof rows) => ({ holders: [...r.holders()], members: [...r.members()], exceptions: [...r.exceptions()], accounts: r.accounts() })
+    // 판정 상태(파생 표, 기억 표)가 붙잡는 것: 입력 그래프의 노드 표, 판정 결과 객체. 여기서는 WeakRef 와 rows 만 내보낸다
+    return { refs: [new WeakRef(graph.nodes), new WeakRef(graph.edges), new WeakRef(judged)], rows, expected: snap(rows), snap }
+  }
+  let kept = 0
+  for (let seed = 1; seed <= 5; seed++) {
+    const b = build(seed)
+    // 회수는 한 번에 안 끝날 수 있어 몇 차례 되풀이한다
+    for (let i = 0; i < 20 && b.refs.some(r => r.deref() !== undefined); i++) {
+      await new Promise(r => setImmediate(r))
+      await new Promise(r => setImmediate(r))
+      gc()
+    }
+    assert.deepEqual(b.refs.map(r => r.deref() === undefined), [true, true, true], `seed ${seed}: accessV2() 반환값이 판정 상태를 붙잡고 있다`)
+    assert.deepEqual(b.snap(b.rows), b.expected, `seed ${seed}`)
+    kept += b.expected.holders.length + b.expected.members.length + b.expected.exceptions.length
+  }
+  assert.ok(kept > 0)
 })
