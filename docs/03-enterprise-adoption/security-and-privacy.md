@@ -5,7 +5,7 @@ AEGI Framework는 기업 보안팀이 민감한 SaaS 권한과 계정 정보를 
 ## 1. 읽기 전용 수집
 
 - 모든 SaaS 어댑터는 **읽기 요청**만 보낸다(GET과 허용된 읽기용 POST). 테넌트 설정, 계정, 권한, 웹훅을 생성, 수정, 삭제하지 않는다.
-- 다만 받는 권한 범위(Scope)에는 쓰기가 포함된 것이 있다. 읽기 전용 범위가 따로 없거나, 필요한 조회 API가 그 범위를 요구하기 때문이다(예: GitHub `organization_administration`, Slack `admin`, GWS `gmail.settings.basic`·`gmail.labels`·`apps.groups.settings`·`admin.directory.user.security`·`apps.alerts`·`apps.licensing`, Jira `manage:jira-configuration`, GCP `cloud-platform`). 수집기는 이 범위로도 조회 호출만 보낸다.
+- 다만 받는 권한 범위(Scope)에는 쓰기가 포함된 것이 있다. 읽기 전용 범위가 따로 없거나, 필요한 조회 API가 그 범위를 요구하기 때문이다(예: GitHub `organization_administration`·`codespaces_secrets`·`repository_advisories`, Slack `admin`, GWS `gmail.settings.basic`·`gmail.labels`·`apps.groups.settings`·`admin.directory.user.security`·`apps.alerts`·`apps.licensing`, Jira `manage:jira-configuration`, GCP `cloud-platform`). 수집기는 이 범위로도 조회 호출만 보낸다.
 - SaaS별 최소 필요 권한과 쓰기가 포함된 범위(✏️ 표시)는 [saas-adapter-scopes.md](../../runtime/docs/saas-adapter-scopes.md)에 공개되어 있다. 도입 전 보안 심의 자료로 쓴다.
 - Splunk도 검색 전용 경로인 `/services/search/jobs`와 그 상태, 결과, 취소 경로만 허용한다. HEC 전송이나 쓰기 요청은 보내지 않는다.
 
