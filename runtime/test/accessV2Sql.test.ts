@@ -9,6 +9,7 @@ import { judge, type JudgeGraph } from '../engine/src/detection/threat/judge.ts'
 import { accessTable } from '../engine/src/detection/threat/accessTable.ts'
 import type { ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
 import { loadSnapshot, setHead } from '../engine/scripts/loader/snapshot.ts'
+import { createRowCache } from '../dashboard/server/accessV2.ts'
 import { accessSourceOf } from '../dashboard/server/accessV2Source.ts'
 import { AUTH_KEY, handleMeasured, issueSession, SESSION_COOKIE, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import { bundleFromD1Snapshot, clearSnapshotBundleCache } from '../dashboard/server/snapshotBundle.ts'
@@ -253,5 +254,80 @@ test('settleAccess: 한 번 계산에 읽은 줄이 CACHE_MAX 를 넘어도 빠�
   } finally {
     globalThis.fetch = realFetch
     setAccessTable(undefined)
+  }
+})
+
+test('서버가 푼 줄 캐시: 줄 수 합으로 한도를 두고 오래 안 쓴 것부터 버린다. 혼자 한도를 넘는 목록도 다음 쪽을 위해 남긴다', async () => {
+  const cache = createRowCache(10, 4)
+  const loads: string[] = []
+  const get = (key: string, n: number) => cache.get(key, async () => { loads.push(key); return Array.from({ length: n }, (_, i) => i) })
+  for (const k of ['a', 'b', 'c']) await get(k, 3)
+  await get('a', 3)
+  assert.deepEqual(loads, ['a', 'b', 'c'])
+  // 합이 10 을 넘으면 가장 오래 안 쓴 b 부터 버린다
+  await get('d', 3)
+  assert.deepEqual(cache.size(), { entries: 3, rows: 9 })
+  await get('a', 3)
+  assert.deepEqual(loads, ['a', 'b', 'c', 'd'])
+  await get('b', 3)
+  assert.equal(loads.at(-1), 'b')
+  // 혼자 한도를 넘는 목록은 그것만 남고, 다시 물어도 풀지 않는다
+  await get('big', 50)
+  await get('big', 50)
+  assert.equal(loads.filter(k => k === 'big').length, 1)
+  assert.deepEqual(cache.size(), { entries: 1, rows: 50 })
+  // 빈 목록은 줄 수가 없으므로 개수 한도로 버린다
+  for (let i = 0; i < 9; i++) await get(`empty${i}`, 0)
+  assert.equal(cache.size().entries, 4)
+})
+
+test('서버 API: 대상 30개를 한 번에 받은 뒤 나머지 쪽을 번갈아 물어도 대상마다 한 번만 푼다', async () => {
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const targets = Array.from({ length: 30 }, (_, i) => `doc${String(i).padStart(2, '0')}`)
+    const people = Array.from({ length: 6 }, (_, i) => `u${i}`)
+    const g: JudgeGraph = {
+      nodes: { grp: { kind: 'group', ...S }, ...Object.fromEntries(people.map(p => [p, { kind: 'person' as const, ...S }])), ...Object.fromEntries(targets.map(t => [t, res()])) },
+      edges: [...people.map(p => ({ kind: '소속' as const, from: p, to: 'grp' })), ...targets.map((t, i) => ({ kind: '권한' as const, from: 'grp', to: t, level: 'read' as const, id: `e${i}` }))],
+    }
+    const { judged, id } = await publish(local, g)
+    await setHead(local.exec, id, 'test', undefined, null)
+    let solved = 0
+    const d1 = { ...local.d1, prepare: (sql: string) => { if (sql.includes('GROUP BY m.person')) solved++; return local.d1.prepare(sql) } }
+    const env = { ...envOf(local), EXCEPTIONS_DB: d1 }
+    const call = async (path: string, init?: Parameters<typeof req>[1]) => (await handleMeasured(await req(path, init), env, { now: NOW })).json() as Promise<any>
+    const first = await call('/api/measured/access/targets', { method: 'POST', body: { keys: targets, limit: 2 } })
+    const got = Object.fromEntries(targets.map(t => [t, [...first.targets[t].rows]]))
+    for (const offset of [2, 4]) for (const t of targets) got[t].push(...(await call(`/api/measured/access/target?key=${t}&offset=${offset}&limit=2`)).items)
+    assert.deepEqual(got, accessTable(judged.access(), judged.accountsOf).targets)
+    assert.equal(solved, targets.length)
+  } finally {
+    local.close()
+  }
+})
+
+test('서버 API: 접근 표 v2 없이 게시한 옛 스냅샷이면 빈 목록이 아니라 404 access_not_published 다', async () => {
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const { id } = await publish(local, randomGraph(3))
+    await setHead(local.exec, id, 'test', undefined, null)
+    const env = envOf(local)
+    const call = async (path: string, init?: Parameters<typeof req>[1]) => handleMeasured(await req(path, init), env, { now: NOW })
+    const asks: Array<[string, Parameters<typeof req>[1]?]> = [
+      ['/api/measured/access/person?key=p0'], ['/api/measured/access/target?key=r0'], ['/api/measured/access/accounts'],
+      ['/api/measured/access/targets', { method: 'POST', body: { keys: ['r0'] } }],
+    ]
+    for (const [path, init] of asks) assert.equal((await call(path, init)).status, 200, path)
+    for (const t of ['snap_access_holders', 'snap_access_members', 'snap_access_exceptions']) await local.exec.query(`DELETE FROM ${t}`)
+    await local.exec.query("DELETE FROM snap_documents WHERE id LIKE 'access_v2%'")
+    for (const [path, init] of asks) {
+      const res = await call(path, init)
+      assert.equal(res.status, 404, path)
+      assert.deepEqual(await res.json(), { error: 'access_not_published' })
+    }
+  } finally {
+    local.close()
   }
 })

@@ -103,7 +103,7 @@ export interface ComputedSnapshot {
   displayText: DisplayTextDocument
   /**
    * 게시 접근 표 v2(accessV2.ts): 보유 주체 줄, 소속 줄, 예외 줄. snap_access_* 표로 싣는다(snapshot.ts). Explorer, AI access 도구가 서버 API 로 읽는다.
-   * 판정 결과(judged)에서 하나씩 흘려 읽으므로 적재가 끝날 때까지 판정 결과를 잡고 있다
+   * 판정 직후 떼어 낸 조각에서 줄을 하나씩 만든다. 판정 결과(judged)는 붙잡지 않는다
    */
   accessV2?: AccessV2Rows
   /**
