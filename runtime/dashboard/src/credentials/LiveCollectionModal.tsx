@@ -41,6 +41,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   salesforce: 'Salesforce',
   atlassian: 'Atlassian',
   aws: 'AWS',
+  vercel: 'Vercel',
 }
 
 const normalizeProvider = (p: string) => (p === 'google' ? 'gws' : p)

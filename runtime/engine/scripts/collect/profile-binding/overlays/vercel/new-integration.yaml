@@ -1,0 +1,94 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "Integration",
+  "interfaces": [
+    "Integration"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": "id",
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-Integration-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-integrations",
+          "items": "items"
+        }
+      ],
+      "id_expr": "id",
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": "id",
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "slug": "slug",
+        "integrationId": "integrationId",
+        "status": "status",
+        "installationType": "installationType",
+        "projectIds": "projectIds",
+        "scopes": "scopes",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt",
+        "disabledAt": "disabledAt"
+      },
+      "relations": [
+        {
+          "type": "registered_in",
+          "source": "$self",
+          "target": {
+            "type": "Team",
+            "id": "$req.teamId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        },
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "$item"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ],
+          "each": "projectIds"
+        }
+      ]
+    }
+  ]
+}

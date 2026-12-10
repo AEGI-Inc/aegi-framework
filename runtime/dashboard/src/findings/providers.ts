@@ -28,6 +28,7 @@ const NAMES: Record<Provider, string> = {
   gcp: 'Gemini Enterprise',
   onepassword: '1Password',
   snowflake: 'Snowflake',
+  vercel: 'Vercel',
 }
 
 export function providerLogoId(provider: Provider | string): ProviderId {
@@ -43,6 +44,7 @@ const SERVICE_NAMES: Record<string, string> = {
   'atlassian:confluence': 'Confluence',
   'gws:drive': 'Google Drive',
   'gws:admin': 'Admin',
+  'vercel:platform': 'Vercel',
 }
 /**
  * 같은 service 를 여러 제품이 쓸 때 제품 이름과 로고를 가르는 규칙. 그 원에 든 type 객체가 하나 이상이고 모두 property 값이 value 일 때만 맞는다.
@@ -72,7 +74,7 @@ export function providerName(provider: Provider | string): string {
 export const BASE_PROVIDERS: readonly Provider[] = ['slack', 'github', 'okta', 'gws']
 
 /** AEGI가 수집·연결을 지원하는 SaaS 목록 (#adapters SaaS 연결 카드 기본 목록) */
-export const SUPPORTED_PROVIDERS: readonly Provider[] = ['slack', 'github', 'okta', 'gws', 'atlassian', 'salesforce', 'gcp', 'onepassword', 'microsoft', 'aws']
+export const SUPPORTED_PROVIDERS: readonly Provider[] = ['slack', 'github', 'okta', 'gws', 'atlassian', 'salesforce', 'gcp', 'onepassword', 'microsoft', 'aws', 'vercel']
 
 /**
  * 지식 그래프에는 존재하지만 자체 감사 로그를 남기는 SaaS가 아닌 내부·중계 식별자.
@@ -97,4 +99,4 @@ export function sortProviders(providers: Iterable<string>): Provider[] {
 }
 
 /** 그림 로고가 있는 SaaS. 나머지는 이름 글자로 그린다(ProviderLogo). 로고를 더하면 여기에도 더한다 */
-export const PROVIDERS_WITH_LOGO: ReadonlySet<string> = new Set(['okta', 'slack', 'github', 'gws', 'atlassian', 'salesforce', 'gcp', 'microsoft', 'onepassword', 'snowflake', 'aws'])
+export const PROVIDERS_WITH_LOGO: ReadonlySet<string> = new Set(['okta', 'slack', 'github', 'gws', 'atlassian', 'salesforce', 'gcp', 'microsoft', 'onepassword', 'snowflake', 'aws', 'vercel'])

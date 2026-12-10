@@ -1036,6 +1036,21 @@ fields:
 - {kind: log_correlation, side: record, source: worker:SL-12, a: result_data.okta_client_id, b: api_app_id}
 - {kind: log_correlation, side: a, provider: okta, object_type: Application, path: properties.client_id}
 - {kind: log_correlation, side: b, provider: slack, object_type: user, path: properties.app_id}
+# Vercel Git 빌드 자동화(ProjectBuildAutomation) → GitHub Repository (명시적 Git 연동 + 안전 정수 repoId 만)
+- {kind: automation_trigger_source, side: a, provider: vercel, object_type: ProjectBuildAutomation, path: properties.git_repo_id, where: {self: {property: {git_type: github}}}, to: {provider: github, object_type: Repository}, pointer: true, unique_match: true}
+- {kind: automation_trigger_source, side: b, provider: github, object_type: Repository, path: identifiers.id}
+# 다른 SaaS 요청·자격증명 호스트 → 확인된 Vercel ProjectDomain → 소속 Vercel Project (end: references.parent)
+- {kind: request_resource, side: a, provider: github, object_type: WorkflowRequestEndpoint, path: properties.url_host, to: {provider: vercel, object_type: Project}, unique_match: true}
+- {kind: request_resource, side: a, provider: atlassian, object_type: AutomationRequestEndpoint, path: properties.url_host, where: {parent: {property: {state: ENABLED}}}, to: {provider: vercel, object_type: Project}, unique_match: true}
+- {kind: request_resource, side: a, provider: slack, object_type: Slash Command Request Endpoint, path: properties.url_host, to: {provider: vercel, object_type: Project}, unique_match: true}
+- {kind: request_resource, side: b, provider: vercel, object_type: ProjectDomain, path: properties.name, where: {self: {property: {binds_project: true}}}, end: references.parent}
+- {kind: credential_endpoint, side: a, provider: salesforce, object_type: NamedCredential, path: properties.Endpoint.host, to: {provider: vercel, object_type: Project}, unique_match: true}
+- {kind: credential_endpoint, side: b, provider: vercel, object_type: ProjectDomain, path: properties.name, where: {self: {property: {binds_project: true}}}, end: references.parent}
+# Vercel 송신 Webhook 호스트 → Atlassian · Salesforce · Okta 테넌트 (공용 호스트·경로 제외)
+- {kind: request_host, side: a, provider: vercel, object_type: Webhook, path: properties.host, transform: [{require_suffix: .atlassian.net}], to: {provider: atlassian, object_type: [site, ServerInformation]}, unique_match: true}
+- {kind: request_host, side: a, provider: vercel, object_type: Webhook, path: properties.host, transform: [{require_suffix: .my.salesforce.com}], to: {provider: salesforce, object_type: Organization}, unique_match: true}
+- {kind: request_host, side: a, provider: vercel, object_type: Webhook, path: properties.host, transform: [{require_suffix: .okta.com}], to: {provider: okta, object_type: org}, unique_match: true}
+- {kind: request_host, side: a, provider: vercel, object_type: Webhook, path: properties.host, transform: [{require_suffix: .workflows.okta.com}], to: {provider: okta, object_type: org}, unique_match: true}
 
 # 팀이 정할 일 — 여기서는 적기만 한다
 open:

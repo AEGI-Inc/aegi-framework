@@ -2033,6 +2033,26 @@ export async function testCredentialConnection(
       return { ok: false, detail: `Microsoft Graph /organization 응답 HTTP ${orgRes.status} (Admin Consent 및 Organization.Read.All 권한 확인 필요)` }
     }
 
+    if (credentialId === 'CRED-VC-01') {
+      const teamId = (merged.VERCEL_TEAM_ID ?? '').trim()
+      const token = (merged.VERCEL_ACCESS_TOKEN ?? '').trim()
+      if (!/^team_[A-Za-z0-9_-]+$/.test(teamId) || !token) {
+        return { ok: false, detail: 'Vercel Team ID(VERCEL_TEAM_ID)와 Access Token(VERCEL_ACCESS_TOKEN)을 모두 입력해 주세요.' }
+      }
+      const res = await transport({
+        method: 'GET',
+        url: `https://api.vercel.com/v2/teams/${encodeURIComponent(teamId)}`,
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      })
+      const body = res.body as { id?: string; name?: string; slug?: string } | undefined
+      if (res.status !== 200) {
+        return { ok: false, detail: `Vercel 팀 조회 실패 (HTTP ${res.status})` }
+      }
+      if (body?.id !== teamId) {
+        return { ok: false, detail: 'Vercel 팀 응답의 ID를 설정과 대조할 수 없습니다.' }
+      }
+      return { ok: true, detail: `연결 확인됨 — Vercel 팀: ${body?.name || body?.slug || teamId} (${teamId})` }
+    }
     if (credentialId === 'CRED-SNOW-01') {
       const account = (merged.SNOWFLAKE_ACCOUNT ?? '').trim()
       const user = (merged.SNOWFLAKE_COLLECTOR_USER ?? '').trim()

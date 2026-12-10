@@ -1,0 +1,111 @@
+{
+  "format": "im-pilot-profile/1",
+  "scope": "additive_runtime_projection",
+  "provider": "vercel",
+  "service": "platform",
+  "object_type": "ProjectDomain",
+  "interfaces": [
+    "Endpoint"
+  ],
+  "identity": {
+    "primary": [
+      {
+        "name": "id",
+        "expr": {
+          "template": "{projectId}:{name}"
+        },
+        "stability": "stable"
+      }
+    ],
+    "scope": "tenant"
+  },
+  "fields": {},
+  "runtime_key": "VC-ProjectDomain-{id}",
+  "runtime_identifiers": {
+    "primary": [
+      "id"
+    ],
+    "id": {
+      "stability": "stable"
+    }
+  },
+  "runtime_rules": [
+    {
+      "id": "list",
+      "kind": "object",
+      "sources": [
+        {
+          "call": "VC-projectDomains",
+          "items": "items"
+        }
+      ],
+      "id_expr": {
+        "template": "{projectId}:{name}"
+      },
+      "identity": {
+        "primary": [
+          {
+            "name": "id",
+            "expr": {
+              "template": "{projectId}:{name}"
+            },
+            "stability": "stable"
+          }
+        ]
+      },
+      "tenant": {
+        "type": "Team",
+        "id": "$req.teamId"
+      },
+      "properties": {
+        "name": "name",
+        "apexName": "apexName",
+        "verified": "verified",
+        "gitBranch": "gitBranch",
+        "customEnvironmentId": "customEnvironmentId",
+        "binds_project": "bindsProject",
+        "redirectStatusCode": "redirectStatusCode",
+        "createdAt": "createdAt",
+        "updatedAt": "updatedAt",
+        "projectId": "projectId"
+      },
+      "parent": {
+        "ref": {
+          "type": "Project",
+          "id": "projectId"
+        },
+        "when": "always"
+      },
+      "relations": [
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Project",
+            "id": "projectId"
+          },
+          "basis": "stated",
+          "require": [
+            "target"
+          ]
+        },
+        {
+          "type": "contained_in",
+          "source": "$self",
+          "target": {
+            "type": "Domain",
+            "id": "apexName"
+          },
+          "basis": "stated",
+          "when": {
+            "path": "apexName",
+            "present": true
+          },
+          "require": [
+            "target"
+          ]
+        }
+      ]
+    }
+  ]
+}

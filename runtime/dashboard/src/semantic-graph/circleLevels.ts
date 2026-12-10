@@ -65,6 +65,7 @@ const TENANT_KIND: Record<string, string> = {
   'microsoft|Tenant': '테넌트',
   'gcp|Project': '프로젝트',
   'salesforce|Organization': '조직',
+  'vercel|Team': '팀',
 }
 /** 조직 객체의 수집 타입을 사람이 읽는 말로. 수집 타입(200.team, Customer 등)을 화면에 그대로 쓰지 않는다. 표에 없으면 조직 */
 export function tenantKindLabel(provider: string, objectType: string | undefined): string {

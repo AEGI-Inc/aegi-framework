@@ -13,7 +13,7 @@ import path from 'path'
 import { randomBytes } from 'node:crypto'
 import type { LabelHit, SanitizeStats } from './sanitize'
 
-export type Provider = 'github' | 'okta' | 'slack' | 'gws' | 'salesforce' | 'atlassian' | 'worker' | 'aws' | 'gcp' | 'microsoft' | 'onepassword' | 'snowflake'
+export type Provider = 'github' | 'okta' | 'slack' | 'gws' | 'salesforce' | 'atlassian' | 'worker' | 'aws' | 'gcp' | 'microsoft' | 'onepassword' | 'snowflake' | 'vercel'
 export type Completeness = 'full' | 'partial' | 'best_effort' | 'failed' | 'skipped'
 
 export interface Envelope {
