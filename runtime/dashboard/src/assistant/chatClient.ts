@@ -11,6 +11,7 @@ import type { AssistantResult } from './types'
 import type { AssistantImage } from './images'
 import { EVENT_KG_TOOLS, executeEventTool, type EventReader } from './eventTools'
 import { hasGuide } from './workspace'
+import { settleAccess } from '../data/accessTableStore'
 
 export class ChatFailure extends Error {
   constructor(public code: string, public partial?: AssistantResult) { super(code) }
@@ -92,7 +93,7 @@ export async function runKgConversation(question: string, history: KgHistory[], 
     const remote = options.remote && SERVER_KG_TOOLS.has(call.function.name) ? await executeRemoteTool(call, index, options.remote, signal, options.fetch) : null
     return remote ?? (EVENT_KG_TOOLS.has(call.function.name)
       ? executeEventTool(context, call, index, options.remote ? async () => ({ events: [], links: null, total: 0, available: false }) : options.events ?? (await import('./localEventReader')).readLocalEvents, signal)
-      : executeKgTool(context, call, index))
+      : await settleAccess(() => executeKgTool(context, call, index)))
   }
 
   /** Tools the server finished in this request, for the progress count until their round arrives. */

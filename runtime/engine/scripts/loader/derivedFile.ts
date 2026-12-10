@@ -9,6 +9,7 @@ import fs from 'fs'
 import path from 'path'
 import { computeSnapshot, type ComputedSnapshot } from './engine.ts'
 import { snapshotIdOf, snapshotRows } from './snapshot.ts'
+import { accessV2File } from '../../src/detection/threat/accessV2.ts'
 
 /** 서버 derivedText 와 같은 칸, 같은 차례 */
 export function derivedOf(c: ComputedSnapshot): Record<string, unknown> {
@@ -23,7 +24,8 @@ export function derivedOf(c: ComputedSnapshot): Record<string, unknown> {
     blast_radius: details('snap_blast_radius'),
     aggregates: Object.fromEntries(c.aggregates.map(a => [a.id, a.detail])),
     ...(c.displayText ? { display_text: c.displayText } : {}),
-    ...(c.accessTable ? { access_table: c.accessTable } : {}),
+    // 접근 표 v2 전체(작은 데이터셋용). 게시본은 계정 묶음만 싣고 줄은 서버 API 가 푼다. 화면이 같은 모듈(accessV2.ts memorySource)로 푼다
+    ...(c.accessV2 ? { access_v2: accessV2File(c.accessV2) } : {}),
   }
 }
 
