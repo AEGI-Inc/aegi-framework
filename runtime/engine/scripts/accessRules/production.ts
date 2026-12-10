@@ -47,7 +47,7 @@ import { EA_RULES, type EaRuleId } from '../../src/detection/v2/effectiveAccess/
 import { loadRules, loadSemantics, ONTOLOGY, runAccessRules, type AccessRule, type RunResult } from './executor'
 import { EdgeIndex } from '../../src/detection/v2/engine/edges'
 import { ReachCore } from '../../src/detection/v2/engine/reach'
-import type { EvidenceObservation, FindingEvidenceLink } from '../../src/model/evidence'
+import type { EvidenceObservation, EvidenceStore, FindingEvidenceLink } from '../../src/model/evidence'
 import type { IdentityLink } from '../../src/model/link'
 import type { FixtureObject } from '../../src/model/object'
 import type { FixtureRelation } from '../../src/model/relation'
@@ -175,19 +175,28 @@ function holderNote(row: EffectiveAccessRow, graph: GraphStoreV2) {
  * 운영 EA. computeEffectiveAccess 와 같은 입력을 받고, 사전이 고른 운영 규칙(status production)의 실행기 행을 넣는다. ontology 는 시험용.
  * 실행기는 홉을 닿음 핵심(위협 간선, 설정 층)에서 받고 규칙의 길 모양만 고른다(EA 거름, 2026-11-03 구조 개편)
  */
-export function productionEffectiveAccess(input: ComputeInput, ontology = ONTOLOGY): EffectiveAccessFile {
+export function productionEffectiveAccess(input: ComputeInput, ontology = ONTOLOGY, index?: EdgeIndex): EffectiveAccessFile {
   const rules = productionRules(loadRules(ontology))
   const on = new Set(rules.map(r => r.id))
   const semantics = loadSemantics(ontology)
   const { graph, evidenceStore } = input
-  const core = new ReachCore(new EdgeIndex(graph, evidenceStore), semantics as never)
-  // 운영 규칙을 한 번에 돌린다
-  let result: RunResult | undefined
+  // index 는 같은 그래프와 증거로 만든 간선 색인(계보와 나눠 쓴다). 없으면 여기서 만들고 행을 낸 뒤 바로 놓는다
+  let core: ReachCore | undefined = new ReachCore(index ?? new EdgeIndex(graph, evidenceStore), semantics as never)
+  // 운영 규칙을 한 번에 돌린다. 행은 규칙마다 나눠 두고(원래 차례 그대로) 실행 결과와 간선 색인은 놓는다
+  let byRule: Map<string, EffectiveAccessRow[]> | undefined
   const rowsOf = (ctx: RowContext, rule: EaRuleId) => {
-    if (!result) result = runAccessRules(graph, { rules, semantics, ctx, core })
-    // 실행기가 못 읽으면 행이 0개가 되어 조용히 사라진다. 운영에서는 멈춘다
-    if (result.skipped.length) throw new Error(`실행기가 운영 규칙을 읽지 못했다: ${result.skipped.map(s => `${s.rule} (${s.why})`).join(', ')}`)
-    return result.rows.filter(r => r.source.rule === rule)
+    if (!byRule) {
+      const result: RunResult = runAccessRules(graph, { rules, semantics, ctx, core })
+      core = undefined
+      // 실행기가 못 읽으면 행이 0개가 되어 조용히 사라진다. 운영에서는 멈춘다
+      if (result.skipped.length) throw new Error(`실행기가 운영 규칙을 읽지 못했다: ${result.skipped.map(s => `${s.rule} (${s.why})`).join(', ')}`)
+      byRule = new Map()
+      for (const r of result.rows) {
+        const list = byRule.get(r.source.rule)
+        if (list) list.push(r); else byRule.set(r.source.rule, [r])
+      }
+    }
+    return byRule.get(rule) ?? []
   }
   // 행 마무리(회수 지점 설명 등)는 규칙마다 코드에 있다. 사전에서 production 이 아닌 규칙은 행이 없다
   const finish: RuleRows = {
@@ -215,11 +224,14 @@ export interface EffectiveAccessDataset {
   evidence_links: FindingEvidenceLink[]
 }
 
-/** 데이터셋 하나의 운영 EA. EA 를 만드는 함수는 이것 하나다(머리말 「EA 계산 시점 하나」). 형식 검사에 걸리면 던진다. ontology 는 시험용 */
-export function datasetEffectiveAccess(files: EffectiveAccessDataset, options: { ontology?: string } = {}): EffectiveAccessFile {
-  const graph = buildGraphStoreV2(files.objects, files.relations, files.links)
-  const evidenceStore = buildEvidenceStore(files.observations, files.evidence_links)
-  const ea = productionEffectiveAccess({ graph, evidenceStore, computedAt: String(files.manifest.created_at) }, options.ontology)
+/**
+ * 데이터셋 하나의 운영 EA. EA 를 만드는 함수는 이것 하나다(머리말 「EA 계산 시점 하나」). 형식 검사에 걸리면 던진다. ontology 는 시험용.
+ * graph, evidenceStore, index 는 같은 파일로 이미 만든 것을 받아 다시 만들지 않을 때만 준다(정규화가 계보와 나눠 쓴다)
+ */
+export function datasetEffectiveAccess(files: EffectiveAccessDataset, options: { ontology?: string; graph?: GraphStoreV2; evidenceStore?: EvidenceStore; index?: EdgeIndex } = {}): EffectiveAccessFile {
+  const graph = options.graph ?? buildGraphStoreV2(files.objects, files.relations, files.links)
+  const evidenceStore = options.evidenceStore ?? buildEvidenceStore(files.observations, files.evidence_links)
+  const ea = productionEffectiveAccess({ graph, evidenceStore, computedAt: String(files.manifest.created_at) }, options.ontology, options.index)
   const problems = lintEffectiveAccess(ea, graph)
   if (problems.length) throw new Error(`effective_access 형식 검사 실패 ${problems.length}건: ${problems.slice(0, 5).join('; ')}`)
   return ea

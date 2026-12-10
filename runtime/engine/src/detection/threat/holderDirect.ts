@@ -170,7 +170,9 @@ export class HolderDirect {
 /** 사람(신원) 하나의 직접 권한. 보유 주체 목록만 들고, 수준 표는 물을 때 편다 */
 export class Direct {
   readonly sure: SureView
+  /** 대상 하나씩 물은 비용(물을 때마다 닿은 보유 주체 수). 표를 펴는 비용(보유 주체 크기의 합)을 넘으면 표를 편다 */
   private cold = 0
+  private buildCost?: number
   constructor(private readonly hd: HolderDirect, readonly key: string, readonly contribs: readonly Contrib[]) {
     this.sure = new SureView(this)
   }
@@ -244,12 +246,40 @@ export class Direct {
     }
     return sum < n || this.table().size < n
   }
+  /**
+   * 확정 수준 표의 대상(표 차례)을 항목 수가 n 보다 작을 때만 돌려준다(아니면 undefined). sizeBelow(n) 이 참일 때 Object.keys(table()) 와 같다.
+   * 표를 펴지 않고 보유 주체의 대상을 모으다 n 개가 되면 멈춘다
+   */
+  keysBelow(n: number): string[] | undefined {
+    if (n <= 0) return undefined
+    const hit = this.hd.mats.peek(this)
+    if (hit) return hit.size < n ? [...hit.keys()] : undefined
+    const hs = this.holders()
+    for (const h of hs) if (h.sure.size >= n) return undefined
+    const seen = new Set<string>()
+    for (const h of hs) for (const t of h.sure.keys()) {
+      seen.add(t)
+      if (seen.size >= n) return undefined
+    }
+    return [...seen]
+  }
   /** 확정 수준 표. 보관소에 있으면 그것, 없으면 대상 하나는 보유 주체에서 바로 센다(자주 물으면 보관소에 편다) */
   table(): AccMap { return this.hd.mats.get(this) }
   levelAt(t: string): Acc | undefined {
     const hit = this.hd.mats.peek(this)
     if (hit) return hit.get(t)
-    if (++this.cold > 32) return this.hd.mats.get(this).get(t)
+    this.cold += this.contribs.length
+    if (this.cold > (this.buildCost ??= this.holders().reduce((n, h) => n + h.sure.size, 32))) {
+      // 보관소에서 밀려나 다시 펴게 돼도 그때부터 비용을 다시 쌓는다
+      this.cold = 0
+      return this.hd.mats.get(this).get(t)
+    }
+    return this.levelNoBuild(t)
+  }
+  /** levelAt 과 같은 값. 표를 펴지 않고, 물은 비용도 세지 않는다(보관소에 표가 있으면 그것을 읽는다). 한 사람이 같은 대상을 되묻지 않는 호출용 */
+  levelNoBuild(t: string): Acc | undefined {
+    const hit = this.hd.mats.peek(this)
+    if (hit) return hit.get(t)
     let r: Acc | undefined
     for (const { holder } of this.contribs) {
       const a = holder.sure.get(t)
@@ -286,8 +316,47 @@ export class SureView extends Map<string, Acc> {
   override clear(): never { throw new Error('읽기 전용 표') }
 }
 
+/** get(m, t) 와 같은 값. 확정 직접 권한 표(SureView)는 표를 펴지 않고 보유 주체에서 바로 읽는다 */
+export const levelOf = (m: AccMap, t: string): Acc => (m instanceof SureView ? m.d.levelNoBuild(t) : m.get(t)) ?? Z
+
 /** m.size < n. 확정 직접 권한 표(SureView)는 표를 펴지 않고 가린다 */
 export const sizeBelow = (m: AccMap, n: number): boolean => (m instanceof SureView ? m.d.sizeBelow(n) : m.size < n)
+
+/** 보유 주체마다 live 에 든 대상. live 집합이 같으면 한 번만 센다 */
+const liveKeys = new WeakMap<Holder, { live: ReadonlySet<string>; keys: string[] }>()
+const keysIn = (h: Holder, live: ReadonlySet<string>): string[] => {
+  const c = liveKeys.get(h)
+  if (c?.live === live) return c.keys
+  const keys: string[] = []
+  if (h.sure.size < live.size) { for (const x of h.sure.keys()) if (live.has(x)) keys.push(x) } else for (const x of live) if (h.sure.has(x)) keys.push(x)
+  liveKeys.set(h, { live, keys })
+  return keys
+}
+const liveOrder = new WeakMap<ReadonlySet<string>, Map<string, number>>()
+const orderIn = (live: ReadonlySet<string>): Map<string, number> => {
+  let m = liveOrder.get(live)
+  if (!m) { m = new Map(); let i = 0; for (const x of live) m.set(x, i++); liveOrder.set(live, m) }
+  return m
+}
+
+/**
+ * live 가운데 직접 권한 표 m 에 든 대상을 파생 접근이 처음 보는 차례로. 표가 live 보다 작으면 표 차례, 아니면 live 차례.
+ * 확정 직접 권한 표(SureView)는 표를 펴지 않고 보유 주체에서 바로 본다
+ */
+export function liveIn(m: AccMap, live: ReadonlySet<string>): string[] {
+  if (!(m instanceof SureView)) {
+    const out: string[] = []
+    if (m.size < live.size) { for (const x of m.keys()) if (live.has(x)) out.push(x) } else for (const x of live) if (m.has(x)) out.push(x)
+    return out
+  }
+  const keys = m.d.keysBelow(live.size)
+  if (keys) return keys.filter(x => live.has(x))
+  const found = new Set<string>()
+  for (const h of m.d.holders()) for (const x of keysIn(h, live)) found.add(x)
+  if (found.size < 2) return [...found]
+  const at = orderIn(live)
+  return [...found].sort((a, b) => at.get(a)! - at.get(b)!)
+}
 
 /**
  * 확정 수준이 쓰기 이상인 대상 가운데 keys 에 있는 것마다 fn 을 부른다(같은 대상을 여러 번 불러도 된다). 표 전체를 펴 보지 않고 보유 주체에서 바로 본다.
