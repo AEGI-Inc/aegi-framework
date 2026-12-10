@@ -1,8 +1,19 @@
 // 파생 서명이 같은 사람은 상태를 같이 쓴다(derived.ts). 사람마다 따로 푼 것(soloPersons)과 판정 결과 전체가 같아야 한다
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Index, judge, type JudgeEdge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge'
 import { ADMIN as ADMIN_BIT, LEVEL_RANK, grantUnsure, spreadOf } from '../../src/detection/v2/engine/directAccess'
+
+// 상태를 나눠 쓰기 전 코드(v2 의 745e52f)로 만든 결과 해시. 같은 코드의 soloPersons 와만 견주면 둘이 같은 쪽으로 틀린 것을 놓친다.
+// 기대값을 다시 만들 때: DERIVED_SHARE_IMPL=<옛 judge.ts 경로> UPDATE_DERIVED_SHARE_EXPECTED=1 node --import tsx --test derivedShare.test.ts
+const EXPECTED = new URL('./derivedShare.expected.json', import.meta.url)
+const { judge: judgeUnderTest }: { judge: typeof judge } = process.env.DERIVED_SHARE_IMPL
+  ? await import(pathToFileURL(path.resolve(process.env.DERIVED_SHARE_IMPL)).href)
+  : { judge }
 
 /** 정해진 씨앗의 난수. 시험이 늘 같은 그래프를 만든다 */
 function rng(seed: number) {
@@ -94,6 +105,22 @@ test('판정할 사람만 고른 판정(조치 지점 확인)과 호출자를 �
       assert.equal(everything(g, judge(g, opts)), everything(g, judge(g, { ...opts, soloPersons: true })), `seed ${seed}`)
     }
   }
+})
+
+test('무작위 그래프 450개의 판정 결과 전체가 나눠 쓰기를 넣기 전 코드의 해시와 같다', () => {
+  const got: string[] = []
+  const persons = new Set(['u1', 'u2', 'u3', 'u6'])
+  for (const [caller, seeds] of [[0, 200], [0.5, 150], [0.3, 100]] as const) for (let seed = 1; seed <= seeds; seed++) {
+    const g = randomGraph(seed, caller)
+    const full = judgeUnderTest(g)
+    const parts = [everything(g, full)]
+    if (caller === 0.3) for (const opts of [{ persons }, { persons, callers: full.callers, threatsOnly: true }]) parts.push(everything(g, judgeUnderTest(g, opts)))
+    got.push(crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12))
+  }
+  if (process.env.UPDATE_DERIVED_SHARE_EXPECTED === '1') fs.writeFileSync(EXPECTED, JSON.stringify(got, null, 1) + '\n')
+  const want: string[] = JSON.parse(fs.readFileSync(EXPECTED, 'utf8'))
+  assert.equal(got.length, want.length)
+  assert.deepEqual(got.flatMap((h, i) => (h === want[i] ? [] : [i])), [], '결과가 다른 그래프 번호')
 })
 
 /** 관리자 신뢰의 옛 규칙(판정이 사람마다 물을 때 센 것). 판정 결과의 trusted 가 같은 답을 내는지 견준다 */

@@ -779,7 +779,7 @@ export function computeBlastRadiusUnshared(credKey: string, mode: BlastMode, inp
 /* ───────────── 같은 주인의 계정 장악 탐색 나눠 쓰기 ─────────────
  * account 모드는 주인(owner)에서 출발해 퍼지므로 같은 주인의 자격증명은 탐색 결과가 같다. 다른 것은 시작 노드, 주인으로 가는 첫 홉, 비활성 안내뿐이다.
  * 주인의 자격증명 하나를 처음 부르면 자격증명 자리에 가짜 키를 둔 견본을 한 번 돌리고, 같은 주인의 자격증명 결과를 그 견본에서 위 셋만 바꿔 미리 만들어 두었다가
- * 부를 때 내준다. 노드와 홉 객체는 같은 주인의 결과끼리 나눠 쓴다(결과를 읽기만 하는 곳에서 쓴다. 노드와 홉을 고쳐 쓰면 안 된다).
+ * 부를 때 내준다. 노드와 홉 객체는 같은 주인의 결과끼리 나눠 쓴다(결과를 읽기만 하는 곳에서 쓴다. 얼려 두어 고쳐 쓰면 던진다).
  * 자격증명이 탐색 중 대상이 된 적이 있으면(노드에 들었거나 노드 수 한도에 막혔으면) 시작 노드가 미리 있는 것과 결과가 갈릴 수 있어 부를 때 직접 돌린다.
  * 웹훅(receives_into)은 시작 때 노드를 먼저 더하고, 사람 계정(Principal)은 관리자 차지가 훑어서 나누지 않는다 */
 /** 아직 부르지 않은 자격증명의 결과를 미리 만들어 둘 수 있는 최대 수(그 이상은 부를 때 만든다) */
@@ -839,6 +839,9 @@ function sharedAccountRun(credKey: string, cred: FixtureObject, input: BlastInpu
   for (const key of raw.nodes.keys()) touched.add(key)
   const nodes = [...raw.nodes.values()]
   const hops = usedHopsOf(nodes, [...raw.hops.values()])
+  // 같은 주인의 결과끼리 나눠 쓰는 객체라 얼린다. 고쳐 쓰는 코드가 생기면 남의 결과를 말없이 바꾸지 않고 바로 던진다
+  for (const n of nodes) Object.freeze(n)
+  for (const h of hops) { Object.freeze(h.relationKeys); Object.freeze(h) }
   const holderId = `holder:${TEMPLATE_KEY}>${owner.key}`
   const t: Template = { nodes, hops, notes: raw.notes, ownerNode: nodes.findIndex(n => n.via === holderId), holderHop: hops.findIndex(h => h.id === holderId), summaries: new Map() }
   let mine: BlastRadius | null = null
@@ -856,7 +859,7 @@ function sharedAccountRun(credKey: string, cred: FixtureObject, input: BlastInpu
 
 /**
  * 견본에서 이 자격증명의 결과를 만든다. 시작 노드, 주인 노드의 들어온 홉, 첫 홉, 비활성 안내만 이 자격증명 것이고 나머지 노드와 홉 객체는 같은 주인의 결과끼리 나눠 쓴다
- * (결과를 읽기만 하는 곳에서 쓴다. 노드와 홉을 고쳐 쓰면 안 된다)
+ * (결과를 읽기만 하는 곳에서 쓴다. 얼려 두어 고쳐 쓰면 던진다)
  */
 function fromTemplate(credKey: string, cred: FixtureObject, owner: CredentialOwner, t: Template): BlastRadius {
   const provider = cred.canonical.provider

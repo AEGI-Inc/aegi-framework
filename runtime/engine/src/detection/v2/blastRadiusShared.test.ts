@@ -1,8 +1,22 @@
 // 같은 주인의 계정 장악 탐색 나눠 쓰기(견본)가 자격증명마다 직접 계산한 결과와 같은지 보는 무작위 그래프 시험 (#173 6번)
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { buildGraphStoreV2 } from '../../data/datasetStore.ts'
+import type { GraphStoreV2 } from '../../model/graph.ts'
 import { computeBlastRadius, computeBlastRadiusUnshared, listCredentials, type BlastMode } from './blastRadius.ts'
+import type { EaLevel, EaVia, EffectiveAccessRow } from './effectiveAccess/types.ts'
+
+// 나눠 쓰기를 넣기 전 코드(v2 의 745e52f)로 만든 결과 해시. 같은 파일의 직접 계산(computeBlastRadiusUnshared)과만 견주면 둘이 같은 쪽으로 틀린 것을 놓친다.
+// 기대값을 다시 만들 때: BLAST_SHARED_IMPL=<옛 blastRadius.ts 경로> UPDATE_BLAST_SHARED_EXPECTED=1 node --import tsx --test blastRadiusShared.test.ts
+const EXPECTED = new URL('./__fixtures__/blast-shared.expected.json', import.meta.url)
+const impl: Pick<typeof import('./blastRadius.ts'), 'computeBlastRadius'> = process.env.BLAST_SHARED_IMPL
+  ? await import(pathToFileURL(path.resolve(process.env.BLAST_SHARED_IMPL)).href)
+  : { computeBlastRadius }
+const sha = (parts: string[]) => crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12)
 
 /** 시드로 정하는 난수 (mulberry32) */
 function rng(seed: number) {
@@ -146,4 +160,62 @@ test('같은 주인의 자격증명을 견본으로 나눠 만든 결과가 직�
   }
   assert.ok(groups > 500, `같은 주인 묶음이 적다: ${groups}`)
   assert.ok(sharedNodes > 100, `견본 경로를 탄 묶음이 적다: ${sharedNodes}`)
+})
+
+/** 그래프의 사람, 그룹에서 폴더, 채널, 다른 자격증명으로 가는 EA 행. 근거에 강한 연결과 약한 연결, 역할 관계가 섞인다 */
+function eaRowsOf(graph: GraphStoreV2, seed: number): EffectiveAccessRow[] {
+  const r = rng(seed + 100_000)
+  const keys = [...graph.objectsByKey.keys()]
+  const sources = keys.filter(k => /:(User|Group):/.test(k))
+  const targets = keys.filter(k => /:(Folder|File|Conversation|OAuthToken|OAuth2RefreshToken):/.test(k))
+  const roles = [...graph.relationsByKey].filter(([, x]) => x.relationType === 'has_role_on')
+  return Array.from({ length: 10 + r.int(25) }, (_, i): EffectiveAccessRow => {
+    const [source, target] = [r.pick(sources), r.pick(targets)]
+    const via: EaVia[] = []
+    if (r.chance(0.5)) via.push({ kind: 'link', ref: `EL${i}`, a: source, b: target, level: r.pick(['resolved', 'possibly_same']), rule: 'x' })
+    if (roles.length && r.chance(0.7)) { const [ref, x] = r.pick(roles); via.push({ kind: 'relation', ref, relation_type: 'has_role_on', source: x.sourceKey, target: x.targetKey, basis: 'stated' }) }
+    return {
+      id: `ea${i}`, effect: null, effect_query: 'x', references: { source, target }, level: r.pick<EaLevel>(['computed', 'computed_cross', 'indeterminate', 'denied']), via, cut: [], undecomposed: [],
+      source: { rule: 'runs_as_inherits', view_version: 1, computed_at: '2026-12-10T00:00:00Z', inputs_view_version: 1 }, x_asked_by: { rule_id: 'x' },
+    }
+  })
+}
+
+test('EA 행을 주거나 안 준 무작위 그래프 200개의 결과가 나눠 쓰기를 넣기 전 코드의 해시와 같다', () => {
+  const got: string[] = []
+  let eaHops = 0, eaRoles = 0
+  for (let seed = 1; seed <= 200; seed++) {
+    const { graph, maxNodes } = makeGraph(seed)
+    const eaRows = eaRowsOf(graph, seed)
+    const parts: string[] = []
+    for (const m of maxNodes) for (const rows of [undefined, eaRows]) for (const { fixture_key } of listCredentials(graph)) for (const mode of ['account', 'token'] as const) {
+      const res = impl.computeBlastRadius(fixture_key, mode, { graph, maxNodes: m, eaRows: rows })
+      parts.push(JSON.stringify(res))
+      if (mode === 'account' && res.hops.some(h => h.kind === 'effective_access')) eaHops++
+      if (mode === 'account' && res.hops.some(h => h.kind === 'effective_access' && h.roleName)) eaRoles++
+    }
+    got.push(sha(parts))
+  }
+  assert.ok(eaHops > 500, `EA 홉이 있는 계정 장악 결과가 적다: ${eaHops}`)
+  assert.ok(eaRoles > 500, `역할을 읽은 EA 홉이 적다: ${eaRoles}`)
+  if (process.env.UPDATE_BLAST_SHARED_EXPECTED === '1') fs.writeFileSync(EXPECTED, JSON.stringify(got, null, 1) + '\n')
+  const want: string[] = JSON.parse(fs.readFileSync(EXPECTED, 'utf8'))
+  assert.equal(got.length, want.length)
+  assert.deepEqual(got.flatMap((h, i) => (h === want[i] ? [] : [i + 1])), [], '결과가 다른 시드')
+})
+
+test('같은 주인의 결과끼리 나눠 쓰는 노드와 홉은 얼려 있어 고쳐 쓰면 던진다', () => {
+  let shared = 0
+  for (let seed = 1; seed <= 40; seed++) {
+    const { graph } = makeGraph(seed)
+    const owners = new Map<unknown, string>()
+    for (const { fixture_key } of listCredentials(graph)) for (const x of (({ nodes, hops }) => [...nodes, ...hops])(computeBlastRadius(fixture_key, 'account', { graph }))) {
+      if (!owners.has(x)) { owners.set(x, fixture_key); continue }
+      shared++
+      assert.ok(Object.isFrozen(x), `seed ${seed}: ${owners.get(x)} 와 ${fixture_key} 가 나눠 쓰는 객체가 얼려 있지 않다`)
+      if ('relationKeys' in x) assert.throws(() => (x.relationKeys as string[]).push('y'), TypeError)
+      assert.throws(() => { (x as { certainty: string }).certainty = 'z' }, TypeError)
+    }
+  }
+  assert.ok(shared > 100, `나눠 쓴 객체가 적다: ${shared}`)
 })
