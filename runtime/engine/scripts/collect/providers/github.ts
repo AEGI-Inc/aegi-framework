@@ -6,7 +6,7 @@
  *   엔터프라이즈 소유자 토큰(CRED-GH-02)이 있으면 그것을 쓴다. 이 셋은 없어도 나머지는 진행한다.
  */
 import fs from 'node:fs'
-import { buildUrl, type CallApi, type CallDef, type Classifier, httpClassifier } from '../lib/runner'
+import { buildUrl, CallError, type CallApi, type CallDef, type Classifier, httpClassifier } from '../lib/runner'
 import { bearerAuth, githubAppAuth, oauthRefreshTokenAuth, GITHUB_HEADERS } from '../lib/auth'
 import { sha256Hex } from '../lib/sanitize'
 import { summarizeWorkflowContent, summarizeVariables } from '../lib/github-actions'
@@ -26,6 +26,54 @@ export const graphqlClassifier: Classifier = res => {
   const type = body.errors[0].type ?? 'ERROR'
   const hasData = body.data && Object.values(body.data).some(v => v !== null)
   return { kind: hasData ? 'partial' : type === 'NOT_FOUND' ? 'not_found' : 'forbidden', code: `graphql_${type.toLowerCase()}` }
+}
+
+/** GH-12: PR 상세·리뷰를 node_id 로 묶어 받는 GraphQL (#115). 묶음 50개, 리뷰 50개면 1포인트 */
+export const PULL_GRAPHQL_CHUNK = 50
+export const PULL_GRAPHQL_REVIEWS = 50
+export const PULL_DETAIL_QUERY = `query($ids: [ID!]!, $reviews: Int!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id databaseId number merged
+      mergedBy { login __typename ... on User { databaseId } ... on Bot { databaseId } }
+      reviews(first: $reviews) {
+        pageInfo { hasNextPage }
+        nodes { id databaseId state body submittedAt authorAssociation commit { oid } author { login __typename ... on User { databaseId } ... on Bot { databaseId } } }
+      }
+    }
+  }
+}`
+
+/** GH-12 GraphQL: 일부 노드만 오류여도 받은 노드는 쓴다(비어 온 노드는 REST 로). 노드 목록이 없으면 GraphQL 오류 분류를 따른다 */
+export const pullGraphqlClassifier: Classifier = res => {
+  const body = res.body as { data?: { nodes?: unknown } } | null
+  return Array.isArray(body?.data?.nodes) && !httpClassifier(res) ? null : graphqlClassifier(res)
+}
+
+/** GraphQL 행위자 → REST 사용자 모양. REST 는 앱(Bot) 로그인에 [bot] 을 붙인다 */
+export function restUser(actor: any): { login: string; id?: number; type: string } | null {
+  if (!actor?.login) return null
+  const bot = actor.__typename === 'Bot'
+  return { login: bot ? `${actor.login}[bot]` : actor.login, ...(actor.databaseId != null ? { id: actor.databaseId } : {}), type: actor.__typename ?? 'User' }
+}
+
+/** PR 목록 항목 + GraphQL 노드 → REST PR 상세 모양. 목록에 없는 merged, merged_by 만 GraphQL 에서 채운다 */
+export function pullDetailFromGraphql(item: any, node: any): any {
+  return { ...item, merged: node.merged === true, merged_by: restUser(node.mergedBy) }
+}
+
+/** GraphQL 리뷰 → REST 리뷰 목록 모양 */
+export function reviewsFromGraphql(node: any): any[] {
+  return (node.reviews?.nodes ?? []).map((v: any) => ({
+    id: v.databaseId,
+    node_id: v.id,
+    user: restUser(v.author),
+    body: v.body,
+    state: v.state,
+    submitted_at: v.submittedAt,
+    commit_id: v.commit?.oid ?? null,
+    author_association: v.authorAssociation,
+  }))
 }
 
 /** 웹훅 주소는 host, scheme 과 지문만 (GH-15) */
@@ -239,22 +287,51 @@ export function githubCalls(ctx: ProviderContext): CallDef[] {
       }
     }, needRepos),
     call('GH-12', 'Pull Request (상세·리뷰·타임라인)', async api => {
-      // 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나오면 멈춘다. 상세·리뷰·타임라인은 기간 안 PR 만, 저장소당 상한까지
+      // 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나오면 멈춘다.
+      // 상세(병합 여부·병합자)와 리뷰는 PR 50개씩 GraphQL 한 번으로 받아 REST 와 같은 모양으로 남긴다 (#115).
+      // 작성자 등 나머지 상세는 목록 항목 값을 쓴다. Copilot 이 연 PR 의 작성자가 GraphQL 에서는 REST 와 다른 이름(copilot-swe-agent)이라서다.
+      // 타임라인(copilot_ 이벤트)은 GraphQL 에 없어 REST 로, 저장소당 상한까지
       const since = Date.parse(config.since)
       const inPeriod = (p: any) => !(Date.parse(p?.updated_at) < since)
       const max = config.github.maxPullDetails ?? config.github.maxCommitDetails ?? 200
+      const restDetail = async (repo: string, p: any) => {
+        const ref = { repo, number: p.number }
+        await get(api, `/repos/${org}/${repo}/pulls/${p.number}`, ref)
+        await list(api, `/repos/${org}/${repo}/pulls/${p.number}/reviews`, {}, ref)
+      }
       for (const r of repoList()) {
         const all = await list(api, `/repos/${org}/${r.name}/pulls`, { state: 'all', sort: 'updated', direction: 'desc' }, { repo: r.name }, b => b, {
           stopWhen: (items: any[]) => items.some(p => !inPeriod(p)),
         })
         const pulls = all.filter(inPeriod)
+        for (let i = 0; i < pulls.length; i += PULL_GRAPHQL_CHUNK) {
+          const chunk = pulls.slice(i, i + PULL_GRAPHQL_CHUNK)
+          let body: any = null
+          try {
+            const variables = { ids: chunk.map(p => p.node_id), reviews: PULL_GRAPHQL_REVIEWS }
+            body = await api.get({ ...base, url: `${API}/graphql`, auth: app(), method: 'POST', body: JSON.stringify({ query: PULL_DETAIL_QUERY, variables }), classify: pullGraphqlClassifier, params: { repo: r.name, kind: 'pull_graphql', variables } })
+            if (body?.errors?.length) api.note(`pull_graphql_errors:${r.name}:${body.errors.map((e: any) => e.type ?? 'ERROR').join(',')}`)
+          } catch (err) {
+            // 한도·권한 오류면 그 묶음은 예전처럼 REST 로 받는다. 401 은 그대로 올린다
+            if (!(err instanceof CallError) || err.kind === 'auth') throw err
+            api.note(`pull_graphql_fallback:${r.name}:${err.code}`)
+          }
+          // 오류로 비어 온 노드(null)는 그 PR 만 REST 로 받는다
+          const nodes = new Map<string, any>((body?.data?.nodes ?? []).filter(Boolean).map((n: any) => [n.id, n]))
+          for (const p of chunk) {
+            const node = nodes.get(p.node_id)
+            if (!node) { await restDetail(r.name, p); continue }
+            const ref = { repo: r.name, number: p.number, source: 'pulls_list+graphql' }
+            api.record({ endpoint: url(`/repos/${org}/${r.name}/pulls/${p.number}`), params: ref, body: pullDetailFromGraphql(p, node) })
+            // 리뷰가 한 번에 다 안 오면 그 PR 만 REST 로 이어 받는다
+            if (node.reviews?.pageInfo?.hasNextPage) await list(api, `/repos/${org}/${r.name}/pulls/${p.number}/reviews`, {}, { repo: r.name, number: p.number })
+            else api.record({ endpoint: url(`/repos/${org}/${r.name}/pulls/${p.number}/reviews`), params: ref, body: reviewsFromGraphql(node) })
+          }
+        }
         if (pulls.length > max) api.partial(`pull_details_capped:${r.name}:${max}/${pulls.length}`)
         for (const p of pulls.slice(0, max)) {
-          const ref = { repo: r.name, number: p.number }
-          await get(api, `/repos/${org}/${r.name}/pulls/${p.number}`, ref)
-          await list(api, `/repos/${org}/${r.name}/pulls/${p.number}/reviews`, {}, ref)
           // copilot_work_started 행위자 = 에이전트 요청자 (V-07 시험에서 확인)
-          await list(api, `/repos/${org}/${r.name}/issues/${p.number}/timeline`, {}, { ...ref, kind: 'timeline' })
+          await list(api, `/repos/${org}/${r.name}/issues/${p.number}/timeline`, {}, { repo: r.name, number: p.number, kind: 'timeline' })
         }
       }
     }, needRepos),

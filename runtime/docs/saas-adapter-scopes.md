@@ -42,6 +42,7 @@
 | `GH-11` | 커밋 (목록·상세, diff 제외) | GET `/repos/{org}/{repo}/commits`<br>GET `/repos/{org}/{repo}/commits/{sha}` | Repository `Contents`: read |
 | `GH-12` | Pull Request (상세·리뷰·타임라인) | GET `/repos/{org}/{repo}/issues/{number}/timeline` | Repository `Issues`: read + Repository `Pull requests`: read |
 |  |  | GET `/repos/{org}/{repo}/pulls`<br>GET `/repos/{org}/{repo}/pulls/{number}/reviews` | Repository `Pull requests`: read |
+|  |  | POST `/graphql` (상세의 병합 여부·병합자와 리뷰를 PR 50개씩. 막히면 GET `/repos/{org}/{repo}/pulls/{number}`·`/reviews` 로 받는다) | GraphQL (권한 표 대상 아님) |
 |  |  | GET `/repos/{org}/{repo}/pulls/{number}` | Repository `Contents`: read + Repository `Pull requests`: read |
 | `GH-13` | PAT 승인·요청 (App 전용) | GET `/orgs/{org}/personal-access-token-requests` | Organization `Personal access token requests`: read |
 |  |  | GET `/orgs/{org}/personal-access-tokens`<br>GET `/orgs/{org}/personal-access-tokens/{g_id}/repositories` | Organization `Personal access tokens`: read |
