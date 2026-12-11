@@ -34,6 +34,8 @@ export interface JudgeNode {
   approved?: 'customer' | 'saas' | 'both'
   /** person 만. 퇴사 표시 계정(IdP 비활성 뒤 남은 활성 계정과 그 IdP 계정, 인사 자료 퇴사자의 활성 계정). 같은 사람의 다른 계정이 조직 안이어도 그 사람은 조직 밖 */
   left?: true
+  /** person 만. 꺼진 계정(정지, 해지, 삭제). 같은 사람 묶음과 조직 경계에는 남고 접근의 출발점에서만 빠진다 */
+  inactive?: true
   /** 공개 의도 등록 */
   public_by_design?: unknown
   /** res 만. 이 객체가 딸린 사람 계정(본인 프로필, 본인 속성). 본인 객체에 대한 접근은 위협 아님(1절) */
@@ -893,6 +895,9 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const P = [...members.keys()]
   const accountsOf = (p: string) => members.get(p) ?? [p]
   const isMember = (p: string, k: string) => rep.get(k) === p
+  /** 접근의 출발점이 되는 계정. 꺼진 계정으로는 로그인할 수 없어 그 계정이 받은 권한, 소속을 사람의 접근으로 보지 않는다 */
+  const live = new Map(P.map(p => [p, accountsOf(p).some(k => node(k)?.inactive) ? accountsOf(p).filter(k => !node(k)?.inactive) : accountsOf(p)]))
+  const liveOf = (p: string) => live.get(p) ?? [p]
   /** 약하게 이어진 다른 사람(대표 키) */
   const weakOf = new Map(P.map(p => [p, [...new Set(accountsOf(p).flatMap(k => others(node(k)!.weak))
     .filter(q => rep.has(q)).map(q => rep.get(q)!))].filter(q => q !== p).sort()]))
@@ -909,7 +914,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   // 사람 키는 대표 계정 키라 계정 하나짜리 신원 키와 겹칠 수 있다. 사람은 따로 담는다
   // 전체 판정은 사람 순서대로 미리 센다. 조치 지점 확인(threatsOnly)은 다시 판정마다 판정할 몇 사람만 보므로 물을 때 센다
   const table = <V>(make: (p: string) => V): PersonTable<V> => (opts.threatsOnly ? lazyTable(P, make) : new Map(P.map(p => [p, make(p)])))
-  const DP = table<Direct>(p => ix.direct(`person~${p}`, accountsOf(p)))
+  const DP = table<Direct>(p => ix.direct(`person~${p}`, liveOf(p)))
   const everyone = EVERYONE in g.nodes ? (DP.get(EVERYONE) ?? ix.direct(EVERYONE)) : undefined
   // 누구나 공유는 사람 하나라 표를 그대로 둔다(모든 사람의 기준선에 덮어 본다)
   const DE: AccMap = everyone?.build() ?? new Map()
@@ -967,7 +972,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const unknownD = (p: string, t: string) => !!DP.get(p)?.unknownAt(t) || !!everyone?.unknownAt(t)
 
   // 파생 접근(derived.ts): 사람마다 파생 수준, 판정 이유와 연동 지점, 호출자
-  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf, isMember, Dself, callers: opts.callers, solo: opts.soloPersons })
+  const { tables, cellOf, dvAt, column, inv, callVia, idgrant, lead: leadOf, chain: chainOf, stepHops } = derivedAccess({ g, ix, PJ, autos, accountsOf: liveOf, isMember, Dself, callers: opts.callers, solo: opts.soloPersons })
 
   const accountBoundary = (k: string): Boundary => {
     const nd = node(k)!
@@ -1698,7 +1703,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   const routeOf = (th: ThreatRow, flags: string[], point: string): Pick<JudgedThreat, 'entry' | 'hops' | 'lead'> => {
     // 계정이 하나면 바로 그 계정. 여럿일 때만 계정마다 권한을 펼친다(테넌트 전체 권한이 있으면 비싸다)
     if (flags.includes('직접 공유')) {
-      const accts = accountsOf(th.p)
+      const accts = liveOf(th.p)
       const from = accts.length > 1 ? accts.find(k => ix.identityAt(k, th.t)[0] >= 1) ?? th.p : accts[0] ?? th.p
       return { hops: [{ kind: '권한', from, to: th.t }] }
     }
@@ -1825,7 +1830,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
     return m
   }
-  const holderAccounts = (p: string, t: string): string[] => ix.directAccountsAt(`person~${p}`, [...accountsOf(p)], t)
+  const holderAccounts = (p: string, t: string): string[] => ix.directAccountsAt(`person~${p}`, [...liveOf(p)], t)
   // Access Gap 파생 접근 원: 대상에 이 연동 지점으로 파생 접근이 닿지만 그 지점에서 기준선보다 높아진 권한이 없는 사람.
   // 신규 권한이 있는 사람은 위협 행이나 제외 행이 맡는다. 차원마다 가장 높은 수준을 준 경로의 연동 지점만 본다
   const reach = (t: string, point: string): JudgedReach[] => {
@@ -1931,7 +1936,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
   }
   const access = function* (): Generator<JudgedAccess, void> {
     for (const p of P) {
-      const all = ix.directReach(`person~${p}`, accountsOf(p))
+      const all = ix.directReach(`person~${p}`, liveOf(p))
       const sure = DP.get(p)!.table()
       // 표 전체를 사람 하나씩 합쳐 쓴다(파생 표 묶음 참조). 파생을 계산하지 않은 사람은 표가 없다
       const tb = tables(p)

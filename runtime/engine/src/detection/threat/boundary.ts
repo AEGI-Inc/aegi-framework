@@ -45,6 +45,19 @@ export function isIdpAccountInactive(o: FixtureObject): boolean {
   return false
 }
 
+/**
+ * 꺼진 계정(정지, 해지, 삭제). 로그인할 수 없어 판정에서 접근의 출발점이 아니다(judge.ts liveOf).
+ * Okta LOCKED_OUT 은 로그인 실패로 잠깐 잠긴 재직자 계정이라 넣지 않는다 https://developer.okta.com/docs/api/openapi/okta-management/management/tag/User/
+ */
+export function inactiveAccounts(graph: GraphStoreV2): Set<string> {
+  const out = new Set<string>()
+  for (const o of graph.objectsByKey.values()) {
+    if (!o.canonical.interfaces?.includes('Principal') || !isIdpAccountInactive(o)) continue
+    if (String((o.canonical.properties as Props | undefined)?.status ?? '').toUpperCase() !== 'LOCKED_OUT') out.add(o.fixture_key)
+  }
+  return out
+}
+
 function isSaasAccountActive(o: FixtureObject): boolean {
   const p = (o.canonical.properties ?? {}) as Props
   const state = String(p.account_state ?? p.status ?? '').toLowerCase()

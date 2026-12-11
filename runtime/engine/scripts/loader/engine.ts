@@ -24,7 +24,7 @@ import type { FixtureRelation } from '../../src/model/relation.ts'
 import { assemble, blastExtent, hopEdges, mergeLeftover, usedKey } from '../../src/detection/threat/assemble.ts'
 import type { ThreatV2 } from '../../src/detection/threat/contract.ts'
 import { judgeGraphFromIndex } from '../../src/detection/threat/fromIndex.ts'
-import { isIdpAccountInactive, isLeftReason, outsideAccounts, type HrLeaver } from '../../src/detection/threat/boundary.ts'
+import { inactiveAccounts, isIdpAccountInactive, isLeftReason, outsideAccounts, type HrLeaver } from '../../src/detection/threat/boundary.ts'
 import { addCuts } from '../../src/detection/threat/cuts.ts'
 import { applyApprovals, type ApprovalRow } from '../../src/detection/threat/approvals.ts'
 import { judge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge.ts'
@@ -576,7 +576,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   // 인사 자료 퇴사자도 같이 본다. 기준 시각은 데이터셋 만든 시각(퇴사 예정자는 아직 재직)
   const outside = outsideAccounts(graph, { hr: files.hr_records, asOf: files.manifest?.created_at })
   const left = new Set([...outside].filter(([, why]) => isLeftReason(why)).map(([k]) => k))
-  const judgeGraph = judgeGraphFromIndex(access.engine.ix, { outside: new Set(outside.keys()), left })
+  const judgeGraph = judgeGraphFromIndex(access.engine.ix, { outside: new Set(outside.keys()), left, inactive: inactiveAccounts(graph) })
   // 퇴사 뒤 남은 활성 계정(비활성 IdP 계정 자신은 뺌). 이 계정이 직접 받은 권한은 계정마다 한 건으로 묶고 계정 비활성화로 조치한다(assemble.ts mergeLeftover)
   const leftover = new Set([...outside].filter(([k, why]) => {
     const o = graph.objectsByKey.get(k)
@@ -609,7 +609,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
       ? undefined
       : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
     return {
-      threatsV2: mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent), leftover, judged),
+      threatsV2: mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent, leftover), leftover, judged),
       callers: judged.callers, trusted: judged.trusted,
       accessV2: judged.accessV2(),
       usage,

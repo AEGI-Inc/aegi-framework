@@ -21,6 +21,8 @@ export interface ThreatInputs {
   outside?: Set<string>
   /** 퇴사 표시 계정(IdP 비활성 계정과 그 뒤 남은 활성 계정, 인사 자료 퇴사자의 활성 계정. boundary.ts isLeftReason). 그 사람은 다른 계정이 조직 안이어도 조직 밖이다 */
   left?: Set<string>
+  /** 꺼진 계정(boundary.ts inactiveAccounts). 접근의 출발점이 아니다 */
+  inactive?: Set<string>
   /** 조직 안 밖을 모르는 계정 */
   unknown?: Set<string>
   /** 승인 목록에 있는 조직 밖 계정과 출처 */
@@ -44,7 +46,7 @@ function nodeOf(ix: EdgeIndex, key: string, inputs: ThreatInputs): JudgeNode {
   if (ix.isPerson(key)) {
     const org = inputs.outside?.has(key) ? 'out' : inputs.unknown?.has(key) ? 'unknown' : 'in'
     const approved = inputs.approved?.get(key)
-    return { kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(key) ? { left: true as const } : {}) }
+    return { kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(key) ? { left: true as const } : {}), ...(inputs.inactive?.has(key) ? { inactive: true as const } : {}) }
   }
   if (ix.isGroupLike(key)) {
     // GWS 그룹 가입 설정(Groups Settings API whoCanJoin). 담당 판별이 믿을 수 있는 소속인지 본다(judge.ts 담당)
@@ -274,7 +276,7 @@ function addSamePerson(ix: EdgeIndex, g: JudgeGraph, inputs: ThreatInputs): void
       if (!people.some(q => linkPairGrade(link, k, q) !== null)) continue
       const org = inputs.outside?.has(k) ? 'out' : inputs.unknown?.has(k) ? 'unknown' : 'in'
       const approved = inputs.approved?.get(k)
-      g.nodes[k] = { ...g.nodes[k], kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(k) ? { left: true as const } : {}) }
+      g.nodes[k] = { ...g.nodes[k], kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(k) ? { left: true as const } : {}), ...(inputs.inactive?.has(k) ? { inactive: true as const } : {}) }
     }
     const keys = members.filter(k => g.nodes[k]?.kind === 'person')
     for (const a of keys) for (const b of keys) {
