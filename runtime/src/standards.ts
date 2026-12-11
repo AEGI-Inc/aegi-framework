@@ -33,8 +33,10 @@ export function failedDetectors(value: unknown): string[] {
   return (value as { failed_detectors: unknown[] }).failed_detectors.filter((d): d is string => typeof d === 'string' && d.length > 0)
 }
 
-/** rawDir 는 runs/, raw/ 가 든 수집 폴더, datasetDir 는 정규화 결과, snapshotId 는 판정에 쓴 그래프 */
-export async function judgeStandards(local: LocalDb, rawDir: string, runId: string, datasetDir: string, snapshotId: string | null, log: (line: string) => void, options?: JudgeStandardsOptions): Promise<StandardsResult> {
+export type PreparedStandards = { state: 'prepared'; value: unknown; failed: string[] } | Extract<StandardsResult, { state: 'skipped' }>
+
+/** 판정 파일을 준비하고 이력과 current 는 건드리지 않는다. */
+export function prepareStandards(rawDir: string, runId: string, datasetDir: string, options?: JudgeStandardsOptions): PreparedStandards {
   const python = options?.python === undefined ? findPython() : options.python
   if (!python) return { state: 'skipped', reason: 'Python 3 이 없다 (설치하거나 AEGI_PYTHON 으로 경로를 준다)' }
   const out = path.join(DATA_DIR, 'standards', runId)
@@ -54,7 +56,14 @@ export async function judgeStandards(local: LocalDb, rawDir: string, runId: stri
     return { state: 'skipped', reason: `판정기 실패${failed.length ? ` (${failed.join(', ')})` : ''}` }
   }
   const value = JSON.parse(fs.readFileSync(file, 'utf8'))
-  const failed = failedDetectors(value)
+  return { state: 'prepared', value, failed: failedDetectors(value) }
+}
+
+/** 독립 실행으로 기준별 판정 이력만 게시한다. */
+export async function judgeStandards(local: LocalDb, rawDir: string, runId: string, datasetDir: string, snapshotId: string | null, log: (line: string) => void, options?: JudgeStandardsOptions): Promise<StandardsResult> {
+  const prepared = prepareStandards(rawDir, runId, datasetDir, options)
+  if (prepared.state === 'skipped') return prepared
+  const { value, failed } = prepared
   const published = await publishAssessment(local.exec, value, snapshotId)
   if (failed.length) log(`기준별 판정 일부 실패: ${failed.join(', ')}`)
   log(`기준별 판정: 기준 ${published.standards}, finding ${published.findings}`)

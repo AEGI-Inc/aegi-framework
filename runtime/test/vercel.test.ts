@@ -254,6 +254,24 @@ test('Vercel collector + profile normalization smoke: normalizes objects, binds 
     ['--import', 'tsx', 'bin/aegi.ts', 'normalize-publish', '--raw', rawDir, '--run', 'vc-smoke'],
     { cwd: runtimeRoot, stdio: 'pipe' },
   )
+  const replay = openDb(path.join(tmpDir, 'aegi.sqlite'))
+  try {
+    const head = () => replay.db.prepare(
+      "SELECT s.run_id, r.source_snapshot_id FROM standard_head s JOIN standard_runs r ON r.id = s.run_id WHERE s.name = 'current'",
+    ).get() as { run_id: string; source_snapshot_id: string } | undefined
+    const first = head()
+    if (first) {
+      execFileSync(
+        process.execPath,
+        ['--import', 'tsx', 'bin/aegi.ts', 'normalize-publish', '--raw', rawDir, '--run', 'vc-smoke'],
+        { cwd: runtimeRoot, stdio: 'pipe' },
+      )
+      assert.equal(head()?.source_snapshot_id, (await getHead(replay.exec))?.snapshot_id)
+      assert.equal(replay.db.prepare('SELECT source_snapshot_id FROM standard_runs WHERE id = ?').get(first.run_id)?.source_snapshot_id, first.source_snapshot_id)
+    }
+  } finally {
+    replay.close()
+  }
   execFileSync(
     process.execPath,
     ['engine/scripts/collect/profile-binding/runner/verify-output.mjs', '--dataset', normDir],
