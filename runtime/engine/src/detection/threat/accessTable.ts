@@ -1,4 +1,5 @@
-// 게시 접근 표: 대상마다 사람별 직접 권한과 파생 접근 (2026-11-18 결정, aegi-adapter-engine#462)
+// 접근 표 v1(사람 × 대상 표): 대상마다 사람별 직접 권한과 파생 접근 (2026-11-18 결정, aegi-adapter-engine#462)
+// 게시는 v2(accessV2.ts, 보유 주체 단위)로 바뀌었다. 이 파일은 v2 풀이가 같은 줄을 내는지 견주는 시험의 기준 구현이다(accessV2.test.ts)
 //
 // 대시보드 Explorer(경로 빌더)와 AI access 도구가 읽는다. 대시보드는 접근을 직접 계산하지 않는다(knowledge 규칙 R-judge-in-engine).
 // 판정 값(JudgeResult.access)을 그대로 옮긴다. 직접 권한은 권한 간선이 닿는 모든 대상, 파생 접근은 판정의 파생 표 전부

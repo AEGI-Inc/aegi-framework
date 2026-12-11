@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { buildGraphStoreV2 } from '../../data/datasetStore.ts'
 import type { EffectiveAccessRow } from './effectiveAccess/types.ts'
-import { computeBlastRadius, listCredentials, type BlastMode } from './blastRadius.ts'
+import { computeBlastRadius, listCredentials, PopQueue, type BlastCertainty, type BlastMode } from './blastRadius.ts'
 
 /**
  * 합성 Okta 조직: 사람 계정 70, 그중 조직 관리 역할(USER_ADMIN)을 직접 받은 계정 3, 관리 역할 그룹 2, 앱 4, 자격증명 18.
@@ -116,4 +116,37 @@ test('EA 행이 20만 개여도 출발 신원별로 묶어 쓰고, 자기 신원
   assert.ok(viaEa > 0, 'EA 행을 지나는 경로가 없다')
   assert.ok(multi > 0, '행이 여럿인 출발 신원이 경로에 없다')
   assert.ok(Date.now() - started < 10000, 'EA 행 묶음이 느리다')
+})
+
+test('펼칠 차례 큐는 안정 정렬 뒤 앞에서 꺼내는 것과 같은 순서로 나온다', () => {
+  // 시드가 고정된 간단한 난수. 넣고 꺼내기를 섞어 매번 정렬해 꺼내는 기준 구현과 견준다
+  let seed = 12345
+  const rand = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+  const order = (a: { certainty: BlastCertainty; depth: number }, b: { certainty: BlastCertainty; depth: number }) =>
+    (a.certainty === b.certainty ? a.depth - b.depth : a.certainty === 'confirmed' ? -1 : 1)
+  for (let round = 0; round < 50; round++) {
+    const heap = new PopQueue<{ id: number; certainty: BlastCertainty; depth: number }>()
+    const ref: Array<{ id: number; certainty: BlastCertainty; depth: number }> = []
+    let id = 0
+    let popped = 0
+    for (let step = 0; step < 400; step++) {
+      if (rand(3) > 0 || !ref.length) {
+        const item = { id: id++, certainty: (rand(2) ? 'confirmed' : 'inferred') as BlastCertainty, depth: rand(5) }
+        heap.push(item)
+        ref.push(item)
+      } else {
+        ref.sort(order)
+        assert.equal(heap.pop(), ref.shift())
+        popped++
+      }
+      assert.equal(heap.length, ref.length)
+    }
+    while (ref.length) {
+      ref.sort(order)
+      assert.equal(heap.pop(), ref.shift())
+      popped++
+    }
+    assert.equal(heap.pop(), undefined)
+    assert.ok(popped > 100)
+  }
 })

@@ -18,7 +18,6 @@ const PART_ORDER = [
   'effective_access',
   'findings',
   'blast_summary',
-  'access_table',
 ] as const
 
 const PART_LABEL: Record<string, string> = {
@@ -30,7 +29,6 @@ const PART_LABEL: Record<string, string> = {
   effective_access: '접근',
   findings: '위협',
   blast_summary: '피해 범위',
-  access_table: '접근 표',
 }
 
 interface ViewManifestResponse {
@@ -106,7 +104,7 @@ export function createDatasetSession(
           collected[part] = items
           if (total <= 0) continue
 
-          let after: number | undefined = part === 'access_table' ? undefined : -1
+          let after: number | undefined = -1
           for (let offset = 0; offset < total; ) {
             const cursor = after === undefined ? '' : `&after=${after}`
             const url = `/api/measured/view/part?name=${encodeURIComponent(part)}&snapshot=${encodeURIComponent(manifestBody.snapshot_id)}&offset=${offset}&limit=${pageSize}${cursor}`
@@ -142,8 +140,8 @@ export function createDatasetSession(
           return false
         }
 
-        const accessTableEntries = collected.access_table as Array<{ target: string; rows: unknown[] }>
-        const accessTableMeta = small.access_table_meta as Record<string, unknown> | undefined
+        // 접근 표 v2: 줄은 받지 않는다. 계정 묶음만 싣고 사람, 대상 줄은 서버 API 로 필요할 때 받는다(accessTableStore.ts)
+        const accessV2Meta = small.access_v2 as Record<string, unknown> | undefined
         const effectiveAccessMeta = small.effective_access_meta as Record<string, unknown> | undefined
 
         const raw: RawDataset = {
@@ -162,12 +160,7 @@ export function createDatasetSession(
             blast_radius: collected.blast_summary,
             aggregates: small.aggregates ?? {},
             ...(small.display_text !== undefined ? { display_text: small.display_text } : {}),
-            ...(accessTableMeta ? {
-              access_table: {
-                ...accessTableMeta,
-                targets: Object.fromEntries(accessTableEntries.map(e => [e.target, e.rows])),
-              },
-            } : {}),
+            ...(accessV2Meta ? { access_v2: accessV2Meta } : {}),
           },
         }
 

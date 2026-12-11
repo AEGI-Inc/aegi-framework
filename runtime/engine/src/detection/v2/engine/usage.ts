@@ -505,17 +505,22 @@ export function attachEdgeUsage(edges: Iterable<Edge>, usage: LogUsage): number 
 export interface EaExercise { exercised?: { count: number; last_at: string | null; activities: string[] }; unused_in?: { window: Window } }
 
 /** EA 행 id → exercised 또는 unused_in. 그 provider 사건이 없으면(창 없음) 그 행은 넣지 않는다 */
-export function effectiveAccessUsage(rows: ReadonlyArray<{ id: string; references: { source: string; target: string } }>, usage: LogUsage, providerOf: (key: string) => string | undefined): Record<string, EaExercise> {
+export function effectiveAccessUsage(rows: Iterable<{ id: string; references: { source: string; target: string } }>, usage: LogUsage, providerOf: (key: string) => string | undefined): Record<string, EaExercise> {
   const out: Record<string, EaExercise> = {}
   for (const r of rows) {
-    const hits = usage.exercisedOn.get(`${r.references.source}|${r.references.target}`) ?? []
-    if (hits.length) {
-      const sorted = [...hits].sort((a, b) => String(b.at).localeCompare(String(a.at)) || a.id.localeCompare(b.id))
-      out[r.id] = { exercised: { count: hits.length, last_at: sorted[0].at, activities: sorted.slice(0, 5).map(h => h.id) } }
-      continue
-    }
-    const w = usage.windows[providerOf(r.references.source) ?? '']
-    if (w) out[r.id] = { unused_in: { window: w } }
+    const x = eaExerciseOf(r, usage, providerOf)
+    if (x) out[r.id] = x
   }
   return out
+}
+
+/** EA 행 하나의 사용 표시(effectiveAccessUsage 의 한 행). 쓰인 흔적도 창도 없으면 없다. 행을 흘려 읽는 쪽이 한 행씩 부른다 */
+export function eaExerciseOf(r: { references: { source: string; target: string } }, usage: LogUsage, providerOf: (key: string) => string | undefined): EaExercise | undefined {
+  const hits = usage.exercisedOn.get(`${r.references.source}|${r.references.target}`) ?? []
+  if (hits.length) {
+    const sorted = [...hits].sort((a, b) => String(b.at).localeCompare(String(a.at)) || a.id.localeCompare(b.id))
+    return { exercised: { count: hits.length, last_at: sorted[0].at, activities: sorted.slice(0, 5).map(h => h.id) } }
+  }
+  const w = usage.windows[providerOf(r.references.source) ?? '']
+  return w ? { unused_in: { window: w } } : undefined
 }

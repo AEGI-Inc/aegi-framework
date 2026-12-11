@@ -1,5 +1,7 @@
 import type { InvestigationPath } from '../semantic-graph/investigationQuery'
 import { useMemo, useState } from 'react'
+import { settleAccess } from '../data/accessTableStore'
+import { useAccess } from '../data/useAccess'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
 import type { CoverageFile } from '../detection/v2/engine/types'
@@ -53,7 +55,7 @@ function Tabs<K extends string>({ label, items, value, onChange }: { label: stri
 function AnalysisPanel({ sg, path, i, need, setNeed, onSelectObject }: { sg: ScenarioGraph; path: PathStep[]; i: number; need: Need; setNeed: (n: Need) => void; onSelectObject: (k: string) => void }) {
   const step = path[i]
   const upTo = useMemo(() => path.slice(0, i + 1), [path, i])
-  const answer = useMemo(() => peopleAt(sg, upTo, need), [sg, upTo, need])
+  const answer = useAccess(() => peopleAt(sg, upTo, need), [sg, upTo, need])
   const props = sg.properties(step.key)
   return (
     <section className="scb-analysis" aria-label="분석">
@@ -142,9 +144,9 @@ export default function ScenarioBuilderPage({ graph, evidence, coverage, onSelec
     if (analyzed !== null && analyzed >= p.length) setAnalyzed(null)
   }
   const pathLabel = (p: PathStep[]) => p.map(s => sg.name(s.key)).join(' → ')
-  const score = useMemo(() => (path.length > 1 ? scorePath(sg, path) : null), [sg, path])
-  const download = () => {
-    const doc = { ...scenarioDocument(sg, pathLabel(path), path, peopleAt(sg, path, need)), score: scorePath(sg, path) }
+  const score = useAccess(() => (path.length > 1 ? scorePath(sg, path) : null), [sg, path])
+  const download = async () => {
+    const doc = await settleAccess(() => ({ ...scenarioDocument(sg, pathLabel(path), path, peopleAt(sg, path, need)), score: scorePath(sg, path) }))
     downloadText(`scenario-${Date.now()}.json`, JSON.stringify(doc, null, 2), 'application/json')
   }
 

@@ -8,11 +8,12 @@
 //
 // 연산량(#405): 파생 간선이 걸린 노드(호출 출발, 자동화, 자격증명을 담은 자원, 데이터 흐름 도착, 효과 출발)만 작업 목록으로 본다.
 // 노드는 처음 닿을 때, 수준이나 이유가 바뀔 때, 그 사람이 호출하게 될 때, 데이터 흐름으로 읽게 될 때만 다시 본다.
-// 호출 조건은 그 사람의 수준과 소속만 보므로 한 사람은 한 번에 끝난다. 다른 사람이 필요한 것은 접속자 권한 차용뿐이라,
+// 파생 서명(소속으로 닿는 live 주체, 직접 권한이 닿는 live 대상과 수준·차례, 호출 구성원 제한에 든 계정)이 같은 사람은 상태를 같이 쓴다(차용이 없을 때). 호출 조건은 그 사람의 수준과 소속만 보므로 한 사람은 한 번에 끝난다. 다른 사람이 필요한 것은 접속자 권한 차용뿐이라,
 // 빌린 수준을 넣은 사람만 작업 목록을 다시 돈다.
 // 실행 신원 권한은 사람과 상관없어 간선마다 한 번 센다. 같은 이유 묶음은 판정 한 번 안에서 한 벌을 같이 쓴다
 import type { Hop, Index, JudgeEdge, JudgeGraph, Lent } from './judge'
-import { L, Z, eq, get, mn, mx, type Acc, type AccMap } from './access'
+import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
+import { eachSureWriter, levelOf, liveIn } from './holderDirect'
 
 export const CALLERS_UNKNOWN = '호출자 모름'
 export const RESULT_UNKNOWN = '결과 반환 모름'
@@ -165,7 +166,7 @@ function putInto(tb: Tables, t: string, l: Acc, flags: Set<string>, rose?: (t: s
   if (l[0] > 0 && l[0] >= old[0] && setFlags(tb.fl.r, t, old[0], l[0], flags, meta)) chg = true
   if (l[1] > 0 && l[1] >= old[1] && setFlags(tb.fl.w, t, old[1], l[1], flags, meta)) chg = true
   if (l[0] > old[0] || l[1] > old[1]) {
-    tb.dv.set(t, [Math.max(old[0], l[0]), Math.max(old[1], l[1])])
+    tb.dv.set(t, mx(old, l))
     rose?.(t, old, l, meta, false)
     chg = true
   }
@@ -174,17 +175,13 @@ function putInto(tb: Tables, t: string, l: Acc, flags: Set<string>, rose?: (t: s
     if (l[0] > 0 && l[0] >= olds[0]) setFlags(tb.fls.r, t, olds[0], l[0], flags, meta)
     if (l[1] > 0 && l[1] >= olds[1]) setFlags(tb.fls.w, t, olds[1], l[1], flags, meta)
     if (l[0] > olds[0] || l[1] > olds[1]) {
-      tb.dvs.set(t, [Math.max(olds[0], l[0]), Math.max(olds[1], l[1])])
+      tb.dvs.set(t, mx(olds, l))
       rose?.(t, olds, l, meta, true)
       chg = true
     }
   }
   return chg
 }
-
-/** 묶음이 넣는 수준은 읽기 0~1, 쓰기 0~3 이라 같은 값은 한 배열을 같이 쓴다(수준 배열은 고치지 않고 새로 만든다) */
-const ACC: Acc[][] = [0, 1, 2, 3].map(a => [0, 1, 2, 3].map(b => [a, b] as Acc))
-const acc = (a: number, b: number): Acc => ACC[a]?.[b] ?? [a, b]
 
 /**
  * 실행 신원 권한 표 하나를 같은 이유로 넣은 것(묶음). 사람마다 대상마다 넣지 않고 표 참조로 쥔다(2026-11-18, #443 설계 2b).
@@ -243,6 +240,8 @@ export interface DerivedInput {
   Dself: Pick<ReadonlyMap<string, AccMap>, 'get'>
   /** 접속자 권한으로 도는 자동화마다 앞선 전체 판정의 호출자(judge opts.callers) */
   callers?: Map<string, Set<string>>
+  /** 시험용. 파생 서명이 같은 사람도 사람마다 따로 푼다(같이 풀었을 때와 결과가 같은지 볼 때 쓴다) */
+  solo?: boolean
 }
 
 export interface Derived {
@@ -472,7 +471,7 @@ export function derivedAccess(input: DerivedInput): Derived {
    * 사람 한 명의 네 표 전체. 처음 들어간 차례대로 대상을 세우고, 바로 넣은 값 위에 묶음을 접는다.
    * 접는 차례가 달라도 수준은 최대, 이유는 setFlags 순서라 한 번에 넣은 것과 같다. live 대상은 이미 바로 넣었다
    */
-  let lastTables: [string, Tables] | undefined
+  let lastTables: [Held, Tables] | undefined
   /** 대상 번호. 접는 동안 대상마다 칸을 배열로 쥐려고 매긴다 */
   const tIdx = new Map<string, number>()
   const tNames: string[] = []
@@ -524,9 +523,9 @@ export function derivedAccess(input: DerivedInput): Derived {
     mark = i32(mark); v0 = u8(v0); v1 = u8(v1); s0 = u8(s0); s1 = u8(s1); r0 = i32(r0); r1 = i32(r1); q0 = i32(q0); q1 = i32(q1)
   }
   const tables = (p: string): Tables | undefined => {
-    if (lastTables?.[0] === p) return lastTables[1]
     const s = STATE.get(p)
     if (!s) return undefined
+    if (lastTables?.[0] === s) return lastTables[1]
     let out = s.tb
     if (s.bundles.length) {
       out = newTables()
@@ -600,16 +599,16 @@ export function derivedAccess(input: DerivedInput): Derived {
         if (s1[i]) out.fls.w.set(t, byRank[q1[i]])
       }
     }
-    lastTables = [p, out]
+    lastTables = [s, out]
     return out
   }
   /** 사람 한 명, 대상 하나의 네 표. 그 대상을 가진 묶음만 접는다(마지막 하나만 남긴다) */
-  let lastCell: { p: string; t: string; tb: Tables } | undefined
+  let lastCell: { s: Held; t: string; tb: Tables } | undefined
   const cell = (p: string, t: string): Tables => {
-    if (lastTables?.[0] === p) return lastTables[1]
     const s = STATE.get(p)!
+    if (lastTables?.[0] === s) return lastTables[1]
     if (live.has(t) || !s.bundles.length) return s.tb
-    if (lastCell?.p === p && lastCell.t === t) return lastCell.tb
+    if (lastCell?.s === s && lastCell.t === t) return lastCell.tb
     const tb = newTables()
     const seed = <V>(from: Map<string, V>, to: Map<string, V>) => { const v = from.get(t); if (v !== undefined) to.set(t, v) }
     seed(s.tb.dv, tb.dv); seed(s.tb.dvs, tb.dvs)
@@ -618,7 +617,7 @@ export function derivedAccess(input: DerivedInput): Derived {
       const c = refAt(b, t)
       if (c) putInto(tb, t, c[0], c[1])
     }
-    lastCell = { p, t, tb }
+    lastCell = { s, t, tb }
     return tb
   }
   /**
@@ -627,9 +626,9 @@ export function derivedAccess(input: DerivedInput): Derived {
    */
   let holdersOf: Map<AccMap | LendSnap, [number, TableRef][]> | undefined
   let tablesWith: Map<string, (AccMap | LendSnap)[]> | undefined
-  /** column 이 쓰는 사람 번호와 사람마다 칸. stamp 가 지금 차례(gen)인 칸만 이번 대상 것이다 */
+  /** column 이 쓰는 사람 번호와 상태마다 칸(상태를 같이 쓰는 사람은 한 칸). stamp 가 지금 차례(gen)인 칸만 이번 대상 것이다 */
   const pIdx = new Map<string, number>()
-  const names: string[] = []
+  const helds: Held[] = []
   const colCells: FoldCell[] = []
   let stamp = new Int32Array(0)
   let gen = 0
@@ -643,19 +642,24 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (!holdersOf || !tablesWith) {
       holdersOf = new Map()
       tablesWith = new Map()
+      const heldIdx = new Map<Held, number>()
       for (const [p, s] of STATE) {
-        const i = pIdx.size
-        pIdx.set(p, i)
-        names.push(p)
-        colCells.push({ v0: 0, v1: 0 })
-        for (const b of s.bundles) {
-          const x = 'gr' in b ? b.gr : b.snap
-          let a = holdersOf.get(x)
-          if (!a) holdersOf.set(x, (a = []))
-          a.push([i, b])
+        let i = heldIdx.get(s)
+        if (i === undefined) {
+          i = helds.length
+          heldIdx.set(s, i)
+          helds.push(s)
+          colCells.push({ v0: 0, v1: 0 })
+          for (const b of s.bundles) {
+            const x = 'gr' in b ? b.gr : b.snap
+            let a = holdersOf.get(x)
+            if (!a) holdersOf.set(x, (a = []))
+            a.push([i, b])
+          }
         }
+        pIdx.set(p, i)
       }
-      stamp = new Int32Array(pIdx.size)
+      stamp = new Int32Array(helds.length)
       for (const x of holdersOf.keys()) for (const k of x instanceof Map ? x.keys() : x.top.keys()) {
         let a = tablesWith.get(k)
         if (!a) tablesWith.set(k, (a = []))
@@ -669,7 +673,7 @@ export function derivedAccess(input: DerivedInput): Derived {
         const cl = colCells[i]
         if (stamp[i] !== gen) {
           stamp[i] = gen
-          const tb = STATE.get(names[i])!.tb
+          const tb = helds[i].tb
           const v = tb.dv.get(t) ?? Z
           cl.v0 = v[0]; cl.v1 = v[1]; cl.r = tb.fl.r.get(t); cl.w = tb.fl.w.get(t)
           cl.rm = cl.r && metaOf.get(cl.r); cl.wm = cl.w && metaOf.get(cl.w)
@@ -735,10 +739,9 @@ export function derivedAccess(input: DerivedInput): Derived {
     /** 작업 목록이 빌 때까지 편다 */
     run(): void
   }
-  const person = (p: string): Person => {
+  /** mem: 소속으로 닿는 주체, touched: 직접 권한이 닿는 live 대상(처음 보는 차례) */
+  const person = (p: string, Dp: AccMap, mem: Set<string>, touched: string[]): Person => {
     // 파생 접근은 자기 직접 권한에서 편다. 누구나 공유에서 시작하는 파생은 누구나 노드가 낸다(사람마다 같은 판정을 다시 내지 않게)
-    const Dp = Dself.get(p)!
-    const mem = ix.closure(accountsOf(p))
     // 바로 넣는 표: 파생 간선이 걸린 노드(live)와 하나씩 넣는 대상. 판정 이유와 연동 지점은 읽기와 쓰기 이상을 따로 둔다(두 수준이 다른 경로에서 오면 위협도 따로).
     // 실행 신원 권한 표와 빌린 수준 표는 묶음(GrantBundle, LendBundle)으로 쥐고 live 대상만 바로 넣는다. 전체는 판정이 물을 때 합친다(tables, cell, column)
     const tb = newTables()
@@ -756,16 +759,22 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     TRAIL.set(p, trail)
     // 직접 권한으로 고칠 수 있는 차용 자동화. 둘 가운데 작은 쪽을 훑는다
-    if (Dp.size < editors.size) { for (const [t, l] of Dp) if (l[1] >= 2) editors.get(t)?.add(p) }
-    else for (const [a, who] of editors) if (get(Dp, a)[1] >= 2) who.add(p)
+    eachSureWriter(Dp, editors, a => editors.get(a)!.add(p))
     /** 수준이 old 에서 l 로 오를 때 처음 넘은 조건마다 그 단계를 남긴다 */
     const mark = (to: [Map<string, Step>, Map<string, Step>, Map<string, Step>], t: string, old: Acc, l: Acc, st: Step) => {
       if (old[0] < 1 && l[0] >= 1) to[0].set(t, st)
       if (old[1] < 2 && l[1] >= 2) to[1].set(t, st)
       if (old[1] < 3 && l[1] >= 3) to[2].set(t, st)
     }
-    const E = (t: string) => mx(get(Dp, t), get(dv, t))
-    const ES = (t: string) => mx(get(Dp, t), get(dvs, t))
+    // 직접 수준은 대상마다 한 번만 묻는다(물을 때마다 보유 주체를 훑지 않게)
+    const dpAt = new Map<string, Acc>()
+    const D0 = (t: string): Acc => {
+      let v = dpAt.get(t)
+      if (!v) dpAt.set(t, (v = levelOf(Dp, t)))
+      return v
+    }
+    const E = (t: string) => mx(D0(t), get(dv, t))
+    const ES = (t: string) => mx(D0(t), get(dvs, t))
     const invoked = (a: string) => !!inv.get(a)?.has(p)
     /** x 의 차원 d(0 읽기, 1 쓰기 이상)가 need 이상인 것이 확정이면 빈 묶음, 아니면 그 수준을 준 경로의 모름 사유 */
     const why = (x: string, d: 0 | 1, need: number): readonly string[] => (ES(x)[d] >= need ? NONE : unsureIn((d ? fl.w : fl.r).get(x)))
@@ -933,7 +942,7 @@ export function derivedAccess(input: DerivedInput): Derived {
 
     // 처음에 볼 노드: 계정이 소속으로 닿는 곳과 직접 권한이 닿는 곳 가운데 파생 간선이 걸린 것
     for (const x of mem) touch(x)
-    if (Dp.size < live.size) { for (const x of Dp.keys()) touch(x) } else for (const x of live) if (Dp.has(x)) touch(x)
+    for (const x of touched) touch(x)
     const run = () => {
       while (queue.length) {
         const x = queue.pop()!
@@ -1016,10 +1025,39 @@ export function derivedAccess(input: DerivedInput): Derived {
     })
   }
 
-  // 사람마다 한 번 편다. 차용이 없으면 상태를 남기지 않는다
+  // 사람마다 한 번 편다. 차용이 없으면 상태를 남기지 않는다.
+  // 파생은 소속으로 닿는 live 주체, 직접 권한이 닿는 live 대상과 수준(처음 보는 차례), 호출 구성원 제한에 든 계정만 보고 푼다.
+  // 이 서명이 같은 사람은 같은 상태이고(차용이 없으면 다른 사람 상태를 읽지 않는다) 호출자 기록만 사람마다 따로 남는다. 한 사람이 풀고 나머지는 상태를 같이 쓴다.
+  // 경로 복원(lead)은 사람 계정을 읽어 사람마다 따로 센다(Trail.leads)
   const people = new Map<string, Person>()
+  const gateKeys = [...new Set(ix.of('호출').flatMap(e => e.gate ?? []))]
+  const liveOrder = new Map<string, number>()
+  for (const x of live) liveOrder.set(x, liveOrder.size)
+  const classes = lenders.length === 0 && !input.solo ? new Map<string, { first: string; called?: string[] }>() : undefined
   for (const p of PJ) {
-    const s = person(p)
+    const Dp = Dself.get(p)!
+    const mem = ix.closure(accountsOf(p))
+    const touched = liveIn(Dp, live)
+    if (classes) {
+      const sig = [
+        Array.from(mem).flatMap(x => (live.has(x) ? [liveOrder.get(x)] : [])).join(','),
+        touched.map(x => { const l = levelOf(Dp, x); return `${liveOrder.get(x)}:${l[0]}${l[1]}` }).join(','),
+        gateKeys.filter(k => isMember(p, k)).join('\u0001'),
+      ].join('|')
+      const cl = classes.get(sig)
+      if (cl) {
+        // 같은 서명: 먼저 푼 사람의 상태를 같이 쓴다. 호출자 기록은 이 사람 몫을 더한다
+        const held = STATE.get(cl.first)!
+        STATE.set(p, held)
+        IMM.set(p, IMM.get(cl.first)!)
+        TRAIL.set(p, { ...TRAIL.get(cl.first)!, leads: new Map() })
+        cl.called ??= autos.filter(a => inv.get(a)!.has(cl.first))
+        for (const a of cl.called) inv.get(a)!.add(p)
+        continue
+      }
+      classes.set(sig, { first: p })
+    }
+    const s = person(p, Dp, mem, touched)
     s.run()
     if (lenders.length) people.set(p, s)
   }
@@ -1107,6 +1145,9 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     if (changed) for (const s of people.values()) s.run()
   }
+  // 사람마다 다 펴서 끝났다. 신원 권한을 가른 것(신원마다 표 셋)과 범위로 거른 표는 더 쓰지 않는다. idgrant 를 나중에 물으면 같은 값을 다시 센다
+  splitMemo.clear()
+  grantMemo.clear()
 
   /**
    * 접속자 권한 차용 자동화 a 를 부르면 대상 t 에 차원 d 를 lim 이상 빌려 주는 사람. 빌려 주는 수준표(lend)를 부르는 사람마다 펴서 본다.
@@ -1140,7 +1181,7 @@ export function derivedAccess(input: DerivedInput): Derived {
         const own = Dself.get(q)
         if (!own || get(lentOf(b, q, own), t)[who.d] < who.lim) continue
         const accts = accountsOf(q).filter(k => node(k)?.provider === provider)
-        const account = accts.find(k => get(ix.identityGrant(k), t)[who.d] >= who.lim) ?? accts[0] ?? q
+        const account = accts.find(k => ix.identityAt(k, t)[who.d] >= who.lim) ?? accts[0] ?? q
         all.push({ person: q, account, sure: !(people.get(q)?.callWhy(a) ?? NONE).length })
       }
       lenderMemo.set(key, all)
@@ -1201,7 +1242,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     if (acct.includes(x)) return [{ kind: '소속', from: x, to: x }]
     const m = memberChain(p, x)
     if (m) return m
-    const k = acct.find(a => get(ix.identityGrant(a), x)[d] >= lim) ?? acct.find(a => !eq(get(ix.identityGrant(a), x), Z)) ?? p
+    const k = acct.find(a => ix.identityAt(a, x)[d] >= lim) ?? acct.find(a => !eq(ix.identityAt(a, x), Z)) ?? p
     return [{ kind: '권한', from: k, to: x, need: needOf(d, lim) }]
   }
   /** 사람 계정에서 소속 주체 x 까지. x 가 계정이면 간선 없음 */

@@ -5,7 +5,7 @@
 import crypto from 'node:crypto'
 import { splitDocument } from '../standards/history.ts'
 import { DOCUMENT_FILES, OPTIONAL_FILES, REQUIRED_FILES, type ComputedSnapshot } from './engine.ts'
-import { insertStatements, type SqlExecutor, type Statement } from './sql.ts'
+import { insertStatements, rowBytes, type SqlExecutor, type Statement } from './sql.ts'
 
 export const SNAPSHOT_TABLES = [
   'snap_objects', 'snap_relations', 'snap_links', 'snap_observations', 'snap_evidence_links', 'snap_findings',
@@ -14,38 +14,34 @@ export const SNAPSHOT_TABLES = [
 ] as const
 export type SnapshotTable = typeof SNAPSHOT_TABLES[number]
 
-/** 접근 표의 머리 행 id. 대상 수와 version·accounts 를 싣는다 */
-export const ACCESS_TABLE_HEAD = 'access_table@head'
-/** 접근 표의 대상 한 행의 id. 차례(대상 키 순)대로 정렬되게 자릿수를 맞춘다. 서버는 이 id 범위로 한 쪽을 읽는다 */
-export const accessTableRowId = (index: number) => `access_table@${String(index).padStart(8, '0')}`
-/** 접근 표 대상 행의 ord 시작. 다른 문서 행 뒤에 온다 */
-const ACCESS_TABLE_ORD = 1_000_000
-
 /**
- * 접근 표의 대상 행. 대상마다 한 행({ target, rows })이고, 한 행 한도에 가까우면 조각 행(id#순번)으로 나눈다.
- * 큰 테넌트에서는 합이 GB 단위라 한꺼번에 만들지 않고 하나씩 낸다. 적재기는 묶음마다 넣고 버린다
+ * 접근 표 v2(accessV2.ts)의 표. 보유 주체 줄, 소속 줄, 예외 줄은 큰 규모에서 합이 GB 단위라 snapshotRows 에 모으지 않고
+ * loadSnapshot 이 판정 결과에서 하나씩 흘려 넣는다. 계정 묶음은 문서 access_v2 한 행(작다)에 싣는다
  */
-export function* accessTableRows(c: ComputedSnapshot): Generator<[string, number, string]> {
-  if (!c.accessTable) return
-  const targets = c.accessTable.targets
-  let ord = ACCESS_TABLE_ORD
-  // 코드 단위 순서로 세운다. localeCompare 는 PC 의 로캘에 따라 순서가 달라 같은 입력의 행 번호가 달라질 수 있다
-  const keys = Object.keys(targets).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  for (let i = 0; i < keys.length; i++) {
-    const id = accessTableRowId(i)
-    const detail = JSON.stringify({ target: keys[i], rows: targets[keys[i]] })
-    if (Buffer.byteLength(detail) <= DOCUMENT_PART_BYTES) { yield [id, ord++, detail]; continue }
-    const parts = splitDocument(detail)
-    yield [id, ord++, JSON.stringify({ $parts: parts.length, sha256: crypto.createHash('sha256').update(detail).digest('hex') })]
-    for (let seq = 0; seq < parts.length; seq++) yield [`${id}#${seq}`, ord++, parts[seq]]
-  }
+export const ACCESS_V2_TABLES = ['snap_access_holders', 'snap_access_members', 'snap_access_exceptions'] as const
+export type AccessV2Table = typeof ACCESS_V2_TABLES[number]
+/** 접근 표 v2 문서의 id. 대시보드는 manifest 의 small.access_v2 와 번들의 derived.access_v2 로 받는다 */
+export const ACCESS_V2_DOC = 'access_v2'
+
+const ACCESS_V2_COLUMNS: Record<AccessV2Table, string[]> = {
+  snap_access_holders: ['snapshot_id', 'holder', 'target', 'direct_r', 'direct_w', 'sure_r', 'sure_w'],
+  snap_access_members: ['snapshot_id', 'person', 'ord', 'account', 'holder'],
+  snap_access_exceptions: ['snapshot_id', 'person', 'target', 'detail'],
 }
+
+/** 접근 표 v2 의 표마다 줄을 하나씩 낸다(snapshot_id 는 앞에 붙인다) */
+export function* accessV2TableRows(c: ComputedSnapshot, table: AccessV2Table): Generator<unknown[]> {
+  if (!c.accessV2) return
+  if (table === 'snap_access_holders') for (const h of c.accessV2.holders()) yield [h.holder, h.target, h.direct[0], h.direct[1], h.directSure[0], h.directSure[1]]
+  else if (table === 'snap_access_members') for (const m of c.accessV2.members()) yield [m.person, m.ord, m.account, m.holder]
+  else for (const e of c.accessV2.exceptions()) yield [e.person, e.target, JSON.stringify(e.row)]
+}
+
+/** 한 번에 넣는 접근 표 v2 줄 수 */
+const ACCESS_V2_GROUP_ROWS = 20_000
 
 /** 문서 한 행이 이 크기를 넘으면 조각으로 나눈다. 행 한도(MAX_ROW_BYTES)는 id 등 다른 칸까지 더해 재므로 그보다 작게 둔다 */
 const DOCUMENT_PART_BYTES = 900_000
-
-/** 접근 표 대상 행을 이 글자 수만큼 모아 한 번에 넣는다 */
-const ACCESS_TABLE_GROUP_CHARS = 16 * 1024 * 1024
 
 /** 환경마다 남기는 ready 스냅샷 수 (current 포함) */
 export const KEEP_READY = 3
@@ -91,13 +87,12 @@ const endpointKey = (v: unknown) => str(v !== null && typeof v === 'object' ? (v
 
 /** 스냅샷 한 개의 표별 행. snapshot_id 열은 적재할 때 앞에 붙인다 */
 /** 관찰이 가리키는 객체 키마다 한 행(관찰 안에서 겹치는 키는 한 번). 객체 상세가 키로 관찰을 찾는 색인이다 */
-function observationKeyRows(observations: any[]): unknown[][] {
-  const rows: unknown[][] = []
+function* observationKeyRows(observations: any[]): Generator<unknown[]> {
+  let n = 0
   for (const o of observations) {
     if (!Array.isArray(o.objectKeys)) continue
-    for (const key of new Set<unknown>(o.objectKeys)) if (typeof key === 'string') rows.push([String(rows.length), rows.length, key, String(o.id)])
+    for (const key of new Set<unknown>(o.objectKeys)) if (typeof key === 'string') { yield [String(n), n, key, String(o.id)]; n++ }
   }
-  return rows
 }
 
 function summarizeObservations(obs: any[]) {
@@ -156,8 +151,7 @@ function isStandardObs(item: unknown): item is { api?: string; params?: Record<s
   return true
 }
 
-function objectSourceRows(objects: any[]): unknown[][] {
-  const rows: unknown[][] = []
+function* objectSourceRows(objects: any[]): Generator<unknown[]> {
   for (const o of objects) {
     const obs = o?.canonical?.source?.observations
     if (!Array.isArray(obs)) continue
@@ -171,112 +165,148 @@ function objectSourceRows(objects: any[]): unknown[][] {
       const paramsJson = item?.params !== undefined && item?.params !== null && typeof item.params === 'object' ? JSON.stringify(item.params) : null
       const record = typeof item?.record === 'string' ? item.record : null
       const collectedAt = typeof item?.collected_at === 'string' ? item.collected_at : null
-      rows.push([key, ord, provider, api, callId, paramsJson, record, collectedAt, std ? null : JSON.stringify(item)])
+      yield [key, ord, provider, api, callId, paramsJson, record, collectedAt, std ? null : JSON.stringify(item)]
     }
   }
-  return rows
 }
 
-export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRows> {
+/** snap_effective_access 행. computeSnapshot 은 행을 들고 있지 않아 파일을 다시 흘려 읽는다(같은 파일, 같은 JSON 이라 행이 같다) */
+function* effectiveAccessRowsOf(c: ComputedSnapshot): Generator<unknown[]> {
+  let ord = 0
+  for (const r of (c.effectiveAccessRows ? c.effectiveAccessRows() : c.files.effective_access?.rows ?? []) as Iterable<any>) {
+    yield [r.id, ord++, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]
+  }
+}
+
+/** 표 하나의 열과 행. 행은 부를 때마다 하나씩 만든다(표 전체를 배열로 들고 있지 않는다) */
+export interface SnapshotTableStream {
+  columns: string[]
+  rows: () => Iterable<unknown[]>
+}
+
+/** 배열 원소마다 행 하나를 하나씩 낸다 */
+function* each<T>(items: readonly T[], row: (item: T, i: number) => unknown[]): Generator<unknown[]> {
+  for (let i = 0; i < items.length; i++) yield row(items[i], i)
+}
+
+export function snapshotTable(c: ComputedSnapshot, table: SnapshotTable): SnapshotTableStream {
   const f = c.files
   const relKey = (r: any) => r.fixture_key ?? r.id
-  return {
-    snap_objects: {
-      columns: ['id', 'ord', 'provider', 'display_name', 'interfaces', 'context', 'detail'],
-      rows: f.objects.map((o: any, i) => [o.fixture_key ?? o.id, i, o.canonical?.provider ?? o.provider ?? 'unknown', o.canonical?.displayName ?? o.display_name ?? o.fixture_key ?? o.id,
-        Array.isArray(o.canonical?.interfaces) ? o.canonical.interfaces.join(',') : '', json(o.context), JSON.stringify(stripObjectObservations(o))]),
-    },
-    snap_object_sources: {
-      columns: ['object_key', 'ord', 'provider', 'api', 'call_id', 'params_json', 'record', 'collected_at', 'detail'],
-      rows: objectSourceRows(f.objects),
-    },
-    snap_relations: {
-      columns: ['id', 'ord', 'type', 'from_key', 'to_key', 'reverse_type', 'confidence', 'evidence_refs', 'detail'],
-      rows: f.relations.map((r: any, i) => [relKey(r), i, r.canonical?.relation_type ?? r.type ?? 'related_to',
-        String(r.canonical?.references?.source?.value ?? r.from_key ?? r.from ?? ''), String(r.canonical?.references?.target?.value ?? r.to_key ?? r.to ?? ''),
-        str(r.reverse_type), r.confidence ? String(r.confidence) : str(r.canonical?.properties?.basis), json(r.evidence_refs ?? r.canonical?.source), JSON.stringify(r)]),
-    },
-    snap_links: {
-      columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
-      rows: f.links.map((l: any, i) => [String(l.link_id ?? l.id), i, str(l.set?.[0]?.object_key), str(l.set?.[1]?.object_key), JSON.stringify(l)]),
-    },
-    snap_observations: {
-      columns: ['id', 'ord', 'kind', 'detail'],
-      rows: f.observations.map((o: any, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
-    },
-    snap_observation_keys: {
-      columns: ['id', 'ord', 'object_key', 'observation_id'],
-      rows: observationKeyRows(f.observations),
-    },
-    snap_evidence_links: {
-      columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
-      rows: f.evidence_links.map((l: any, i) => [String(l.id), i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]),
-    },
-    snap_findings: {
+  switch (table) {
+    case 'snap_objects':
+      return {
+        columns: ['id', 'ord', 'provider', 'display_name', 'interfaces', 'context', 'detail'],
+        rows: () => each(f.objects, (o: any, i) => [o.fixture_key ?? o.id, i, o.canonical?.provider ?? o.provider ?? 'unknown', o.canonical?.displayName ?? o.display_name ?? o.fixture_key ?? o.id,
+          Array.isArray(o.canonical?.interfaces) ? o.canonical.interfaces.join(',') : '', json(o.context), JSON.stringify(stripObjectObservations(o))]),
+      }
+    case 'snap_object_sources':
+      return {
+        columns: ['object_key', 'ord', 'provider', 'api', 'call_id', 'params_json', 'record', 'collected_at', 'detail'],
+        rows: () => objectSourceRows(f.objects),
+      }
+    case 'snap_relations':
+      return {
+        columns: ['id', 'ord', 'type', 'from_key', 'to_key', 'reverse_type', 'confidence', 'evidence_refs', 'detail'],
+        rows: () => each(f.relations, (r: any, i) => [relKey(r), i, r.canonical?.relation_type ?? r.type ?? 'related_to',
+          String(r.canonical?.references?.source?.value ?? r.from_key ?? r.from ?? ''), String(r.canonical?.references?.target?.value ?? r.to_key ?? r.to ?? ''),
+          str(r.reverse_type), r.confidence ? String(r.confidence) : str(r.canonical?.properties?.basis), json(r.evidence_refs ?? r.canonical?.source), JSON.stringify(r)]),
+      }
+    case 'snap_links':
+      return {
+        columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
+        rows: () => each(f.links, (l: any, i) => [String(l.link_id ?? l.id), i, str(l.set?.[0]?.object_key), str(l.set?.[1]?.object_key), JSON.stringify(l)]),
+      }
+    case 'snap_observations':
+      return {
+        columns: ['id', 'ord', 'kind', 'detail'],
+        rows: () => each(f.observations, (o: any, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
+      }
+    case 'snap_observation_keys':
+      return {
+        columns: ['id', 'ord', 'object_key', 'observation_id'],
+        rows: () => observationKeyRows(f.observations),
+      }
+    case 'snap_evidence_links':
+      return {
+        columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
+        rows: () => each(f.evidence_links, (l: any, i) => [String(l.id), i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]),
+      }
+    case 'snap_findings':
       // 위협 판정 V2 위협만 싣는다(rule_id threat-v2). 옛 판정 행은 싣지 않는다
-      columns: ['id', 'ord', 'rule_id', 'category', 'status', 'target_keys', 'path_json', 'detail', 'primary_type', 'types', 'occurrence', 'certainty'],
-      rows: c.threatsV2.map((t, i) => [t.id, i, 'threat-v2', t.primaryType, 'open', JSON.stringify([t.target, t.point]),
-        null, JSON.stringify(t), t.primaryType, JSON.stringify(t.types), t.occurrence, t.certainty]),
-    },
-    snap_expected_findings: {
+      return {
+        columns: ['id', 'ord', 'rule_id', 'category', 'status', 'target_keys', 'path_json', 'detail', 'primary_type', 'types', 'occurrence', 'certainty'],
+        rows: () => each(c.threatsV2, (t, i) => [t.id, i, 'threat-v2', t.primaryType, 'open', JSON.stringify([t.target, t.point]),
+          null, JSON.stringify(t), t.primaryType, JSON.stringify(t.types), t.occurrence, t.certainty]),
+      }
+    case 'snap_expected_findings':
       // 옛 정답지 표. 표와 마이그레이션은 두고 행은 싣지 않는다
-      columns: ['id', 'ord', 'rule_id', 'detail'],
-      rows: [],
-    },
-    snap_effective_access: {
-      columns: ['id', 'ord', 'subject_key', 'target_key', 'level', 'paths_json', 'detail'],
-      rows: (f.effective_access?.rows ?? []).map((r, i) => [r.id, i, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]),
-    },
-    snap_blast_radius: {
-      columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'],
-      rows: c.blast.map((b, i) => [b.key, i, b.provider, str(b.token.highest?.level), str(b.account.highest?.level), JSON.stringify(b)]),
-    },
-    snap_aggregates: {
-      columns: ['id', 'ord', 'kind', 'detail'],
-      rows: c.aggregates.map((a, i) => [a.id, i, a.kind, JSON.stringify(a.detail)]),
-    },
-    snap_documents: {
-      columns: ['id', 'ord', 'detail'],
-      rows: (() => {
-        const baseRows: Array<[string, number, string]> = []
-        let nextOrd = DOCUMENT_FILES.length + 3
-
-        const items: Array<{ id: string; ord: number; detail: string }> = []
-        DOCUMENT_FILES.filter(name => f[name] !== undefined).forEach((name, i) => {
-          let val = f[name]
-          if (name === 'effective_access' && val && typeof val === 'object' && Array.isArray((val as any).rows)) {
-            val = { ...val, rows: { $rows_table: 'snap_effective_access' } }
-          }
-          items.push({ id: name, ord: i, detail: JSON.stringify(val) })
-        })
-        items.push({ id: '_files', ord: DOCUMENT_FILES.length, detail: JSON.stringify(Object.keys(f)) })
-        if (c.displayText) {
-          items.push({ id: 'display_text', ord: DOCUMENT_FILES.length + 1, detail: JSON.stringify(c.displayText) })
-        }
-        // 대상마다 접근 표(계산 문서, 데이터셋 파일이 아니라 _files 에 없다). 대시보드는 derived.access_table 로 받는다.
-        // 표 전체를 문자열 하나로 만들면 큰 테넌트에서 V8 문자열 한도를 넘는다. 여기에는 머리 행만 싣고, 대상 행은 accessTableRows 가 따로 낸다
-        if (c.accessTable) {
-          const { targets, ...meta } = c.accessTable
-          items.push({ id: ACCESS_TABLE_HEAD, ord: DOCUMENT_FILES.length + 2, detail: JSON.stringify({ ...meta, $targets: Object.keys(targets).length }) })
-        }
-
-        const chunkRows: Array<[string, number, string]> = []
-        for (const item of items) {
-          if (Buffer.byteLength(item.detail) > DOCUMENT_PART_BYTES) {
-            const parts = splitDocument(item.detail)
-            const sha256 = crypto.createHash('sha256').update(item.detail).digest('hex')
-            baseRows.push([item.id, item.ord, JSON.stringify({ $parts: parts.length, sha256 })])
-            for (let seq = 0; seq < parts.length; seq++) {
-              chunkRows.push([`${item.id}#${seq}`, nextOrd++, parts[seq]])
-            }
-          } else {
-            baseRows.push([item.id, item.ord, item.detail])
-          }
-        }
-        return [...baseRows, ...chunkRows]
-      })(),
-    },
+      return { columns: ['id', 'ord', 'rule_id', 'detail'], rows: () => [] }
+    case 'snap_effective_access':
+      return {
+        columns: ['id', 'ord', 'subject_key', 'target_key', 'level', 'paths_json', 'detail'],
+        rows: () => effectiveAccessRowsOf(c),
+      }
+    case 'snap_blast_radius':
+      return {
+        columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'],
+        rows: () => each(c.blast, (b, i) => [b.key, i, b.provider, str(b.token.highest?.level), str(b.account.highest?.level), JSON.stringify(b)]),
+      }
+    case 'snap_aggregates':
+      return {
+        columns: ['id', 'ord', 'kind', 'detail'],
+        rows: () => each(c.aggregates, (a, i) => [a.id, i, a.kind, JSON.stringify(a.detail)]),
+      }
+    case 'snap_documents':
+      return { columns: ['id', 'ord', 'detail'], rows: () => documentRows(c) }
   }
+}
+
+/** snap_documents 행. 문서는 작아서(큰 것은 조각으로 나눈다) 한꺼번에 만든다 */
+function documentRows(c: ComputedSnapshot): unknown[][] {
+  const f = c.files
+  const baseRows: Array<[string, number, string]> = []
+  let nextOrd = DOCUMENT_FILES.length + 3
+
+  const items: Array<{ id: string; ord: number; detail: string }> = []
+  DOCUMENT_FILES.filter(name => f[name] !== undefined).forEach((name, i) => {
+    let val = f[name]
+    if (name === 'effective_access' && val && typeof val === 'object' && Array.isArray((val as any).rows)) {
+      val = { ...val, rows: { $rows_table: 'snap_effective_access' } }
+    }
+    items.push({ id: name, ord: i, detail: JSON.stringify(val) })
+  })
+  items.push({ id: '_files', ord: DOCUMENT_FILES.length, detail: JSON.stringify(Object.keys(f)) })
+  if (c.displayText) {
+    items.push({ id: 'display_text', ord: DOCUMENT_FILES.length + 1, detail: JSON.stringify(c.displayText) })
+  }
+  // 접근 표 v2 의 계정 묶음(계산 문서, 데이터셋 파일이 아니라 _files 에 없다). 줄은 snap_access_* 표에 따로 싣는다
+  if (c.accessV2) {
+    const accounts = c.accessV2.accounts()
+    items.push({ id: ACCESS_V2_DOC, ord: DOCUMENT_FILES.length + 2, detail: JSON.stringify({ version: 2, ...(Object.keys(accounts).length ? { accounts } : {}) }) })
+  }
+
+  const chunkRows: Array<[string, number, string]> = []
+  for (const item of items) {
+    if (Buffer.byteLength(item.detail) > DOCUMENT_PART_BYTES) {
+      const parts = splitDocument(item.detail)
+      const sha256 = crypto.createHash('sha256').update(item.detail).digest('hex')
+      baseRows.push([item.id, item.ord, JSON.stringify({ $parts: parts.length, sha256 })])
+      for (let seq = 0; seq < parts.length; seq++) {
+        chunkRows.push([`${item.id}#${seq}`, nextOrd++, parts[seq]])
+      }
+    } else {
+      baseRows.push([item.id, item.ord, item.detail])
+    }
+  }
+  return [...baseRows, ...chunkRows]
+}
+
+/** 스냅샷 한 개의 표별 행을 모두 모은다. 큰 데이터셋의 적재는 쓰지 않고(loadSnapshot 은 snapshotTable 로 흘려 넣는다) 시험, 파생 파일, D1 batch 경로가 쓴다 */
+export function snapshotRows(c: ComputedSnapshot): Record<SnapshotTable, TableRows> {
+  return Object.fromEntries(SNAPSHOT_TABLES.map(t => {
+    const { columns, rows } = snapshotTable(c, t)
+    return [t, { columns, rows: [...rows()] }]
+  })) as Record<SnapshotTable, TableRows>
 }
 
 export function countsOf(rows: Record<SnapshotTable, TableRows>): Record<SnapshotTable, number> {
@@ -296,7 +326,7 @@ export async function listSnapshots(exec: SqlExecutor): Promise<SnapshotRow[]> {
 }
 
 async function deleteSnapshotRows(exec: SqlExecutor, id: string): Promise<void> {
-  const statements: Statement[] = SNAPSHOT_TABLES.map(t => ({ sql: `DELETE FROM ${t} WHERE snapshot_id = ?`, params: [id] }))
+  const statements: Statement[] = [...SNAPSHOT_TABLES, ...ACCESS_V2_TABLES].map(t => ({ sql: `DELETE FROM ${t} WHERE snapshot_id = ?`, params: [id] }))
   const existing = await exec.query<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('compliance_scope', 'compliance_scope_runs')"
   )
@@ -315,19 +345,88 @@ export interface LoadOptions {
   log?: (line: string) => void
 }
 
+/** 표 하나를 한 번에 넣는 행 수와 문자열 합(rowBytes). 먼저 닿는 쪽에서 묶음을 넣고 버린다 */
+const SNAPSHOT_GROUP_ROWS = 5_000
+const SNAPSHOT_GROUP_BYTES = 16 * 1024 * 1024
+
+/** DB 에서 표를 ord 순으로 읽는 쪽 크기 */
+const ID_PAGE_ROWS = 50_000
+export const DETAIL_PAGE_ROWS = 10_000
+
+/**
+ * 표를 ord 키셋(ord > 앞 쪽의 마지막 ord)으로 쪽마다 읽는다. columns 는 ord 말고 읽을 열. 표 전체를 한 번에 읽지 않는다.
+ * ord 는 표 안에서 겹치지 않고 넣은 차례대로 늘어난다(snap_object_sources 는 객체마다 다시 시작하므로 쓰지 않는다)
+ */
+export async function* ordPages<R extends { ord: number }>(exec: SqlExecutor, table: string, snapshotId: string, columns: string, pageRows: number): AsyncGenerator<R[]> {
+  let last = -1
+  for (;;) {
+    const page = await exec.query<R>(`SELECT ord, ${columns} FROM ${table} WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`, [snapshotId, last, pageRows])
+    if (!page.length) return
+    yield page
+    if (page.length < pageRows) return
+    last = page[page.length - 1].ord
+  }
+}
+
+/** id 를 차례대로 먹여 건수와 sha256 을 센다. 넣는 쪽과 DB 에서 읽는 쪽이 같은 함수를 쓴다 */
+function idFingerprint() {
+  const hash = crypto.createHash('sha256')
+  let n = 0
+  return {
+    add(id: unknown) { const text = String(id); hash.update(`${text.length}:${text}`); n++ },
+    done: () => ({ n, sha256: hash.digest('hex') }),
+  }
+}
+type IdFingerprint = ReturnType<ReturnType<typeof idFingerprint>['done']>
+
+/**
+ * 행을 묶음(maxRows 행 또는 maxBytes 중 먼저 닿는 쪽)으로 모아 넣고 버린다. 한도보다 큰 행 하나는 혼자 한 묶음이다.
+ * columns 는 prefix(snapshot_id)를 포함한 열이다. 넣은 행 수를 돌려준다. insertRows 가 없으면 D1 문장으로 나눠 batch 한다
+ */
+async function insertGrouped(
+  exec: SqlExecutor, table: string, columns: string[], rows: Iterable<unknown[]>,
+  opts: { prefix: unknown[]; maxRows: number; maxBytes?: number; onRow?: (row: unknown[]) => void },
+): Promise<number> {
+  let group: unknown[][] = []
+  let bytes = 0
+  let n = 0
+  const flush = async () => {
+    if (!group.length) return
+    if (exec.insertRows) await exec.insertRows(table, columns, group)
+    else await exec.batch(insertStatements(table, columns, group))
+    n += group.length
+    group = []
+    bytes = 0
+  }
+  for (const row of rows) {
+    opts.onRow?.(row)
+    const size = opts.maxBytes === undefined ? 0 : rowBytes(row)
+    if (group.length && opts.maxBytes !== undefined && bytes + size > opts.maxBytes) await flush()
+    group.push([...opts.prefix, ...row])
+    bytes += size
+    if (group.length >= opts.maxRows) await flush()
+  }
+  await flush()
+  return n
+}
+
 /**
  * 스냅샷을 적재하고 검증한다. 포인터는 바꾸지 않는다.
  * 같은 데이터셋의 ready 스냅샷이 이미 있으면 다시 넣지 않는다. loading, failed 로 남은 것은 지우고 다시 넣는다.
+ * insertRows 가 있는 실행기(로컬)는 표마다 행을 하나씩 만들어 묶음으로 넣고 버린다. 건수와 id 차례의 지문만 남겨 검증한다.
+ * 없는 실행기(D1)는 행을 모두 만들어 문장으로 나눠 넣는다(행 한도로 던지면 loading 행이 남지 않게 문장을 먼저 만든다)
  */
 export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts: LoadOptions = {}): Promise<{ id: string; reused: boolean; statements: number }> {
   const now = opts.now ?? (() => new Date().toISOString())
   const log = opts.log ?? (() => {})
   const id = snapshotIdOf(c.files.manifest?.created_at, c.datasetSha256, c.engineSha256, c.inputsSha256)
-  const rows = snapshotRows(c)
-  const counts = countsOf(rows)
-  // 문장은 loading 행을 넣기 전에 만든다. 행 한도로 던지면 loading 행이 남지 않는다
+  // D1 batch 경로: 문장은 loading 행을 넣기 전에 만든다. 행 한도로 던지면 loading 행이 남지 않는다
   const statements: Statement[] = []
+  let rows: Record<SnapshotTable, TableRows> | undefined
+  let counts: Record<string, number> = {}
   if (!exec.insertRows) {
+    rows = snapshotRows(c)
+    counts = countsOf(rows)
     for (const table of SNAPSHOT_TABLES) {
       const { columns, rows: values } = rows[table]
       for (const s of insertStatements(table, ['snapshot_id', ...columns], values.map(v => [id, ...v]))) {
@@ -348,44 +447,37 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
     await exec.query('DELETE FROM graph_snapshots WHERE id = ?', [id])
   }
 
+  // 흘려 넣는 경로는 건수를 다 넣은 뒤에야 안다. counts 는 NOT NULL 이라 처음에는 빈 객체를 넣고 다 넣은 뒤 쓴다
   await exec.query(
     `INSERT INTO graph_snapshots (id, dataset_sha256, dataset_created_at, dataset_name, status, counts, engine_version, knowledge_version, note, created_at)
      VALUES (?, ?, ?, ?, 'loading', ?, ?, ?, ?, ?)`,
-    [id, c.datasetSha256, c.files.manifest?.created_at ?? null, opts.datasetName ?? null, JSON.stringify(counts), opts.engineVersion ?? null, opts.knowledgeVersion ?? null, opts.note ?? null, now()],
+    [id, c.datasetSha256, c.files.manifest?.created_at ?? null, opts.datasetName ?? null, rows ? JSON.stringify(counts) : '{}', opts.engineVersion ?? null, opts.knowledgeVersion ?? null, opts.note ?? null, now()],
   )
 
   try {
-    if (exec.insertRows) {
-      for (const table of SNAPSHOT_TABLES) {
-        const { columns, rows: values } = rows[table]
-        if (values.length) await exec.insertRows(table, ['snapshot_id', ...columns], values.map(v => [id, ...v]))
-      }
-    } else {
+    const fingerprints = {} as Record<SnapshotTable, IdFingerprint>
+    if (rows) {
       await exec.batch(statements)
+    } else {
+      for (const table of SNAPSHOT_TABLES) {
+        const { columns, rows: stream } = snapshotTable(c, table)
+        const fingerprint = idFingerprint()
+        await insertGrouped(exec, table, ['snapshot_id', ...columns], stream(), {
+          prefix: [id], maxRows: SNAPSHOT_GROUP_ROWS, maxBytes: SNAPSHOT_GROUP_BYTES, onRow: row => fingerprint.add(row[0]),
+        })
+        fingerprints[table] = fingerprint.done()
+      }
+      counts = Object.fromEntries(SNAPSHOT_TABLES.map(t => [t, fingerprints[t].n]))
     }
-    // 접근 표의 대상 행은 묶음마다 만들어 넣는다. 한꺼번에 만들면 큰 테넌트에서 힙이 넘친다
-    let group: unknown[][] = []
-    let groupBytes = 0
-    let accessRows = 0
-    const flush = async () => {
-      if (!group.length) return
-      if (exec.insertRows) await exec.insertRows('snap_documents', ['snapshot_id', 'id', 'ord', 'detail'], group)
-      else await exec.batch(insertStatements('snap_documents', ['snapshot_id', 'id', 'ord', 'detail'], group))
-      counts.snap_documents += group.length
-      group = []
-      groupBytes = 0
+    // 접근 표 v2 의 줄은 묶음마다 만들어 넣는다. 한꺼번에 만들면 큰 테넌트에서 힙이 넘친다
+    const accessCounts: Record<string, number> = {}
+    for (const table of ACCESS_V2_TABLES) {
+      accessCounts[table] = await insertGrouped(exec, table, ACCESS_V2_COLUMNS[table], accessV2TableRows(c, table), { prefix: [id], maxRows: ACCESS_V2_GROUP_ROWS })
     }
-    for (const row of accessTableRows(c)) {
-      group.push([id, ...row])
-      accessRows++
-      groupBytes += row[2].length
-      if (groupBytes >= ACCESS_TABLE_GROUP_CHARS) await flush()
-    }
-    await flush()
-    if (c.accessTable) await exec.query('UPDATE graph_snapshots SET counts = ? WHERE id = ?', [JSON.stringify(counts), id])
-    log(`적재: ${exec.insertRows ? 'insertRows' : `${statements.length}문장`} (${Object.entries(counts).filter(([, n]) => n).map(([t, n]) => `${t.replace('snap_', '')} ${n}`).join(', ')})`)
+    await exec.query('UPDATE graph_snapshots SET counts = ? WHERE id = ?', [JSON.stringify({ ...counts, ...accessCounts }), id])
+    log(`적재: ${exec.insertRows ? 'insertRows' : `${statements.length}문장`} (${Object.entries({ ...counts, ...accessCounts }).filter(([, n]) => n).map(([t, n]) => `${t.replace('snap_', '')} ${n}`).join(', ')})`)
     await exec.query(`UPDATE graph_snapshots SET status = 'verifying' WHERE id = ?`, [id])
-    const problems = await verifySnapshotRows(exec, id, rows, accessTargetsOf(c), accessRows)
+    const problems = rows ? await verifySnapshotRows(exec, id, rows, accessCounts) : await verifySnapshotFingerprints(exec, id, fingerprints, accessCounts)
     if (problems.length) throw new Error(`스냅샷 검증 실패: ${problems.slice(0, 5).join('; ')}`)
     await exec.query(`UPDATE graph_snapshots SET status = 'ready', loaded_at = ? WHERE id = ?`, [now(), id])
   } catch (err) {
@@ -395,37 +487,58 @@ export async function loadSnapshot(exec: SqlExecutor, c: ComputedSnapshot, opts:
   return { id, reused: false, statements: statements.length }
 }
 
-/** 접근 표의 대상 수 (없으면 0) */
-export const accessTargetsOf = (c: ComputedSnapshot) => (c.accessTable ? Object.keys(c.accessTable.targets).length : 0)
+/** 접근 표 v2 의 표마다 저장된 줄 수가 넣은 줄 수와 같은지 본다 */
+async function verifyAccessCounts(exec: SqlExecutor, id: string, accessCounts: Record<string, number>, problems: string[]): Promise<void> {
+  for (const table of ACCESS_V2_TABLES) {
+    const [{ n }] = await exec.query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE snapshot_id = ?`, [id])
+    if (n !== accessCounts[table]) problems.push(`${table} 건수 ${n} (기대 ${accessCounts[table]})`)
+  }
+}
+
+/** snap_object_sources 는 ord 가 객체마다 다시 시작해 id 차례가 없다. 건수만 본다 */
+async function sourceCountProblem(exec: SqlExecutor, id: string, expected: number): Promise<string | null> {
+  const [{ n }] = await exec.query<{ n: number }>('SELECT COUNT(*) AS n FROM snap_object_sources WHERE snapshot_id = ?', [id])
+  return n !== expected ? `snap_object_sources 건수 ${n} (기대 ${expected})` : null
+}
+
+/**
+ * 흘려 넣은 표마다 건수와 id 차례의 지문이 DB 와 같은지 본다. 문제 목록을 돌려준다.
+ * DB 의 id 는 ord 키셋 쪽(ID_PAGE_ROWS)으로 읽어 같은 방식의 지문을 만든다
+ */
+export async function verifySnapshotFingerprints(exec: SqlExecutor, id: string, expected: Record<SnapshotTable, IdFingerprint>, accessCounts?: Record<string, number>): Promise<string[]> {
+  const problems: string[] = []
+  for (const table of SNAPSHOT_TABLES) {
+    if (table === 'snap_object_sources') {
+      const problem = await sourceCountProblem(exec, id, expected[table].n)
+      if (problem) problems.push(problem)
+      continue
+    }
+    const actual = idFingerprint()
+    for await (const page of ordPages<{ ord: number; id: string }>(exec, table, id, 'id', ID_PAGE_ROWS)) for (const r of page) actual.add(r.id)
+    const got = actual.done()
+    if (got.n !== expected[table].n) problems.push(`${table} 건수 ${got.n} (기대 ${expected[table].n})`)
+    else if (got.sha256 !== expected[table].sha256) problems.push(`${table} id 차례가 다르다`)
+  }
+  if (accessCounts) await verifyAccessCounts(exec, id, accessCounts, problems)
+  return problems
+}
 
 /**
  * 표마다 건수와 id 집합이 계산한 행과 같은지 본다. 문제 목록을 돌려준다.
- * 접근 표의 대상 행은 rows 에 없다(accessTableRows 가 따로 낸다). 대상 행이 0 번부터 빠짐없이 accessTargets 개인지 보고,
- * accessRows(조각 행까지 넣은 행 수)를 주면 그 수도 맞춰 본다. 묶음 일부만 들어간 스냅샷이 ready 가 되지 않게 한다
+ * 접근 표 v2 의 표(snap_access_*)는 rows 에 없다(accessV2TableRows 가 따로 낸다). accessCounts 를 주면 넣은 줄 수가 저장된 줄 수와 같은지 본다.
+ * 묶음 일부만 들어간 스냅샷이 ready 가 되지 않게 한다
  */
-export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>, accessTargets = 0, accessRows?: number): Promise<string[]> {
+export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Record<SnapshotTable, TableRows>, accessCounts?: Record<string, number>): Promise<string[]> {
   const problems: string[] = []
-  const targetRow = /^access_table@\d{8}(#\d+)?$/
   for (const table of SNAPSHOT_TABLES) {
     if (table === 'snap_object_sources') {
-      const [{ n }] = await exec.query<{ n: number }>('SELECT COUNT(*) AS n FROM snap_object_sources WHERE snapshot_id = ?', [id])
-      const expectedCount = rows.snap_object_sources.rows.length
-      if (n !== expectedCount) problems.push(`snap_object_sources 건수 ${n} (기대 ${expectedCount})`)
+      const problem = await sourceCountProblem(exec, id, rows.snap_object_sources.rows.length)
+      if (problem) problems.push(problem)
       continue
     }
     const expected = rows[table].rows.map(r => String(r[0]))
-    let actual = (await exec.query<{ id: string }>(`SELECT id FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => r.id)
-    if (table === 'snap_documents') {
-      const all = actual.filter(a => targetRow.test(a))
-      const stored = all.filter(a => !a.includes('#'))
-      if (stored.length !== accessTargets) problems.push(`접근 표 대상 행 ${stored.length} (기대 ${accessTargets})`)
-      else {
-        const gap = stored.findIndex((a, i) => a !== accessTableRowId(i))
-        if (gap >= 0) problems.push(`접근 표 ${gap}번째 대상 행 id ${stored[gap]} (기대 ${accessTableRowId(gap)})`)
-      }
-      if (accessRows !== undefined && all.length !== accessRows) problems.push(`접근 표 행 ${all.length} (조각 포함 기대 ${accessRows})`)
-      actual = actual.filter(a => !targetRow.test(a))
-    }
+    const actual: string[] = []
+    for await (const page of ordPages<{ ord: number; id: string }>(exec, table, id, 'id', ID_PAGE_ROWS)) for (const r of page) actual.push(r.id)
     if (actual.length !== expected.length) {
       problems.push(`${table} 건수 ${actual.length} (기대 ${expected.length})`)
       continue
@@ -433,6 +546,7 @@ export async function verifySnapshotRows(exec: SqlExecutor, id: string, rows: Re
     const mismatch = expected.findIndex((key, i) => key !== actual[i])
     if (mismatch >= 0) problems.push(`${table} ${mismatch}번째 id ${actual[mismatch]} (기대 ${expected[mismatch]})`)
   }
+  if (accessCounts) await verifyAccessCounts(exec, id, accessCounts, problems)
   return problems
 }
 
@@ -538,7 +652,7 @@ function restoreSource(source: Record<string, unknown>, obs: unknown[]): Record<
 }
 
 /** 이보다 많은 객체에 붙일 때는 키 목록으로 묻지 않고 스냅샷 전체를 읽는다 */
-const ATTACH_BY_KEY_MAX = 900
+export const ATTACH_BY_KEY_MAX = 900
 
 /** 출처 기록 행(object_key, ord 순)을 객체에 되붙인다. observation_summary 가 없는 객체는 그대로 둔다 */
 function withSources<T extends Record<string, any>>(objects: T[], rows: ObjectSourceRow[]): T[] {
@@ -592,17 +706,14 @@ export async function attachObjectSources<T extends Record<string, any>>(
 }
 
 /**
- * D1 스냅샷만으로 대시보드 번들(aegi-measured-bundle/v1, D1 읽기 경로)을 다시 만든다.
- * 파일에서 만든 번들과 같아야 한다 (D1 이 화면에 필요한 자료를 다 가졌다는 증거).
+ * 스냅샷 문서(snap_documents)를 읽어 이름으로 원문을 돌려주는 함수를 만든다. 조각으로 나눈 문서는 이어 붙이고 지문을 확인한다.
+ * 문서는 작아서(큰 것도 조각 단위로 저장) 모두 읽는다. 문서가 없으면 undefined 를 돌려주는 함수다
  */
-export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishedAt = new Date().toISOString()): Promise<Record<string, unknown>> {
-  const read = async (table: SnapshotTable) =>
-    (await exec.query<{ detail: string }>(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => JSON.parse(r.detail))
-  // 접근 표의 대상 행은 번들 파일이 아니다. 큰 테넌트에서는 수백 MB 라 읽지 않는다
-  const rawRows = await exec.query<{ id: string; detail: string }>("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? AND id NOT LIKE 'access_table@%' ORDER BY ord", [id])
+export async function snapshotDocumentReader(exec: SqlExecutor, id: string): Promise<(name: string) => string | undefined> {
+  const rawRows = await exec.query<{ id: string; detail: string }>("SELECT id, detail FROM snap_documents WHERE snapshot_id = ? ORDER BY ord", [id])
   const rawMap = new Map(rawRows.map(r => [r.id, r.detail]))
 
-  const unpackDoc = (name: string): string | undefined => {
+  return (name: string): string | undefined => {
     const raw = rawMap.get(name)
     if (raw === undefined) return undefined
     if (!raw.startsWith('{"$parts":')) return raw
@@ -621,13 +732,26 @@ export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishe
     }
     return full
   }
+}
+
+/** 스냅샷 번들의 배열 파일 이름과 표 */
+export const BUNDLE_TABLES: Record<string, SnapshotTable> = {
+  objects: 'snap_objects', relations: 'snap_relations', links: 'snap_links', observations: 'snap_observations',
+  evidence_links: 'snap_evidence_links',
+}
+
+/**
+ * D1 스냅샷만으로 대시보드 번들(aegi-measured-bundle/v1, D1 읽기 경로)을 다시 만든다.
+ * 파일에서 만든 번들과 같아야 한다 (D1 이 화면에 필요한 자료를 다 가졌다는 증거).
+ */
+export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishedAt = new Date().toISOString()): Promise<Record<string, unknown>> {
+  const read = async (table: SnapshotTable) =>
+    (await exec.query<{ detail: string }>(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`, [id])).map(r => JSON.parse(r.detail))
+  const unpackDoc = await snapshotDocumentReader(exec, id)
 
   const filesText = unpackDoc('_files')
   const present = new Set<string>(filesText ? JSON.parse(filesText) : [])
-  const tables: Record<string, SnapshotTable> = {
-    objects: 'snap_objects', relations: 'snap_relations', links: 'snap_links', observations: 'snap_observations',
-    evidence_links: 'snap_evidence_links',
-  }
+  const tables = BUNDLE_TABLES
   const hasSources = await hasObjectSourcesTable(exec.query, id)
   // 키 순서는 파일 번들(bundleFromFiles)과 같다: 필수 파일, 그다음 선택 파일
   const bundle: Record<string, unknown> = { format: 'aegi-measured-bundle/v1', variant: 'v2', published_at: publishedAt }
