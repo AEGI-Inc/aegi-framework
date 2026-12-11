@@ -341,6 +341,98 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   return { status: 200, body: text }
 }
 
+/** 유효 권한 색인 한 쪽의 기본 행 수이자 최대 행 수 */
+export const EA_INDEX_PAGE = 20_000
+/** 유효 권한 행 내용을 한 번에 받는 최대 수 */
+export const EA_ROWS_MAX = 500
+
+/**
+ * 유효 권한(EA) 색인. 화면은 EA 행 전체를 받지 않고, 양 끝과 거쳐 가는 객체, 판정, 규칙만 받아 개수와 선을 센다.
+ * 문자열은 쪽마다 번호로 바꿔 작게 보낸다. denied 행은 싣지 않고, 쪽이 모두 denied 여도 next_after 로 계속 갈 수 있다.
+ * mid 는 행의 via 에 나오는 객체(relation 은 source, target, link 는 a, b) 중 행의 양 끝이 아닌 것을 중복 없이 모은 것이다
+ * (화면 effectiveAccessStore.ts 의 eaMidKeys 와 같은 규칙이다).
+ */
+export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: number; body: string }> {
+  const currentId = await currentSnapshotId(db)
+  if (!currentId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
+  const reqSnapshot = url.searchParams.get('snapshot')
+  if (!reqSnapshot || reqSnapshot !== currentId) {
+    return { status: 409, body: JSON.stringify({ error: 'snapshot_changed', snapshot_id: currentId }) }
+  }
+
+  const rawLimit = Number(url.searchParams.get('limit') ?? String(EA_INDEX_PAGE))
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), EA_INDEX_PAGE) : EA_INDEX_PAGE
+  const cursor = url.searchParams.get('after')
+  const after = cursor === null ? -1 : Number(cursor)
+  if (cursor !== null && (!cursor || !Number.isSafeInteger(after) || after < -1)) {
+    return { status: 400, body: JSON.stringify({ error: 'invalid_cursor' }) }
+  }
+
+  const rows = (await db.prepare(
+    `SELECT ord, subject_key, target_key, level, paths_json, json_extract(detail, '$.source.rule') AS rule
+     FROM snap_effective_access WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`,
+  ).bind(currentId, after, limit).all<{ ord: number; subject_key: string; target_key: string; level: string | null; paths_json: string | null; rule: string | null }>()).results
+
+  const keys: string[] = [], levels: string[] = [], rules: string[] = []
+  const keyNo = new Map<string, number>(), levelNo = new Map<string, number>(), ruleNo = new Map<string, number>()
+  const numberOf = (list: string[], numbers: Map<string, number>, value: string): number => {
+    let n = numbers.get(value)
+    if (n === undefined) { n = list.length; list.push(value); numbers.set(value, n) }
+    return n
+  }
+  const out = { ord: [] as number[], source: [] as number[], target: [] as number[], level: [] as number[], rule: [] as number[], mid: [] as number[], mid_count: [] as number[] }
+  for (const r of rows) {
+    if (r.level === 'denied') continue
+    let via: unknown[] = []
+    try { const parsed = JSON.parse(r.paths_json ?? '[]'); if (Array.isArray(parsed)) via = parsed } catch { /* 깨진 경로는 거쳐 가는 객체가 없는 것으로 본다 */ }
+    const mids: string[] = []
+    const add = (key: unknown) => { if (typeof key === 'string' && key !== r.subject_key && key !== r.target_key && !mids.includes(key)) mids.push(key) }
+    for (const v of via as Array<Record<string, unknown>>) {
+      if (v?.kind === 'link') { add(v.a); add(v.b) } else { add(v?.source); add(v?.target) }
+    }
+    out.ord.push(r.ord)
+    out.source.push(numberOf(keys, keyNo, r.subject_key))
+    out.target.push(numberOf(keys, keyNo, r.target_key))
+    out.level.push(numberOf(levels, levelNo, String(r.level ?? '')))
+    out.rule.push(numberOf(rules, ruleNo, String(r.rule ?? '')))
+    for (const key of mids) out.mid.push(numberOf(keys, keyNo, key))
+    out.mid_count.push(mids.length)
+  }
+
+  const text = checkResponseSize('view/ea-index', JSON.stringify({
+    snapshot_id: currentId,
+    next_after: rows.length < limit ? null : rows[rows.length - 1].ord,
+    rows: out.ord.length,
+    keys, levels, rules,
+    ...out,
+  }))
+  return { status: 200, body: text }
+}
+
+/** 유효 권한 행 내용. 화면이 보이는 행만 ord 로 받는다. 색인 (snapshot_id, ord) 를 탄다 */
+export async function viewEaRows(db: D1Like, body: unknown): Promise<{ status: number; body: string }> {
+  const currentId = await currentSnapshotId(db)
+  if (!currentId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }
+  const input = (body && typeof body === 'object' ? body : {}) as { snapshot?: unknown; ords?: unknown }
+  if (typeof input.snapshot !== 'string' || input.snapshot !== currentId) {
+    return { status: 409, body: JSON.stringify({ error: 'snapshot_changed', snapshot_id: currentId }) }
+  }
+  const ords = input.ords
+  if (!Array.isArray(ords) || ords.length > EA_ROWS_MAX || ords.some(n => typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0)) {
+    return { status: 400, body: JSON.stringify({ error: 'invalid_ords' }) }
+  }
+  const unique = [...new Set(ords as number[])]
+  const found = await inChunks(unique.map(String), async chunk => (await db.prepare(
+    `SELECT ord, detail FROM snap_effective_access WHERE snapshot_id = ? AND ord IN (${chunk.map(() => 'CAST(? AS INTEGER)').join(', ')})`,
+  ).bind(currentId, ...chunk).all<{ ord: number; detail: string }>()).results)
+  found.sort((a, b) => a.ord - b.ord)
+  const text = checkResponseSize('view/ea-rows', JSON.stringify({
+    snapshot_id: currentId,
+    rows: found.map(r => ({ ord: r.ord, row: JSON.parse(r.detail) })),
+  }))
+  return { status: 200, body: text }
+}
+
 export async function viewObjectDetail(db: D1Like, url: URL): Promise<{ status: number; body: string }> {
   const snapshotId = await currentSnapshotId(db)
   if (!snapshotId) return { status: 404, body: JSON.stringify({ error: 'not_published' }) }

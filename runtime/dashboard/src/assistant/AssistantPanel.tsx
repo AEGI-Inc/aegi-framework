@@ -41,7 +41,8 @@ export interface AssistantContext {
   collection?: CollectionContext
   investigation?: InvestigationContext
   evidenceStore: EvidenceStore
-  effectiveAccess?: readonly EffectiveAccessRow[]
+  /** EA 행. 나눠 받는 데이터는 캐시가 App 렌더와 따로 바뀌어, 묻는 순간에 읽도록 함수로 받는다 */
+  effectiveAccess?: readonly EffectiveAccessRow[] | (() => readonly EffectiveAccessRow[] | undefined)
   /** Explicitly opened Finding detail may include an excepted Finding. Lists use visibleFindings. */
   currentFinding?: FindingV2
   currentFindingState?: string
@@ -317,7 +318,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     setTurns(previous => [...previous, { id, question: text, plan: { intent: 'conversation' } as AssistantPlan, contextFocus: snapshot, images: submittedImages, workspace }].slice(-20))
     const timer = setTimeout(() => controller.abort(), 150_000)
     try {
-      const reply = await runKgConversation(text, history, { collection: context.collection, investigation: context.investigation, graph, evidence: context.evidenceStore, findings: scopedFindings, eaRows: context.effectiveAccess, focus: snapshot, workspace, exceptionCounts: context.exceptionCounts, hiddenDefaults: context.hiddenDefaults }, controller.signal,
+      const reply = await runKgConversation(text, history, { collection: context.collection, investigation: context.investigation, graph, evidence: context.evidenceStore, findings: scopedFindings, eaRows: typeof context.effectiveAccess === 'function' ? context.effectiveAccess() : context.effectiveAccess, focus: snapshot, workspace, exceptionCounts: context.exceptionCounts, hiddenDefaults: context.hiddenDefaults }, controller.signal,
         { images: submittedImages, onToolProgress: progress => {
           if (request.current === controller && !controller.signal.aborted) setToolProgress(previous => {
             const found = previous.some(tool => tool.id === progress.id)

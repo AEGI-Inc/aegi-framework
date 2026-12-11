@@ -206,3 +206,8 @@ export function applyExceptions(findings: FindingV2[], exceptions: ThreatExcepti
     summary,
   }
 }
+
+/** 내용(같은 객체, 같은 순서)이 그대로면 이전 배열을 돌려준다. 받는 쪽(그래프 등)이 다시 계산하지 않게 한다 */
+export function keepSameList<T>(previous: T[], next: T[]): T[] {
+  return previous.length === next.length && previous.every((item, index) => item === next[index]) ? previous : next
+}

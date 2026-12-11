@@ -1,7 +1,10 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
+import { ChevronRight, Zap } from 'lucide-react'
+import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FindingV2 } from '../model/findingV2'
-import { EA_LEVEL_HINT, EA_RULE_LABEL, type EaExplanation } from '../findings/eaExplain'
-import EaPath from '../findings/EaPath'
+import { EA_LEVEL_HINT, EA_LEVEL_LABEL, EA_RULE_LABEL, eaSourceNames, explainEaRow, type EaExplanation } from '../findings/eaExplain'
+import EaPath, { EaBrief, EaLoadNote } from '../findings/EaPath'
+import { useEaRows, type EaGroup } from '../data/effectiveAccessStore'
 
 /**
  * 그래프 오른쪽 패널의 Effective Access 결론 한 장. 선 상세(EaInspector)와 항목 상세(개별 항목의 개요)가 같이 쓴다.
@@ -42,5 +45,38 @@ export default function EaCard({ x, label, head, finding, onOpenThreat, onFocusO
       )}
       {footer}
     </section>
+  )
+}
+
+/**
+ * 묶음(같은 판정, 닿는 방식, 대상) 목록. 같은 묶음은 한 줄로, 경로는 출발 → 도착과 거쳐 가는 곳만 적는다.
+ * 묶음마다 첫 행만 받아 쓴다(묶음이 수천 개여도 받는 것은 보이는 줄의 첫 행뿐). 행 내용을 받는 동안 「불러오는 중」
+ */
+export function EaGroupRows({ graph, groups, onOpen, title }: {
+  graph: GraphStore | GraphStoreV2
+  groups: EaGroup[]
+  onOpen?: (positions: number[]) => void
+  title?: string
+}) {
+  const firsts = useMemo(() => groups.map(group => group.positions[0]), [groups])
+  const { rows, loading, error } = useEaRows(firsts)
+  const explained = useMemo(() => rows.length === groups.length ? rows.map(row => explainEaRow(graph, row)) : [], [rows, groups, graph])
+  return (
+    <>
+      {groups.map((group, i) => {
+        const x = explained[i]
+        return (
+          <button key={group.positions[0]} type="button" className="szi-sec-row is-ea" onClick={() => onOpen?.(group.positions)} title={title}>
+            <Zap size={13} strokeWidth={2} aria-hidden="true" />
+            <span className="szi-ea-row">
+              <span className="ea-card-top"><em className={`ea-level ${group.level}`}>{EA_LEVEL_LABEL[group.level]}</em><span>{EA_RULE_LABEL[group.rule]}</span></span>
+              {x ? <EaBrief chain={x.chain} sources={eaSourceNames(graph, group.sources)} paths={group.positions.length} />
+                : <EaLoadNote loading={loading} error={error || (!loading && rows.length !== groups.length)} />}
+            </span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        )
+      })}
+    </>
   )
 }

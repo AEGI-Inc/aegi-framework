@@ -92,6 +92,12 @@ export function EaBrief({ chain, sources, paths = 1 }: { chain: EaExplanation['c
   )
 }
 
+/** 행 내용을 받는 동안(또는 받지 못했을 때) 경로 자리에 적는 글. 둘 다 아니면 아무것도 그리지 않는다 */
+export function EaLoadNote({ loading, error }: { loading: boolean; error: boolean }) {
+  if (!loading && !error) return null
+  return <span className="ea-brief-via" role="status">{error ? '불러오지 못했습니다' : '불러오는 중'}</span>
+}
+
 /** 같은 판정, 같은 닿는 방식, 같은 대상인 결론을 한 칸으로 묶는다(순서는 처음 나온 차례) */
 export function groupEa<T extends { level: string; rule: string; targetKey: string }>(rows: readonly T[]): T[][] {
   const groups = new Map<string, T[]>()

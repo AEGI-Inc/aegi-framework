@@ -12,6 +12,7 @@ import type { EffectiveAccessFile } from '../detection/v2/effectiveAccess/types'
 import { isUnusedPlatformDefault, showPlatformDefaults, withoutUnusedPlatformDefaults } from '../model/platformDefaults'
 import { setDisplayText } from './displayTextStore'
 import { setAccessTable } from './accessTableStore'
+import { setEffectiveAccess } from './effectiveAccessStore'
 import { kstMonthDayTime } from '../utils/time'
 import { readableObservationTitle } from '../findings/observationKind'
 import { registerLatestCollected } from '../model/collectionFreshness'
@@ -263,6 +264,8 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
   const coverage = src.coverage as CoverageFile | undefined
   // 덮어쓴 데이터셋이면 그 데이터셋의 파일만 쓴다 — 합성 결론을 실측 그래프에 붙이지 않는다
   const effectiveAccess = src.effective_access as EffectiveAccessFile | undefined
+  // 화면은 행 전체 대신 이 저장소의 색인으로 EA 를 읽는다. 나눠 받는 데이터는 행이 없고 remote 만 있다
+  setEffectiveAccess(effectiveAccess)
 
   const derivedRaw = src.derived && typeof src.derived === 'object' ? (src.derived as Record<string, unknown>) : undefined
   setDisplayText(derivedRaw?.display_text ?? src.display_text)

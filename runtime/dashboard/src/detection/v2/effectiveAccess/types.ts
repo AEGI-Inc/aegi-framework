@@ -113,4 +113,6 @@ export interface EffectiveAccessFile {
   /** 규칙마다 첫 홉 입력 수. 0 이면 「행 없음」이 「접근 없음」이 아니라 「입력 없음」이다 */
   x_rule_inputs: Record<EaRuleId, number>
   rows: EffectiveAccessRow[]
+  /** 나눠 받는 데이터(큰 스냅샷)에는 행이 없다(rows 는 빈 목록). 행 수와 스냅샷 id 만 있고, 색인과 행 내용은 서버에서 받는다(data/effectiveAccessStore.ts) */
+  remote?: { snapshotId: string; total: number }
 }

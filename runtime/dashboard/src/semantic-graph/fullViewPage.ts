@@ -2,6 +2,8 @@ import type { SemanticEdge, SemanticNode } from './types'
 
 export const FULL_VIEW_MAX_NODES = 2000
 export const SCOPE_VIEW_MAX_NODES = 500
+/** 한 화면에 그리는 선의 최대 수. 1배에서는 칸을 2,000개로 나눠도 첫 묶음의 선이 6만 개라 탭이 1분 넘게 멈춘다 */
+export const MAX_DRAWN_EDGES = 5000
 
 export interface FullViewPageResult {
   nodes: SemanticNode[]
@@ -104,4 +106,30 @@ export function pageFullView(
     endIndex,
     paged: true,
   }
+}
+
+/**
+ * 그릴 선을 고른다. max 이하면 받은 배열을 그대로 돌려준다.
+ * priority 가 0 인 선(고른 칸과 선, 경로, 검색, 고른 위협)은 max 를 넘어도 모두 그린다. 나머지는 1(위협이 있는 선), 2(그 밖) 순으로 채운다.
+ * 같은 순위에서는 연결이 적은 칸의 선부터 남긴다. 칸마다 연결이 보이고, 큰 칸끼리 겹친 선이 먼저 빠진다. 그리는 순서는 원래 순서다
+ */
+export function limitDrawnEdges<T>(edges: T[], endsOf: (edge: T) => readonly [string, string], priority: (edge: T) => 0 | 1 | 2, max: number = MAX_DRAWN_EDGES): T[] {
+  if (edges.length <= max) return edges
+  const degree = new Map<string, number>()
+  for (const edge of edges) {
+    for (const id of endsOf(edge)) degree.set(id, (degree.get(id) ?? 0) + 1)
+  }
+  const rest: Array<{ index: number; rank: number; degree: number }> = []
+  const keep = new Set<number>()
+  edges.forEach((edge, index) => {
+    const rank = priority(edge)
+    if (rank === 0) keep.add(index)
+    else {
+      const [source, target] = endsOf(edge)
+      rest.push({ index, rank, degree: Math.min(degree.get(source)!, degree.get(target)!) })
+    }
+  })
+  rest.sort((a, b) => a.rank - b.rank || a.degree - b.degree || a.index - b.index)
+  for (const item of rest.slice(0, Math.max(0, max - keep.size))) keep.add(item.index)
+  return edges.filter((_, index) => keep.has(index))
 }
