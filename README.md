@@ -116,4 +116,4 @@ npm run verify:freeze   # IM Object Model V3.2 고정본 40개 파일 해시 검
 npm run runtime:doctor  # 로컬 런타임 실행 환경과 SaaS 자격증명 준비 상태 점검
 ```
 
-읽기 전용 API, 데이터 경계, 시크릿 비보관 원칙은 [보안 및 데이터 보호 원칙](docs/03-enterprise-adoption/security-and-privacy.md)에 정리했다.
+읽기 요청만 보내는 수집, 데이터 경계, 시크릿 비보관 원칙은 [보안 및 데이터 보호 원칙](docs/03-enterprise-adoption/security-and-privacy.md)에 정리했다.

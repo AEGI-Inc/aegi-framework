@@ -351,7 +351,7 @@
       </div>
       <p>
         <strong>AEGI Multi-SaaS Adapter</strong>는 주요 SaaS의 설정값, 계정, 역할, 권한 체계, 자격증명 수명주기, 그리고 감사 로그(Audit Logs)를 
-        <strong>별도의 에이전트 설치 없이(Agentless) 공식 읽기 전용 API를 통해 주기적으로 수집</strong>하여 중앙 보안 그래프 모델로 변환하는 핵심 수집 엔진입니다.
+        <strong>별도의 에이전트 설치 없이(Agentless) 공식 API에 읽기 요청만 보내 주기적으로 수집</strong>하여 중앙 보안 그래프 모델로 변환하는 핵심 수집 엔진입니다.
       </p>
     </section>
 
@@ -368,7 +368,7 @@
           <div class="step-num">STAGE 01</div>
           <div class="step-name">수집 (Collect)</div>
           <div class="step-desc">
-            SaaS별 읽기 전용 REST / GraphQL API 호출.<br>
+            SaaS별 REST / GraphQL API에 읽기 요청만 전송.<br>
             Rate-limit 대응, 자동 페이지네이션, 서킷 브레이커.
           </div>
         </div>
@@ -795,7 +795,7 @@
           <span class="adapter-badge">AWS</span>
           <h3>AWS (Amazon Web Services)</h3>
         </div>
-        <p>AWS 계정(<code>AWS-01~16</code>)의 IAM, 네트워크(EC2/VPC), 데이터베이스(RDS), 스토리지(S3), 서버리스(Lambda) 및 연동 구성을 읽기 전용 API로 수집합니다.</p>
+        <p>AWS 계정(<code>AWS-01~16</code>)의 IAM, 네트워크(EC2/VPC), 데이터베이스(RDS), 스토리지(S3), 서버리스(Lambda) 및 연동 구성을 읽기 요청으로 수집합니다.</p>
         <h4>1. 권장 연결 방식</h4>
         <ul>
           <li><strong>1순위 — 전용 읽기 전용 IAM 역할 + External ID 위임 (AssumeRole)</strong>: <code>AWS_ROLE_ARN</code>, <code>AWS_EXTERNAL_ID</code> 와 호출자 키(<code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>)를 등록합니다.</li>
