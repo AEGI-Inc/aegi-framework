@@ -21,6 +21,8 @@ export interface ThreatInputs {
   outside?: Set<string>
   /** 퇴사 표시 계정(IdP 비활성 계정과 그 뒤 남은 활성 계정, 인사 자료 퇴사자의 활성 계정. boundary.ts isLeftReason). 그 사람은 다른 계정이 조직 안이어도 조직 밖이다 */
   left?: Set<string>
+  /** 꺼진 계정(boundary.ts inactiveAccounts). 접근의 출발점이 아니다 */
+  inactive?: Set<string>
   /** 조직 안 밖을 모르는 계정 */
   unknown?: Set<string>
   /** 승인 목록에 있는 조직 밖 계정과 출처 */
@@ -44,7 +46,7 @@ function nodeOf(ix: EdgeIndex, key: string, inputs: ThreatInputs): JudgeNode {
   if (ix.isPerson(key)) {
     const org = inputs.outside?.has(key) ? 'out' : inputs.unknown?.has(key) ? 'unknown' : 'in'
     const approved = inputs.approved?.get(key)
-    return { kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(key) ? { left: true as const } : {}) }
+    return { kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(key) ? { left: true as const } : {}), ...(inputs.inactive?.has(key) ? { inactive: true as const } : {}) }
   }
   if (ix.isGroupLike(key)) {
     // GWS 그룹 가입 설정(Groups Settings API whoCanJoin). 담당 판별이 믿을 수 있는 소속인지 본다(judge.ts 담당)
@@ -244,16 +246,18 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
  *     범위는 규칙이 도는 프로젝트를 정하고, 프로젝트 범위 규칙도 Confluence 동작의 대상 space 를 고른다(https://jira.atlassian.com/browse/AUTO-2415)
  *   호출자: 그중 규칙 동작이 바꿀 수 있는 것(automationActionReaches. 밖으로만 보내는 동작은 같은 SaaS 객체를 못 바꾼다)
  * 추적성 상실은 거르지 않는다(judge.ts callerScope 설명)
+ * 범위는 목록 대신 함수로 단다(규칙마다 대상 목록을 쥐면 노드 수만큼 배열이 둘씩 는다). 판정 그래프 노드이고 객체가 있는 대상만 묻는다
  */
 export function addRuleScopes(ix: Pick<EdgeIndex, 'obj' | 'graph'>, g: JudgeGraph): void {
   const rules = g.edges.filter(e => e.kind === '실행 신원' && e.from !== e.to && automationHasScope(ix.obj(e.from)))
   if (!rules.length) return
-  const keys = Object.keys(g.nodes).filter(k => ix.obj(k))
+  const inGraph = (t: string) => Object.prototype.hasOwnProperty.call(g.nodes, t) && !!ix.obj(t)
   for (const e of rules) {
-    const editScope = keys.filter(t => automationScopeReaches(ix.graph, e.from, t))
+    const from = e.from
+    const editScope = (t: string) => inGraph(t) && automationScopeReaches(ix.graph, from, t)
     e.editScope = editScope
     e.editLevel = 'admin'
-    e.callerScope = editScope.filter(t => automationActionReaches(ix.graph, e.from, t))
+    e.callerScope = (t: string) => editScope(t) && automationActionReaches(ix.graph, from, t)
   }
 }
 
@@ -274,7 +278,7 @@ function addSamePerson(ix: EdgeIndex, g: JudgeGraph, inputs: ThreatInputs): void
       if (!people.some(q => linkPairGrade(link, k, q) !== null)) continue
       const org = inputs.outside?.has(k) ? 'out' : inputs.unknown?.has(k) ? 'unknown' : 'in'
       const approved = inputs.approved?.get(k)
-      g.nodes[k] = { ...g.nodes[k], kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(k) ? { left: true as const } : {}) }
+      g.nodes[k] = { ...g.nodes[k], kind: 'person', org, ...(approved ? { approved } : {}), ...(inputs.left?.has(k) ? { left: true as const } : {}), ...(inputs.inactive?.has(k) ? { inactive: true as const } : {}) }
     }
     const keys = members.filter(k => g.nodes[k]?.kind === 'person')
     for (const a of keys) for (const b of keys) {

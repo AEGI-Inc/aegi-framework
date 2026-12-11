@@ -113,7 +113,9 @@ const scopes = (rule: FixtureObject) => {
   const ix = { obj: (k: string) => all[k], graph: store(all) }
   addRuleScopes(ix as never, g)
   const e = g.edges.find(x => x.kind === '실행 신원')!
-  return { edit: e.editScope?.slice().sort(), caller: e.callerScope?.slice().sort(), level: e.editLevel }
+  // 범위는 대상이 안인지 묻는 함수라 판정 그래프 노드를 걸러 목록으로 바꾼다
+  const list = (s: JudgeEdge['editScope']) => (typeof s === 'function' ? Object.keys(g.nodes).filter(s) : s)?.slice().sort()
+  return { edit: list(e.editScope), caller: list(e.callerScope), level: e.editLevel }
 }
 const components = (types: string[]) => types.map(type => ({ type }))
 
