@@ -13,7 +13,14 @@ import { applyMigrations, type SqlExecutor, type Statement } from '../engine/scr
 import { LOG_MIGRATIONS } from '../engine/scripts/stream/splunk/query/logMigrations.ts'
 import { DASHBOARD_DIR, ENGINE_DIR } from './paths.ts'
 
-export interface LocalDb { db: DatabaseSync; d1: D1Like; exec: SqlExecutor; close(): void }
+type LocalQuery = <T = Record<string, unknown>>(sql: string, params?: unknown[]) => T[]
+export interface LocalDb {
+  db: DatabaseSync
+  d1: D1Like
+  exec: SqlExecutor
+  transaction<T>(work: (query: LocalQuery) => T): T
+  close(): void
+}
 
 /** D1 처럼 undefined 는 NULL, 참거짓은 1/0 으로 넣는다 */
 const value = (v: unknown): SQLInputValue => {
@@ -37,7 +44,7 @@ export function openDb(file: string): LocalDb {
 
   const run = (sql: string, values: unknown[]) => { const p = positional(sql, values); return db.prepare(p.sql).run(...p.params) }
   const get = <T>(sql: string, values: unknown[]) => { const p = positional(sql, values); return (db.prepare(p.sql).get(...p.params) as T | undefined) ?? null }
-  const all = <T>(sql: string, values: unknown[]) => { const p = positional(sql, values); return db.prepare(p.sql).all(...p.params) as T[] }
+  const all = <T>(sql: string, values: unknown[] = []) => { const p = positional(sql, values); return db.prepare(p.sql).all(...p.params) as T[] }
   /** 여러 문장을 한 트랜잭션으로. D1 batch 도 하나라도 실패하면 모두 되돌린다 */
   const transaction = <T>(work: () => T): T => {
     if (db.isTransaction) return work()
@@ -69,7 +76,7 @@ export function openDb(file: string): LocalDb {
       })
     },
   }
-  return { db, d1, exec, close: () => db.close() }
+  return { db, d1, exec, transaction: work => transaction(() => work(all)), close: () => db.close() }
 }
 
 /** 운영과 같은 네 묶음의 마이그레이션. 이미 적용한 것은 건너뛴다 */

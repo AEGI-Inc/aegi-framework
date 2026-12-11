@@ -3603,7 +3603,7 @@ export default function SaasConnect({
                         역할에 붙임
                       </span>
                     </div>
-                    {awsPolicyJson?.trustPolicy && (
+                    {!!awsPolicyJson?.trustPolicy && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
@@ -3621,7 +3621,7 @@ export default function SaasConnect({
                         </span>
                       </div>
                     )}
-                    {awsPolicyJson?.callerPolicy && (
+                    {!!awsPolicyJson?.callerPolicy && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
@@ -3660,7 +3660,7 @@ export default function SaasConnect({
                       IAM 역할 콘솔 열기 ↗
                     </a>
                   </div>
-                  {awsPolicyJson?.trustPolicy && (
+                  {!!awsPolicyJson?.trustPolicy && (
                     <pre
                       style={{
                         marginTop: '8px',
