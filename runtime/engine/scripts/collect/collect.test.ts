@@ -611,17 +611,17 @@ test('GWS GW-05: 한도 초과 403(userRateLimitExceeded)은 권한 오류로 �
   assert.equal(tokenPosts, 2)
 })
 
-function githubPulls(config: CollectorConfig = CONFIG) {
+function githubPulls(config: CollectorConfig = CONFIG, graphql: 'ok' | 'forbidden' | 'more_reviews' | 'errors_no_data' | 'one_null' = 'ok') {
   // repo-a 의 PR 을 갱신 시각 내림차순으로 2개씩 준다. 3쪽은 기간보다 앞선 PR 뿐이다
-  const pulls = [
-    { number: 5, updated_at: '2026-09-25T00:00:00Z' },
-    { number: 4, updated_at: '2026-09-20T00:00:00Z' },
-    { number: 3, updated_at: '2026-09-18T00:00:00Z' },
-    { number: 2, updated_at: '2026-09-01T00:00:00Z' },
-    { number: 1, updated_at: '2026-08-01T00:00:00Z' },
-    { number: 0, updated_at: '2026-07-01T00:00:00Z' },
-  ]
+  const pulls = [5, 4, 3, 2, 1, 0].map((number, i) => ({
+    number,
+    node_id: `PR_${number}`,
+    updated_at: ['2026-09-25', '2026-09-20', '2026-09-18', '2026-09-01', '2026-08-01', '2026-07-01'][i] + 'T00:00:00Z',
+    user: { login: number === 4 ? 'Copilot' : 'alice', type: number === 4 ? 'Bot' : 'User' },
+    state: 'closed',
+  }))
   const urls: string[] = []
+  const queries: any[] = []
   const transport: Transport = async req => {
     urls.push(req.url)
     const u = new URL(req.url)
@@ -632,20 +632,40 @@ function githubPulls(config: CollectorConfig = CONFIG) {
       const next = page < 3 ? { link: `<${u.origin}${u.pathname}?state=all&sort=updated&direction=desc&per_page=2&page=${page + 1}>; rel="next"` } : {}
       return json(200, pulls.slice((page - 1) * 2, page * 2), next)
     }
+    if (u.pathname === '/graphql') {
+      const body = JSON.parse(String(req.body))
+      queries.push(body)
+      if (graphql === 'forbidden') return json(403, { message: 'Resource not accessible by integration' })
+      if (graphql === 'errors_no_data') return json(200, { data: null, errors: [{ type: 'FORBIDDEN', message: 'no' }] })
+      return json(200, { ...(graphql === 'one_null' ? { errors: [{ type: 'NOT_FOUND', path: ['nodes', 1] }] } : {}), data: { nodes: body.variables.ids.map((id: string) => graphql === 'one_null' && id === 'PR_4' ? null : ({
+        id,
+        databaseId: 900 + Number(id.slice(3)),
+        number: Number(id.slice(3)),
+        merged: id === 'PR_5',
+        mergedBy: id === 'PR_5' ? { login: 'github-actions', __typename: 'Bot', databaseId: 41898282 } : null,
+        reviews: {
+          pageInfo: { hasNextPage: graphql === 'more_reviews' && id === 'PR_3' },
+          nodes: [{ id: `R_${id}`, databaseId: 7000, state: 'APPROVED', body: 'ok', submittedAt: '2026-09-19T00:00:00Z', authorAssociation: 'NONE', commit: { oid: 'abc' }, author: { login: 'copilot-pull-request-reviewer', __typename: 'Bot', databaseId: 175728472 } }],
+        },
+      })) } })
+    }
     if (/^\/repos\/test-org\/repo-a\/pulls\/\d+$/.test(u.pathname)) return json(200, { number: Number(u.pathname.split('/').pop()) })
     if (/\/(reviews|timeline)$/.test(u.pathname)) return json(200, [])
     return json(404, {})
   }
-  const run = async (store = new CollectStore(null, 'run-gh-12')) => {
+  const store = new CollectStore(null, 'run-gh-12')
+  const run = async () => {
     const ctx: ProviderContext = { config, creds: new Credentials({ GITHUB_COLLECTOR_OAUTH_TOKEN: 'ghp_fake' }, '/'), transport }
     const runner = new Runner({ store, http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: config.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
     return runner.runAll(githubCalls(ctx).filter(c => c.id === 'GH-05' || c.id === 'GH-12'), {})
   }
-  const detailed = () => urls.map(x => /\/pulls\/(\d+)$/.exec(new URL(x).pathname)?.[1]).filter(Boolean).map(Number)
-  return { urls, run, detailed }
+  const restPaths = (suffix: string) => urls.map(x => new RegExp(`/pulls/(\\d+)${suffix}$`).exec(new URL(x).pathname)?.[1]).filter(Boolean).map(Number)
+  const timelines = () => urls.map(x => /\/issues\/(\d+)\/timeline$/.exec(new URL(x).pathname)?.[1]).filter(Boolean).map(Number)
+  const records = () => rawFiles(store).filter(e => e.call_id === 'GH-12')
+  return { urls, queries, run, restPaths, timelines, records }
 }
 
-test('GH-12: PR 을 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나온 쪽에서 멈추고, 기간 안 PR 만 상세를 받는다', async () => {
+test('GH-12: PR 을 갱신 시각 내림차순으로 받다가 수집 기간보다 앞선 PR 이 나온 쪽에서 멈추고, 기간 안 PR 만 GraphQL 로 상세·리뷰를, REST 로 타임라인을 받는다', async () => {
   const f = githubPulls()
   const run = await f.run()
   const rec = run.calls.find(c => c.call_id === 'GH-12')!
@@ -654,16 +674,76 @@ test('GH-12: PR 을 갱신 시각 내림차순으로 받다가 수집 기간보�
   assert.equal(lists.length, 2)
   assert.equal(new URL(lists[0]).searchParams.get('sort'), 'updated')
   assert.equal(new URL(lists[0]).searchParams.get('direction'), 'desc')
-  assert.deepEqual(f.detailed(), [5, 4, 3])
+  // 상세·리뷰 REST 호출 없이 GraphQL 한 번
+  assert.deepEqual(f.restPaths(''), [])
+  assert.deepEqual(f.restPaths('/reviews'), [])
+  assert.equal(f.queries.length, 1)
+  assert.deepEqual(f.queries[0].variables.ids, ['PR_5', 'PR_4', 'PR_3'])
+  assert.deepEqual(f.timelines(), [5, 4, 3])
 })
 
-test('GH-12: 기간 안 PR 이 저장소당 상한(maxPullDetails)을 넘으면 최근 것만 상세를 받고 partial 로 남긴다', async () => {
+test('GH-12: GraphQL 결과를 REST 상세·리뷰와 같은 요청 값과 모양으로 남긴다 (작성자는 목록 값, 앱 로그인은 [bot])', async () => {
+  const f = githubPulls()
+  await f.run()
+  const recs = f.records()
+  const detail = (n: number) => recs.find(e => e.request_params.number === n && e.request_params.kind === undefined && !Array.isArray(e.payload))!
+  const reviews = (n: number) => recs.find(e => e.request_params.number === n && e.request_params.kind === undefined && Array.isArray(e.payload))!
+  assert.equal(detail(5).request_params.repo, 'repo-a')
+  assert.match(detail(5).endpoint, /\/repos\/test-org\/repo-a\/pulls\/5$/)
+  assert.equal((detail(5).payload as any).merged, true)
+  assert.equal((detail(5).payload as any).merged_by.login, 'github-actions[bot]')
+  assert.equal((detail(4).payload as any).merged, false)
+  assert.equal((detail(4).payload as any).merged_by, null)
+  assert.equal((detail(4).payload as any).user.login, 'Copilot')
+  const r = (reviews(3).payload as any[])[0]
+  assert.equal(r.id, 7000)
+  assert.equal(r.user.login, 'copilot-pull-request-reviewer[bot]')
+  assert.equal(r.user.type, 'Bot')
+  assert.equal(r.state, 'APPROVED')
+  assert.equal(r.submitted_at, '2026-09-19T00:00:00Z')
+  // GraphQL 응답 자체는 number 가 없어 PR 규칙에 잡히지 않는다
+  assert.ok(recs.some(e => e.request_params.kind === 'pull_graphql' && e.request_params.number === undefined))
+})
+
+test('GH-12: GraphQL 이 막히면 그 묶음은 REST 상세·리뷰로 받고, 리뷰가 남은 PR 은 REST 리뷰로 이어 받는다', async () => {
+  const blocked = githubPulls(CONFIG, 'forbidden')
+  const r1 = await blocked.run()
+  const rec1 = r1.calls.find(c => c.call_id === 'GH-12')!
+  assert.equal(rec1.completeness, 'full', rec1.reasons.join('; '))
+  assert.deepEqual(blocked.restPaths(''), [5, 4, 3])
+  assert.deepEqual(blocked.restPaths('/reviews'), [5, 4, 3])
+  assert.ok(rec1.notes.some(n => n.startsWith('pull_graphql_fallback:repo-a:')), rec1.notes.join('; '))
+
+  // 200 인데 data 없이 오류만 오면 묶음 전체를 REST 로
+  const noData = githubPulls(CONFIG, 'errors_no_data')
+  const r2 = await noData.run()
+  assert.equal(r2.calls.find(c => c.call_id === 'GH-12')!.completeness, 'full')
+  assert.deepEqual(noData.restPaths(''), [5, 4, 3])
+
+  // 노드 하나만 null 이면 그 PR 만 REST 로, 호출은 full
+  const oneNull = githubPulls(CONFIG, 'one_null')
+  const r3 = await oneNull.run()
+  const rec3 = r3.calls.find(c => c.call_id === 'GH-12')!
+  assert.equal(rec3.completeness, 'full', rec3.reasons.join('; '))
+  assert.deepEqual(oneNull.restPaths(''), [4])
+  assert.deepEqual(oneNull.restPaths('/reviews'), [4])
+  assert.ok(rec3.notes.some(n => n === 'pull_graphql_errors:repo-a:NOT_FOUND'), rec3.notes.join('; '))
+
+  const more = githubPulls(CONFIG, 'more_reviews')
+  await more.run()
+  assert.deepEqual(more.restPaths(''), [])
+  assert.deepEqual(more.restPaths('/reviews'), [3])
+  assert.equal(more.records().filter(e => e.request_params.number === 3 && Array.isArray(e.payload) && e.request_params.kind === undefined).length, 1)
+})
+
+test('GH-12: 기간 안 PR 이 저장소당 상한(maxPullDetails)을 넘으면 상세·리뷰는 전부, 타임라인은 최근 것만 받고 partial 로 남긴다', async () => {
   const f = githubPulls({ ...CONFIG, github: { ...CONFIG.github, maxPullDetails: 2 } })
   const run = await f.run()
   const rec = run.calls.find(c => c.call_id === 'GH-12')!
   assert.equal(rec.completeness, 'partial')
   assert.ok(rec.reasons.includes('pull_details_capped:repo-a:2/3'), rec.reasons.join('; '))
-  assert.deepEqual(f.detailed(), [5, 4])
+  assert.deepEqual(f.queries[0].variables.ids, ['PR_5', 'PR_4', 'PR_3'])
+  assert.deepEqual(f.timelines(), [5, 4])
 })
 
 /** 부모 호출: 그룹 목록 1쪽과 그룹마다 구성원 1쪽을 받는다 (Okta OK-03 과 같은 모양) */
