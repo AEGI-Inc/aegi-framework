@@ -32,7 +32,7 @@ flowchart TB
 
 | 단계 | 구분 | 핵심 입력 | 주요 도구/규격 | 산출물 | 상세 문서 |
 | --- | --- | --- | --- | --- | --- |
-| **1. 정보 수집** | Build / Run | 벤더 API, 로그 문서 / SaaS 읽기 전용 토큰 | `normalize_*.py`, Total Collector | 벤더 원자료 스냅샷 / `runs/`, `raw/` 봉투 | [01-metadata-collection.md](../02-methodology/01-metadata-collection.md) |
+| **1. 정보 수집** | Build / Run | 벤더 API, 로그 문서 / SaaS 수집용 자격증명 | `normalize_*.py`, Total Collector | 벤더 원자료 스냅샷 / `runs/`, `raw/` 봉투 | [01-metadata-collection.md](../02-methodology/01-metadata-collection.md) |
 | **2. Information Map 도출** | Build | 벤더 원자료 | `extract.py`, `info_map.py`, `ir2/map3.py` | 구조화 명세(`ir/*.jsonl`), ID 공간, `info_map.html` | [02-ir-and-information-map.md](../02-methodology/02-ir-and-information-map.md) |
 | **3. IM 모델 도출** | Build | Information Map, 온톨로지, 실측 근거 | `ir2/model_v1.py`, `extraction/r1/`, `verify-freeze.mjs` | IM Object Model V3.2 (`model/v3.2/`) | [03-im-object-modeling.md](../02-methodology/03-im-object-modeling.md) |
 | **4. Profile 정규화** | Run | 완료된 수집 run + IM V3.2 + Profile/Overlay | `profile-binding/runner/normalize.mjs` | `objects.json`, `relations.json`, `links.json`, `effective_access.json`, `coverage.json`, `lineage_events.json` | [04-profile-and-normalization.md](../02-methodology/04-profile-and-normalization.md) |

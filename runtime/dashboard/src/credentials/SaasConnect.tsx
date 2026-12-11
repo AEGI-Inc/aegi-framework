@@ -2476,7 +2476,7 @@ export default function SaasConnect({
                     GitHub App 연동
                   </strong>
                   <span className={`sc-guide-card-badge ${configured.GITHUB_APP_PRIVATE_KEY && configured.GITHUB_APP_ID ? 'is-green' : ''}`}>
-                    {configured.GITHUB_APP_PRIVATE_KEY && configured.GITHUB_APP_ID ? '등록됨 ✓' : '100% 읽기 전용'}
+                    {configured.GITHUB_APP_PRIVATE_KEY && configured.GITHUB_APP_ID ? '등록됨 ✓' : '읽기 요청만 보냄'}
                   </span>
                 </div>
                 <ol style={{ margin: '8px 0 10px 18px', padding: 0, fontSize: 'var(--font-size-xs)', lineHeight: 1.6 }}>

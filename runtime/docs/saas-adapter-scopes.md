@@ -695,7 +695,7 @@ Entra 앱 등록의 API permissions 에 아래 애플리케이션 권한을 넣�
 
 ## 11. Vercel
 
-`CRED-VC-01`은 팀 범위의 Access Token(`VERCEL_ACCESS_TOKEN`)과 `VERCEL_TEAM_ID`를 사용합니다. 토큰으로 가능한 작업은 팀 내 계정 역할을 따릅니다. 아래 호출은 모두 GET입니다. [토큰 범위](https://vercel.com/docs/accounts/access-tokens) · [연결 및 문제 해결](saas-collection-guide.md#saas-8-vercel)
+`CRED-VC-01`은 팀 범위의 Access Token(`VERCEL_ACCESS_TOKEN`)과 `VERCEL_TEAM_ID`를 사용합니다. ✏️ 팀 범위 토큰은 팀 리소스를 읽고 쓸 수 있으며, 가능한 작업은 팀 내 계정 역할을 따릅니다. 수집기는 읽기 호출만 하고, 아래 호출은 모두 GET입니다. [토큰 범위](https://vercel.com/docs/accounts/access-tokens) · [연결 및 문제 해결](saas-collection-guide.md#saas-8-vercel)
 
 | 호출 | REST 경로 | 필요한 범위 |
 | --- | --- | --- |

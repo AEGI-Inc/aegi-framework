@@ -689,50 +689,50 @@ export const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = {
 export const PROVIDER_REQUIRED_ACCOUNTS: Record<string, RequiredAccountRole> = {
   okta: {
     role: 'Read-only Admin 이상 (권장: 전용 서비스 계정)',
-    reason: '100% 읽기 전용 · 사용자·그룹·앱·정책·System Log 조회',
+    reason: '읽기 요청만 보냄 · 사용자·그룹·앱·정책·System Log 조회',
     warning: 'OAuth 스코프 Grant는 Super Admin 필요',
   },
   github: {
     role: 'Organization Owner (Enterprise 감사로그는 Enterprise Owner)',
-    reason: '100% 읽기 전용 · 저장소·팀·Actions·감사 로그 조회',
+    reason: '읽기 요청만 보냄(받는 권한 일부에 쓰기 포함) · 저장소·팀·Actions·감사 로그 조회',
     warning: 'SAML SSO 조직은 PAT 발급 후 Configure SSO > Authorize 필수 · 조직 감사 로그(GH-17)는 GitHub Enterprise Cloud 조직에서만 됨',
   },
   slack: {
     role: 'Workspace Admin/Owner (Enterprise Grid는 Org Admin)',
-    reason: '100% 읽기 전용 · 사용자·채널·앱·감사 로그 조회',
+    reason: '읽기 요청만 보냄(받는 권한 일부에 쓰기 포함) · 사용자·채널·앱·감사 로그 조회',
     warning: 'Enterprise Grid Org 앱은 대상 워크스페이스에도 앱 추가(Add to more workspaces) 필요',
   },
   gws: {
     role: 'Super Admin (최고 관리자)',
-    reason: '100% 읽기 전용 · Admin SDK 디렉터리·Reports·DWD 위임 조회',
+    reason: '읽기 요청만 보냄(받는 권한 일부에 쓰기 포함) · Admin SDK 디렉터리·Reports·DWD 위임 조회',
   },
   atlassian: {
     role: 'Jira · Confluence Admin (Guard 감사는 Org Admin)',
-    reason: '100% 읽기 전용 · 프로젝트·권한 스킴·스페이스·감사 로그 조회',
+    reason: '읽기 요청만 보냄(받는 권한 일부에 쓰기 포함) · 프로젝트·권한 스킴·스페이스·감사 로그 조회',
     warning: '조직 감사 기록(AT-90)은 Atlassian Guard 구독 또는 Enterprise 플랜 필요',
   },
   salesforce: {
     role: 'System Admin 또는 API Only (View All Data · View Health Check)',
-    reason: '100% 읽기 전용 · SOQL/Tooling 메타데이터 조회만 수행하며 절대 쓰지 않음',
+    reason: '읽기 요청만 보냄 · SOQL/Tooling 메타데이터 조회',
     warning: '앱 설정 변경 후 활성화까지 1~2분 걸릴 수 있음',
   },
   snowflake: {
     role: 'ACCOUNTADMIN 또는 SECURITYADMIN (서비스 사용자 생성 및 ACCOUNT_USAGE 읽기 권한 부여)',
-    reason: '100% 읽기 전용 · TYPE=SERVICE 계정과 RSA Key-Pair JWT로 계정·사용자·역할·권한·접근 기록 조회',
+    reason: '읽기 요청만 보냄 · TYPE=SERVICE 계정과 RSA Key-Pair JWT로 계정·사용자·역할·권한·접근 기록 조회',
   },
   microsoft: {
     role: '전역 관리자 또는 권한 있는 역할 관리자 (앱 등록 관리자 동의)',
-    reason: '100% 읽기 전용 · Graph 애플리케이션 권한으로 사용자·그룹·앱·역할·감사 로그 조회',
+    reason: '읽기 요청만 보냄 · Graph 애플리케이션 권한으로 사용자·그룹·앱·역할·감사 로그 조회',
     warning: '로그인 기록(M365-16)은 Entra ID P1·P2 라이선스 테넌트에서만 됨',
   },
   onepassword: {
     role: 'Owner 또는 Administrator (서비스 계정·Events Reporting 발급)',
-    reason: '100% 읽기 전용 · 사용자·그룹·금고 권한·항목 메타·감사 이벤트 조회 (항목 값은 읽지 않음)',
+    reason: '읽기 요청만 보냄 · 사용자·그룹·금고 권한·항목 메타·감사 이벤트 조회 (항목 값은 읽지 않음)',
     warning: '감사 이벤트(OP-03)는 1Password Business 이상',
   },
   gcp: {
     role: '프로젝트 IAM 관리자 (조직 범위는 조직 관리자)',
-    reason: '100% 읽기 전용 · 프로젝트 IAM·서비스 계정·Gemini Enterprise 에이전트·감사 로그 조회',
+    reason: '읽기 요청만 보냄 · 프로젝트 IAM·서비스 계정·Gemini Enterprise 에이전트·감사 로그 조회',
     warning: '감사 로그(GCP-07)는 Discovery Engine API 의 데이터 접근 감사 로그를 켜야 쌓임',
   },
 };
