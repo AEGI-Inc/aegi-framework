@@ -11,7 +11,7 @@
 // 파생 서명(소속으로 닿는 live 주체, 직접 권한이 닿는 live 대상과 수준·차례, 호출 구성원 제한에 든 계정)이 같은 사람은 상태를 같이 쓴다(차용이 없을 때). 호출 조건은 그 사람의 수준과 소속만 보므로 한 사람은 한 번에 끝난다. 다른 사람이 필요한 것은 접속자 권한 차용뿐이라,
 // 빌린 수준을 넣은 사람만 작업 목록을 다시 돈다.
 // 실행 신원 권한은 사람과 상관없어 간선마다 한 번 센다. 같은 이유 묶음은 판정 한 번 안에서 한 벌을 같이 쓴다
-import type { Hop, Index, JudgeEdge, JudgeGraph, Lent } from './judge'
+import type { Hop, Index, JudgeEdge, JudgeGraph, JudgeScope, Lent } from './judge'
 import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
 import { eachSureWriter, levelOf, liveIn } from './holderDirect'
 
@@ -261,7 +261,7 @@ export interface Derived {
   /** 사람 p 가 자동화 a 를 부르게 된 자리(확정 경로 먼저). from: 그 자리 노드, how: 소속(mem), 다른 자동화가 부름(call), 그 자리 쓰기 수준(level) */
   callVia(p: string, a: string): { from: string; how: 'mem' | 'call' | 'level' } | undefined
   /** 실행 신원 간선이 주는 수준. capped 면 동작 범위로 자르고, 범위를 모르면 표시. scope 가 있으면 그 대상만 */
-  idgrant(r: JudgeEdge, capped: boolean, scope?: string[]): [AccMap, string[]]
+  idgrant(r: JudgeEdge, capped: boolean, scope?: JudgeScope): [AccMap, string[]]
   /**
    * 사람 p 가 단계 s 의 서는 자리(s.at)까지 간 간선. 사람 계정에서 시작하고 마지막 간선이 그 자리에 닿는다.
    * sure 면 확정 경로만 따른다. 앞 단계가 고리로 돌아오면 그 자리에서 사람 계정의 권한 간선으로 끊는다
@@ -367,17 +367,16 @@ export function derivedAccess(input: DerivedInput): Derived {
   }
 
   // 실행 신원 간선이 주는 수준. 사람과 상관없어 간선과 범위마다 한 번만 센다
-  const scopeSets = new Map<string[], Set<string>>()
-  const within = (gr: AccMap, scope?: string[]): AccMap => {
+  // 범위가 함수면 그대로 묻고, 배열이면 부를 때만 Set 을 만든다(담아 두지 않는다. 결과는 grantMemo 가 범위마다 한 번만 센다)
+  const within = (gr: AccMap, scope?: JudgeScope): AccMap => {
     if (!scope) return gr
-    let s = scopeSets.get(scope)
-    if (!s) scopeSets.set(scope, (s = new Set(scope)))
+    const has = typeof scope === 'function' ? scope : (s => (t: string) => s.has(t))(new Set(scope))
     const out: AccMap = new Map()
-    for (const [t, l] of gr) if (s.has(t)) out.set(t, l)
+    for (const [t, l] of gr) if (has(t)) out.set(t, l)
     return out
   }
   const grantMemo = new Map<JudgeEdge, Map<string, [AccMap, string[]]>>()
-  const idgrant = (r: JudgeEdge, capped: boolean, scope?: string[]): [AccMap, string[]] => {
+  const idgrant = (r: JudgeEdge, capped: boolean, scope?: JudgeScope): [AccMap, string[]] => {
     const sk = scope === undefined ? 'n' : scope === r.callerScope ? 'c' : scope === r.editScope ? 'e' : ''
     const mk = `${capped ? 1 : 0}${sk}`
     const memo = sk ? grantMemo.get(r)?.get(mk) : undefined
@@ -420,7 +419,7 @@ export function derivedAccess(input: DerivedInput): Derived {
     return r
   }
   /** 실행 신원 간선 권한을 가른 것과 그 간선의 표시(능력 범위 모름) */
-  const idsplit = (r: JudgeEdge, capped: boolean, scope?: string[]): Split & { f: string[] } => {
+  const idsplit = (r: JudgeEdge, capped: boolean, scope?: JudgeScope): Split & { f: string[] } => {
     const [gr, f] = idgrant(r, capped, scope)
     return { ...split(gr, r.to, capped ? r.cap : undefined), f }
   }
@@ -738,6 +737,8 @@ export function derivedAccess(input: DerivedInput): Derived {
     callWhy(a: string): readonly string[] | undefined
     /** 작업 목록이 빌 때까지 편다 */
     run(): void
+    /** 반복이 끝난 뒤 계산용 상태(대상별 직접 수준, 작업 목록, 넣은 표, 데이터 흐름 읽기)를 놓는다. callWhy 만 남는다. 놓은 뒤에는 put, lend, why, run 을 부르지 않는다 */
+    release(): void
   }
   /** mem: 소속으로 닿는 주체, touched: 직접 권한이 닿는 live 대상(처음 보는 차례) */
   const person = (p: string, Dp: AccMap, mem: Set<string>, touched: string[]): Person => {
@@ -952,7 +953,14 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     STATE.set(p, { tb, events, bundles })
     IMM.set(p, dv)
-    return { dv, fl, put, lend, why, callWhy: a => callWhy.get(a), run }
+    const release = () => {
+      dpAt.clear()
+      queue.length = 0
+      queued.clear()
+      applied.clear()
+      flowRead.clear()
+    }
+    return { dv, fl, put, lend, why, callWhy: a => callWhy.get(a), run, release }
   }
 
   // 접속자 권한 차용: 접속자 권한으로 도는 자동화를 고칠 수 있으면 다른 호출자의 직접 접근을 빌린다.
@@ -1145,6 +1153,8 @@ export function derivedAccess(input: DerivedInput): Derived {
     }
     if (changed) for (const s of people.values()) s.run()
   }
+  // 반복이 끝나면 사람에게서 쓰는 것은 callWhy 뿐이다(lendersAt). 사람마다 쥔 계산용 상태를 놓는다
+  for (const s of people.values()) s.release()
   // 사람마다 다 펴서 끝났다. 신원 권한을 가른 것(신원마다 표 셋)과 범위로 거른 표는 더 쓰지 않는다. idgrant 를 나중에 물으면 같은 값을 다시 센다
   splitMemo.clear()
   grantMemo.clear()

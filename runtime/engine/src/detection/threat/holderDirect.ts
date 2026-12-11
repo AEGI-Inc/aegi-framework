@@ -408,6 +408,12 @@ export class HolderIndex {
     this.targets = targets
   }
 
+  /** 역색인을 놓는다. 다음에 물으면 build 가 다시 만든다 */
+  release(): void {
+    this.people = undefined
+    this.targets = undefined
+  }
+
   /** 대상 t 의 확정 직접 수준을 받은 사람과 수준(사람마다 보유 주체 수준의 최댓값 = 예전 사람 표의 t 값). 누구나 공유는 따로라 넣지 않는다 */
   at(t: string): Map<string, Acc> {
     if (!this.people) this.build()

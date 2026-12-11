@@ -608,8 +608,11 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
     const usage = first.done
       ? undefined
       : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
+    const threatsV2 = mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent, leftover), leftover, judged)
+    // 제외 행과 대상별 보유 주체 역색인은 Access Gap 벤을 만든 뒤 쓰지 않는다
+    judged.releaseGapRows()
     return {
-      threatsV2: mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent, leftover), leftover, judged),
+      threatsV2,
       callers: judged.callers, trusted: judged.trusted,
       accessV2: judged.accessV2(),
       usage,

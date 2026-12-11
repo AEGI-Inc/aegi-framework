@@ -246,16 +246,18 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
  *     범위는 규칙이 도는 프로젝트를 정하고, 프로젝트 범위 규칙도 Confluence 동작의 대상 space 를 고른다(https://jira.atlassian.com/browse/AUTO-2415)
  *   호출자: 그중 규칙 동작이 바꿀 수 있는 것(automationActionReaches. 밖으로만 보내는 동작은 같은 SaaS 객체를 못 바꾼다)
  * 추적성 상실은 거르지 않는다(judge.ts callerScope 설명)
+ * 범위는 목록 대신 함수로 단다(규칙마다 대상 목록을 쥐면 노드 수만큼 배열이 둘씩 는다). 판정 그래프 노드이고 객체가 있는 대상만 묻는다
  */
 export function addRuleScopes(ix: Pick<EdgeIndex, 'obj' | 'graph'>, g: JudgeGraph): void {
   const rules = g.edges.filter(e => e.kind === '실행 신원' && e.from !== e.to && automationHasScope(ix.obj(e.from)))
   if (!rules.length) return
-  const keys = Object.keys(g.nodes).filter(k => ix.obj(k))
+  const inGraph = (t: string) => Object.prototype.hasOwnProperty.call(g.nodes, t) && !!ix.obj(t)
   for (const e of rules) {
-    const editScope = keys.filter(t => automationScopeReaches(ix.graph, e.from, t))
+    const from = e.from
+    const editScope = (t: string) => inGraph(t) && automationScopeReaches(ix.graph, from, t)
     e.editScope = editScope
     e.editLevel = 'admin'
-    e.callerScope = editScope.filter(t => automationActionReaches(ix.graph, e.from, t))
+    e.callerScope = (t: string) => editScope(t) && automationActionReaches(ix.graph, from, t)
   }
 }
 
