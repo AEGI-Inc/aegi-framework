@@ -1,6 +1,6 @@
 """감사 로그 쪽 수가 많아도 판정기 메모리가 쪽 수에 비례해 늘지 않는지 확인한다.
-Slack 감사 로그(SL-11)는 실테넌트에서 2시간에 5,354쪽(약 7.9GB)이 된다. 모든 쪽을 목록으로 쥐면 Python 이 메모리 부족으로 죽고,
-게시 로그에 `기준별 판정 일부 실패: slack_help` 만 남는다(aegi-framework #192)."""
+실테넌트 감사 로그는 수천 쪽(Slack SL-11 은 2시간에 5,354쪽, 약 7.9GB)이 된다. 모든 쪽을 목록으로 쥐면 Python 이 메모리 부족으로 죽는다.
+여기서는 Atlassian(CF-90, JI-90)을 본다. Slack(slack_help)은 #200 이 감사 로그만 든 원본 처리와 함께 고친다(aegi-framework #192)."""
 import contextlib
 import io
 import json
@@ -30,16 +30,6 @@ def audit_entry(i):
     return {"id": f"e{i}", "date_create": 1765000000 + i, "action": "user_login",
             "actor": {"type": "user", "user": {"id": f"U{i % 97}", "email": f"u{i % 97}@example.invalid"}},
             "entity": {"type": "user", "user": {"id": f"U{i % 89}", "name": "x" * 40}}, "context": {"ua": "y" * 60}}
-
-
-def slack_raw(raw, pages):
-    write(os.path.join(raw, "slack", "SL-00-0001.json"), page({}, {"ok": True, "team": {"id": "T1", "name": "t", "email_domain": ""}}))
-    write(os.path.join(raw, "slack", "SL-02-0001.json"), page({}, {"ok": True, "members": [{"id": "U1", "name": "a", "is_email_confirmed": True}]}))
-    write(os.path.join(raw, "slack", "SL-03-0001.json"), page({}, {"ok": True, "channels": [{"id": "C1", "name": "c"}]}))
-    write(os.path.join(raw, "slack", "SL-04-0001.json"), page({"channel": "C1"}, {"ok": True, "members": ["U1"]}))
-    for n in range(pages):
-        entries = [audit_entry(n * ENTRIES_PER_PAGE + i) for i in range(ENTRIES_PER_PAGE)]
-        write(os.path.join(raw, "slack", f"SL-11-{n + 1:04d}.json"), page({"endpoint": "logs"}, {"ok": True, "entries": entries}))
 
 
 def atlassian_raw(raw, pages):
@@ -90,9 +80,6 @@ class AuditPagesMemoryTest(unittest.TestCase):
         self.assertIn(note_has(many_pages * ENTRIES_PER_PAGE), notes)
         # 한 쪽을 파싱한 객체는 수백 KB 다. 쪽을 모두 쥐면 40쪽에서 수십 MB 가 늘어난다
         self.assertLess(peak_many - peak_one, 8 * 1024 * 1024, f"{slug}: 1쪽 {peak_one}B, {many_pages}쪽 {peak_many}B")
-
-    def test_slack_help_does_not_hold_every_audit_page(self):
-        self.assert_flat("slack_help", slack_raw, lambda n: f"항목 {n}개")
 
     def test_atlassian_support_does_not_hold_every_audit_page(self):
         self.assert_flat("atlassian_support", atlassian_raw, lambda n: f"Confluence {n}건, Jira {n}건")
