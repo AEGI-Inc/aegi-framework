@@ -64,6 +64,23 @@ test('SL-08: 조직 id 가 설정에 없으면 빈 값을 보내지 않고 auth.
   assert.equal(urls.filter(u => u.searchParams.get('enterprise_id') === '').length, 0)
 })
 
+test('SL-05: 봇이 없는 채널이 많아도 사유는 채널 수만 짧게 남기고, 채널 id 는 기록에 앞 20개만 둔다 (#192)', async () => {
+  const channels = Array.from({ length: 50 }, (_, i) => ({ id: `C${String(i).padStart(3, '0')}`, name: `ch-${i}`, is_member: false }))
+  const transport: Transport = async req => {
+    if (req.url.includes('conversations.list')) return ok({ channels })
+    if (req.url.includes('admin.conversations.search')) return ok({ conversations: [] })
+    return ok({ messages: [] })
+  }
+  const calls = await collect(['SL-03', 'SL-05'], 'E1', transport)
+  const sl05 = calls.get('SL-05')!
+  assert.equal(sl05.completeness, 'partial')
+  assert.equal(sl05.record_count, 0)
+  assert.deepEqual(sl05.reasons, ['bot_not_member:channels=50/50'])
+  const note = sl05.notes.find(n => n.startsWith('bot_not_member_channels:'))
+  assert.ok(note, sl05.notes.join('\n'))
+  assert.match(note, /^bot_not_member_channels:C000,C001,.*,C019 외 30개$/)
+})
+
 test('SL-11: 429 가 안 풀리면 받은 감사 로그를 partial 로 남기고, 받은 것이 없으면 실패한다', async () => {
   let logRequests = 0
   const limited = (allowed: number): Transport => async req => {
