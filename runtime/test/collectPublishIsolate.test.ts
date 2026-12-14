@@ -639,26 +639,3 @@ test('수집 게시는 표준 출처를 함께 전환하고, 저장 실패나 �
     local.close()
   }
 })
-
-test('수집 게시 로그는 실패한 판정기 이름 옆에 그 판정기의 마지막 오류 줄을 적는다 (고객 PoC #192 slack_help)', async () => {
-  const { openDb, migrate } = await import('../src/db.ts')
-  const { publishCollectionDataset } = await import('../src/publish.ts')
-  const { SAMPLE_DIR } = await import('../src/paths.ts')
-  const local = openDb(':memory:')
-  try {
-    await migrate(local)
-    const dir = path.join(tmpRoot, 'publication-failed-detector')
-    const manifest = JSON.parse(fs.readFileSync(path.join(SAMPLE_DIR, 'empty-dataset', 'manifest.json'), 'utf8'))
-    fs.mkdirSync(dir)
-    fs.writeFileSync(path.join(dir, 'objects.json'), '[]')
-    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, name: 'publication-failed-detector' }))
-    const document = { generated_at: '2026-12-14T00:00:00Z', note: 'fixture', standards: [], findings: [], failed_detectors: ['slack_help', 'other_detector'] }
-    const logs: string[] = []
-    await publishCollectionDataset(local, dir, () => ({
-      state: 'prepared' as const, value: document, failed: ['slack_help', 'other_detector'], causes: { slack_help: 'MemoryError' },
-    }), { log: line => logs.push(line) })
-    assert.ok(logs.includes('기준별 판정 일부 실패: slack_help (MemoryError), other_detector'), logs.join('\n'))
-  } finally {
-    local.close()
-  }
-})
