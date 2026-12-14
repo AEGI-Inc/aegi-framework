@@ -15,8 +15,8 @@ import { collectorConfig, missingIdentifiers } from './collectorConfig.ts'
 import type { LocalDb } from './db.ts'
 import { clearLogCache } from './logs.ts'
 import { COLLECTED_DIR, DATA_DIR, DATASETS_DIR, DB_FILE, ENGINE_DIR, ENV_FILE, HOME, IM_MODEL_DIR, SAMPLE_DIR } from './paths.ts'
-import { publishDataset, type PublishResult } from './publish.ts'
-import { judgeStandards } from './standards.ts'
+import { publishCollectionDataset, publishDataset, type PublishResult } from './publish.ts'
+import { prepareStandards } from './standards.ts'
 import { readRuns } from './status.ts'
 import { listGitHubOrganizations, resolveGithubAppPem, resolveSlackTeamId } from './oauth.ts'
 import type { RunRecord } from '../engine/scripts/collect/lib/store.ts'
@@ -131,7 +131,7 @@ export async function cleanupDatasetDirs(local: LocalDb, currentRunId: string | 
   }
 }
 
-async function maybeVacuumDb(local: LocalDb, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync): Promise<void> {
+export async function maybeVacuumDb(local: LocalDb, log: Log, statfsFn: typeof fs.statfsSync = fs.statfsSync): Promise<void> {
   if (!fs.existsSync(DB_FILE)) return
   try {
     const [pcRes, flRes, psRes] = await Promise.all([
@@ -139,9 +139,9 @@ async function maybeVacuumDb(local: LocalDb, log: Log, statfsFn: typeof fs.statf
       local.exec.query<{ freelist_count?: number }>('PRAGMA freelist_count'),
       local.exec.query<{ page_size?: number }>('PRAGMA page_size'),
     ])
-    const pageCount = Number(pcRes.rows[0]?.page_count ?? 0)
-    const freelistCount = Number(flRes.rows[0]?.freelist_count ?? 0)
-    const pageSize = Number(psRes.rows[0]?.page_size ?? 4096)
+    const pageCount = Number(pcRes[0]?.page_count ?? 0)
+    const freelistCount = Number(flRes[0]?.freelist_count ?? 0)
+    const pageSize = Number(psRes[0]?.page_size ?? 4096)
     if (pageCount <= 0 || freelistCount / pageCount <= 0.25) return
     const dbSize = fs.statSync(DB_FILE).size
     const st = statfsFn(DATA_DIR)
@@ -1232,11 +1232,9 @@ export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: strin
 
   log(`${step + 1}/${total} 판정과 게시`)
   // 이 데이터셋의 EA 는 방금 같은 코드로 정규화가 쓴 것이라 게시에서 다시 견주지 않는다(publish.ts 머리말, 근거 시험 test/importEaFresh.test.ts)
-  const result = await publishDataset(local.exec, out, { name: `collected/${runId}`, log, skipPrune })
-
-  // 기준별 판정은 수집 원본을 읽는다. 실패해도 그래프 게시는 그대로 둔다
-  const standards = await judgeStandards(local, rawDir, runId, out, result.snapshotId, log)
-  if (standards.state === 'skipped') log(`기준별 판정 건너뜀: ${standards.reason}`)
+  const result = await publishCollectionDataset(
+    local, out, () => prepareStandards(rawDir, runId, out), { name: `collected/${runId}`, log, skipPrune },
+  )
 
   // 객체 키가 바뀌었으므로 이전 그래프로 연결한 로그 조회 결과를 버린다
   await clearLogCache(local)

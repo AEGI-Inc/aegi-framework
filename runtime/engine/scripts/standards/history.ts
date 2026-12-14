@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { SqlExecutor } from '../loader/sql.ts'
+import type { SqlExecutor, Statement } from '../loader/sql.ts'
 import { titleProblems } from '../../src/detection/titleCheck.ts'
 
 /** 판정 문장이 위협 제목 규칙(aegi-knowledge policies.yaml title_check)을 어겼다. finding id 만 담고 문장과 테넌트 값은 담지 않는다 */
@@ -66,11 +66,8 @@ export function splitDocument(detail: string): string[] {
   return parts
 }
 
-/** Immutable, content-addressed runs; only the assessment head moves. No graph writes or pruning. */
-export async function publishAssessment(exec: SqlExecutor, value: unknown, sourceSnapshotId: string | null, now = new Date().toISOString()) {
-  const doc = assessmentDocument(value)
+async function storeAssessment(exec: SqlExecutor, doc: ReturnType<typeof assessmentDocument>, sourceSnapshotId: string | null, now: string) {
   const id = `std-${doc.sha256}`
-  const head = (await exec.query<{ run_id: string }>("SELECT run_id FROM standard_head WHERE name = 'current'"))[0]
   if (Buffer.byteLength(doc.detail) <= SINGLE_ROW_BYTES) {
     await exec.query('INSERT INTO standard_runs (id, sha256, generated_at, published_at, source_snapshot_id, standards_count, findings_count, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING', [id, doc.sha256, doc.generatedAt, now, sourceSnapshotId, doc.standards, doc.findings, doc.detail])
   } else {
@@ -89,9 +86,42 @@ export async function publishAssessment(exec: SqlExecutor, value: unknown, sourc
   } else {
     if (stored.detail !== doc.detail) throw new Error('기존 이력과 원본 또는 출처가 다릅니다. 현재 결과를 바꾸지 않았습니다')
   }
-  if (head?.run_id !== id) {
-    const updated = await exec.query<{ run_id: string }>(`INSERT INTO standard_head (name, run_id, previous_run_id, updated_at) SELECT 'current', ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM standard_head WHERE name='current' AND run_id=?) ON CONFLICT(name) DO UPDATE SET run_id=excluded.run_id, previous_run_id=excluded.previous_run_id, updated_at=excluded.updated_at WHERE standard_head.run_id IS ? RETURNING run_id`, [id, head?.run_id ?? null, now, head?.run_id ?? null, head?.run_id ?? null, head?.run_id ?? null])
-    if (updated[0]?.run_id !== id) throw new Error('동시에 현재 판정이 변경됐습니다. 이력은 보관했고 포인터는 바꾸지 않았습니다')
-  }
   return { id, sha256: doc.sha256, standards: doc.standards, findings: doc.findings, sourceSnapshotId }
+}
+
+export function assessmentHeadUpdate(id: string, expected: string | null, now: string): Statement {
+  return {
+    sql: `INSERT INTO standard_head (name, run_id, previous_run_id, updated_at)
+      SELECT 'current', ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM standard_head WHERE name='current' AND run_id=?)
+      ON CONFLICT(name) DO UPDATE SET run_id=excluded.run_id, previous_run_id=excluded.previous_run_id, updated_at=excluded.updated_at
+      WHERE standard_head.run_id IS ? RETURNING run_id`,
+    params: [id, expected, now, expected, expected, expected],
+  }
+}
+
+/** Stage a local report without moving either current pointer. */
+export async function stageSnapshotAssessment(exec: SqlExecutor, value: unknown, snapshotId: string, now: string) {
+  const doc = assessmentDocument(value)
+  const [legacy] = await exec.query<{ source_snapshot_id: string | null }>(
+    'SELECT source_snapshot_id FROM standard_runs WHERE id = ?', [`std-${doc.sha256}`],
+  )
+  // Keep legacy reports immutable. Including the source in new documents gives
+  // reports from distinct snapshots different hashes, even when their findings match.
+  const bound = legacy?.source_snapshot_id === snapshotId
+    ? doc
+    : assessmentDocument({ ...(value as Row), source_snapshot_id: snapshotId })
+  return storeAssessment(exec, bound, snapshotId, now)
+}
+
+/** Immutable, content-addressed runs; only the assessment head moves. No graph writes or pruning. */
+export async function publishAssessment(exec: SqlExecutor, value: unknown, sourceSnapshotId: string | null, now = new Date().toISOString()) {
+  const doc = assessmentDocument(value)
+  const [head] = await exec.query<{ run_id: string }>("SELECT run_id FROM standard_head WHERE name = 'current'")
+  const result = await storeAssessment(exec, doc, sourceSnapshotId, now)
+  if (head?.run_id !== result.id) {
+    const change = assessmentHeadUpdate(result.id, head?.run_id ?? null, now)
+    const updated = await exec.query<{ run_id: string }>(change.sql, change.params)
+    if (updated[0]?.run_id !== result.id) throw new Error('동시에 현재 판정이 변경됐습니다. 이력은 보관했고 포인터는 바꾸지 않았습니다')
+  }
+  return result
 }

@@ -550,3 +550,92 @@ test('게시된 적이 있는 이전 실행은 원인 후보에서 빼고, 실�
   assert.equal(slack.last.some(s => s.startsWith('okta:')), false)
   assert.equal(publishCalls - mid, slackPublishCalls, '다시 게시해 보는 단계가 끼었다')
 })
+
+test('SQLite 정리는 로컬 PRAGMA의 행을 읽고 비어 있는 페이지를 회수한다', async () => {
+  const { maybeVacuumDb } = await import('../src/pipeline.ts')
+  const { openDb } = await import('../src/db.ts')
+  const { DB_FILE } = await import('../src/paths.ts')
+  const local = openDb(DB_FILE)
+  const logs: string[] = []
+  const freePages = () => Number(local.db.prepare('PRAGMA freelist_count').get()?.freelist_count)
+  try {
+    local.db.exec('CREATE TABLE vacuum_fixture (payload BLOB); INSERT INTO vacuum_fixture VALUES (zeroblob(1048576)); DROP TABLE vacuum_fixture')
+    assert.ok(freePages() > 0)
+    await maybeVacuumDb(local, line => logs.push(line), () => ({ bavail: 0, bsize: 4096 }) as fs.StatsFs)
+    assert.ok(freePages() > 0)
+    assert.ok(logs.some(line => line.includes('VACUUM 을 건너뜁니다')))
+    await maybeVacuumDb(local, line => logs.push(line), () => ({ bavail: 1024 * 1024, bsize: 4096 }) as fs.StatsFs)
+    assert.equal(freePages(), 0)
+    assert.ok(logs.some(line => line.includes('VACUUM 으로')))
+    assert.ok(!logs.some(line => line.includes('VACUUM 실패')))
+  } finally {
+    local.close()
+  }
+})
+
+test('수집 게시는 표준 출처를 함께 전환하고, 저장 실패나 다른 게시가 끼면 기존 결과를 지킨다', async () => {
+  const { openDb, migrate } = await import('../src/db.ts')
+  const { publishDataset, publishCollectionDataset } = await import('../src/publish.ts')
+  const { publishAssessment } = await import('../engine/scripts/standards/history.ts')
+  const { getHead } = await import('../engine/scripts/loader/snapshot.ts')
+  const { SAMPLE_DIR } = await import('../src/paths.ts')
+  const local = openDb(':memory:')
+  try {
+    await migrate(local)
+    const fixture = (name: string) => {
+      const dir = path.join(tmpRoot, name)
+      const manifest = JSON.parse(fs.readFileSync(path.join(SAMPLE_DIR, 'empty-dataset', 'manifest.json'), 'utf8'))
+      fs.mkdirSync(dir)
+      fs.writeFileSync(path.join(dir, 'objects.json'), '[]')
+      fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...manifest, name }))
+      return dir
+    }
+    const firstDir = fixture('publication-initial')
+    const nextDir = fixture('publication-next')
+    const thirdDir = fixture('publication-third')
+    const document = { generated_at: '2026-12-10T00:00:00Z', note: 'fixture', standards: [], findings: [] }
+    const assess = () => ({ state: 'prepared' as const, value: document, failed: [] })
+    const graphHead = async () => (await getHead(local.exec))?.snapshot_id
+    const standardHead = () => local.db.prepare(
+      "SELECT h.run_id, r.source_snapshot_id FROM standard_head h JOIN standard_runs r ON r.id=h.run_id WHERE h.name='current'",
+    ).get()
+
+    const first = await publishDataset(local.exec, firstDir)
+    const legacy = await publishAssessment(local.exec, document, first.snapshotId)
+    const firstReport = standardHead()
+    const next = await publishCollectionDataset(local, nextDir, async () => {
+      assert.equal(await graphHead(), first.snapshotId)
+      assert.deepEqual(standardHead(), firstReport)
+      return assess()
+    })
+    const nextReport = standardHead()
+    assert.notEqual(next.snapshotId, first.snapshotId)
+    assert.equal(await graphHead(), next.snapshotId)
+    assert.equal(nextReport?.source_snapshot_id, next.snapshotId)
+    assert.notEqual(nextReport?.run_id, legacy.id)
+    assert.equal(local.db.prepare('SELECT source_snapshot_id FROM standard_runs WHERE id = ?').get(legacy.id)?.source_snapshot_id, first.snapshotId)
+
+    assert.equal((await publishCollectionDataset(local, nextDir, assess)).snapshotId, next.snapshotId)
+    assert.deepEqual(standardHead(), nextReport)
+
+    local.db.exec("CREATE TRIGGER reject_standard_head BEFORE UPDATE ON standard_head BEGIN SELECT RAISE(ABORT, 'test standard write failure'); END")
+    await assert.rejects(publishCollectionDataset(local, thirdDir, assess), /test standard write failure/)
+    assert.equal(await graphHead(), next.snapshotId)
+    assert.deepEqual(standardHead(), nextReport)
+    local.db.exec('DROP TRIGGER reject_standard_head')
+
+    await assert.rejects(publishCollectionDataset(local, thirdDir, async () => {
+      await publishAssessment(local.exec, { ...document, note: 'concurrent report' }, next.snapshotId)
+      return assess()
+    }), /다른 게시가 현재 결과를 바꿨습니다/)
+    assert.equal(await graphHead(), next.snapshotId)
+    assert.equal(standardHead()?.source_snapshot_id, next.snapshotId)
+
+    const skipped = await publishCollectionDataset(local, thirdDir, () => ({ state: 'skipped', reason: 'Python 없음' }))
+    assert.equal(await graphHead(), skipped.snapshotId)
+    assert.equal(standardHead(), undefined)
+    assert.equal(local.db.prepare('SELECT source_snapshot_id FROM standard_runs WHERE id = ?').get(legacy.id)?.source_snapshot_id, first.snapshotId)
+  } finally {
+    local.close()
+  }
+})
