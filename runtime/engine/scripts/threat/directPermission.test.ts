@@ -1,7 +1,8 @@
 // 판정의 직접 권한(2026-11-16 결정, aegi-adapter-engine#435). 규칙은 directAccess.ts, 판정은 같은 규칙을 판정 그래프 위에서 부른다
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { judge, type JudgeGraph } from '../../src/detection/threat/judge'
+import { Index, judge, type JudgeGraph } from '../../src/detection/threat/judge'
+import { releaseSpreads, spreadFresh, spreadOf, spreadRoot } from '../../src/detection/v2/engine/directAccess'
 import { addCuts } from '../../src/detection/threat/cuts'
 import { assemble } from '../../src/detection/threat/assemble'
 
@@ -191,4 +192,58 @@ test('추적성 상실의 읽기 단계는 누구나 공유를 호출자 직접 
       { kind: '실행 신원', from: 'a', to: 'id' }, { kind: '권한', from: 'id', to: 'doc', level: 'read' }],
   }
   assert.deepEqual(judge(g).trace.map(t => ({ identity: t.identity, gain: t.gain })), [{ identity: 'a', gain: 'read' }])
+})
+
+// 메모리 줄이기(뿌리 칸만 세기, 펼침 놓기, 판정 뒤 행 놓기): 값은 그대로
+const tenantGraph = (): JudgeGraph => ({
+  nodes: {
+    p: { kind: 'person', provider: 's' }, q: { kind: 'person', provider: 's' }, t: { kind: 'tenant', provider: 's' },
+    site: { kind: 'res', cls: 'control', provider: 's', type: 'site' }, doc: { kind: 'res', cls: 'content', provider: 's' }, doc2: { kind: 'res', cls: 'content', provider: 's' },
+  },
+  edges: [
+    { kind: '범위', from: 'site', to: 't' }, { kind: '범위', from: 'doc', to: 'site' }, { kind: '범위', from: 'doc2', to: 'site' },
+    { kind: '권한', id: 'g1', from: 'p', to: 't', level: 'admin', reach: { content: 0, config: Infinity, account: Infinity } },
+    { kind: '권한', id: 'g2', from: 'q', to: 't', level: 'read', reach: { content: 1, config: 0, account: 0 } },
+    { kind: '권한', id: 'g3', from: 'q', to: 'site', level: 'write' },
+  ],
+})
+
+test('spreadRoot 는 펴서 뿌리 칸을 읽은 것과 같다(펴 둔 것이 없을 때, 있을 때)', () => {
+  const ix = new Index(tenantGraph())
+  const grants = ['p', 'q'].flatMap(k => ix.src.grantsOf(k))
+  assert.ok(grants.length >= 3)
+  for (const gv of grants) {
+    releaseSpreads(ix.src)
+    const fresh = spreadFresh(ix.src, gv).get(gv.to)
+    assert.deepEqual(spreadRoot(ix.src, gv), fresh)
+    // 뿌리 칸만 세는 쪽은 펼침을 붙잡지 않는다
+    assert.equal(spreadRoot(ix.src, gv) === undefined, fresh === undefined)
+    assert.deepEqual(spreadOf(ix.src, gv).get(gv.to), fresh)
+    assert.deepEqual(spreadRoot(ix.src, gv), fresh)
+  }
+})
+
+test('판정 뒤 펼침과 신원 권한 표를 놓은 뒤 다시 물어도 같은 값', () => {
+  const ix = new Index(tenantGraph())
+  const gv = ix.src.grantsOf('p')[0]
+  const before = [...spreadOf(ix.src, gv)].map(([k, v]) => [k, v.bits, [...v.reasons]])
+  ix.releaseGrants()
+  const after = [...spreadOf(ix.src, gv)].map(([k, v]) => [k, v.bits, [...v.reasons]])
+  assert.deepEqual(after, before)
+  assert.ok(before.length > 1, '아래 대상까지 편다')
+})
+
+test('releaseGapRows 는 제외 행을 비우고 역색인을 놓지만 보유 주체 질문은 같은 답', () => {
+  const g: JudgeGraph = {
+    nodes: { p: { kind: 'person' }, q: { kind: 'person' }, a: { kind: 'auto' }, id: { kind: 'identity' }, doc: { kind: 'res', cls: 'content' } },
+    edges: [{ kind: '권한', from: 'q', to: 'doc', level: 'read' }, { kind: '권한', from: 'p', to: 'a', level: 'write' }, { kind: '실행 신원', from: 'a', to: 'id' }, { kind: '권한', from: 'id', to: 'doc', level: 'read' }],
+  }
+  const r = judge(g)
+  const holders = [...(r.holders('doc') ?? [])]
+  const threats = r.threats.map(t => `${t.person}|${t.target}`)
+  r.releaseGapRows()
+  assert.equal(r.excluded.length, 0)
+  assert.deepEqual([...(r.holders('doc') ?? [])], holders)
+  assert.deepEqual(r.threats.map(t => `${t.person}|${t.target}`), threats)
+  assert.ok(holders.length > 0)
 })

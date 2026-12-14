@@ -559,15 +559,20 @@ export async function setHead(exec: SqlExecutor, id: string, reason: string, now
   const expected = expectedCurrent === undefined ? head?.snapshot_id ?? null : expectedCurrent
   if ((head?.snapshot_id ?? null) !== expected) throw new Error('current 가 다른 게시로 바뀌었다. 처음부터 다시 검증한다')
   if (head?.snapshot_id === id) return head
-  const changed = await exec.query<HeadRow>(
-    `INSERT INTO graph_head (name, snapshot_id, previous_snapshot_id, updated_at, reason)
+  const change = graphHeadUpdate(id, expected, reason, now)
+  const changed = await exec.query<HeadRow>(change.sql, change.params)
+  if (!changed.length) throw new Error('current 가 다른 게시로 바뀌었다. 처음부터 다시 검증한다')
+  return changed[0]
+}
+
+export function graphHeadUpdate(id: string, expected: string | null, reason: string, now: string): Statement {
+  return {
+    sql: `INSERT INTO graph_head (name, snapshot_id, previous_snapshot_id, updated_at, reason)
      SELECT 'current', ?, ?, ?, ? WHERE (SELECT snapshot_id FROM graph_head WHERE name = 'current') IS ?
      ON CONFLICT(name) DO UPDATE SET previous_snapshot_id = graph_head.snapshot_id, snapshot_id = excluded.snapshot_id, updated_at = excluded.updated_at, reason = excluded.reason
      WHERE graph_head.snapshot_id IS ? RETURNING snapshot_id, previous_snapshot_id, updated_at, reason`,
-    [id, expected, now, reason, expected, expected],
-  )
-  if (!changed.length) throw new Error('current 가 다른 게시로 바뀌었다. 처음부터 다시 검증한다')
-  return changed[0]
+    params: [id, expected, now, reason, expected, expected],
+  }
 }
 
 /** 직전(또는 지정한) ready 스냅샷으로 포인터를 되돌린다 */

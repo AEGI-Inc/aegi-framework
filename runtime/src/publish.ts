@@ -12,12 +12,15 @@ import { composeDisplayText } from '../engine/scripts/displayText/compose.ts'
 import { loadCanonical, readCache } from '../engine/scripts/displayText/files.ts'
 import { sameBundle } from '../engine/scripts/loader/kv.ts'
 import { snapshotDiffersFromFiles } from '../engine/scripts/loader/snapshotCompare.ts'
-import { bundleFromSnapshot, getHead, loadSnapshot, pruneSnapshots, setHead } from '../engine/scripts/loader/snapshot.ts'
+import { bundleFromSnapshot, getHead, graphHeadUpdate, loadSnapshot, pruneSnapshots, setHead } from '../engine/scripts/loader/snapshot.ts'
 import type { SqlExecutor } from '../engine/scripts/loader/sql.ts'
 import { readApprovals } from '../engine/scripts/loader/approvalRows.ts'
 import { gapSummary } from '../engine/src/detection/threat/threatGap.ts'
 import { ONTOLOGY_SOURCE } from '../engine/src/ontology/generated.ts'
 import { HOME } from './paths.ts'
+import type { LocalDb } from './db.ts'
+import type { PreparedStandards } from './standards.ts'
+import { assessmentHeadUpdate, stageSnapshotAssessment } from '../engine/scripts/standards/history.ts'
 
 function runtimeVersion(): string | null {
   try {
@@ -79,7 +82,10 @@ async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: bo
   return { id: loaded.id, reused: loaded.reused, findings, accessGaps, blast, previousHead: head?.snapshot_id ?? null }
 }
 
-export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: { name?: string; log?: (line: string) => void; skipPrune?: boolean } = {}): Promise<PublishResult> {
+type PublishOptions = { name?: string; log?: (line: string) => void; skipPrune?: boolean }
+type StagedDataset = PublishResult & { previousHead: string | null }
+
+async function stageDataset(exec: SqlExecutor, datasetDir: string, opts: PublishOptions): Promise<StagedDataset> {
   const log = opts.log ?? (() => undefined)
   const objectsFile = path.join(datasetDir, 'objects.json')
   // 빈 데이터셋인지만 본다. 큰 objects.json 을 여기서 파싱해 판정 내내 들고 있지 않게 작은 파일만 읽는다
@@ -112,8 +118,64 @@ export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts
     const differs = await snapshotDiffersFromFiles(exec, loaded.id, datasetDir)
     if (differs) throw new Error(`${mismatch} (${differs})`)
   }
-  if (loaded.previousHead !== loaded.id) await setHead(exec, loaded.id, 'publish', undefined, loaded.previousHead)
+  return { snapshotId: loaded.id, previousHead: loaded.previousHead, reused: loaded.reused, findings: loaded.findings, accessGaps: loaded.accessGaps, blast: loaded.blast }
+}
+
+async function finishPublication(exec: SqlExecutor, stage: StagedDataset, opts: PublishOptions): Promise<PublishResult> {
   if (!opts.skipPrune) await pruneSnapshots(exec)
-  log(`스냅샷 ${loaded.id} ${loaded.reused ? '(이미 있음)' : '적재'} → current`)
-  return { snapshotId: loaded.id, reused: loaded.reused, findings: loaded.findings, accessGaps: loaded.accessGaps, blast: loaded.blast }
+  const { previousHead: _previousHead, ...result } = stage
+  opts.log?.(`스냅샷 ${result.snapshotId} ${result.reused ? '(이미 있음)' : '적재'} → current`)
+  return result
+}
+
+export async function publishDataset(exec: SqlExecutor, datasetDir: string, opts: PublishOptions = {}): Promise<PublishResult> {
+  const stage = await stageDataset(exec, datasetDir, opts)
+  if (stage.previousHead !== stage.snapshotId) await setHead(exec, stage.snapshotId, 'publish', undefined, stage.previousHead)
+  return finishPublication(exec, stage, opts)
+}
+
+const STANDARD_HEAD_SQL = `SELECT h.run_id, r.source_snapshot_id
+  FROM standard_head h JOIN standard_runs r ON r.id = h.run_id WHERE h.name = 'current'`
+type StandardHead = { run_id: string; source_snapshot_id: string | null }
+
+/** 로컬 수집 그래프와 기준별 판정의 current 를 같은 SQLite 커밋에서 바꾼다. */
+export async function publishCollectionDataset(
+  local: LocalDb, datasetDir: string, assess: () => PreparedStandards | Promise<PreparedStandards>, opts: PublishOptions = {},
+): Promise<PublishResult> {
+  const [before] = await local.exec.query<StandardHead>(STANDARD_HEAD_SQL)
+  const stage = await stageDataset(local.exec, datasetDir, opts)
+  const assessment = await assess()
+  const now = new Date().toISOString()
+  const report = assessment.state === 'prepared'
+    ? await stageSnapshotAssessment(local.exec, assessment.value, stage.snapshotId, now)
+    : null
+
+  // 검증과 외부 판정이 끝난 뒤 두 포인터만 같은 트랜잭션에서 바꾼다.
+  local.transaction(query => {
+    const [graph] = query<{ snapshot_id: string }>("SELECT snapshot_id FROM graph_head WHERE name = 'current'")
+    const [standard] = query<StandardHead>(STANDARD_HEAD_SQL)
+    if ((graph?.snapshot_id ?? null) !== stage.previousHead || standard?.run_id !== before?.run_id) {
+      throw new Error('다른 게시가 현재 결과를 바꿨습니다. 처음부터 다시 검증합니다')
+    }
+    const [snapshot] = query<{ status: string }>('SELECT status FROM graph_snapshots WHERE id = ?', [stage.snapshotId])
+    if (snapshot?.status !== 'ready') throw new Error('검증된 수집 스냅샷이 없습니다')
+    if (graph?.snapshot_id !== stage.snapshotId) {
+      const change = graphHeadUpdate(stage.snapshotId, stage.previousHead, 'publish', now)
+      if (!query(change.sql, change.params).length) throw new Error('그래프 current 를 바꾸지 못했습니다')
+    }
+    if (report && standard?.run_id !== report.id) {
+      const change = assessmentHeadUpdate(report.id, standard?.run_id ?? null, now)
+      if (!query(change.sql, change.params).length) throw new Error('기준별 판정 current 를 바꾸지 못했습니다')
+    } else if (!report && standard && standard.source_snapshot_id !== stage.snapshotId) {
+      // 판정을 건너뛰면 이전 이력은 두고 새 그래프의 current 에서만 내린다.
+      query("DELETE FROM standard_head WHERE name = 'current'")
+    }
+  })
+
+  if (assessment.state === 'skipped') opts.log?.(`기준별 판정 건너뜀: ${assessment.reason}`)
+  if (assessment.state === 'prepared' && report) {
+    if (assessment.failed.length) opts.log?.(`기준별 판정 일부 실패: ${assessment.failed.join(', ')}`)
+    opts.log?.(`기준별 판정: 기준 ${report.standards}, finding ${report.findings}`)
+  }
+  return finishPublication(local.exec, stage, opts)
 }
