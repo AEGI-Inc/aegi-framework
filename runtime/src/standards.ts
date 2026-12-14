@@ -42,7 +42,8 @@ export type PreparedStandards = { state: 'prepared'; value: unknown; failed: str
  */
 export function failureCauses(stdout: string, failed: string[]): Record<string, string> {
   const lines = stdout.split(/\r?\n/)
-  const status = /^(\S+)\s+(ok|FAIL|해당 없음)\b/
+  // `\b` 는 u 플래그를 줘도 한글 뒤에서 맞지 않는다(낱말 글자가 ASCII 뿐). 「해당 없음」 줄도 결과 줄로 알아보게 공백이나 줄 끝으로 끊는다
+  const status = /^(\S+)\s+(ok|FAIL|해당 없음)(?=\s|$)/
   const causes: Record<string, string> = {}
   for (let i = 0; i < lines.length; i++) {
     const m = status.exec(lines[i]!.trim())
