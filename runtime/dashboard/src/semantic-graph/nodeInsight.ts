@@ -1,8 +1,7 @@
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FixtureObject } from '../model/object'
 import type { FindingV2 } from '../model/findingV2'
-import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
-import { EA_RULE_LABEL, explainEaRow, type EaExplanation } from '../findings/eaExplain'
+import { eaTouching, type EaIndex, type EaTouch } from '../data/effectiveAccessStore'
 import { linkLevelCopy, objectRef, type ObjectRef } from './edgeExplain'
 import { BASIS_PROPERTIES } from './projectEdges'
 import { providerName } from '../findings/providers'
@@ -329,38 +328,18 @@ export function outsideLinks(graph: Graph, keys: readonly string[]): { identityL
 // 보안 요약: Effective Access
 // ---------------------------------------------------------------------------
 
-export interface EaNote {
-  rowId: string
-  level: EffectiveAccessRow['level']
-  levelLabel: string
-  /** 닿는 방식 (그룹을 거친 권한 등) */
-  ruleLabel: string
-  /** 이 항목이 결론의 어디에 있나: 시작 주체, 닿는 대상, 거쳐 가는 칸 */
-  where: 'source' | 'target' | 'via'
-  chain: EaExplanation['chain']
-  /** 닿는 대상(같은 대상끼리 묶는 데 쓴다) */
-  targetKey: string
-}
-
 export interface SecuritySummary {
-  ea: EaNote[]
+  /**
+   * 이 칸에 닿는 Effective Access(출발, 도착, 거쳐 가는 곳 어디든)의 행 번호와 자리. 색인을 아직 못 받았으면 null —
+   * 건수 0 으로 보이지 않게 부르는 쪽이 「불러오는 중」을 적는다. 행 내용은 보이는 몇 건만 받아 쓴다(useEaRows)
+   */
+  ea: EaTouch | null
 }
 
 export function securityFor(
   graph: Graph,
   keys: readonly string[],
-  opts: { eaRows?: EffectiveAccessRow[] },
+  opts: { eaIndex?: EaIndex | null },
 ): SecuritySummary {
-  const set = new Set(keys)
-  const ea: EaNote[] = []
-  for (const row of opts.eaRows ?? []) {
-    if (row.level === 'denied') continue
-    const { source, target } = row.references
-    const onVia = row.via.some(v => v.kind === 'relation' ? set.has(v.source) || set.has(v.target) : set.has(v.a) || set.has(v.b))
-    if (!set.has(source) && !set.has(target) && !onVia) continue
-    const x = explainEaRow(graph, row)
-    const where = set.has(source) ? 'source' : set.has(target) ? 'target' : 'via'
-    ea.push({ rowId: row.id, level: row.level, levelLabel: x.levelLabel, ruleLabel: EA_RULE_LABEL[row.source.rule], where, chain: x.chain, targetKey: target })
-  }
-  return { ea }
+  return { ea: opts.eaIndex ? eaTouching(opts.eaIndex, keys, { via: true }) : null }
 }

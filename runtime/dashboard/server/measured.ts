@@ -33,7 +33,7 @@ import { handleExceptions, type D1Like } from './exceptions'
 import { handleGraphRequest } from './graph'
 import { handleAccess } from './accessV2'
 import { bundleTextForSnapshot } from './snapshotBundle'
-import { isSnapshotTooLargeForBundle, viewBlastDetail, viewManifest, viewObjectDetail, viewPart } from './snapshotView'
+import { isSnapshotTooLargeForBundle, viewBlastDetail, viewEaIndex, viewEaRows, viewManifest, viewObjectDetail, viewPart } from './snapshotView'
 import { createSplunkTransport, splunkMode, usesSplunk, type SplunkEnv } from './splunkTransport'
 import { D1Relay, type Relay } from './splunkRelay'
 import { logEventLinks, logEventsRead, logEventsStatus, logEventTool } from './logEvents'
@@ -170,6 +170,7 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
     login: 'POST', logout: 'POST', dataset: 'GET', 'dataset-v2': 'GET',
     'standard-results': 'GET', 'standard-results/history': 'GET',
     'view/manifest': 'GET', 'view/part': 'GET', 'view/object': 'GET', 'view/blast': 'GET',
+    'view/ea-index': 'GET', 'view/ea-rows': 'POST',
   }
   if (route === 'compliance' || route.startsWith('compliance/')) {
     if (request.method !== 'GET' && request.method !== 'POST') return json(405, {error:'method_not_allowed'})
@@ -232,12 +233,20 @@ export async function handleMeasured(request: Request, env: MeasuredEnv, deps: H
     if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
     return standardHistory(request, env.EXCEPTIONS_DB)
   }
-  if (route === 'view/manifest' || route === 'view/part' || route === 'view/object' || route === 'view/blast') {
+  if (route === 'view/manifest' || route === 'view/part' || route === 'view/object' || route === 'view/blast' || route === 'view/ea-index' || route === 'view/ea-rows') {
     if (!env.EXCEPTIONS_DB) return json(503, { error: 'database_not_configured' })
+    // 유효 권한 행 내용은 POST 라 같은 출처의 JSON 만 받는다(accessRoute 의 targets 와 같다)
+    if (route === 'view/ea-rows' && !sameOriginJson(request, url)) return json(403, { error: 'bad_request_origin' })
+    let eaBody: unknown
+    if (route === 'view/ea-rows') {
+      try { eaBody = await request.json() } catch { return json(400, { error: 'bad_request' }) }
+    }
     const res =
       route === 'view/manifest' ? await viewManifest(env.EXCEPTIONS_DB)
       : route === 'view/part' ? await viewPart(env.EXCEPTIONS_DB, url)
       : route === 'view/object' ? await viewObjectDetail(env.EXCEPTIONS_DB, url)
+      : route === 'view/ea-index' ? await viewEaIndex(env.EXCEPTIONS_DB, url)
+      : route === 'view/ea-rows' ? await viewEaRows(env.EXCEPTIONS_DB, eaBody)
       : await viewBlastDetail(env.EXCEPTIONS_DB, url)
     return new Response(res.body, { status: res.status, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' } })
   }

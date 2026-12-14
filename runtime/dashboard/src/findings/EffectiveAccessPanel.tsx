@@ -40,7 +40,11 @@ export interface EffectiveAccessDetailProps {
 /** 판정 보류를 맨 위에 둔다. 가장 놓치기 쉬운 것 */
 const LEVEL_ORDER: Record<EaLevel, number> = { indeterminate: 0, computed_cross: 1, computed: 2, denied: 3 }
 
-/** 이 Finding 의 룰이 물은 결론 (없음 제외, 판정 보류 먼저) */
+/**
+ * 이 Finding 의 룰이 물은 결론 (없음 제외, 판정 보류 먼저).
+ * 나눠 받는 데이터는 rows 가 비어 있어(effectiveAccess.remote) 이 패널이 숨는다. 게시되는 EA 행은 모두
+ * x_asked_by.rule_id 가 ACCESS_RULES 에 있어, 룰에 묶인 Finding 상세에서 보이던 행은 그 경우에 없다(동작 변화 없음).
+ */
 export function eaRowsForFinding(effectiveAccess: EffectiveAccessFile | undefined, finding: FindingV2): EffectiveAccessRow[] {
   return (effectiveAccess?.rows ?? [])
     .filter(r => r.x_asked_by.rule_id === finding.ruleId && r.level !== 'denied')
