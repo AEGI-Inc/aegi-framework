@@ -266,6 +266,8 @@ interface CallTurn {
   onYield: () => void
   /** 다시 쉬지 않는다 (시간 상한 뒤 마무리, 기다리던 호출만 남은 경우) */
   noYield?: boolean
+  /** 호출이 끝났을 때 한 번만 닫는다. 이어 받을 때마다 새로 걸면 기록 메모가 그만큼 겹친다(#193 리뷰) */
+  closed?: Promise<Turn>
 }
 
 type Turn = { rec: CallRecord } | { paused: { call: CallDef; turn: CallTurn; done: Promise<CallRecord> } }
@@ -526,7 +528,8 @@ export class Runner {
 
   private waitTurn(call: CallDef, turn: CallTurn, done: Promise<CallRecord>): Promise<Turn> {
     const paused = new Promise<Turn>(resolve => { turn.onYield = () => resolve({ paused: { call, turn, done } }) })
-    return Promise.race([done.then(rec => this.closeTurn(call, turn, rec)), paused])
+    turn.closed ??= done.then(rec => this.closeTurn(call, turn, rec))
+    return Promise.race([turn.closed, paused])
   }
 
   private closeTurn(call: CallDef, turn: CallTurn, rec: CallRecord): Turn {

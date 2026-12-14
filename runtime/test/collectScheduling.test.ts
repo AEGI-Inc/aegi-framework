@@ -106,6 +106,19 @@ test('3.4-3 쉬는 호출이 채울 상태를 unavailable 로 기다리는 호�
   assert.deepEqual(run.calls.map(c => c.call_id), ['GCP-07', 'GCP-01', 'GCP-02'])
 })
 
+test('3.4-8 여러 번 쉬고 이어 받은 호출도 기록 메모(call_slice_yielded)는 하나다 (#193 리뷰)', async () => {
+  const s = clockedSaaS(5)
+  const calls: CallDef[] = [pagesCall('H1', 12, { yieldable: true }), pagesCall('H2', 12, { yieldable: true }), pagesCall('FREE', 1)]
+  const run = await new Runner({ store: new CollectStore(null, 'run-notes'), http: new HttpLayer({ transport: s.transport, retryDelayMs: 0 }), period: PERIOD, now: s.now }).runAll(calls, {})
+  assert.equal(run.ended, 'complete')
+  for (const id of ['H1', 'H2']) {
+    const rec = run.calls.find(c => c.call_id === id)!
+    const yielded = rec.notes.filter(n => n.startsWith('call_slice_yielded:'))
+    assert.equal(yielded.length, 1, `${id}: ${rec.notes.join('; ')}`)
+    assert.ok(Number(yielded[0]!.split(':')[1]) >= 2, `${id}: ${yielded[0]}`)
+  }
+})
+
 test('3.4-4 무거운 호출 둘은 한 몫씩 번갈아 받는다 (먼저 시작한 쪽이 상한까지 다 쓰지 않는다)', async () => {
   const s = clockedSaaS(5)
   const calls: CallDef[] = [pagesCall('H1', 30, { yieldable: true }), pagesCall('H2', 30, { yieldable: true })]
