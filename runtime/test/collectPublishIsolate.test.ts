@@ -1190,6 +1190,7 @@ test('collectAndPublish collects stage 2 logs when stage 1 config publish fails,
 
   let runSeq = 0
   const collectedCalls: string[] = []
+  const withoutFull: string[] = []
   const publishedCallsByRun: Record<string, string[]> = {}
   const logs: string[] = []
 
@@ -1199,6 +1200,7 @@ test('collectAndPublish collects stage 2 logs when stage 1 config publish fails,
         const p = args[args.indexOf('--only') + 1]!
         const calls = args[args.indexOf('--calls') + 1]!.split(',')
         for (const c of calls) collectedCalls.push(`${p}:${c}`)
+        if (!args.includes('--full')) withoutFull.push(p)
         runSeq++
         const runId = `run-s2-${runSeq}`
         fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
@@ -1229,13 +1231,15 @@ test('collectAndPublish collects stage 2 logs when stage 1 config publish fails,
 
   assert.ok(result.snapshotId.startsWith('snap-'))
   assert.ok(collectedCalls.includes('okta:OK-12'), '1단계 게시가 실패해도 2단계 로그(OK-12) 수집은 실행된다')
+  // 게시하지 않은 로그 실행은 실패로 남겨 병합에서 빼도 된다: 수집은 늘 --full(커서 무시)이라 다음 수집이 같은 기간을 다시 받는다
+  assert.deepEqual(withoutFull, [], '화면 수집은 커서를 읽지 않고 수집 기간 전체를 다시 받는다')
   assert.equal(
     Object.values(publishedCallsByRun).some(tags => tags.includes('okta:OK-12')),
     false,
     '1단계 게시가 실패한 SaaS 의 로그 호출은 2단계 게시에 들어가지 않는다',
   )
   assert.ok(
-    logs.some(l => l.includes('okta 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 고친 뒤 `aegi import --raw` 로 게시합니다')),
+    logs.some(l => l.includes('okta 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 다음 수집이 같은 기간(AEGI_COLLECT_DAYS)을 다시 받아')),
     '경고 문구가 찍혀야 한다',
   )
   assert.deepEqual(result.failedProviders, [{ provider: 'okta', stage: 'config', reason: 'config normalize failed' }])

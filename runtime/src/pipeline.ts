@@ -967,7 +967,7 @@ export async function collectAndPublish(
       const stage1Reason = failedPublishProviders.get(item.provider)
       if (!stage1Reason) return true
       rememberFailure(item.run, item.provider, 'log', stage1Reason)
-      log(`경고: ${item.provider} 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 고친 뒤 \`aegi import --raw\` 로 게시합니다`)
+      log(`경고: ${item.provider} 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 다음 수집이 같은 기간(AEGI_COLLECT_DAYS)을 다시 받아 설정 게시가 되면 함께 게시합니다. 지금 받은 원본을 바로 쓰려면 고친 뒤 \`aegi import --raw\` 로 게시합니다`)
       return false
     })
     await publishStageBatch('2단계', stage2ToPublish)
