@@ -438,6 +438,27 @@ export function providerTimeLimitMinutes(
   return { minutes: DEFAULT_COLLECT_TIME_LIMIT_MINUTES, source: 'default' }
 }
 
+const DEFAULT_CALL_TIME_SHARE = 0.5
+
+function parseCallTimeShare(
+  env: Record<string, string>,
+  log?: Log,
+  warnedKeys?: Set<string>,
+): number {
+  const key = 'AEGI_COLLECT_CALL_TIME_SHARE'
+  const raw = (env[key] ?? process.env[key])?.trim()
+  if (raw === undefined || raw === '') return DEFAULT_CALL_TIME_SHARE
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0 || n > 1) {
+    if (!warnedKeys?.has(key)) {
+      warnedKeys?.add(key)
+      log?.(`경고: ${key} 값 "${raw}" 가 잘못되어 기본값 ${DEFAULT_CALL_TIME_SHARE} 를 씁니다`)
+    }
+    return DEFAULT_CALL_TIME_SHARE
+  }
+  return n
+}
+
 export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
@@ -633,7 +654,6 @@ export async function collectAndPublish(
     const stageCollected: Array<{ provider: string; run: RunRecord }> = []
     for (let i = 0; i < providers.length; i++) {
       const p = providers[i]!
-      if (failedPublishProviders.has(p)) continue
       const pCalls = callsByProvider[p] ?? []
       if (!pCalls.length) continue
       if (effectiveSignal?.aborted) throw new CollectionCancelledError()
@@ -642,6 +662,8 @@ export async function collectAndPublish(
       const before = new Set(readRuns().map(r => r.run_id))
       const cliArgs = ['--config', configFile, '--env', ENV_FILE, '--out', COLLECTED_DIR, '--full', '--checkpoint', '--only', p, '--calls', pCalls.join(',')]
       if (opts.resume === false) cliArgs.push('--no-resume')
+      const callTimeShare = parseCallTimeShare(effectiveEnv, log, warnedTimeLimitKeys)
+      cliArgs.push('--call-time-share', String(callTimeShare))
       const timeLimit = providerTimeLimitMinutes(effectiveEnv, p, log, warnedTimeLimitKeys)
       if (timeLimit !== undefined) {
         cliArgs.push('--deadline', new Date(Date.now() + timeLimit.minutes * 60_000).toISOString(), '--time-limit-minutes', String(timeLimit.minutes))
@@ -680,6 +702,11 @@ export async function collectAndPublish(
         }
         log(`경고: ${p} 수집이 비정상 종료됐습니다. 끝난 호출 ${doneCount}개는 게시합니다`)
       }
+      const callTimeLimited = pRun.calls.filter(c => c.reasons?.some(r => r.startsWith('call_time_limit:')))
+      if (callTimeLimited.length > 0) {
+        const names = callTimeLimited.map(c => c.call_id).join(', ')
+        log(`경고: ${p} 호출 ${names} 는 이번 상한 안에 다 받지 못해 다음 수집에서 이어 받습니다`)
+      }
       if (pRun.ended === 'time_limit') {
         // 시간 상한에 걸리면 받던 호출은 partial, 시작하지 못한 호출은 skipped 로 남고 둘 다 time_limit 사유가 붙는다
         const byTimeLimit = (c: RunRecord['calls'][number]) => Boolean(c.reasons?.some(r => r.startsWith('time_limit:')))
@@ -696,7 +723,8 @@ export async function collectAndPublish(
         const rest = resumeOff
           ? `, 이어 받기가 꺼져 있어 다음 수집은 이 SaaS 를 처음부터 다시 받습니다${notStartedCount ? `(시작하지 못한 호출 ${notStartedCount}개)` : ''}`
           : `, ${notStartedCount ? `시작하지 못한 호출 ${notStartedCount}개와 함께 ` : ''}다음 수집에서 이어 받습니다`
-        log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. ${done}${rest}${defaultSuffix}`)
+        // 호출별 상한만 걸리고 전체 상한에는 닿지 않았으면 위의 호출별 경고로 충분하다
+        if (pRun.calls.some(byTimeLimit)) log(`경고: ${p} ${stepPrefix} 시간 상한 ${limitMinutes}분에 도달했습니다. ${done}${rest}${defaultSuffix}`)
         timeLimitedProviders.push({
           provider: p,
           stage: stepPrefix === '로그 수집' ? 'log' : 'config',
@@ -927,7 +955,14 @@ export async function collectAndPublish(
       const stoppedStr = stoppedRunInfo ? `, 멈춘 SaaS: ${stoppedRunInfo.provider} 호출 ${stoppedRunInfo.done}/${stoppedRunInfo.total}` : ''
       log(`중지: 받은 데까지 게시합니다 (끝난 SaaS: ${doneStr}${stoppedStr})`)
     }
-    await publishStageBatch('2단계', stage2Collected)
+    const stage2ToPublish = stage2Collected.filter(item => {
+      const stage1Reason = failedPublishProviders.get(item.provider)
+      if (!stage1Reason) return true
+      rememberFailure(item.run, item.provider, 'log', stage1Reason)
+      log(`경고: ${item.provider} 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 고친 뒤 \`aegi import --raw\` 로 게시합니다`)
+      return false
+    })
+    await publishStageBatch('2단계', stage2ToPublish)
   }
 
   const failedProviders: FailedPublishProvider[] = [

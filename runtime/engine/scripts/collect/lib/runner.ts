@@ -96,7 +96,7 @@ export class SkipCallError extends Error {
 
 export class StopRunError extends Error {
   name = 'StopRunError'
-  constructor(public kind: 'stopped' | 'time_limit', public reason: string) {
+  constructor(public kind: 'stopped' | 'time_limit' | 'call_time_limit', public reason: string) {
     super(reason)
   }
 }
@@ -272,6 +272,8 @@ export interface RunnerOptions {
   resumeFromRunId?: string
   /** 호출당 최대 쪽 수 상한 (탐침 제외) */
   maxPages?: number
+  /** 한 호출에 쓸 남은 시간 비율 (0 초과 1 미만, 1 이상이면 끔, 기본 0.5) */
+  callTimeShare?: number
 }
 
 export class Runner {
@@ -290,6 +292,10 @@ export class Runner {
   /** 부모 호출마다 자식들이 읽는 쪽을 가리는 함수. null 이면 그 부모의 쪽을 전부 보관한다 */
   private readersOf = new Map<string, Array<NonNullable<CallDef['fanoutReads']>> | null>()
   private deadlineMs: number | null
+  private callDeadlineMs: number | null = null
+  private callStartMs: number | null = null
+  /** 이번 실행에서 재생할 수 없는 쪽을 쓴 호출(provider/id). 두 번째 패스에서 다시 받으면 같은 쪽이 중복된다 */
+  private nonReplayableCalls = new Set<string>()
   private lastStop: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
   private replayQueues = new Map<string, string[]>()
   private replaySecret: Buffer | null = null
@@ -308,7 +314,7 @@ export class Runner {
     }
   }
 
-  private loadReplayForRun(provider: Provider, runId: string, oldestPage: number): void {
+  private loadReplayForRun(provider: Provider, runId: string, oldestPage: number, isCurrentRun = false): void {
     const dir = this.opts.store.dir
     if (!dir) return
     const rawDir = path.join(dir, 'raw', runId, provider)
@@ -322,16 +328,15 @@ export class Runner {
       if (q) q.push(filePath)
       else this.replayQueues.set(hdr.requestKey, [filePath])
     }
-    if (!this.resumedRunByProvider.has(provider)) {
+    if (!isCurrentRun && !this.resumedRunByProvider.has(provider)) {
       this.resumedRunByProvider.set(provider, { runId, replayed: 0 })
     }
   }
 
   private initReplay(calls: CallDef[]): void {
-    const hours = this.opts.resumeHours ?? 72
-    if (hours <= 0) return
     this.replaySecret = this.opts.store.replayKey()
-    if (this.opts.noResume || !this.replaySecret) return
+    const hours = this.opts.resumeHours ?? 72
+    if (hours <= 0 || this.opts.noResume || !this.replaySecret) return
     const nowMs = (this.opts.now?.() ?? new Date()).getTime()
     const oldestPage = nowMs - hours * 3600_000
     const byProvider = new Map<Provider, string[]>()
@@ -350,11 +355,16 @@ export class Runner {
     }
   }
 
-  private stopInfo(): { kind: 'stopped' | 'time_limit'; reason: string } | null {
+  private stopInfo(): { kind: 'stopped' | 'time_limit' | 'call_time_limit'; reason: string } | null {
     if (this.opts.shouldStop?.()) return { kind: 'stopped', reason: 'stopped' }
-    if (this.deadlineMs !== null && (this.opts.now?.() ?? new Date()).getTime() >= this.deadlineMs) {
+    const nowMs = (this.opts.now?.() ?? new Date()).getTime()
+    if (this.deadlineMs !== null && nowMs >= this.deadlineMs) {
       const mins = this.opts.timeLimitMinutes ?? 0
       return { kind: 'time_limit', reason: `time_limit:${mins}` }
+    }
+    if (this.callDeadlineMs !== null && nowMs >= this.callDeadlineMs) {
+      const mins = Math.max(0, Math.round((this.callDeadlineMs - (this.callStartMs ?? nowMs)) / 60000))
+      return { kind: 'call_time_limit', reason: `call_time_limit:${mins}` }
     }
     return null
   }
@@ -394,8 +404,14 @@ export class Runner {
     this.initReplay(calls)
     this.opts.store.writeRun(run)
     let stopTriggered: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
-    for (const call of calls) {
-      stopTriggered ??= this.stopInfo()
+    const rawShare = this.opts.callTimeShare
+    const callTimeShare = rawShare === undefined ? 0.5 : (Number.isFinite(rawShare) && rawShare > 0 ? rawShare : 0.5)
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i]!
+      this.callStartMs = null
+      this.callDeadlineMs = null
+      const preStop = this.stopInfo()
+      if (preStop && preStop.kind !== 'call_time_limit') stopTriggered ??= preStop
       if (stopTriggered) {
         const skipped: CallRecord = {
           run_id: this.opts.store.runId,
@@ -415,13 +431,80 @@ export class Runner {
         this.opts.store.writeRun(run)
         continue
       }
-      const rec = await this.runOne(call)
+      const remaining = calls.slice(i + 1)
+      const descendants = fanoutDescendantsOf(call.id, calls)
+      const onlyDescendantsLeft = remaining.every(c => descendants.has(c.id))
+      if (this.deadlineMs !== null && callTimeShare < 1 && !onlyDescendantsLeft) {
+        const nowMs = (this.opts.now?.() ?? new Date()).getTime()
+        this.callStartMs = nowMs
+        this.callDeadlineMs = nowMs + (this.deadlineMs - nowMs) * callTimeShare
+      }
+      let rec: CallRecord
+      try {
+        rec = await this.runOne(call)
+      } finally {
+        this.callStartMs = null
+        this.callDeadlineMs = null
+      }
       run.calls.push(rec)
       this.opts.log?.(formatCall(rec))
       this.opts.store.writeRun(run)
       if (this.lastStop) stopTriggered = this.lastStop
     }
-    run.ended = stopTriggered ? stopTriggered.kind : 'complete'
+
+    const callTimeLimitedIds = new Set(
+      run.calls
+        .filter(r => r.reasons.some(reason => reason.startsWith('call_time_limit:')))
+        .map(r => r.call_id),
+    )
+    if (callTimeLimitedIds.size > 0 && !stopTriggered && !this.stopInfo() && this.replaySecret && this.opts.store.dir) {
+      const pass2Ids = new Set<string>()
+      for (const id of callTimeLimitedIds) {
+        const group = [id, ...fanoutDescendantsOf(id, calls)]
+        // 1패스에서 받은 쪽을 재생할 수 없으면 처음부터 다시 받아 같은 쪽이 중복되므로 다음 수집에 맡긴다
+        if (group.some(g => calls.some(c => c.id === g && this.nonReplayableCalls.has(`${c.provider}/${g}`)))) continue
+        for (const g of group) pass2Ids.add(g)
+      }
+      const pass2Calls = calls.filter(c => pass2Ids.has(c.id))
+      for (const p of new Set(pass2Calls.map(c => c.provider))) {
+        this.loadReplayForRun(p, this.opts.store.runId, 0, true)
+      }
+      for (const call of pass2Calls) {
+        const curStop = this.stopInfo()
+        if (curStop && curStop.kind !== 'call_time_limit') stopTriggered ??= curStop
+        const idx = run.calls.findIndex(r => r.call_id === call.id && r.provider === call.provider)
+        if (stopTriggered) {
+          const skipped: CallRecord = {
+            run_id: this.opts.store.runId,
+            call_id: call.id,
+            provider: call.provider,
+            title: call.title,
+            started_at: this.now(),
+            finished_at: this.now(),
+            pages: 0,
+            record_count: 0,
+            completeness: 'skipped',
+            reasons: [stopTriggered.reason],
+            notes: [],
+          }
+          if (idx >= 0) run.calls[idx] = skipped
+          else run.calls.push(skipped)
+          this.opts.log?.(formatCall(skipped))
+          this.opts.store.writeRun(run)
+          continue
+        }
+        this.pagesByCall.delete(`${call.provider}/${call.id}`)
+        const rec = await this.runOne(call)
+        if (idx >= 0) run.calls[idx] = rec
+        else run.calls.push(rec)
+        this.opts.log?.(formatCall(rec))
+        this.opts.store.writeRun(run)
+        if (this.lastStop) stopTriggered = this.lastStop
+      }
+    }
+
+    const hasCallTimeLimit = run.calls.some(c => c.reasons.some(r => r.startsWith('call_time_limit:')))
+    run.ended = stopTriggered ? stopTriggered.kind : hasCallTimeLimit ? 'time_limit' : 'complete'
     run.finished_at = this.now()
     for (const [p, info] of this.resumedRunByProvider) {
       if (info.replayed > 0) {
@@ -474,7 +557,7 @@ export class Runner {
 
     const preStop = this.stopInfo()
     if (preStop) {
-      this.lastStop = preStop
+      if (preStop.kind !== 'call_time_limit') this.lastStop = { kind: preStop.kind, reason: preStop.reason }
       rec.completeness = 'skipped'
       rec.reasons.push(preStop.reason)
       rec.finished_at = this.now()
@@ -490,7 +573,9 @@ export class Runner {
       this.authOk.add(credKey)
     } catch (err) {
       if (err instanceof StopRunError) {
-        this.lastStop = { kind: err.kind, reason: err.reason }
+        if (err.kind !== 'call_time_limit') {
+          this.lastStop = { kind: err.kind, reason: err.reason }
+        }
         Object.assign(this.pendingCursors, cursorUpdates)
         rec.completeness = rec.pages > 0 ? 'partial' : 'skipped'
         if (!rec.reasons.includes(err.reason)) rec.reasons.push(err.reason)
@@ -629,7 +714,13 @@ export class Runner {
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
       if (replayedFile) {
-        self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
+        const currentRunRawDir = self.opts.store.dir
+          ? path.resolve(self.opts.store.dir, 'raw', self.opts.store.runId) + path.sep
+          : null
+        const isCurrentRunFile = currentRunRawDir !== null && path.resolve(replayedFile).startsWith(currentRunRawDir)
+        if (!isCurrentRunFile) {
+          self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
+        }
         rec.pages++
         if (keep && self.keepsPage(call, opts.url, opts.params ?? {})) {
           const key = `${call.provider}/${call.id}`
@@ -637,8 +728,10 @@ export class Runner {
           self.pagesByCall.get(key)!.push({ url: opts.url, request_params: opts.params ?? {}, payload: res.body })
         }
         onReplay?.()
-        const info = self.resumedRunByProvider.get(call.provider)
-        if (info) info.replayed++
+        if (!isCurrentRunFile) {
+          const info = self.resumedRunByProvider.get(call.provider)
+          if (info) info.replayed++
+        }
         return { res, payload: res.body }
       }
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
@@ -729,6 +822,7 @@ export class Runner {
         ...(p.operation ? { operation: p.operation } : {}),
         payload,
       })
+      if (!replayable) self.nonReplayableCalls.add(`${call.provider}/${call.id}`)
       rec.pages++
       // 뒤 호출이 읽을 쪽(수집 API 목록 fanout 의 부모)만 실행 동안 메모리에 둔다. 나머지는 파일에만 있다
       if (keep && self.keepsPage(call, p.endpoint, p.params ?? {})) {
@@ -821,6 +915,22 @@ export class Runner {
       },
     }
   }
+}
+
+function fanoutDescendantsOf(rootId: string, calls: CallDef[]): Set<string> {
+  const out = new Set<string>()
+  let added = true
+  while (added) {
+    added = false
+    for (const c of calls) {
+      if (!c.fanoutFrom || out.has(c.id)) continue
+      if (c.fanoutFrom === rootId || out.has(c.fanoutFrom)) {
+        out.add(c.id)
+        added = true
+      }
+    }
+  }
+  return out
 }
 
 function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, count: number, partial: (reason: string) => void): string | undefined {

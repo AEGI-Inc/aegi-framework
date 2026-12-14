@@ -872,3 +872,320 @@ test('#132 아티팩트 목록: 순서가 어긋나 기간 안 항목이 뒤 쪽
   assert.equal(rec.record_count, 2)
   assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
 })
+
+test('호출별 상한: 앞 호출이 길어져도 뒤 호출 B·C 가 full 로 끝나고, 시간이 남으면 두 번째 패스가 재생 없이 이어 받는다', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-call-share-'))
+  try {
+    let clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+    const deadlineMs = clockMs + 100_000
+    let aHttpCalls = 0
+    const bHttpCalls: string[] = []
+    const transport: Transport = async req => {
+      const u = new URL(req.url)
+      if (u.pathname === '/a') {
+        aHttpCalls++
+        clockMs += 15_000
+        const page = Number(u.searchParams.get('page') ?? '1')
+        const nextLink = page < 6 ? `<https://api.example.com/a?page=${page + 1}>; rel="next"` : undefined
+        return json(200, { items: [{ id: `a${page}` }] }, nextLink ? { link: nextLink } : {})
+      }
+      if (u.pathname === '/b') {
+        bHttpCalls.push('b')
+        clockMs += 1_000
+        return json(200, { items: [{ id: 'b1' }] })
+      }
+      if (u.pathname === '/c') {
+        bHttpCalls.push('c')
+        clockMs += 1_000
+        return json(200, { items: [{ id: 'c1' }] })
+      }
+      return json(404, {})
+    }
+
+    const calls: CallDef[] = [
+      {
+        id: 'TEST-A',
+        provider: 'github',
+        title: '긴 호출 A',
+        credential: 'CRED-T',
+        async run(api) {
+          await api.list({ url: 'https://api.example.com/a?page=1', auth: null, paginate: { kind: 'link' }, items: b => b.items })
+        },
+      },
+      {
+        id: 'TEST-B',
+        provider: 'github',
+        title: '짧은 호출 B',
+        credential: 'CRED-T',
+        async run(api) {
+          await api.list({ url: 'https://api.example.com/b', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+        },
+      },
+      {
+        id: 'TEST-C',
+        provider: 'github',
+        title: '짧은 호출 C',
+        credential: 'CRED-T',
+        async run(api) {
+          await api.list({ url: 'https://api.example.com/c', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+        },
+      },
+    ]
+
+    // 1) 상한 안에 A 가 다 못 받아도 B·C 가 full 로 끝난다 (옛 코드에서는 B·C 가 skipped 로 실패)
+    {
+      clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+      aHttpCalls = 0
+      bHttpCalls.length = 0
+      const tightTransport: Transport = async req => {
+        const u = new URL(req.url)
+        if (u.pathname === '/a') {
+          aHttpCalls++
+          clockMs += 18_000
+          const page = Number(u.searchParams.get('page') ?? '1')
+          const nextLink = page < 7 ? `<https://api.example.com/a?page=${page + 1}>; rel="next"` : undefined
+          return json(200, { items: [{ id: `a${page}` }] }, nextLink ? { link: nextLink } : {})
+        }
+        return transport(req)
+      }
+      const store = new CollectStore(path.join(tmpDir, 'case1'), 'run-case1')
+      const runner = new Runner({
+        store,
+        http: new HttpLayer({ transport: tightTransport, retryDelayMs: 0 }),
+        period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+        now: () => new Date(clockMs),
+        deadline: deadlineMs,
+        timeLimitMinutes: 2,
+      })
+      const run = await runner.runAll(calls, {})
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-B')?.completeness, 'full')
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-C')?.completeness, 'full')
+      assert.deepEqual(bHttpCalls, ['b', 'c'])
+      const recA = run.calls.find(c => c.call_id === 'TEST-A')!
+      assert.equal(recA.completeness, 'partial')
+      assert.equal(run.ended, 'time_limit')
+    }
+
+    // 1b) 시간이 남으면 두 번째 패스가 A 를 이어 받아 full 로 끝내고, 이미 받은 쪽은 http 로 다시 부르지 않는다
+    {
+      clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+      aHttpCalls = 0
+      bHttpCalls.length = 0
+      const store = new CollectStore(path.join(tmpDir, 'case1b'), 'run-case1b')
+      const runner = new Runner({
+        store,
+        http: new HttpLayer({ transport, retryDelayMs: 0 }),
+        period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+        now: () => new Date(clockMs),
+        deadline: deadlineMs,
+        timeLimitMinutes: 2,
+        noResume: true,
+      })
+      const run = await runner.runAll(calls, {})
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-B')?.completeness, 'full')
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-C')?.completeness, 'full')
+      const recA = run.calls.find(c => c.call_id === 'TEST-A')!
+      assert.equal(recA.completeness, 'full', recA.reasons.join('; '))
+      assert.equal(recA.pages, 6)
+      assert.equal(recA.record_count, 6)
+      assert.equal(aHttpCalls, 6, '1패스에서 받은 4쪽은 2패스에서 http 로 다시 부르지 않는다')
+      assert.equal(run.ended, 'complete')
+      const rawA = fs.readdirSync(path.join(tmpDir, 'case1b', 'raw', 'run-case1b', 'github')).filter(f => f.startsWith('TEST-A-'))
+      assert.equal(rawA.length, 6, 'raw 폴더에 같은 쪽이 중복되지 않는다')
+      assert.equal(run.calls.length, 3, '호출 하나에 기록 하나')
+    }
+
+    // 2) callTimeShare: 1 이면 옛 동작과 같다 (A 가 상한을 다 써서 B·C 는 skipped)
+    {
+      clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+      aHttpCalls = 0
+      bHttpCalls.length = 0
+      const tightDeadline = clockMs + 50_000
+      const store = new CollectStore(path.join(tmpDir, 'case2'), 'run-case2')
+      const runner = new Runner({
+        store,
+        http: new HttpLayer({ transport, retryDelayMs: 0 }),
+        period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+        now: () => new Date(clockMs),
+        deadline: tightDeadline,
+        timeLimitMinutes: 1,
+        callTimeShare: 1,
+      })
+      const run = await runner.runAll(calls, {})
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-A')?.completeness, 'partial')
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-B')?.completeness, 'skipped')
+      assert.equal(run.calls.find(c => c.call_id === 'TEST-C')?.completeness, 'skipped')
+      assert.equal(run.ended, 'time_limit')
+    }
+
+    // 3) 마지막 호출에는 호출별 상한이 걸리지 않는다 (전체 deadline 만 적용)
+    {
+      clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+      aHttpCalls = 0
+      const store = new CollectStore(path.join(tmpDir, 'case3'), 'run-case3')
+      const runner = new Runner({
+        store,
+        http: new HttpLayer({ transport, retryDelayMs: 0 }),
+        period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+        now: () => new Date(clockMs),
+        deadline: clockMs + 100_000,
+        timeLimitMinutes: 2,
+        callTimeShare: 0.2,
+      })
+      const run = await runner.runAll([calls[0]!], {})
+      const recA = run.calls[0]!
+      assert.equal(recA.completeness, 'full', recA.reasons.join('; '))
+      assert.equal(aHttpCalls, 6)
+      assert.equal(run.ended, 'complete')
+    }
+
+    // 4) A 의 fanout 자식은 두 번째 패스에서 A 다음에 다시 돈다
+    {
+      clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+      aHttpCalls = 0
+      const childSeenPages: string[] = []
+      const fanoutTransport: Transport = async req => {
+        const u = new URL(req.url)
+        if (u.pathname === '/a') {
+          aHttpCalls++
+          clockMs += 15_000
+          const page = Number(u.searchParams.get('page') ?? '1')
+          const nextLink = page < 5 ? `<https://api.example.com/a?page=${page + 1}>; rel="next"` : undefined
+          return json(200, { items: [{ id: `a${page}` }] }, nextLink ? { link: nextLink } : {})
+        }
+        if (u.pathname === '/a-child') {
+          const id = u.searchParams.get('parent') ?? ''
+          childSeenPages.push(id)
+          clockMs += 1_000
+          return json(200, { ok: true, id })
+        }
+        if (u.pathname === '/b') {
+          clockMs += 1_000
+          return json(200, { items: [] })
+        }
+        return json(404, {})
+      }
+      const fanoutCalls: CallDef[] = [
+        {
+          id: 'TEST-A',
+          provider: 'github',
+          title: '부모 A',
+          credential: 'CRED-T',
+          async run(api) {
+            await api.list({ url: 'https://api.example.com/a?page=1', auth: null, paginate: { kind: 'link' }, items: b => b.items })
+          },
+        },
+        {
+          id: 'TEST-A-CHILD',
+          provider: 'github',
+          title: '자식 A',
+          credential: 'CRED-T',
+          fanoutFrom: 'TEST-A',
+          async run(api) {
+            const parents = api.collected('github', 'TEST-A').flatMap(p => (p.payload as any).items.map((x: any) => x.id as string))
+            for (const id of parents) {
+              await api.get({ url: `https://api.example.com/a-child?parent=${id}`, auth: null })
+            }
+          },
+        },
+        {
+          id: 'TEST-B',
+          provider: 'github',
+          title: '독립 B',
+          credential: 'CRED-T',
+          async run(api) {
+            await api.list({ url: 'https://api.example.com/b', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+          },
+        },
+      ]
+      const store = new CollectStore(path.join(tmpDir, 'case4'), 'run-case4')
+      const runner = new Runner({
+        store,
+        http: new HttpLayer({ transport: fanoutTransport, retryDelayMs: 0 }),
+        period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+        now: () => new Date(clockMs),
+        deadline: clockMs + 100_000,
+        timeLimitMinutes: 2,
+        noResume: true,
+      })
+      const run = await runner.runAll(fanoutCalls, {})
+      const recA = run.calls.find(c => c.call_id === 'TEST-A')!
+      const recChild = run.calls.find(c => c.call_id === 'TEST-A-CHILD')!
+      assert.equal(recA.completeness, 'full')
+      assert.equal(recA.pages, 5)
+      assert.equal(recChild.completeness, 'full')
+      assert.equal(recChild.pages, 5, '2패스에서 부모 5쪽 전부 대해 자식이 끝난다')
+      assert.deepEqual(childSeenPages, ['a1', 'a2', 'a3', 'a4', 'a5'], '1패스 4개 + 2패스 나머지 1개만 http 호출(재생)')
+      assert.equal(run.calls.map(c => c.call_id).join(','), 'TEST-A,TEST-A-CHILD,TEST-B')
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('호출별 상한: 1패스 쪽이 재생 불가(내용 필드)면 두 번째 패스로 다시 받지 않아 같은 쪽이 중복 저장되지 않는다', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-call-share-nr-'))
+  try {
+    let clockMs = Date.parse('2026-09-27T00:00:00.000Z')
+    const deadlineMs = clockMs + 100_000
+    let aHttpCalls = 0
+    const transport: Transport = async req => {
+      const u = new URL(req.url)
+      if (u.pathname === '/a') {
+        aHttpCalls++
+        clockMs += 15_000
+        const page = Number(u.searchParams.get('page') ?? '1')
+        const nextLink = page < 6 ? `<https://api.example.com/a?page=${page + 1}>; rel="next"` : undefined
+        return json(200, { items: [{ id: `a${page}`, message: `본문 ${page}` }] }, nextLink ? { link: nextLink } : {})
+      }
+      if (u.pathname === '/b') {
+        clockMs += 1_000
+        return json(200, { items: [{ id: 'b1' }] })
+      }
+      return json(404, {})
+    }
+    const calls: CallDef[] = [
+      {
+        id: 'TEST-A',
+        provider: 'github',
+        title: '내용 필드가 있는 긴 호출 A',
+        credential: 'CRED-T',
+        async run(api) {
+          await api.list({ url: 'https://api.example.com/a?page=1', auth: null, paginate: { kind: 'link' }, items: b => b.items })
+        },
+      },
+      {
+        id: 'TEST-B',
+        provider: 'github',
+        title: '짧은 호출 B',
+        credential: 'CRED-T',
+        async run(api) {
+          await api.list({ url: 'https://api.example.com/b', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+        },
+      },
+    ]
+    const store = new CollectStore(path.join(tmpDir, 'nr'), 'run-nr')
+    const runner = new Runner({
+      store,
+      http: new HttpLayer({ transport, retryDelayMs: 0 }),
+      period: { since: '2026-09-17T00:00:00Z', until: '2026-09-27T00:00:00Z' },
+      now: () => new Date(clockMs),
+      deadline: deadlineMs,
+      timeLimitMinutes: 2,
+      noResume: true,
+    })
+    const run = await runner.runAll(calls, {})
+    const recA = run.calls.find(c => c.call_id === 'TEST-A')!
+    assert.equal(run.calls.find(c => c.call_id === 'TEST-B')?.completeness, 'full')
+    assert.equal(recA.completeness, 'partial')
+    const rawA = fs.readdirSync(path.join(tmpDir, 'nr', 'raw', 'run-nr', 'github')).filter(f => f.startsWith('TEST-A-'))
+    assert.equal(rawA.length, recA.pages, 'raw 쪽 수와 기록 쪽 수가 같다')
+    const ids = rawA.map(f => (JSON.parse(fs.readFileSync(path.join(tmpDir, 'nr', 'raw', 'run-nr', 'github', f), 'utf8')) as any).payload.items[0].id)
+    assert.equal(new Set(ids).size, ids.length, `같은 쪽이 두 번 저장되지 않는다: ${ids.join(',')}`)
+    assert.equal(aHttpCalls, recA.pages)
+    assert.ok(recA.reasons.some(r => r.startsWith('call_time_limit:')), recA.reasons.join('; '))
+    assert.equal(run.ended, 'time_limit')
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

@@ -320,6 +320,36 @@ class RunAllTest(unittest.TestCase):
             item = next(i for fd in bundle["findings"] for i in fd["items"] if i["standard"] == "CIS GitHub 1.2.0" and i["item_id"] == "4.2.2")
             self.assertEqual(item["status"], "not_collected", "실행 기록이 없으면 정말 없는지 몰라 미수집")
 
+    def test_slack_help_with_audit_logs_only_exits_zero_and_writes_result(self):
+        with tempfile.TemporaryDirectory() as work:
+            raw = os.path.join(work, "raw", "slack-audit-only")
+            dataset = os.path.join(work, "dataset")
+            out = os.path.join(work, "out")
+            sl = os.path.join(raw, "slack")
+            os.makedirs(sl)
+            os.makedirs(dataset)
+            with open(os.path.join(sl, "SL-11-0001.json"), "w", encoding="utf-8") as f:
+                json.dump({"collected_at": "2026-01-01T00:00:00Z", "request_params": {}, "payload": {"entries": [{"id": "e1"}, {"id": "e2"}]}}, f)
+            with open(os.path.join(sl, "SL-11-0002.json"), "w", encoding="utf-8") as f:
+                json.dump({"collected_at": "2026-01-01T00:00:01Z", "request_params": {}, "payload": {"entries": [{"id": "e3"}]}}, f)
+            with open(os.path.join(dataset, "objects.json"), "w", encoding="utf-8") as f:
+                json.dump([], f)
+
+            result = self.run_all(raw, dataset, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(os.path.join(out, "standard_results.json"), encoding="utf-8") as f:
+                bundle = json.load(f)
+            self.assertNotIn("slack_help", bundle["failed_detectors"], result.stderr)
+            slack_help_out = os.path.join(out, "slack_help.json")
+            self.assertTrue(os.path.isfile(slack_help_out))
+            with open(slack_help_out, encoding="utf-8") as f:
+                sh = json.load(f)
+            items = {i["item_id"]: i for i in sh["items"]}
+            self.assertEqual(items["Verify email domains"]["status"], "not_collected")
+            self.assertIn("SL-00", items["Verify email domains"]["note"])
+            self.assertEqual(items["Understand Slack usage - Audit logs and anomaly events"]["status"], "manual")
+            self.assertIn("3개", items["Understand Slack usage - Audit logs and anomaly events"]["note"])
+
 
 if __name__ == "__main__":
     unittest.main()
