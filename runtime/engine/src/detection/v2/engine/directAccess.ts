@@ -234,6 +234,36 @@ export function spreadOf(src: DirectSource, g: GrantView): Spread {
   return out
 }
 
+/** 판정이 끝난 뒤 간선마다 펴 둔 것을 놓는다. 나중에 물으면 spreadOf 가 다시 펴서 같은 값을 준다 */
+export function releaseSpreads(src: DirectSource): void {
+  spreadMemo.delete(src)
+}
+
+/** 대상 x 에서 간선 g 가 한계 l 로 내는 수준(비트)과 상한을 확인 못 한 이유. 수준이 없으면 bits 0 */
+function cellAt(src: DirectSource, g: GrantView, x: string, l: number): { bits: number; reasons: Set<string> } {
+  let bits = 0
+  const reasons = new Set<string>()
+  for (const lv of LEVELS) {
+    const ok = src.grantAt(g, x, lv, l)
+    if (!ok) continue
+    bits |= LEVEL_BIT[lv]
+    for (const r of ok.reasons) reasons.add(r)
+  }
+  return { bits, reasons }
+}
+
+/**
+ * spreadFresh(src, g).get(g.to) 와 같은 값: 뿌리 대상 칸 하나. 뿌리는 한계 Infinity 로 가장 먼저 보고 다시 보지 않아 이 칸만 센다(아래 대상은 펴지 않는다).
+ * 이미 펴 둔 것이 있으면 그것을 읽고, 없으면 새로 펴지도 붙잡지도 않는다(관리자 신뢰 판정처럼 뿌리 칸만 읽는 쪽)
+ */
+export function spreadRoot(src: DirectSource, g: GrantView): SpreadAt | undefined {
+  const hit = spreadMemo.get(src)?.get(g.id)
+  if (hit) return hit.get(g.to)
+  const { bits, reasons } = cellAt(src, g, g.to, Infinity)
+  if (!bits) return undefined
+  return reasons.size ? { bits, reasons: [...reasons] } : PLAIN[bits] ?? { bits, reasons: NO_REASONS }
+}
+
 /** spreadOf 와 같은 값. 이미 펴 둔 것이 있으면 그것, 없으면 새로 펴고 붙잡지 않는다(한 번 읽고 버리는 쪽, holderDirect.ts Holder) */
 export function spreadFresh(src: DirectSource, g: GrantView): Spread {
   const hit = spreadMemo.get(src)?.get(g.id)
@@ -255,14 +285,7 @@ export function spreadFresh(src: DirectSource, g: GrantView): Spread {
       l = Math.min(l, cls ? g.reach[cls] ?? 0 : 0)
     }
     if (l > 0 && !(inherited && g.appliesTo?.length && !g.appliesTo.includes(src.type(x) ?? ''))) {
-      let bits = 0
-      const reasons = new Set<string>()
-      for (const lv of LEVELS) {
-        const ok = src.grantAt(g, x, lv, l)
-        if (!ok) continue
-        bits |= LEVEL_BIT[lv]
-        for (const r of ok.reasons) reasons.add(r)
-      }
+      const { bits, reasons } = cellAt(src, g, x, l)
       if (bits) {
         const had = out.get(x)
         const all = (had?.bits ?? 0) | bits

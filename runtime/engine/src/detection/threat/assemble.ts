@@ -317,8 +317,9 @@ export const usedKey = (point: string, person: string, target: string): string =
  * observed: 사건 기록이 쓰임을 확인한 열쇠(usedKey, 추적성 상실은 신원 키). 위협의 판정 행 하나라도 들어 있거나 데이터 반출 판정 행에 전송 기록(sent)이 있으면 「발생」(명세 5절 규칙 12).
  * gap: 판정의 제외 행, 직접 권한과 그 계정, 닿기만 하는 사람(JudgeResult.excluded, holders, holderAccounts, reach). 주면 Access Gap 벤에 넣는다.
  * credentialExtent: 자격증명마다 피해 범위의 손실 범위(blastExtent). 대상이 자격증명인 위협의 손실 범위에 쓴다
+ * leftover: 퇴사 뒤 남은 활성 계정. 주면 그런 사람만 있는 위협을 사람마다 나눠 mergeLeftover 에 넘긴다
  */
-export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, credentialExtent?: ReadonlyMap<string, Extent>): ThreatV2[] {
+export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, credentialExtent?: ReadonlyMap<string, Extent>, leftover?: ReadonlySet<string>): ThreatV2[] {
   const rep = collapseTargets(g, threats)
   const parents = new Map<string, string[]>()
   const children = new Map<string, string[]>()
@@ -383,7 +384,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
     else exRows.set(key, [t])
   }
   const out: ThreatV2[] = []
-  for (const [key, list] of groups) {
+  const build = (key: string, list: JudgedThreat[], targets: ReadonlySet<string>): ThreatV2 => {
     const point = list[0].point
     const target = key.slice(point.length + 1)
     const subjects: ThreatSubject[] = list.map(t => {
@@ -413,9 +414,9 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
     const reasons = [...new Set(list.flatMap(t => t.flags))].sort()
     const fingerprint = threatHash(`${point}|${target}`)
     const rows = list.flatMap(t => rowsOf.get(t)!)
-    const accessGap = gapOf(rows, exRows.get(key) ?? [], [...members.get(key)!], gap?.holders, gap?.reach, point, gap?.holderAccounts)
-    out.push({
-      id: `threat:${fingerprint}`, fingerprint, point, target, targets: [...members.get(key)!].sort(),
+    const accessGap = gapOf(rows, exRows.get(key) ?? [], [...targets], gap?.holders, gap?.reach, point, gap?.holderAccounts)
+    return {
+      id: `threat:${fingerprint}`, fingerprint, point, target, targets: [...targets].sort(),
       primaryType: primary, types,
       ...(unconfirmedTypes.length ? { unconfirmedTypes } : {}),
       ...(unconfirmedLevels.length ? { unconfirmedLevels } : {}),
@@ -423,12 +424,21 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
       occurrence: rows.some(r => r.sent || observed.has(usedKey(point, r.person, r.target))) ? '발생' : '발생 가능',
       certainty: certain ? '확정' : '미확정',
       reasons,
-      path: { hops: pathTo(g, parents, children, outOf, byEnds, list, rows, target, members.get(key)!) },
+      path: { hops: pathTo(g, parents, children, outOf, byEnds, list, rows, target, targets) },
       subjects,
       headcount: headcountOf(list.map(t => t.person)),
       ...(accessGap ? { accessGap } : {}),
       ...factsOf(g, rows, credentialExtent),
-    })
+    }
+  }
+  for (const [key, list] of groups) {
+    // 사람이 모두 퇴사 뒤 남은 계정으로 직접 받은 대상이면 사람마다 나눈다. 그래야 mergeLeftover 가 계정마다 한 건으로 묶는다.
+    // 게스트처럼 다른 사람이 섞인 위협은 나누지 않는다(2026-12-02 결정)
+    if (leftover?.size && list.length > 1 && list.every(t => t.flags.includes('직접 공유'))) {
+      const each = list.map(t => build(key, [t], new Set(rowsOf.get(t)!.map(r => r.target))))
+      if (each.every(t => leftoverAccountOf(t, leftover))) { for (const t of each) out.push(t); continue }
+    }
+    out.push(build(key, list, members.get(key)!))
   }
   for (const tr of traces) {
     const fingerprint = threatHash(`${tr.identity}|추적성 상실`)
@@ -451,6 +461,12 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
   return out
 }
 
+/** 묶을 위협(사람 한 명, 직접 공유, 간선 하나)이면 그 남은 활성 계정 */
+function leftoverAccountOf(t: ThreatV2, leftover: ReadonlySet<string>): string | undefined {
+  const from = t.path.hops[0]?.from
+  return t.primaryType !== '추적성 상실' && t.subjects.length === 1 && t.path.hops.length === 1 && t.reasons.includes('직접 공유') && from && leftover.has(from) ? from : undefined
+}
+
 /**
  * 퇴사 뒤 남은 활성 계정(IdP 비활성, 다른 SaaS 계정 활성. boundary.ts)이 직접 받은 권한은 대상마다 따로 내지 않고 계정마다 한 건으로 묶는다(2026-12-02 결정).
  * 조치는 대상마다 권한을 줄이는 것이 아니라 그 계정 비활성화 하나다(cuts.ts disable-account).
@@ -461,10 +477,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
 export function mergeLeftover(g: JudgeGraph, threats: ThreatV2[], leftover: ReadonlySet<string>, gap?: Partial<Pick<JudgeResult, 'holders' | 'holderAccounts'>>): ThreatV2[] {
   if (!leftover.size) return threats
   const groups = new Map<string, ThreatV2[]>()
-  const accountOf = (t: ThreatV2): string | undefined => {
-    const from = t.path.hops[0]?.from
-    return t.primaryType !== '추적성 상실' && t.subjects.length === 1 && t.path.hops.length === 1 && t.reasons.includes('직접 공유') && from && leftover.has(from) ? from : undefined
-  }
+  const accountOf = (t: ThreatV2) => leftoverAccountOf(t, leftover)
   for (const t of threats) {
     const a = accountOf(t)
     if (a) addTo(groups, a, t)
