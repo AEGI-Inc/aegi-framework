@@ -615,6 +615,8 @@ function collectorTitle(status: CollectorStatus): string {
 function ReadyText({ row, active }: { row?: ReadinessRow; active: boolean }) {
   if (!row) return <>미등록 ID</>
   if (row.ready) return <>설정됨</>
+  // 값은 다 있는데 토큰이 거부된 경우(Slack auth.test). 「누락 0」 대신 거부 사유를 보인다
+  if (row.live?.state === 'rejected') return <b className={active ? 'cr-bad' : ''}>토큰 거부 ({row.live.code})</b>
   const missing = row.keys.filter(k => !k.set).length
   return <b className={active ? 'cr-bad' : ''}>누락 {missing}</b>
 }

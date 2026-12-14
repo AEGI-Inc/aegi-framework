@@ -181,6 +181,8 @@ export interface CollectorStatus {
     id: string
     keys: Array<{ name: string; set: boolean; source: 'value' | 'file' | 'file_unreadable' | 'missing' }>
     ready: boolean
+    /** 토큰을 실제로 불러 본 결과 (지금은 Slack 수집 토큰만). 없으면 확인하지 않은 것 */
+    live?: { state: 'ok' } | { state: 'rejected'; code: string } | { state: 'unknown'; reason: string }
     calls: Array<{ id: string; provider: string; title: string; unavailable: string | null; last?: { runId: string; at: string; completeness: string; reasons: string[] } }>
     lastUsedAt: string | null
   }>
