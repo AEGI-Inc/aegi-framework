@@ -107,11 +107,6 @@ async function main(): Promise<void> {
     ? Math.max(0, Number(rawResumeHours))
     : 72
 
-  const callTimeShareArg = argValue(args, '--call-time-share')
-  const callTimeShare = callTimeShareArg !== undefined && Number.isFinite(Number(callTimeShareArg))
-    ? Number(callTimeShareArg)
-    : 0.5
-
   const runner = new Runner({
     store,
     http: new HttpLayer({ transport: fetchTransport, retryDelayMs: 1000, onWait: logHttpWait }),
@@ -123,7 +118,6 @@ async function main(): Promise<void> {
     shouldStop: () => stopRequested,
     deadline: deadlineArg,
     timeLimitMinutes,
-    callTimeShare,
     log: line => console.log(line),
   })
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)
