@@ -201,6 +201,39 @@ test('SaaS 에 꺼진 기능을 부른 호출은 실패가 아니라 건너뜀�
   assert.match(okta.calls[0].reasons[0], /^feature_not_enabled:/)
 })
 
+test('OK-09: 기능이 꺼진 org(E0000015)는 첫 사용자에서 멈추고 partial 이 아니라 건너뜀(feature_not_enabled)이다 (#192)', async () => {
+  const runOk09 = async (firstUserOk: boolean) => {
+    const clientCalls: string[] = []
+    const transport: Transport = async req => {
+      const u = new URL(req.url)
+      if (u.pathname === '/api/v1/users') return json(200, [{ id: 'u1' }, { id: 'u2' }, { id: 'u3' }])
+      const m = /^\/api\/v1\/users\/(u\d)\/clients$/.exec(u.pathname)
+      if (m) {
+        clientCalls.push(m[1]!)
+        if (firstUserOk && m[1] === 'u1') return json(200, [])
+        return json(401, { errorCode: 'E0000015', errorSummary: 'You do not have permission to access the feature you are requesting' })
+      }
+      return json(404, {})
+    }
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials({ OKTA_ORG_URL: 'https://org.okta.test', OKTA_API_TOKEN: 'fake-token' }, '/'), transport }
+    const runner = new Runner({ store: new CollectStore(null, 'run-ok09'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    const run = await runner.runAll(oktaCalls(ctx).filter(c => c.id === 'OK-02' || c.id === 'OK-09'), {})
+    return { rec: run.calls.find(c => c.call_id === 'OK-09')!, clientCalls }
+  }
+
+  const off = await runOk09(false)
+  assert.equal(off.rec.completeness, 'skipped', off.rec.reasons.join('; '))
+  assert.equal(off.rec.reasons.length, 1)
+  assert.match(off.rec.reasons[0]!, /^feature_not_enabled:/)
+  assert.deepEqual(off.clientCalls, ['u1'])
+
+  // 받은 뒤에 꺼졌다는 답이 오면 받은 것은 두고 partial, 사용자별 사유는 늘어놓지 않는다
+  const later = await runOk09(true)
+  assert.equal(later.rec.completeness, 'partial')
+  assert.deepEqual(later.rec.reasons, ['feature_not_enabled'])
+  assert.deepEqual(later.clientCalls, ['u1', 'u2'])
+})
+
 test('1. 같은 다음 쪽이 반복되면 모든 paginate 방식에서 partial(page_token_repeated)로 멈춘다', async () => {
   const cases: Array<{ name: string; paginate: any; res: () => HttpResponse }> = [
     { name: 'slack', paginate: { kind: 'slack' }, res: () => json(200, { items: [{ id: 1 }], response_metadata: { next_cursor: 'same-cursor' } }) },

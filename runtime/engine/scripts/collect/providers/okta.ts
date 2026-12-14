@@ -249,12 +249,16 @@ export function oktaCalls(ctx: ProviderContext, pacer: OktaPacer = new OktaPacer
     }),
     call('OK-09', '사용자 위임 앱 토큰', ['okta.users.read'], async api => {
       // 한 사용자·클라이언트의 403 은 그 항목만 빼고 partial. 기능이 꺼진 org(E0000015)는 누구에게나 같은 답이라 한 번 보고 멈춘다
-      let featureOff = false
+      let featureOff = null as CallError | null
+      let received = 0
       const item = <T,>(label: string, fn: () => Promise<T>) => api.optional(label, async () => {
         try {
-          return await fn()
+          const out = await fn()
+          received++
+          return out
         } catch (err) {
-          if (err instanceof CallError && err.code === 'feature_not_enabled') featureOff = true
+          // 기능 없음은 그 항목의 실패가 아니다. optional 이 항목 사유(partial)로 남기지 않게 여기서 받는다
+          if (err instanceof CallError && err.code === 'feature_not_enabled') { featureOff = err; return null }
           throw err
         }
       })
@@ -267,6 +271,10 @@ export function oktaCalls(ctx: ProviderContext, pacer: OktaPacer = new OktaPacer
           if (featureOff) break users
         }
       }
+      // 처음부터 기능이 꺼져 있었으면 호출 전체가 건너뜀(feature_not_enabled)이다(runner 의 규칙, 고객 PoC #192).
+      // 받은 뒤에 꺼졌다는 답이 오면 받은 것은 두고 partial 로 남긴다
+      if (featureOff && !received) throw featureOff
+      if (featureOff) api.partial('feature_not_enabled')
     }, () => (state.users.length ? null : 'depends_on:OK-02')),
     call('OK-10', '정책·정책 규칙', ['okta.policies.read'], async api => {
       for (const type of config.okta.policyTypes) {
