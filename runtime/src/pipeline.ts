@@ -24,6 +24,7 @@ import type { RunRecord } from '../engine/scripts/collect/lib/store.ts'
 import { normalizeProfiles } from '../engine/scripts/collect/profile-binding/runner/normalize.mjs'
 // @ts-expect-error 위와 같다
 import { parseOptions } from '../engine/scripts/collect/profile-binding/runner/options.mjs'
+import { dashProvider } from '../engine/scripts/collect/profile-binding/runner/provider-map.mjs'
 
 type Log = (line: string) => void
 
@@ -720,9 +721,67 @@ export async function collectAndPublish(
     return stageCollected
   }
 
+  const errorMessage = (err: unknown): string => err instanceof Error ? err.message : String(err)
+
+  /** 이번 게시에 들어간 적이 있는 SaaS(이번 단계, 이번 세션, 함께 합친 이전 실행) */
+  const publishParticipants = (items: Array<{ provider: string }>): Set<string> => new Set([
+    ...items.map(i => i.provider),
+    ...sessionRuns.flatMap(r => r.calls.map(c => c.provider)),
+    ...lastMergedOlder.map(o => o.provider),
+  ])
+
   /**
-   * 검증 오류로 SaaS 하나의 게시가 막혔을 때 원인 실행을 가린다. 함께 합친 이전 실행이 없거나 모두 게시된 적이 있으면
-   * 이번 수집을 원인으로 기록하고 false. 게시된 적이 없는 이전 실행이 있으면 빼고 한 번 더 게시해, 되면 true
+   * 검증 오류가 가리키는 SaaS 중 아직 게시에서 빼지 않았고 이번 게시에 들어간 것. 못 뽑으면 빈 목록(기존 동작)
+   */
+  const causeProvidersOf = (msg: string, items: Array<{ provider: string }>): string[] => {
+    if (!isValidationFailure(msg)) return []
+    const known = publishParticipants(items)
+    return validationFailureProviders(msg).filter(p => known.has(p) && !failedPublishProviders.has(p))
+  }
+
+  /** 한 SaaS 를 병합에서 모두 뺀다(이번 실행과 이전 실행). 세션에 든 그 SaaS 의 실행도 걷어낸다 */
+  const excludeProvider = (provider: string, reason: string): void => {
+    if (!failedPublishProviders.has(provider)) failedPublishProviders.set(provider, reason)
+    failedLogPublishProviders.delete(provider)
+    completedConfigProviders.delete(provider)
+    for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
+      if (sessionRuns[idx]!.calls.every(c => c.provider === provider)) sessionRuns.splice(idx, 1)
+    }
+  }
+
+  /** 이번 단계 실행이 게시에 실패한 SaaS 를 기록하고 뺀다. 2단계에서 1단계 설정이 이미 게시된 SaaS 는 그 설정을 두고 로그만 뺀다 */
+  const failItem = (stageLabel: '1단계' | '2단계', item: { provider: string; run: RunRecord }, msg: string): void => {
+    if (stageLabel === '2단계' && completedConfigProviders.has(item.provider)) {
+      log(`경고: ${item.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
+      failedLogPublishProviders.set(item.provider, msg)
+      const idx = sessionRuns.lastIndexOf(item.run)
+      if (idx >= 0) sessionRuns.splice(idx, 1)
+      for (const c of item.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
+    } else {
+      log(`경고: ${item.provider} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${item.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
+      excludeProvider(item.provider, msg)
+    }
+  }
+
+  /**
+   * 이번 단계에 없는 SaaS 가 검증 오류의 원인으로 가리켜졌을 때(함께 합친 이전 실행이 원인) 그 SaaS 를 빼고,
+   * 함께 합쳤던 그 SaaS 의 이전 실행은 다음 게시에도 합치지 않도록 기록한다
+   */
+  const excludeCauseProvider = (provider: string, msg: string): void => {
+    log(`경고: ${provider} 가 검증 오류의 원인으로 지목되어 이번 게시에서 뺍니다 (${msg}) — 이번·이전 실행 모두 병합에서 제외됩니다`)
+    const all = readRuns()
+    for (const o of lastMergedOlder.filter(o => o.provider === provider)) {
+      const olderRun = all.find(r => r.run_id === o.runId)
+      if (olderRun) rememberFailure(olderRun, provider, 'older', msg)
+    }
+    excludeProvider(provider, msg)
+  }
+
+  /**
+   * 검증 오류로 SaaS 하나의 게시가 막혔을 때 원인을 가린다.
+   * 1) 오류 문구가 원인 SaaS 를 가리키면 그 SaaS 의 이번·이전 실행을 모두 빼고 다시 게시한다(이 SaaS 자신이 원인이면 실패)
+   * 2) 못 가리면, 함께 합친 이전 실행이 없거나 모두 게시된 적이 있으면 이번 수집을 원인으로 기록하고 false.
+   *    게시된 적이 없는 이전 실행이 있으면 빼고 한 번 더 게시해, 되면 true
    */
   const retryWithoutOlder = async (
     stageLabel: '1단계' | '2단계',
@@ -732,6 +791,21 @@ export async function collectAndPublish(
     pendingRunIds?: ReadonlySet<string>,
   ): Promise<boolean> => {
     if (!isValidationFailure(msg)) return false
+    const causes = causeProvidersOf(msg, [{ provider }])
+    if (causes.length) {
+      for (const c of causes.filter(c => c !== provider)) excludeCauseProvider(c, msg)
+      if (causes.includes(provider)) {
+        rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
+        return false
+      }
+      try {
+        await publishSession(stageLabel, provider, pendingRunIds)
+        return true
+      } catch (retryErr) {
+        if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        return retryWithoutOlder(stageLabel, provider, run, errorMessage(retryErr), pendingRunIds)
+      }
+    }
     // 게시에 성공한 적이 있는 이전 실행은 원인 후보가 아니다
     const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
     if (!older.length) {
@@ -764,64 +838,64 @@ export async function collectAndPublish(
   ): Promise<void> => {
     if (!stageCollected.length) return
     for (const item of stageCollected) sessionRuns.push(item.run)
-    const label = stageCollected.map(item => item.provider).join(', ')
+    const labelOf = (items: Array<{ provider: string }>) => items.map(item => item.provider).join(', ')
+    let remaining = stageCollected
+    let msg: string
     try {
-      await publishSession(stageLabel, label)
+      await publishSession(stageLabel, labelOf(remaining))
       return
     } catch (err) {
       if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-      if (stageCollected.length === 1) {
-        const onlyItem = stageCollected[0]!
-        const msg = err instanceof Error ? err.message : String(err)
-        if (await retryWithoutOlder(stageLabel, onlyItem.provider, onlyItem.run, msg)) return
-        if (stageLabel === '2단계' && completedConfigProviders.has(onlyItem.provider)) {
-          log(`경고: ${onlyItem.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
-          failedLogPublishProviders.set(onlyItem.provider, msg)
-          const idx = sessionRuns.lastIndexOf(onlyItem.run)
-          if (idx >= 0) sessionRuns.splice(idx, 1)
-          for (const c of onlyItem.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
+      msg = errorMessage(err)
+    }
+
+    // 오류 문구가 원인 SaaS 를 가리키면 그 SaaS 만 빼고 한 번 더 일괄 게시한다(SaaS 수만큼 정규화를 되풀이하지 않는다).
+    // 한 번 뺀 SaaS 는 다시 원인으로 잡히지 않으므로 되풀이는 SaaS 수를 넘지 않는다
+    for (let causes = causeProvidersOf(msg, remaining); causes.length; causes = causeProvidersOf(msg, remaining)) {
+      for (const cause of causes) {
+        const item = remaining.find(i => i.provider === cause)
+        if (item) {
+          rememberFailure(item.run, item.provider, stageLabel === '2단계' ? 'log' : 'config', msg)
+          failItem(stageLabel, item, msg)
+          remaining = remaining.filter(i => i !== item)
         } else {
-          log(`경고: ${onlyItem.provider} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${onlyItem.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
-          failedPublishProviders.set(onlyItem.provider, msg)
-          completedConfigProviders.delete(onlyItem.provider)
-          for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
-            if (sessionRuns[idx]!.calls.every(c => c.provider === onlyItem.provider)) sessionRuns.splice(idx, 1)
-          }
+          excludeCauseProvider(cause, msg)
         }
-        return
       }
-      log(`경고: ${stageLabel} 일괄 게시 실패 — SaaS 별로 분리해 실패한 SaaS 를 가립니다 (${err instanceof Error ? err.message : String(err)})`)
-      for (const item of stageCollected) {
-        const idx = sessionRuns.lastIndexOf(item.run)
-        if (idx >= 0) sessionRuns.splice(idx, 1)
+      if (!remaining.length) return
+      try {
+        await publishSession(stageLabel, labelOf(remaining))
+        return
+      } catch (err) {
+        if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        msg = errorMessage(err)
       }
     }
 
+    if (remaining.length === 1) {
+      const onlyItem = remaining[0]!
+      if (await retryWithoutOlder(stageLabel, onlyItem.provider, onlyItem.run, msg)) return
+      failItem(stageLabel, onlyItem, msg)
+      return
+    }
+    log(`경고: ${stageLabel} 일괄 게시 실패 — SaaS 별로 분리해 실패한 SaaS 를 가립니다 (${msg})`)
+    for (const item of remaining) {
+      const idx = sessionRuns.lastIndexOf(item.run)
+      if (idx >= 0) sessionRuns.splice(idx, 1)
+    }
+
     // 아직 검증하지 않은 이번 단계의 실행은 이전 실행 검색에서도 배제한다.
-    const pendingRunIds = new Set(stageCollected.map(item => item.run.run_id))
-    for (const item of stageCollected) {
+    const pendingRunIds = new Set(remaining.map(item => item.run.run_id))
+    for (const item of remaining) {
       pendingRunIds.delete(item.run.run_id)
       sessionRuns.push(item.run)
       try {
         await publishSession(stageLabel, item.provider, pendingRunIds)
       } catch (err) {
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-        const msg = err instanceof Error ? err.message : String(err)
-        if (await retryWithoutOlder(stageLabel, item.provider, item.run, msg, pendingRunIds)) continue
-        if (stageLabel === '2단계' && completedConfigProviders.has(item.provider)) {
-          log(`경고: ${item.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
-          failedLogPublishProviders.set(item.provider, msg)
-          const idx = sessionRuns.lastIndexOf(item.run)
-          if (idx >= 0) sessionRuns.splice(idx, 1)
-          for (const c of item.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
-        } else {
-          log(`경고: ${item.provider} 정규화·게시 실패 (${msg}) — 이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${item.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`)
-          failedPublishProviders.set(item.provider, msg)
-          completedConfigProviders.delete(item.provider)
-          for (let idx = sessionRuns.length - 1; idx >= 0; idx--) {
-            if (sessionRuns[idx]!.calls.every(c => c.provider === item.provider)) sessionRuns.splice(idx, 1)
-          }
-        }
+        const itemMsg = errorMessage(err)
+        if (await retryWithoutOlder(stageLabel, item.provider, item.run, itemMsg, pendingRunIds)) continue
+        failItem(stageLabel, item, itemMsg)
       }
     }
   }
@@ -974,6 +1048,34 @@ const publishFailuresFile = () => path.join(DATA_DIR, 'publish-failures.json')
 export const failedRunCallKey = (runId: string, provider: string, callId: string) => `${runId}\0${provider}\0${callId}`
 /** 정규화 검증 단계가 던지는 오류(`IM Profile validation failed`·`Lineage validation failed`)만 기록한다. 그 밖의 게시 오류는 다음 수집에서 다시 시도한다 */
 const isValidationFailure = (msg: string) => /validation failed/i.test(msg)
+
+/** 정규화 검증 오류 문구에 타입 이름(`provider:Type (n)`)을 싣는 검사. 엔진 normalize.mjs 의 DETAIL_IN_ERROR 중 타입 검사만 */
+const TYPE_CHECK_DETAIL = new RegExp(
+  `\\b(?:no_api_path_object_types|no_property_less_types|no_identifier_only_types|no_dropped_field_bundles) (\\[(?:[^\\]"]|"(?:[^"\\\\]|\\\\.)*")*\\])`,
+  'g',
+)
+
+/**
+ * 검증 오류 문구의 타입 검사 detail 에서 원인 SaaS(대시보드 provider 이름)를 뽑는다. 처음 나온 순서, 같은 SaaS 는 한 번만.
+ * 연구 provider(jira, confluence)는 provider-map 으로 atlassian 이 된다. 뽑을 수 없는 문구는 빈 목록
+ */
+export function validationFailureProviders(msg: string): string[] {
+  const found = new Set<string>()
+  for (const m of msg.matchAll(TYPE_CHECK_DETAIL)) {
+    let types: unknown
+    try {
+      types = JSON.parse(m[1]!)
+    } catch {
+      continue
+    }
+    if (!Array.isArray(types)) continue
+    for (const t of types) {
+      const provider = typeof t === 'string' ? /^([a-z][a-z0-9_-]*):/i.exec(t)?.[1] : undefined
+      if (provider) found.add(dashProvider(provider.toLowerCase()))
+    }
+  }
+  return [...found]
+}
 
 /** 저장된 게시 실패 기록. 원본 실행 기록이 지워진 것은 버린다. 파일이 없거나 깨졌으면 빈 목록 */
 export function readPublishFailures(): PublishFailureRecord[] {
