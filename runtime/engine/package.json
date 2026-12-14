@@ -33,7 +33,7 @@
     "lint:profiles": "tsx scripts/lintProfiles.ts",
     "engine:verify": "tsx scripts/accessEngine.ts",
     "test:compliance": "python3 -m unittest discover -s scripts/compliance -p test_*.py",
-    "test:standards": "python3 -m unittest scripts/standards/run_all_test.py scripts/standards/build_standard_results_test.py scripts/standards/aegi_checks_test.py scripts/standards/build_compliance_verdicts_test.py scripts/standards/relink_findings_test.py scripts/standards/remediations_test.py && node --import tsx --test scripts/standards/history.test.ts scripts/standards/relation_checks.test.ts",
+    "test:standards": "python3 -m unittest scripts/standards/run_all_test.py scripts/standards/build_standard_results_test.py scripts/standards/aegi_checks_test.py scripts/standards/build_compliance_verdicts_test.py scripts/standards/relink_findings_test.py scripts/standards/remediations_test.py scripts/standards/audit_pages_memory_test.py && node --import tsx --test scripts/standards/history.test.ts scripts/standards/relation_checks.test.ts",
     "env:status": "tsx scripts/env/cli.ts status",
     "env:meta": "tsx scripts/env/cli.ts meta",
     "env:ledger": "tsx scripts/env/cli.ts ledger",
