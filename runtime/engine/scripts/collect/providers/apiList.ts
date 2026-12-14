@@ -207,6 +207,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
 
   return [...describe, ...approved.map(entry => {
     const spec = SOURCES[entry.source]
+    const paginate = entry.paginate === 'none' ? { kind: 'none' as const } : spec.paginate
     const fanout = entry.params?.fanout
     const consts = Object.entries(entry.params?.resolutions ?? {}).filter(([, r]) => r.kind !== 'fanout')
     const isGetOne = entry.items === '' || entry.kind === 'read_one'
@@ -264,8 +265,8 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
         if (!isGetOne) {
           if (spec.provider === 'github') query.per_page = 100
           if (spec.provider === 'okta') query.limit = 200
-          if (spec.paginate.kind === 'offset') { query.startAt = 0; query.maxResults = spec.paginate.pageSize }
-          if (spec.paginate.kind === 'confluence') query.limit = 250
+          if (paginate.kind === 'offset') { query.startAt = 0; query.maxResults = paginate.pageSize }
+          if (paginate.kind === 'confluence') query.limit = 250
         }
         url = buildUrl(base.replace(/\/$/, '') + filled, query)
       }
@@ -296,7 +297,7 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
         operation: { id: entry.operation_id, path_template: entry.path_template, registry_id: entry.id },
       }
       if (isGetOne) await api.get(opts)
-      else await api.list({ ...opts, paginate: spec.paginate, items: itemsOf(entry.items), maxPages: apiListMaxPages(spec.provider), stopWhen: periodStop(api, values) })
+      else await api.list({ ...opts, paginate, items: itemsOf(entry.items), maxPages: apiListMaxPages(spec.provider), stopWhen: periodStop(api, values) })
     }
 
     const call: CallDef = {

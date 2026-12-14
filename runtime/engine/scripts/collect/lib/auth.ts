@@ -184,6 +184,19 @@ export function slackApiBase(env: Record<string, string | undefined> = process.e
   return raw.replace(/\/+$/, '')
 }
 
+/** AEGI_SLACK_API_BASE 가 http: 면 막지 않고 토큰 평문 전송 경고를 돌려준다 */
+export function slackApiBaseWarning(env: Record<string, string | undefined> = process.env): string | null {
+  try {
+    const base = slackApiBase(env)
+    if (base.startsWith('http://')) {
+      return 'AEGI_SLACK_API_BASE 가 http: 주소입니다. Slack 토큰이 평문으로 게이트웨이까지 전송됩니다'
+    }
+  } catch {
+    // 주소 형식 오류는 slackApiBase 호출부에서 처리한다
+  }
+  return null
+}
+
 /** Okta SSWS API 토큰 (Security > API > Tokens). 발급한 관리자의 읽기 범위로 동작한다 */
 export function oktaSswsAuth(ref: string, apiToken: string): Auth {
   return { ref, headers: async () => ({ Authorization: `SSWS ${apiToken}` }) }

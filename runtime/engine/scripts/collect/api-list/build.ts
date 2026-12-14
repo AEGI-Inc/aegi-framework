@@ -60,6 +60,8 @@ export interface ApiListEntry {
     token?: 'slack_bot'
   }
   scopes: { required: string[]; basis: string }
+  /** 명세상 쪽 넘김 질의 인자가 없는 목록 호출은 none 으로 둔다 */
+  paginate?: 'none'
   review?: ReviewDecision
 }
 
@@ -136,11 +138,20 @@ export function readsOnlyApiList(rules: any[]): boolean {
   return calls.length > 0 && calls.every(c => c.startsWith('RG-'))
 }
 
+const PAGINATION_QUERY_PARAMS = new Set(['startAt', 'maxResults', 'cursor', 'nextPageToken'])
+
+function loadJiraSpecOps(): Record<string, { params?: Record<string, { in?: string }> }> {
+  const f = path.join(HERE, '../apiWatch/baseline/jira_openapi_v3.json')
+  if (!fs.existsSync(f)) return {}
+  return (JSON.parse(fs.readFileSync(f, 'utf8')).ops ?? {}) as Record<string, { params?: Record<string, { in?: string }> }>
+}
+
 export interface BuildInputs {
   profiles: Array<{ file: string; provider: string; prof: any }>
   observationLinks: any[]
   inventoryScopes: Record<string, string[]>
   review: ReviewDecision[]
+  jiraSpecOps?: Record<string, { params?: Record<string, { in?: string }> }>
 }
 
 export function buildApiList(inp: BuildInputs): ApiListEntry[] {
@@ -176,6 +187,7 @@ export function buildApiList(inp: BuildInputs): ApiListEntry[] {
     for (const i of prof.interfaces ?? []) cur.ifaces.push(String(i))
     ops.set(key, cur)
   }
+  const jiraSpecOps = inp.jiraSpecOps ?? loadJiraSpecOps()
   const reviews = new Map(inp.review.map(r => [r.operation_id, r]))
   const taken = new Set<string>()
   const out: ApiListEntry[] = []
@@ -221,6 +233,12 @@ export function buildApiList(inp: BuildInputs): ApiListEntry[] {
       const s = gwsScopeFor(source, template)
       if (s) entry.scopes = { required: [s], basis: 'gws_service_scope' }
     } else if (invScopes?.length) entry.scopes = { required: invScopes, basis: 'inventory_document' }
+    if (source === 'jira_openapi_v3' && method === 'GET' && entry.items !== '' && entry.kind !== 'read_one') {
+      const op = jiraSpecOps[operationId]
+      if (op && !Object.entries(op.params ?? {}).some(([k, v]) => v?.in === 'query' && PAGINATION_QUERY_PARAMS.has(k))) {
+        entry.paginate = 'none'
+      }
+    }
 
     const sfObject = entry.request.soql_object
     // 경로에 없는 필수 인자(쿼리, RPC 인자)는 값을 줄 방법이 없다

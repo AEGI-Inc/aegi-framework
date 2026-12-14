@@ -24,6 +24,7 @@ import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publ
 import { estimateFromOktaUserCount, formatDurationCompact, formatEstimateWarnings, summarizeCollectedScale } from '../src/scaleEstimate.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
 import { collectorStatusLive, readRuns } from '../src/status.ts'
+import { slackApiBaseWarning } from '../engine/scripts/collect/lib/auth.ts'
 import { findPython } from '../src/standards.ts'
 
 const args = process.argv.slice(2)
@@ -121,6 +122,8 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
   }
   for (const m of missingIdentifiers(env)) console.log(`  ✗ 식별값 없음: ${m}`)
   if (status.callsProblem) console.log(`  ✗ ${status.callsProblem}`)
+  const slackWarn = slackApiBaseWarning({ ...env, ...(process.env.AEGI_SLACK_API_BASE !== undefined ? { AEGI_SLACK_API_BASE: process.env.AEGI_SLACK_API_BASE } : {}) })
+  if (slackWarn) console.log(`  [주의] ${slackWarn}`)
   const snap = await current(local)
   console.log(`\n데이터`)
   const currentLabel = snap

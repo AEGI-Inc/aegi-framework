@@ -73,3 +73,30 @@ test('Slack 연결 상태: 같은 토큰 확인은 잠시 다시 부르지 않�
   await collectorStatusLive(env, { transport })
   assert.equal(seen.length, 1)
 })
+
+test('Slack 연결 상태: 셸(process.env)에만 AEGI_SLACK_API_BASE 를 둔 경우에도 그 주소로 확인한다', async () => {
+  const before = process.env.AEGI_SLACK_API_BASE
+  process.env.AEGI_SLACK_API_BASE = `${GATEWAY}/`
+  try {
+    const { transport, seen } = fake(() => ({ body: { ok: true } }))
+    await collectorStatusLive({ SLACK_COLLECTOR_BOT_TOKEN: BOT_TOKEN }, { transport, ttlMs: 0 })
+    assert.deepEqual(seen.map(s => s.url), [`${GATEWAY}/auth.test`])
+  } finally {
+    if (before === undefined) delete process.env.AEGI_SLACK_API_BASE
+    else process.env.AEGI_SLACK_API_BASE = before
+  }
+})
+
+test('Slack 연결 상태: 확인 못 함(unknown)은 60초 캐시에 넣지 않아 일시 오류 뒤 다시 부르면 실제로 다시 확인한다', async () => {
+  let n = 0
+  const { transport, seen } = fake(() => {
+    n++
+    return n === 1 ? { status: 429, body: { ok: false, error: 'ratelimited' } } : { body: { ok: true } }
+  })
+  const env = { SLACK_COLLECTOR_USER_TOKEN: `${USER_TOKEN}-unknown-nocache` }
+  const first = slackRow(await collectorStatusLive(env, { transport }))
+  assert.equal(first.live?.state, 'unknown')
+  const second = slackRow(await collectorStatusLive(env, { transport }))
+  assert.equal(second.live?.state, 'ok')
+  assert.equal(seen.length, 2)
+})

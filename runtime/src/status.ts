@@ -73,10 +73,15 @@ const SLACK_LIVE_TOKENS: Array<{ id: string; key: string }> = [
   { id: 'CRED-SL-02', key: 'SLACK_COLLECTOR_BOT_TOKEN' },
 ]
 
+const slackEnvFor = (env: Record<string, string | undefined>): Record<string, string | undefined> =>
+  process.env.AEGI_SLACK_API_BASE !== undefined
+    ? { ...env, AEGI_SLACK_API_BASE: process.env.AEGI_SLACK_API_BASE }
+    : env
+
 /** Slack auth.test 로 토큰을 확인한다(AEGI_SLACK_API_BASE 를 따른다). 토큰 값은 결과에 남기지 않는다 */
-export async function checkSlackToken(token: string, env: Record<string, string>, transport: Transport = fetchTransport): Promise<LiveCheck> {
+export async function checkSlackToken(token: string, env: Record<string, string | undefined>, transport: Transport = fetchTransport): Promise<LiveCheck> {
   try {
-    const res = await transport({ method: 'GET', url: `${slackApiBase(env)}/auth.test`, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } })
+    const res = await transport({ method: 'GET', url: `${slackApiBase(slackEnvFor(env))}/auth.test`, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } })
     let body: { ok?: boolean; error?: string } = {}
     if (res.body && typeof res.body === 'object') body = res.body as typeof body
     else if (typeof res.body === 'string') { try { body = JSON.parse(res.body) } catch { /* 본문 아님 */ } }
@@ -103,8 +108,9 @@ export async function collectorStatusLive(
   const status = collectorStatus(env, opts.now)
   const creds = new Credentials(env, path.dirname(ENV_FILE))
   const ttl = opts.ttlMs ?? LIVE_CACHE_MS
+  const slackEnv = slackEnvFor(env)
   let base = ''
-  try { base = slackApiBase(env) } catch { /* 주소 오류는 확인 결과(unknown)로 나온다 */ }
+  try { base = slackApiBase(slackEnv) } catch { /* 주소 오류는 확인 결과(unknown)로 나온다 */ }
   await Promise.all(SLACK_LIVE_TOKENS.map(async ({ id, key }) => {
     const row = status.credentials.find(c => c.id === id)
     const token = creds.get(key)
@@ -114,7 +120,7 @@ export async function collectorStatusLive(
     let live: LiveCheck
     if (hit && Date.now() - hit.at < ttl) live = hit.live
     else {
-      live = await checkSlackToken(token, env, opts.transport)
+      live = await checkSlackToken(token, slackEnv, opts.transport)
       if (ttl > 0 && live.state !== 'unknown') liveCache.set(cacheKey, { at: Date.now(), live })
     }
     row.live = live

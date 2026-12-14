@@ -17,6 +17,7 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { Credentials, loadConfig, loadEnv } from './config'
+import { slackApiBaseWarning } from './lib/auth'
 import { fetchTransport, HttpLayer, logHttpWait } from './lib/http'
 import { CollectStore } from './lib/store'
 import { Runner, type CallDef } from './lib/runner'
@@ -120,6 +121,8 @@ async function main(): Promise<void> {
     timeLimitMinutes,
     log: line => console.log(line),
   })
+  const slackWarn = slackApiBaseWarning(process.env)
+  if (slackWarn) console.warn(`[경고] ${slackWarn}`)
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)
   let run
   try {

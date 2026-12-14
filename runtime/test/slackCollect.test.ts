@@ -8,7 +8,7 @@ import { HttpLayer, type Transport } from '../engine/scripts/collect/lib/http'
 import { Runner } from '../engine/scripts/collect/lib/runner'
 import { CollectStore } from '../engine/scripts/collect/lib/store'
 import { slackCalls, SLACK_AUDIT_MAX_RETRY_429 } from '../engine/scripts/collect/providers/slack'
-import { slackApiBase } from '../engine/scripts/collect/lib/auth'
+import { slackApiBase, slackApiBaseWarning } from '../engine/scripts/collect/lib/auth'
 import { ensureSlackConfigToken } from '../engine/scripts/collect/lib/slackConfigToken'
 import { SOURCES, trustedHost } from '../engine/scripts/collect/api-list/sources'
 
@@ -131,6 +131,14 @@ test('AEGI_SLACK_API_BASE: 비면 기본 주소, 끝의 / 는 떼고, http(s) �
   assert.throws(() => slackApiBase({ AEGI_SLACK_API_BASE: 'not a url' }), /AEGI_SLACK_API_BASE/)
   assert.throws(() => slackApiBase({ AEGI_SLACK_API_BASE: 'ftp://gateway.example.test/api' }), /http/)
   assert.throws(() => slackApiBase({ AEGI_SLACK_API_BASE: 'https://user:pw@gateway.example.test/api' }), (err: Error) => !/pw/.test(err.message))
+})
+
+test('AEGI_SLACK_API_BASE: http: 주소면 경고를 돌려주되 막지는 않는다', () => {
+  assert.equal(slackApiBase({ AEGI_SLACK_API_BASE: 'http://gateway.example.test/api' }), 'http://gateway.example.test/api')
+  const warn = slackApiBaseWarning({ AEGI_SLACK_API_BASE: 'http://gateway.example.test/api' })
+  assert.ok(warn && /평문/.test(warn) && /게이트웨이/.test(warn), `warn=${warn}`)
+  assert.equal(slackApiBaseWarning({ AEGI_SLACK_API_BASE: 'https://gateway.example.test/api' }), null)
+  assert.equal(slackApiBaseWarning({}), null)
 })
 
 test('AEGI_SLACK_API_BASE: 수집 호출과 수집 API 목록 호스트 검사가 그 주소를 쓴다', async () => {
