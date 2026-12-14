@@ -123,7 +123,7 @@
 | `okta.logs.read` | `OK-12` | `/api/v1/logs` | System Log |
 | `okta.logStreams.read` | `OK-17` | `/api/v1/logStreams` | 이벤트 훅, 인라인 훅, 로그 스트림 |
 | `okta.networkZones.read` | `OK-22` | `/api/v1/zones` | 인증기, 신뢰 출처, 기기 보증 정책, 네트워크 영역 |
-| `okta.oauthIntegrations.read` | `OK-15` | `/integrations/api/v1/api-services`<br>`/integrations/api/v1/api-services/{inst_id}/secrets` | API 서비스 통합 인스턴스, 비밀값 |
+| `okta.oauthIntegrations.read` | `OK-15` | `/integrations/api/v1/api-services`<br>`/integrations/api/v1/api-services/{inst_id}/credentials/secrets` | API 서비스 통합 인스턴스, 비밀값 |
 | `okta.orgs.read` | `OK-01`, 카탈로그 | `/api/v1/org`<br>`/api/v1/org/privacy/oktaSupport/cases`<br>`/api/v1/org/settings/clientPrivilegesSetting`<br>`/attack-protection/api/v1/user-lockout-settings` | org, cases, ClientPrivilegesSetting, UserLockoutSettings |
 | `okta.policies.read` | `OK-10`, 카탈로그 | `/api/v1/policies`<br>`/api/v1/policies/{p_id}/rules`<br>`/api/v1/policies/{policyId}/mappings` | 정책·정책 규칙, PolicyMapping |
 | `okta.principalRateLimits.read` | 카탈로그 | `/api/v1/principal-rate-limits` | PrincipalRateLimitEntity |

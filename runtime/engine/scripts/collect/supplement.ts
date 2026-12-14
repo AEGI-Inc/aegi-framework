@@ -86,10 +86,11 @@ async function main() {
       await get(api, '/api/v1/meta/schemas/user/default', { kind: 'user_schema' })
     }),
     call('OK-15', 'API 서비스 통합 인스턴스, 비밀값', async api => {
-      const mask = { transform: (b: any) => (Array.isArray(b) ? b.map(({ clientSecret, secret, ...k }: any) => ({ ...k, secret_sha256: (clientSecret || secret) ? sha256Hex(String(clientSecret || secret)) : undefined })) : b) }
+      const mask = { transform: (b: any) => (Array.isArray(b) ? b.map(({ client_secret, clientSecret, secret, ...k }: any) => ({ ...k, secret_sha256: (client_secret || clientSecret || secret) ? sha256Hex(String(client_secret || clientSecret || secret)) : undefined })) : b) }
       const instances = await list(api, '/integrations/api/v1/api-services', { limit: 200 })
+      // 비밀값 목록은 /credentials/secrets 다(Okta 명세 listApiServiceIntegrationInstanceSecrets). /secrets 로 부르면 405 가 났다(#192)
       for (const inst of instances) {
-        await api.optional(`api_service_secrets:${inst.id}`, () => list(api, `/integrations/api/v1/api-services/${inst.id}/secrets`, {}, { instance_id: inst.id }, b => (Array.isArray(b) ? b : []), mask))
+        await api.optional(`api_service_secrets:${inst.id}`, () => list(api, `/integrations/api/v1/api-services/${inst.id}/credentials/secrets`, {}, { instance_id: inst.id }, b => (Array.isArray(b) ? b : []), mask))
       }
     }),
     call('OK-17', '이벤트 훅, 인라인 훅, 로그 스트림', async api => {

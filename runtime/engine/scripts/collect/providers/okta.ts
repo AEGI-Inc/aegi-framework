@@ -283,10 +283,11 @@ export function oktaCalls(ctx: ProviderContext, pacer: OktaPacer = new OktaPacer
     }),
     // V2-P1 (판단표 3차 A06 ~ A09): 존재 확인(OK-90)에서 옮겨 와 객체로 수집한다
     call('OK-15', 'API 서비스 통합 인스턴스, 비밀값', ['okta.oauthIntegrations.read'], async api => {
-      const mask = { transform: (b: any) => (Array.isArray(b) ? b.map(({ clientSecret, secret, ...k }: any) => ({ ...k, secret_sha256: (clientSecret || secret) ? sha256Hex(String(clientSecret || secret)) : undefined })) : b) }
+      const mask = { transform: (b: any) => (Array.isArray(b) ? b.map(({ client_secret, clientSecret, secret, ...k }: any) => ({ ...k, secret_sha256: (client_secret || clientSecret || secret) ? sha256Hex(String(client_secret || clientSecret || secret)) : undefined })) : b) }
       const instances = await list(api, '/integrations/api/v1/api-services', { limit: 200 })
+      // 비밀값 목록은 /credentials/secrets 다(Okta 명세 listApiServiceIntegrationInstanceSecrets). /secrets 로 부르면 405 가 났다(#192)
       for (const inst of instances) {
-        await api.optional(`api_service_secrets:${inst.id}`, () => list(api, `/integrations/api/v1/api-services/${inst.id}/secrets`, {}, { instance_id: inst.id }, b => (Array.isArray(b) ? b : []), mask))
+        await api.optional(`api_service_secrets:${inst.id}`, () => list(api, `/integrations/api/v1/api-services/${inst.id}/credentials/secrets`, {}, { instance_id: inst.id }, b => (Array.isArray(b) ? b : []), mask))
       }
     }),
     call('OK-16', 'API 토큰 (토큰 값은 API 가 주지 않는다)', ['okta.apiTokens.read'], async api => {
