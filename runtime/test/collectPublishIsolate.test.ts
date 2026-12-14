@@ -682,3 +682,105 @@ test('오류 문구에서 원인 SaaS 를 못 뽑거나 이번 게시에 없는 
     assert.deepEqual(h.attempts[0]!.map(s => s.split(':')[0]), ['okta', 'slack'], cause)
   }
 })
+
+test('게시 실패 기록은 정규화 코드 지문이 같을 때만 병합에서 뺀다. 지문이 다르거나 없는 옛 기록은 버리고 그 실행을 다시 합친다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+  const failuresFile = path.join(DATA_DIR, 'publish-failures.json')
+  const seedRuns = () => {
+    fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+    for (const [runId, day] of [['run-fp-good-okta', '04'], ['run-fp-bad-okta', '05']] as const) {
+      fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta'), { recursive: true })
+      fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+        run_id: runId,
+        started_at: `2026-12-${day}T00:00:00Z`,
+        finished_at: `2026-12-${day}T00:01:00Z`,
+        calls: [{ provider: 'okta', call_id: 'OK-01', completeness: 'full', page_count: 1 }],
+      }))
+      fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta', 'OK-01-0001.json'), JSON.stringify({ src_run: runId }))
+    }
+  }
+  const writeFailure = (normalizer?: string) => {
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    fs.writeFileSync(failuresFile, JSON.stringify({
+      version: 1,
+      failures: [{ run_id: 'run-fp-bad-okta', provider: 'okta', call_ids: ['OK-01'], stage: 'config', reason: 'IM Profile validation failed', recorded_at: '2026-12-05T01:00:00Z', ...(normalizer === undefined ? {} : { normalizer }) }],
+      published: [],
+    }))
+  }
+  let runSeq = 0
+  const session = async (fingerprint: string) => {
+    const published: string[][] = []
+    const logs: string[] = []
+    await collectAndPublish(fakeLocal, env, msg => logs.push(msg), {
+      only: 'slack',
+      hooks: {
+        normalizerFingerprint: () => fingerprint,
+        runCollector: async (args) => {
+          const p = args[args.indexOf('--only') + 1]!
+          const calls = args[args.indexOf('--calls') + 1]!.split(',')
+          const runId = `run-fp-c-${String(++runSeq).padStart(2, '0')}`
+          fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+          for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId }))
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+            run_id: runId,
+            started_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:00Z`,
+            finished_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:10Z`,
+            calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+          }))
+        },
+        normalizeAndPublish: async (_local, rawDir, runId) => {
+          const sources: string[] = []
+          const base = path.join(rawDir, 'raw', runId)
+          for (const p of fs.readdirSync(base)) {
+            for (const f of fs.readdirSync(path.join(base, p))) sources.push(`${p}:${JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8')).src_run}`)
+          }
+          published.push([...new Set(sources)].sort())
+          return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+        },
+        getHead: async () => null,
+        deleteIntermediateSnapshot: async () => {},
+        pruneSnapshots: async () => {},
+      },
+    })
+    return { last: published.at(-1) ?? [], logs }
+  }
+
+  // 같은 지문의 기록: 그 실행은 계속 병합에서 빠지고 정상 실행이 대신 들어간다
+  seedRuns()
+  writeFailure('fp-A')
+  assert.deepEqual(readPublishFailures(() => 'fp-A').map(f => f.run_id), ['run-fp-bad-okta'])
+  const same = await session('fp-A')
+  assert.ok(same.last.includes('okta:run-fp-good-okta'))
+  assert.ok(!same.last.includes('okta:run-fp-bad-okta'))
+  assert.ok(!same.logs.some(l => l.includes('이전 게시 실패 기록')))
+
+  // 지문이 다른 기록과 칸이 없는 옛 기록: 무시하고 그 실행을 다시 합친다
+  for (const stored of ['fp-A', undefined]) {
+    seedRuns()
+    writeFailure(stored)
+    assert.deepEqual(readPublishFailures(() => 'fp-B'), [])
+    const changed = await session('fp-B')
+    assert.ok(changed.last.includes('okta:run-fp-bad-okta'), `${stored ?? '칸 없음'}: 옛 기록 때문에 실행이 빠졌다`)
+    assert.ok(!changed.last.includes('okta:run-fp-good-okta'))
+    assert.ok(changed.logs.some(l => l.includes('정규화 코드가 바뀌어 이전 게시 실패 기록 1건을 지웁니다')))
+    assert.deepEqual(readPublishFailures(() => 'fp-B'), [])
+  }
+})
+
+test('정규화 코드 지문: 한 번만 계산해 기억하고 64자리 sha256 이다', async () => {
+  const { normalizerFingerprint } = await import('../src/pipeline.ts')
+  const a = normalizerFingerprint()
+  assert.match(a, /^[0-9a-f]{64}$/)
+  assert.equal(normalizerFingerprint(), a)
+})

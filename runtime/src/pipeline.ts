@@ -2,6 +2,7 @@
  * 수집 → 정규화 → 판정·게시. 감사 로그는 기업 Splunk 에서 조회 때 읽는다(src/logs.ts). 수집은 엔진 CLI 를 자식 프로세스로, 정규화는 엔진 함수를 같은 프로세스에서 돌린다.
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -355,6 +356,8 @@ export interface CollectPublishHooks {
   deleteIntermediateSnapshot?: typeof deleteIntermediateSnapshot
   pruneSnapshots?: typeof pruneSnapshots
   statfsSync?: typeof fs.statfsSync
+  /** 시험용: 정규화 코드 지문을 바꿔 넣는다 */
+  normalizerFingerprint?: () => string
 }
 
 export interface FailedPublishProvider {
@@ -533,8 +536,11 @@ export async function collectAndPublish(
   const timeLimitedProviders: TimeLimitedProvider[] = []
   const failedLogCalls = new Set<string>()
   // 이전 세션에서 검증 오류로 게시를 막았던 실행. 다시 시작한 뒤에도 그 실행은 합치지 않는다
+  const fingerprint = opts.hooks?.normalizerFingerprint ?? normalizerFingerprint
   const blockedRunCalls = new Set<string>()
-  for (const f of readPublishFailures()) for (const id of f.call_ids) blockedRunCalls.add(failedRunCallKey(f.run_id, f.provider, id))
+  const failureState = loadPublishFailures(fingerprint)
+  if (failureState.stale > 0) log(`정규화 코드가 바뀌어 이전 게시 실패 기록 ${failureState.stale}건을 지웁니다(그 실행을 다시 병합에 넣습니다)`)
+  for (const f of failureState.kept) for (const id of f.call_ids) blockedRunCalls.add(failedRunCallKey(f.run_id, f.provider, id))
   // 직전 게시에 함께 합쳤던 이전 실행. 검증 오류의 원인이 이번 수집인지 이전 실행인지 가를 때 쓴다
   let lastMergedOlder: Array<{ provider: string; runId: string }> = []
   // 게시에 성공한 적이 있는 실행. 원인 후보에서 뺀다
@@ -543,7 +549,7 @@ export async function collectAndPublish(
     const callIds = run.calls.filter(c => c.provider === provider).map(c => c.call_id)
     for (const id of callIds) blockedRunCalls.add(failedRunCallKey(run.run_id, provider, id))
     try {
-      recordPublishFailure({ run_id: run.run_id, provider, call_ids: callIds, stage, reason, recorded_at: new Date().toISOString() })
+      recordPublishFailure({ run_id: run.run_id, provider, call_ids: callIds, stage, reason, recorded_at: new Date().toISOString(), normalizer: fingerprint() }, fingerprint)
     } catch (err) {
       log(`경고: 게시 실패 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
     }
@@ -595,7 +601,7 @@ export async function collectAndPublish(
     if (nowPublished.length) {
       for (const r of nowPublished) publishedRuns.add(publishedRunKey(r.run_id, r.provider))
       try {
-        recordPublishedRuns(nowPublished)
+        recordPublishedRuns(nowPublished, fingerprint)
       } catch (err) {
         log(`경고: 게시 성공 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
       }
@@ -1042,6 +1048,8 @@ export interface PublishFailureRecord {
   stage: 'config' | 'log' | 'older'
   reason: string
   recorded_at: string
+  /** 기록할 때의 정규화 코드 지문. 지문이 지금과 다르거나 없는 기록은 읽을 때 버린다 */
+  normalizer?: string
 }
 
 const publishFailuresFile = () => path.join(DATA_DIR, 'publish-failures.json')
@@ -1077,18 +1085,54 @@ export function validationFailureProviders(msg: string): string[] {
   return [...found]
 }
 
-/** 저장된 게시 실패 기록. 원본 실행 기록이 지워진 것은 버린다. 파일이 없거나 깨졌으면 빈 목록 */
-export function readPublishFailures(): PublishFailureRecord[] {
+const NORMALIZER_DIR = path.join(ENGINE_DIR, 'scripts', 'collect', 'profile-binding')
+let normalizerFingerprintCache: string | undefined
+
+/**
+ * 정규화 코드(프로파일·overlay·runner)의 지문. profile-binding 아래 모든 파일의 상대 경로(`/` 구분)와 내용을 경로순으로 sha256 한다.
+ * 프로세스에서 한 번만 계산한다. 검증 오류는 이 코드의 결함으로도 나므로, 코드가 바뀌면 이전 게시 실패 기록은 믿지 않는다
+ */
+export function normalizerFingerprint(): string {
+  if (normalizerFingerprintCache) return normalizerFingerprintCache
+  const files: string[] = []
+  const walk = (dir: string, rel: string): void => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) walk(path.join(dir, e.name), r)
+      else if (e.isFile()) files.push(r)
+    }
+  }
+  walk(NORMALIZER_DIR, '')
+  files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const hash = createHash('sha256')
+  for (const rel of files) {
+    hash.update(rel).update('\0').update(fs.readFileSync(path.join(NORMALIZER_DIR, ...rel.split('/')))).update('\0')
+  }
+  normalizerFingerprintCache = hash.digest('hex')
+  return normalizerFingerprintCache
+}
+
+/** 저장된 게시 실패 기록. 원본 실행 기록이 지워진 것은 버리고, 지문이 지금과 다르거나 없는 것은 stale 로 센다. 파일이 없거나 깨졌으면 빈 목록 */
+function loadPublishFailures(fingerprint: () => string): { kept: PublishFailureRecord[]; stale: number } {
   let list: unknown
   try {
     list = JSON.parse(fs.readFileSync(publishFailuresFile(), 'utf8'))?.failures
   } catch {
-    return []
+    return { kept: [], stale: 0 }
   }
-  if (!Array.isArray(list)) return []
-  return list.filter((f): f is PublishFailureRecord =>
+  if (!Array.isArray(list)) return { kept: [], stale: 0 }
+  const live = list.filter((f): f is PublishFailureRecord =>
     typeof f?.run_id === 'string' && typeof f?.provider === 'string' && Array.isArray(f?.call_ids) &&
     fs.existsSync(path.join(COLLECTED_DIR, 'runs', `${f.run_id}.json`)))
+  if (!live.length) return { kept: [], stale: 0 }
+  const current = fingerprint()
+  const kept = live.filter(f => f.normalizer === current)
+  return { kept, stale: live.length - kept.length }
+}
+
+/** 지금 정규화 코드 지문으로 기록된 게시 실패 기록. 다음 쓰기 때 옛 기록은 파일에서도 빠진다 */
+export function readPublishFailures(fingerprint: () => string = normalizerFingerprint): PublishFailureRecord[] {
+  return loadPublishFailures(fingerprint).kept
 }
 
 const publishedRunKey = (runId: string, provider: string) => `${runId}\0${provider}`
@@ -1112,18 +1156,18 @@ function writePublishState(failures: PublishFailureRecord[], published: Array<{ 
   fs.writeFileSync(publishFailuresFile(), JSON.stringify({ version: 1, failures, published }, null, 2))
 }
 
-function recordPublishFailure(rec: PublishFailureRecord): void {
-  const failures = [...readPublishFailures().filter(f => !(f.run_id === rec.run_id && f.provider === rec.provider)), rec]
+function recordPublishFailure(rec: PublishFailureRecord, fingerprint: () => string): void {
+  const failures = [...readPublishFailures(fingerprint).filter(f => !(f.run_id === rec.run_id && f.provider === rec.provider)), rec]
   writePublishState(failures, readPublishedRuns())
 }
 
-function recordPublishedRuns(runs: Array<{ run_id: string; provider: string }>): void {
+function recordPublishedRuns(runs: Array<{ run_id: string; provider: string }>, fingerprint: () => string): void {
   const seen = new Set<string>()
   const published = [...readPublishedRuns(), ...runs].filter(r => {
     const k = publishedRunKey(r.run_id, r.provider)
     return seen.has(k) ? false : (seen.add(k), true)
   })
-  writePublishState(readPublishFailures(), published)
+  writePublishState(readPublishFailures(fingerprint), published)
 }
 
 /**
