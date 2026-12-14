@@ -635,7 +635,7 @@ test('기준별 판정은 결과 파일이 있으면 비정상 종료도 게시�
     const out = args[args.indexOf('--out') + 1]!
     fs.mkdirSync(out, { recursive: true })
     fs.writeFileSync(path.join(out, 'standard_results.json'), result)
-    return { status, stdout: 'broken_detector FAIL\n' }
+    return { status, stdout: 'aegi_okta                    ok\nbroken_detector              FAIL\nTraceback (most recent call last):\n  File "broken_detector.py", line 3\nMemoryError\n\nslack_help                   ok\n' }
   }
   try {
     const partialLogs: string[] = []
@@ -643,7 +643,7 @@ test('기준별 판정은 결과 파일이 있으면 비정상 종료도 게시�
       python: 'test-python', run: run(document({ failed_detectors: ['broken_detector'] }), 1),
     })
     assert.equal(partial.state, 'published')
-    assert.ok(partialLogs.some(line => line.includes('broken_detector')))
+    assert.ok(partialLogs.includes('기준별 판정 일부 실패: broken_detector (MemoryError)'), partialLogs.join('\n'))
 
     const oldLogs: string[] = []
     const old = await judgeStandards(local, dir, 'old-vendor', dir, null, line => oldLogs.push(line), {

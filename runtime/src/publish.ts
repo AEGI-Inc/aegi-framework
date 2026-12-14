@@ -19,7 +19,7 @@ import { gapSummary } from '../engine/src/detection/threat/threatGap.ts'
 import { ONTOLOGY_SOURCE } from '../engine/src/ontology/generated.ts'
 import { HOME } from './paths.ts'
 import type { LocalDb } from './db.ts'
-import type { PreparedStandards } from './standards.ts'
+import { describeFailedDetectors, type PreparedStandards } from './standards.ts'
 import { assessmentHeadUpdate, stageSnapshotAssessment } from '../engine/scripts/standards/history.ts'
 
 function runtimeVersion(): string | null {
@@ -174,7 +174,7 @@ export async function publishCollectionDataset(
 
   if (assessment.state === 'skipped') opts.log?.(`기준별 판정 건너뜀: ${assessment.reason}`)
   if (assessment.state === 'prepared' && report) {
-    if (assessment.failed.length) opts.log?.(`기준별 판정 일부 실패: ${assessment.failed.join(', ')}`)
+    if (assessment.failed.length) opts.log?.(describeFailedDetectors(assessment.failed, assessment.causes))
     opts.log?.(`기준별 판정: 기준 ${report.standards}, finding ${report.findings}`)
   }
   return finishPublication(local.exec, stage, opts)
