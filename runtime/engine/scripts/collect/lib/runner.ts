@@ -657,6 +657,8 @@ export class Runner {
       let url: string | undefined = opts.url
       let pages = 0
       const seenUrls = new Set<string>([opts.url])
+      /** 바로 앞 쪽 항목의 해시. 주소가 달라도 같은 본문이 되풀이되는지 보려고 하나만 들고 간다 */
+      let prevPageHash: string | undefined
       while (url) {
         const r = await fetchPage({ ...opts, url }, keep)
         if (!r) {
@@ -667,6 +669,17 @@ export class Runner {
         const rawItems = opts.items(r.payload) ?? []
         const items = Array.isArray(rawItems) ? rawItems : []
         if (!Array.isArray(rawItems)) markPartial('items_not_array')
+        if (items.length > 0) {
+          const pageHash = sha256Hex(JSON.stringify(items))
+          if (pageHash === prevPageHash) {
+            // 같은 내용이 또 왔다. 쪽 넘김 인자를 서버가 무시하는 것이다. 중복으로 쌓지 않고 멈춘다
+            markPartial('page_body_repeated')
+            const again = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
+            if (again && seenUrls.has(again)) markPartial('page_token_repeated')
+            break
+          }
+          prevPageHash = pageHash
+        }
         onItems(items)
         rec.record_count += items.length
         pages++
@@ -852,6 +865,14 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
     case 'offset': {
       const body = res.body as any
       const offsetKey = p.offsetParam ?? 'startAt'
+      // Jira getPlans 처럼 startAt 을 무시하고 nextPageCursor 로만 넘어가는 응답: cursor 로 넘기고 startAt 은 붙이지 않는다
+      const pageCursor = !Array.isArray(body) && body?.isLast !== true ? body?.nextPageCursor : undefined
+      if (typeof pageCursor === 'string' && pageCursor) {
+        const u = new URL(current)
+        u.searchParams.delete(offsetKey)
+        u.searchParams.set('cursor', pageCursor)
+        return u.toString()
+      }
       const limitKey = p.limitParam ?? 'maxResults'
       const startAt = Number(new URL(current).searchParams.get(offsetKey) ?? 0)
       const more = Array.isArray(body) ? count >= p.pageSize

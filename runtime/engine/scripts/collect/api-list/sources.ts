@@ -8,6 +8,7 @@
 import type { Paginate } from '../lib/runner'
 import type { Provider } from '../lib/store'
 import type { CredentialId } from '../config'
+import { slackApiBase } from '../lib/auth'
 
 export type AuthKind = 'github_app' | 'okta' | 'gws' | 'slack_org' | 'salesforce' | 'atlassian' | 'atlassian_org'
 
@@ -101,10 +102,10 @@ export const SOURCES: Record<string, SourceSpec> = {
   sf_object_reference: { provider: 'salesforce', prefix: 'SF', auth: 'salesforce', credential: 'CRED-SF-01', hostFrom: { credential: 'SALESFORCE_INSTANCE_URL' }, paginate: { kind: 'salesforce' } },
 
   // Slack Web API (메서드 이름 = 경로). 조직 사용자 토큰
-  slack_docs_methods: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', base: 'https://slack.com/api', paginate: { kind: 'slack' } },
-  slack_openapi_legacy: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', base: 'https://slack.com/api', paginate: { kind: 'slack' } },
-  slack_docs_legal_hold: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', base: 'https://slack.com/api', paginate: { kind: 'slack' }, blocked: 'legal_hold_admin_scope' },
-  slack_inventory: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', base: 'https://slack.com/api', paginate: { kind: 'slack' }, blocked: 'scim_api_not_web_api' },
+  slack_docs_methods: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', get base() { return slackApiBase() }, paginate: { kind: 'slack' } },
+  slack_openapi_legacy: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', get base() { return slackApiBase() }, paginate: { kind: 'slack' } },
+  slack_docs_legal_hold: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', get base() { return slackApiBase() }, paginate: { kind: 'slack' }, blocked: 'legal_hold_admin_scope' },
+  slack_inventory: { provider: 'slack', prefix: 'SL', auth: 'slack_org', credential: 'CRED-SL-01', get base() { return slackApiBase() }, paginate: { kind: 'slack' }, blocked: 'scim_api_not_web_api' },
 }
 
 /** 수집 API 목록 실행이 허용하는 호스트. 만든 URL 의 호스트가 여기 없으면 부르지 않는다 */
@@ -114,7 +115,7 @@ export function trustedHost(provider: Provider, host: string): boolean {
     case 'github': return h === 'api.github.com'
     case 'okta': return /\.(okta|oktapreview|okta-emea)\.com$/.test(h)
     case 'gws': return h === 'www.googleapis.com' || /^[a-z]+\.googleapis\.com$/.test(h)
-    case 'slack': return h === 'slack.com'
+    case 'slack': return h === 'slack.com' || h === new URL(slackApiBase()).hostname.toLowerCase()
     case 'salesforce': return /\.(salesforce|force)\.com$/.test(h)
     case 'atlassian': return h.endsWith('.atlassian.net') || h === 'api.atlassian.com'
     default: return false

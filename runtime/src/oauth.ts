@@ -17,6 +17,7 @@ import {
   oktaDpopAuth,
   oktaSswsAuth,
   salesforceClientCredentialsAuth,
+  slackApiBase,
   type Auth,
   type GoogleKey,
 } from '../engine/scripts/collect/lib/auth.ts'
@@ -608,8 +609,10 @@ export async function lookupSlackWorkspaceTeamId(
   botToken: string,
   transport: Transport = fetchTransport,
   preferred = '',
+  env: Record<string, string | undefined> = process.env,
 ): Promise<SlackTeamLookupResult> {
   const failures: string[] = []
+  const apiBase = slackApiBase(env)
   const parseBody = (raw: unknown): Record<string, any> => {
     if (raw && typeof raw === 'object') return raw as Record<string, any>
     if (typeof raw === 'string' && raw.trim()) {
@@ -623,7 +626,7 @@ export async function lookupSlackWorkspaceTeamId(
     try {
       const res = await transport({
         method: 'GET',
-        url: 'https://slack.com/api/auth.teams.list?limit=1000',
+        url: `${apiBase}/auth.teams.list?limit=1000`,
         headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
       })
       const json = parseBody(res.body)
@@ -651,7 +654,7 @@ export async function lookupSlackWorkspaceTeamId(
     try {
       const res = await transport({
         method: 'GET',
-        url: 'https://slack.com/api/auth.test',
+        url: `${apiBase}/auth.test`,
         headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
       })
       const json = parseBody(res.body)
@@ -679,7 +682,7 @@ export async function resolveSlackTeamId(
   const userToken = (env.SLACK_COLLECTOR_USER_TOKEN ?? '').trim()
   const botToken = (env.SLACK_COLLECTOR_BOT_TOKEN ?? '').trim()
   if (!userToken && !botToken) return { ok: false, reason: '워크스페이스 id 없음 (Slack 토큰 없음)' }
-  const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport)
+  const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport, '', env)
   if (resolved.teamId) {
     saveEnvValues({ SLACK_TEAM_ID: resolved.teamId }, env, envFile)
     return { ok: true, teamId: resolved.teamId, source: resolved.source }
@@ -919,7 +922,7 @@ export async function handleOAuthCallback(query: URLSearchParams, opts: HandleCa
       : entry.provider === 'salesforce'
         ? `${entry.orgUrl}/services/oauth2/token`
         : entry.provider === 'slack'
-          ? (opts.env.AEGI_SLACK_TOKEN_URL || 'https://slack.com/api/oauth.v2.access')
+          ? (opts.env.AEGI_SLACK_TOKEN_URL || `${slackApiBase(opts.env)}/oauth.v2.access`)
           : entry.provider === 'github'
             ? (opts.env.AEGI_GITHUB_TOKEN_URL || 'https://github.com/login/oauth/access_token')
             : entry.provider === 'atlassian'
@@ -985,7 +988,7 @@ export async function handleOAuthCallback(query: URLSearchParams, opts: HandleCa
     let teamLookupWarning = ''
     const current = (opts.env.SLACK_TEAM_ID ?? '').trim()
     if (!teamId && (userToken || botToken)) {
-      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport, current)
+      const resolved = await lookupSlackWorkspaceTeamId(userToken, botToken, transport, current, opts.env)
       if (resolved.teamId) {
         teamId = resolved.teamId
       } else if (resolved.candidates) {
@@ -1702,7 +1705,7 @@ export async function testCredentialConnection(
             ? merged.SLACK_COLLECTOR_BOT_TOKEN
             : merged.SLACK_CONFIG_TOKEN
       if (!tok) return { ok: false, detail: 'Slack 토큰을 입력해 주세요.' }
-      const res = await transport({ method: 'GET', url: 'https://slack.com/api/auth.test', headers: { Authorization: `Bearer ${tok}` } })
+      const res = await transport({ method: 'GET', url: `${slackApiBase(merged)}/auth.test`, headers: { Authorization: `Bearer ${tok}` } })
       const b = res.body as { ok?: boolean; error?: string; team?: string } | undefined
       if (!b?.ok) return { ok: false, detail: `Slack 오류: ${b?.error ?? `HTTP ${res.status}`}` }
       const scopeHeader = (res.headers['x-oauth-scopes'] ?? '').trim()
@@ -1719,7 +1722,7 @@ export async function testCredentialConnection(
           if (merged.SLACK_COLLECTOR_BOT_TOKEN) {
             const teamRes = await transport({
               method: 'GET',
-              url: 'https://slack.com/api/team.info',
+              url: `${slackApiBase(merged)}/team.info`,
               headers: { Authorization: `Bearer ${merged.SLACK_COLLECTOR_BOT_TOKEN}` },
             })
             const tb = teamRes.body as { ok?: boolean; error?: string } | undefined
@@ -1744,7 +1747,7 @@ export async function testCredentialConnection(
         if (credentialId === 'CRED-SL-02') {
           const teamRes = await transport({
             method: 'GET',
-            url: 'https://slack.com/api/team.info',
+            url: `${slackApiBase(merged)}/team.info`,
             headers: { Authorization: `Bearer ${tok}` },
           })
           const tb = teamRes.body as { ok?: boolean; error?: string } | undefined
@@ -2240,7 +2243,7 @@ export async function revokeAndDisconnectProvider(
       for (const t of tokens) {
         const res = await transport({
           method: 'POST',
-          url: 'https://slack.com/api/auth.revoke',
+          url: `${slackApiBase(env)}/auth.revoke`,
           headers: {
             Authorization: `Bearer ${t.val}`,
             'Content-Type': 'application/x-www-form-urlencoded',

@@ -231,6 +231,86 @@ test('1. 같은 다음 쪽이 반복되면 모든 paginate 방식에서 partial(
   }
 })
 
+test('1-1. Jira getPlans 처럼 startAt 을 무시하고 nextPageCursor 로만 넘어가는 목록은 cursor 로 넘겨 175건을 full 로 받는다', async () => {
+  const all = Array.from({ length: 175 }, (_, i) => ({ planId: i + 1 }))
+  const queries: URLSearchParams[] = []
+  const h = harness([
+    route('GET', '/plans', req => {
+      const q = new URL(req.url).searchParams
+      queries.push(q)
+      if (queries.length > 10) throw new Error('infinite pagination loop')
+      // startAt 은 무시한다. cursor 가 없으면 첫 쪽
+      const from = Number(q.get('cursor') ?? 0)
+      const values = all.slice(from, from + 50)
+      const last = from + 50 >= all.length
+      return json(200, { values, total: all.length, isLast: last, ...(last ? {} : { nextPageCursor: String(from + 50) }) })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'PLANS-01', provider: 'atlassian', title: 'plans', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/plans?startAt=0&maxResults=50', auth: null, paginate: { kind: 'offset', pageSize: 50 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(run.calls[0].record_count, 175)
+  assert.equal(run.calls[0].completeness, 'full', `reasons=${run.calls[0].reasons}`)
+  assert.equal(queries.length, 4)
+  // cursor 를 넘기는 요청에는 startAt 을 붙이지 않는다
+  assert.ok(queries.slice(1).every(q => q.has('cursor') && !q.has('startAt')))
+})
+
+test('1-2. startAt 쪽 넘김(nextPageCursor 없음)은 그대로 startAt 을 늘린다', async () => {
+  const all = Array.from({ length: 120 }, (_, i) => ({ id: i }))
+  const h = harness([
+    route('GET', '/issues', req => {
+      const q = new URL(req.url).searchParams
+      const at = Number(q.get('startAt') ?? 0)
+      return json(200, { values: all.slice(at, at + 50), total: all.length, startAt: at })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'OFF-01', provider: 'atlassian', title: 'off', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/issues?startAt=0&maxResults=50', auth: null, paginate: { kind: 'offset', pageSize: 50 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(run.calls[0].record_count, 120)
+  assert.equal(run.calls[0].completeness, 'full')
+})
+
+test('1-3. 주소는 매번 다르지만 본문이 같은 쪽이 되풀이되면 2쪽째에서 partial(page_body_repeated)로 멈춘다', async () => {
+  let count = 0
+  const h = harness([
+    route('GET', '/loop', () => {
+      count++
+      if (count > 6) throw new Error('infinite pagination loop')
+      return json(200, { items: [{ id: 1 }, { id: 2 }], total: 1000, isLast: false })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'LOOP-01', provider: 'atlassian', title: 'loop', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/loop?startAt=0&maxResults=2', auth: null, paginate: { kind: 'offset', pageSize: 2 }, items: b => b.items })
+    },
+  }], {})
+  assert.equal(count, 2)
+  assert.equal(run.calls[0].completeness, 'partial')
+  assert.ok(run.calls[0].reasons.includes('page_body_repeated'), `reasons=${run.calls[0].reasons}`)
+})
+
+test('1-4. 비어 있는 쪽이 이어지는 것은 page_body_repeated 가 아니다', async () => {
+  const h = harness([
+    route('GET', '/empty', () => json(200, { items: [] })),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'EMPTY-01', provider: 'slack', title: 'empty', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/empty', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+    },
+  }], {})
+  assert.equal(run.calls[0].completeness, 'full')
+})
+
 test('2. 200 HTML 본문이면 html_response 오류로 실패하고, items 가 배열이 아니면 partial(items_not_array)로 0건 처리한다', async () => {
   const hHtml = harness([
     route('GET', '/html', () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '  <!DOCTYPE html><html><body>SSO Login</body></html>' })),

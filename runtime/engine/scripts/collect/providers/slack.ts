@@ -8,7 +8,7 @@
  * 메시지 본문은 지문·길이·링크 참조만 남는다 (sanitize.ts 의 text 규칙).
  */
 import { buildUrl, CallError, envPositiveInt, type CallApi, type CallDef, type Classifier } from '../lib/runner'
-import { bearerAuth } from '../lib/auth'
+import { bearerAuth, slackApiBase } from '../lib/auth'
 import type { Auth } from '../lib/http'
 import { missingCredential } from '../config'
 import { sha256Hex } from '../lib/sanitize'
@@ -17,7 +17,6 @@ import { runProbes, type ProbeTarget } from './probes'
 import { slackAuthTestMismatch, slackTeamInfoMismatch } from '../tenant'
 import { ensureSlackConfigToken, type SlackConfigTokenResult } from '../lib/slackConfigToken'
 
-const API = 'https://slack.com/api'
 const AUDIT = 'https://api.slack.com/audit/v1'
 /** 감사 로그 쪽당 건수. 200 이면 수백만 건에 요청이 너무 많다(API 상한 9999) */
 export const SLACK_AUDIT_PAGE = 1000
@@ -88,7 +87,7 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
     idpUsergroups: new Set<string>(s.idpUsergroupIds ?? []),
   }
 
-  const method = (m: string, query: Record<string, string | number | boolean | undefined> = {}) => buildUrl(`${API}/${m}`, query)
+  const method = (m: string, query: Record<string, string | number | boolean | undefined> = {}) => buildUrl(`${slackApiBase()}/${m}`, query)
   const list = (api: CallApi, kind: TokenKind, m: string, query: Record<string, string | number | boolean | undefined>, items: (b: any) => any[], params: Record<string, unknown> = {}, extra: object = {}) =>
     api.list({ ...extra, url: method(m, query), auth: auth(kind), classify: slackClassifier, paginate: { kind: 'slack' }, items, params: { method: m, ...params } })
   const get = (api: CallApi, kind: TokenKind, m: string, query: Record<string, string | number | boolean | undefined> = {}, params: Record<string, unknown> = {}) =>
