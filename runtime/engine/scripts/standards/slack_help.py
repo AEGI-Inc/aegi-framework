@@ -17,11 +17,11 @@ keys = {o["fixture_key"] for o in json.load(open(OBJ, encoding="utf-8"))}
 Q = lambda s: urllib.parse.quote(s, safe="")
 
 def load(prov, call):
-    out = []
+    """쪽마다 (요청 값, 응답)을 하나씩 내준다. 감사 로그는 수천 쪽(수 GB)이라 모두 쥐면 메모리가 모자란다(#192)"""
     for f in sorted(glob.glob(os.path.join(RAW, prov, f"{call}-*.json"))):
-        e = json.load(open(f, encoding="utf-8"))
-        out.append((e.get("request_params") or {}, e["payload"]))
-    return out
+        with open(f, encoding="utf-8") as fh:
+            e = json.load(fh)
+        yield e.get("request_params") or {}, e["payload"]
 
 def K(k): return {"key": k, "in_graph": k in keys}
 
