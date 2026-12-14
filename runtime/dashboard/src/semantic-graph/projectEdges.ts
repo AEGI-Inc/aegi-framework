@@ -187,6 +187,7 @@ export function projectEdges(
   }
 
   // At L1, L2, L3, bundle edges by (sourceNode, targetNode, kind)
+  // 관계와 연결은 하나씩 한 번만 훑으므로, 같은 것이 한 묶음에 두 번 들어오면 늘 바로 앞에 있다. 목록 전체를 다시 찾지 않고 마지막 것만 본다
   const bundleMap = new Map<string, {
     source: string
     target: string
@@ -243,7 +244,7 @@ export function projectEdges(
             bundleMap.set(policySrcBundleKey, pBundle)
           }
           pBundle.relationTypes.add('policy_assignment')
-          if (!pBundle.relationKeys.includes(rel.relationKey)) {
+          if (pBundle.relationKeys.at(-1) !== rel.relationKey) {
             pBundle.relationKeys.push(rel.relationKey)
           }
         }
@@ -265,7 +266,7 @@ export function projectEdges(
             bundleMap.set(policyTgtBundleKey, pBundle)
           }
           pBundle.relationTypes.add('policy_assignment')
-          if (!pBundle.relationKeys.includes(rel.relationKey)) {
+          if (pBundle.relationKeys.at(-1) !== rel.relationKey) {
             pBundle.relationKeys.push(rel.relationKey)
           }
         }
@@ -299,7 +300,7 @@ export function projectEdges(
           bundleMap.set(bundleKey, bundle)
         }
         bundle.relationTypes.add('identity_resolution')
-        if (!bundle.resolutionIds.includes(link.link_id)) {
+        if (bundle.resolutionIds.at(-1) !== link.link_id) {
           bundle.resolutionIds.push(link.link_id)
         }
       }

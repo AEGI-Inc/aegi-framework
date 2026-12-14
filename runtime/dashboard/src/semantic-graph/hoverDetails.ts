@@ -1,6 +1,7 @@
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
 import { explainEaRow } from '../findings/eaExplain'
+import { eaCountTouching, type EaIndex } from '../data/effectiveAccessStore'
 import { describeObject, providerProfile, SCOPE_KIND_MEANING, type ObjectFact } from './nodeInsight'
 import type { SemanticNode } from './types'
 
@@ -16,7 +17,8 @@ export interface HoverDetails {
 }
 type Graph = GraphStore | GraphStoreV2
 
-export function nodeHoverDetails(graph: Graph, node: SemanticNode, rows: EffectiveAccessRow[]): HoverDetails {
+/** eaIndex 가 null 이면 색인을 아직 못 받은 것이다. 건수 0 으로 보이지 않게 「불러오는 중」을 적는다 */
+export function nodeHoverDetails(graph: Graph, node: SemanticNode, eaIndex: EaIndex | null, eaError = false): HoverDetails {
   const single = node.level === 'object' || node.level === 'tenant'
   const object = single ? describeObject(graph, node.rawObject?.fixture_key ?? node.id) : null
   const summary = object?.summary ?? (node.level === 'ecosystem' ? providerProfile(node.provider)?.points.join(', ')
@@ -30,27 +32,33 @@ export function nodeHoverDetails(graph: Graph, node: SemanticNode, rows: Effecti
     { label: '탐지', value: node.findingCount, alert: node.findingCount > 0 },
   ]
   const facts = (object?.facts ?? []).slice(0, 3)
-  const members = new Set(node.memberObjectKeys)
-  const access = rows.filter(row => row.level !== 'denied' && (members.has(row.references.source) || members.has(row.references.target)))
-  if (access.length) {
-    const pending = access.filter(row => row.level === 'indeterminate').length
-    facts.push({ label: 'Effective Access 결과', value: `${access.length}건 (확인 ${access.length - pending}, 미확정 ${pending})` })
+  if (!eaIndex) {
+    facts.push({ label: 'Effective Access 결과', value: eaError ? '불러오지 못했습니다' : '불러오는 중' })
+  } else {
+    const { total, pending } = eaCountTouching(eaIndex, node.memberObjectKeys)
+    if (total) facts.push({ label: 'Effective Access 결과', value: `${total}건 (확인 ${total - pending}, 미확정 ${pending})` })
   }
   // SaaS와 표시 수준은 그래프의 묶음 칸과 표시 수준 막대가 이미 보여 주므로 툴팁에 다시 쓰지 않는다
   return { title: node.label, direction: '', summary, stats, facts, notes: [] }
 }
 
-export function accessHoverDetails(graph: Graph, rows: EffectiveAccessRow[], source: SemanticNode, target: SemanticNode): HoverDetails {
-  const pending = rows.filter(row => row.level === 'indeterminate').length
+/**
+ * 선 하나(같은 두 칸 사이의 결론 묶음)의 설명. 건수와 확정, 미확정 수는 색인으로 바로 보이고,
+ * 앞 3건의 내용은 받은 뒤에 채운다(first.loading 이면 「불러오는 중」, first.error 면 「불러오지 못했습니다」)
+ */
+export function accessHoverDetails(graph: Graph, access: { count: number; pending: number; first: { rows: EffectiveAccessRow[]; loading: boolean; error: boolean } }, source: SemanticNode, target: SemanticNode): HoverDetails {
+  const { count, pending, first } = access
   const internal = source.id === target.id
-  const notes = [{ kind: 'verdict', text: `확인 ${rows.length - pending}건, 미확정 ${pending}건` }]
-  for (const row of rows.slice(0, 3)) {
+  const notes = [{ kind: 'verdict', text: `확인 ${count - pending}건, 미확정 ${pending}건` }]
+  for (const row of first.rows) {
     const explanation = explainEaRow(graph, row)
     notes.push({ kind: row.id, text: `${explanation.source.name} → ${explanation.target.name}: ${explanation.question}${explanation.verdict ? ` (${explanation.verdict})` : ''}` })
   }
-  if (rows.length > 3) notes.push({ kind: 'more', text: `외 ${rows.length - 3}건` })
+  if (first.loading) notes.push({ kind: 'loading', text: '불러오는 중' })
+  if (first.error) notes.push({ kind: 'error', text: '불러오지 못했습니다' })
+  if (count > 3) notes.push({ kind: 'more', text: `외 ${count - 3}건` })
   return {
-    title: `Effective Access 결과 ${rows.length}건`,
+    title: `Effective Access 결과 ${count}건`,
     direction: internal ? `${source.label} 묶음 내부` : `${source.label} → ${target.label}`,
     summary: internal ? '그룹 안 서로 다른 항목 사이의 Effective Access 결과'
       : '저장된 권한과 연결로 계산한 Effective Access 결과, 실제 실행 여부는 증적으로 별도 확인',

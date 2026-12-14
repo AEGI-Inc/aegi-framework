@@ -4,7 +4,7 @@ import { threatRemediation } from './remediationTools'
 import { complianceItem, complianceRemediationPlan, customCriterion, guidelineCriterion } from './complianceTools'
 import { eventContext } from './eventContext'
 import { CHAT_ROUNDS, KG_STREAM_TYPE, LOG_TOOLS, parseKgCall, type KgHistory, type KgRound, type KgStreamEvent, type KgTask, type LogToolOutput } from './chatProtocol'
-import { executeKgTool, logToolExecution, mergeKgResults, SERVER_KG_TOOLS, usableExecution, type KgContext, type KgExecution } from './kgTools'
+import { emptyKgResult, executeKgTool, logToolExecution, mergeKgResults, SERVER_KG_TOOLS, usableExecution, type KgContext, type KgExecution } from './kgTools'
 import type { KgCall } from './chatProtocol'
 import { parseAssistantPlan, type AssistantPlan } from './plan'
 import type { AssistantResult } from './types'
@@ -12,6 +12,7 @@ import type { AssistantImage } from './images'
 import { EVENT_KG_TOOLS, executeEventTool, type EventReader } from './eventTools'
 import { hasGuide } from './workspace'
 import { settleAccess } from '../data/accessTableStore'
+import { eaMode } from '../data/effectiveAccessStore'
 
 export class ChatFailure extends Error {
   constructor(public code: string, public partial?: AssistantResult) { super(code) }
@@ -91,6 +92,11 @@ export async function runKgConversation(question: string, history: KgHistory[], 
     if (call.function.name === 'threat_remediation') return threatRemediation(context, call, index)
     if (call.function.name === 'event_context') return eventContext(context, call, index, signal, execute)
     const remote = options.remote && SERVER_KG_TOOLS.has(call.function.name) ? await executeRemoteTool(call, index, options.remote, signal, options.fetch) : null
+    // 나눠 받는 데이터는 브라우저에 유효 권한 행이 일부만 있다. 서버가 답하지 못했을 때 여기서 다시 세면 피해 범위가 실제보다 작게 나와 조회 실패로 알린다
+    if (!remote && call.function.name === 'credential_blast' && eaMode() === 'remote') {
+      const summary = '자격증명 피해 범위를 서버에서 조회하지 못했습니다. 피해가 없다는 뜻이 아니며 다시 조회해야 합니다.'
+      return { output: { summary, facts: [], truncated: false }, result: emptyKgResult(summary) }
+    }
     return remote ?? (EVENT_KG_TOOLS.has(call.function.name)
       ? executeEventTool(context, call, index, options.remote ? async () => ({ events: [], links: null, total: 0, available: false }) : options.events ?? (await import('./localEventReader')).readLocalEvents, signal)
       : await settleAccess(() => executeKgTool(context, call, index)))

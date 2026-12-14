@@ -1,6 +1,6 @@
 import type { GraphStoreV2 } from '../model/graph'
 import type { Provider } from '../model/object'
-import type { EffectiveAccessFile } from '../detection/v2/effectiveAccess/types'
+import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
 import { EA_LEVEL_LABEL, EA_RULE_LABEL, explainEaRow } from '../findings/eaExplain'
 import { providerName } from '../findings/providers'
 import { objectName, typeNoun } from '../utils/objectPhrase'
@@ -40,7 +40,11 @@ const INCOMING: Record<string, () => string> = {
   shared_with: () => '공유 대상',
 }
 
-export function personAccessRows(graph: GraphStoreV2, accountKeys: string[], effectiveAccess?: EffectiveAccessFile): PersonAccessRow[] {
+/**
+ * eaRows 는 이 계정들이 출발인 Effective Access 행이다. 나눠 받는 데이터는 행 전체가 없어, 부르는 쪽이 색인으로
+ * 그 계정이 출발인 행을 찾아 모두 받아 넘긴다(effectiveAccessStore 의 eaFromSources, loadEaRows)
+ */
+export function personAccessRows(graph: GraphStoreV2, accountKeys: string[], eaRows: readonly EffectiveAccessRow[] = []): PersonAccessRow[] {
   const accounts = new Set(accountKeys)
   const rows: PersonAccessRow[] = []
   const add = (accountKey: string, resourceKey: string, grant: string, via: string, basis: string) => {
@@ -74,7 +78,7 @@ export function personAccessRows(graph: GraphStoreV2, accountKeys: string[], eff
     }
   }
 
-  for (const row of effectiveAccess?.rows ?? []) {
+  for (const row of eaRows) {
     if (row.level === 'denied' || !accounts.has(row.references.source)) continue
     const explained = explainEaRow(graph, row)
     const middle = explained.chain.filter(step => !step.end).map(step => step.name)
