@@ -106,6 +106,11 @@ async function main(): Promise<void> {
   const resumeHours = rawResumeHours !== undefined && rawResumeHours.trim() !== '' && Number.isFinite(Number(rawResumeHours))
     ? Math.max(0, Number(rawResumeHours))
     : 72
+  // 오래 걸리는 호출(yieldable) 하나가 한 번에 쓰는 시간(분). 넘기면 시작하지 않은 호출을 먼저 돌린다. 0 또는 off 면 끈다
+  const rawSlice = (process.env.AEGI_COLLECT_CALL_SLICE_MINUTES ?? creds.get('AEGI_COLLECT_CALL_SLICE_MINUTES'))?.trim()
+  const callSliceMinutes = rawSlice === undefined || rawSlice === '' ? undefined
+    : rawSlice.toLowerCase() === 'off' ? 0
+      : Number.isFinite(Number(rawSlice)) ? Math.max(0, Number(rawSlice)) : undefined
 
   const runner = new Runner({
     store,
@@ -118,6 +123,7 @@ async function main(): Promise<void> {
     shouldStop: () => stopRequested,
     deadline: deadlineArg,
     timeLimitMinutes,
+    callSliceMinutes,
     log: line => console.log(line),
   })
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)

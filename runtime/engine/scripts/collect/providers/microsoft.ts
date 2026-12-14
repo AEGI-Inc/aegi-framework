@@ -145,6 +145,8 @@ export function microsoftCalls(ctx: ProviderContext): CallDef[] {
     title,
     credential: 'CRED-M365-01',
     unavailable: () => unavailable() ?? depends?.() ?? null,
+    // 사용자·드라이브마다 도는 맨 뒤 세 호출은 남이 읽는 상태를 채우지 않는다. 한 몫씩 돌아가며 받는다
+    ...(['M365-15', 'M365-29', 'M365-03'].includes(id) ? { yieldable: true } : {}),
     run,
   })
 

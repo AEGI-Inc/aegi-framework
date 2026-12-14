@@ -95,6 +95,19 @@ const PERM_FIELDS = 'nextPageToken,permissions(id,type,role,emailAddress,domain,
 const DRIVE_PERM_CONCURRENCY = 8
 /** 사용자·그룹마다 도는 조회를 한 번에 몇 개 보낼지. 요청 수는 그대로다. 한도 초과는 HTTP 층이 기다렸다 다시 보낸다 */
 export const GWS_FANOUT_CONCURRENCY = 4
+/**
+ * 실행기 차례(runner yieldable·after). GW-07(사용자마다 Drive 파일과 파일마다 권한)은 큰 tenant 에서 몇 시간이라
+ * 한 몫을 쓰면 쉬고 뒤 호출을 먼저 돌린다. GW-07 이 채우는 Form·Apps Script 목록을 읽는 호출은 GW-07 이 끝난 뒤에 돈다
+ */
+export const GWS_TURNS: Readonly<Record<string, Pick<CallDef, 'yieldable' | 'after'>>> = {
+  'GW-07': { yieldable: true },
+  'GW-08': { after: ['GW-07'] },
+  'GW-09': { after: ['GW-07'] },
+  'GW-11': { after: ['GW-07'] },
+  'GW-12': { after: ['GW-07'] },
+  'GW-13': { after: ['GW-07'] },
+  'GW-14': { after: ['GW-13'] },
+}
 
 async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
   if (items.length === 0) return
@@ -190,6 +203,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     title,
     credential: 'CRED-GW-01',
     unavailable: () => missingCredential(creds, 'CRED-GW-01') ?? depends?.() ?? null,
+    ...GWS_TURNS[id],
     run,
   })
 

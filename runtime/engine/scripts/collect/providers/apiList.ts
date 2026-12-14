@@ -305,6 +305,8 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
       title: `${entry.operation_id.split(':').slice(2).join(':')} (수집 API 목록)`,
       credential: spec.credential,
       unavailable,
+      // 수집 API 목록 호출은 손코드 상태를 채우지 않고, 자식은 fanoutFrom 으로 기다린다. 오래 걸리면 한 몫씩 돌아가며 받는다
+      yieldable: true,
       ...(fanout ? { fanoutFrom: fanout.from.call, fanoutReads: page => fanoutReadsPage(page, fanout.from) } : {}),
       async run(api) {
         seen = { ok: 0, auth: 0, gate: 0 }
