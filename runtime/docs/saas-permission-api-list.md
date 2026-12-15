@@ -69,6 +69,7 @@
 | :--- | :--- | :--- |
 | `GH-01` | `/orgs/{org}` | Organization |
 | `GH-03` | `/users/{login}` | 사용자 보강 |
+| `GH-12` | `POST /graphql` | Pull Request 병합 여부·병합자, 리뷰 |
 | `GH-14` | `/apps/{slug}` | App 설치 |
 | `GH-19` | `/enterprises/{enterprise}/audit-log` | 엔터프라이즈 감사 로그 |
 | `GH-20` | `POST /graphql` | 엔터프라이즈 SAML 외부 신원 |

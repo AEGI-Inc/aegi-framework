@@ -21,7 +21,7 @@ export interface CollectorConfig {
     repos?: string[]
     /** 커밋 상세(GH-11)를 받을 최대 커밋 수 (저장소마다) */
     maxCommitDetails?: number
-    /** GH-12 저장소당 상세·리뷰·타임라인을 받을 PR 수 상한. 없으면 maxCommitDetails */
+    /** GH-12 저장소당 타임라인을 받을 PR 수 상한 (상세·리뷰는 GraphQL 로 기간 안 PR 전부). 없으면 maxCommitDetails */
     maxPullDetails?: number
   }
   okta: {
