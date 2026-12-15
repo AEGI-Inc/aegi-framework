@@ -50,6 +50,9 @@ const TOKEN: Record<TokenKind, { cred: 'CRED-SL-01' | 'CRED-SL-02' | 'CRED-SL-03
   CFG: { cred: 'CRED-SL-03', env: 'SLACK_CONFIG_TOKEN' },
 }
 
+/** SL-05 에서 봇이 없어 못 읽은 채널 id 를 기록에 남기는 수 */
+const BOT_NOT_MEMBER_SHOWN = 20
+
 /** app_ids 한 번에 넣는 앱 수 (2026-11-19 실측: 20개까지 확인) */
 const APP_IDS_PER_REQUEST = 20
 
@@ -154,7 +157,13 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       const readable = new Set([...state.channels.values()].filter(c => c.is_member !== false).map(c => c.id))
       for (const id of s.extraChannels ?? []) readable.add(id)
       const unreadable = [...state.channels.keys()].filter(id => !readable.has(id)).sort()
-      if (unreadable.length) api.partial(`bot_not_member:${unreadable.join(',')}`)
+      // 사유는 채널 수만 짧게 둔다. 채널 id 를 모두 이어 붙이면 큰 워크스페이스에서 수천 개라 화면·로그에서 원인이 안 보인다(#192).
+      // 어느 채널인지는 기록(notes)에 앞 몇 개만 남긴다
+      if (unreadable.length) {
+        api.partial(`bot_not_member:channels=${unreadable.length}/${state.channels.size}`)
+        const shown = unreadable.slice(0, BOT_NOT_MEMBER_SHOWN)
+        api.note(`bot_not_member_channels:${shown.join(',')}${unreadable.length > shown.length ? ` 외 ${unreadable.length - shown.length}개` : ''}`)
+      }
       for (const channel of [...readable].sort()) {
         const messages = await list(api, 'BOT', 'conversations.history', { channel, oldest: oldest(), limit: 200 }, b => b?.messages ?? [], { channel })
         for (const m of messages) {
