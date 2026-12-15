@@ -358,7 +358,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 | `GCP-05` | `https://agentidentity.googleapis.com/v1/{parent}/authProviders`<br>`https://agentidentity.googleapis.com/v1/{parent}/authorizations`<br>`https://agentidentity.googleapis.com/v1/{parent}/locations` | Agent Identity |
 | `GCP-06` | `https://{region}-aiplatform.googleapis.com/v1/{parent}/memories`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/reasoningEngines`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/revisions`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironmentSnapshots`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironmentTemplates`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironments`<br>`https://{region}-aiplatform.googleapis.com/v1/{parent}/sessions` | Agent Platform reasoningEngines |
 | `GCP-07` | `POST https://logging.googleapis.com/v2/entries:list` | Gemini Enterprise 감사 로그 |
-| `GCP-08` | `https://cloudasset.googleapis.com/v1/{scope}/effectiveIamPolicies:batchGet` | 프로젝트·조직 IAM 명단 |
+| `GCP-08` | `https://cloudasset.googleapis.com/v1/{scope}/effectiveIamPolicies:batchGet`<br>`https://iam.googleapis.com/v1/{name} (roles)` | 프로젝트·조직 IAM 명단(필요 시 추가 발견 역할 정의 보완) |
 
 ## 1Password
 

@@ -235,6 +235,8 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     projectsDone: false,
     organizations: new Set<string>(),
     roles: new Set<string>(),
+    fetchedRoles: new Set<string>(),
+    gcp02RolesDone: false,
     reasoningEngines: new Set<string>(),
   }
   const rules = (extra: string[] = []) => ({ dropKeys: [...GCP_DROP_KEYS, ...extra] })
@@ -242,6 +244,12 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     return applyFanoutLimit(api, list, GCP_FANOUT_LIMIT ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
   }
   const noteRoles = (bindings: any[] | undefined) => { for (const b of bindings ?? []) if (typeof b?.role === 'string') state.roles.add(b.role) }
+  const fetchMissingRoles = async (api: CallApi) => {
+    for (const role of limited(api, 'roles', [...state.roles].filter(r => !state.fetchedRoles.has(r)).sort())) {
+      await one(api, IAM, role, 'roles', { transform: b => ({ roles: [b] }) })
+      state.fetchedRoles.add(role)
+    }
+  }
 
   /** parent 아래 목록 하나. 403·API 오류는 그 목록만 partial 로 남긴다 */
   const sub = async (api: CallApi, base: string, parent: string, s: Sub): Promise<any[]> =>
@@ -462,7 +470,7 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     }),
 
     // 프로젝트·조직 IAM 명단(Cloud Asset effectiveIamPolicies). 프로젝트 수가 많으면 오래 걸리므로 GCP-01 에서 분리하고 yieldable 로 둔다.
-    // GCP-02 앞에 두어 정상 실행에서는 모은 역할 정의를 GCP-02 가 받고, 한 몫을 넘겨 쉬면 GCP-02·07 이 먼저 끝난 뒤 이어 받는다.
+    // GCP-02 앞에 두어 정상 실행에서는 모은 역할 정의를 GCP-02 가 받고, 한 몫을 넘겨 쉬어 GCP-02 가 먼저 끝났다면 이어 받은 뒤 남은 역할 정의를 마저 받는다.
     call('GCP-08', '프로젝트·조직 IAM 명단', async api => {
       for (const project of state.projects) {
         const org = project.org ?? null
@@ -485,20 +493,17 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
         if (!effective) api.partial(`effective_iam:missing:${project.projectId}`)
         noteRoles(effective?.bindings)
       }
+      if (state.gcp02RolesDone) await fetchMissingRoles(api)
     }),
 
     // IAM 은 마지막에 돈다. 앞 호출의 IAM 명단에 나온 역할만 골라 받기 위해서다(사전 정의 역할 전체는 받지 않는다)
     call('GCP-02', 'IAM: 역할, 서비스 계정, 풀, OAuth 클라이언트', async api => {
       // 사전 정의 역할은 프로젝트와 무관하다. 프로젝트가 여럿이어도 한 번만 받는다
-      const have = new Set<string>()
       for (const project of state.projects) {
         const p = `projects/${project.projectId}`
         const custom = await sub(api, IAM, p, { kind: 'roles', path: 'roles', items: 'roles', query: { view: 'FULL' } })
-        for (const r of custom) if (typeof r?.name === 'string') have.add(r.name)
-        for (const role of limited(api, 'roles', [...state.roles].filter(r => !have.has(r)).sort())) {
-          await one(api, IAM, role, 'roles', { transform: b => ({ roles: [b] }) })
-          have.add(role)
-        }
+        for (const r of custom) if (typeof r?.name === 'string') state.fetchedRoles.add(r.name)
+        await fetchMissingRoles(api)
         for (const sa of limited(api, 'service_accounts', await sub(api, IAM, p, { kind: 'service_accounts', path: 'serviceAccounts', items: 'accounts' }))) {
           // 사용자 관리 키의 메타데이터만. 키 자료는 저장 전에 버린다
           await sub(api, IAM, sa.name, { kind: 'service_account_keys', path: 'keys', items: 'keys', query: { keyTypes: 'USER_MANAGED' } })
@@ -510,6 +515,7 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
           await sub(api, IAM, pool.name, { kind: 'workload_identity_pool_providers', path: 'providers', items: 'workloadIdentityPoolProviders' })
         }
       }
+      state.gcp02RolesDone = true
       // Workforce 풀은 조직 아래에 있다
       for (const org of [...state.organizations].sort()) {
         for (const pool of limited(api, 'workforce_pools', await sub(api, IAM, 'locations/global', { kind: 'workforce_pools', path: 'workforcePools', items: 'workforcePools', query: { parent: org } }))) {

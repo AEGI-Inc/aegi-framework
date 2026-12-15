@@ -35,6 +35,7 @@ function makeFakeGcpTransport(opts: {
   projects: string[]
   iamMinutesPerCall: number
   otherMinutesPerCall?: number
+  roleForProject?: (projectId: string) => string
 }) {
   let nowMs = Date.UTC(2026, 8, 27, 0, 0, 0)
   const requests: string[] = []
@@ -51,12 +52,14 @@ function makeFakeGcpTransport(opts: {
     if (u.pathname.includes('effectiveIamPolicies:batchGet')) {
       nowMs += opts.iamMinutesPerCall * 60_000
       const names = u.searchParams.get('names') ?? ''
+      const m = /projects\/([^/]+)$/.exec(names)
+      const role = opts.roleForProject && m ? opts.roleForProject(m[1]) : 'roles/viewer'
       return json(200, {
         policyResults: [{
           fullResourceName: names,
           policies: [{
             attachedResource: '//cloudresourcemanager.googleapis.com/organizations/999000111',
-            policy: { bindings: [{ role: 'roles/viewer', members: ['user:member@example.test'] }] },
+            policy: { bindings: [{ role, members: ['user:member@example.test'] }] },
           }],
         }],
       })
@@ -82,7 +85,7 @@ function makeFakeGcpTransport(opts: {
     }
     if (u.hostname === 'discoveryengine.googleapis.com') {
       if (u.pathname.endsWith('/engines')) {
-        return json(200, { engines: [{ name: `${u.pathname.replace(/^\/v1alpha\//, '')}/app-1` }] })
+        return json(200, { engines: [{ name: `${u.pathname.replace(/^\/v1alpha\//, '')}/app-1`, displayName: 'App 1' }] })
       }
       if (u.pathname.endsWith(':getIamPolicy')) {
         return json(200, { bindings: [{ role: 'roles/discoveryengine.admin', members: ['user:admin@example.test'] }] })
@@ -165,6 +168,61 @@ test('#201 정상 실행에서 GCP-08 이 모은 역할 정의를 GCP-02 가 함
   assert.ok(fake.roleGets.includes('roles/viewer'), `expected roles/viewer from GCP-08, got ${fake.roleGets.join(',')}`)
   assert.ok(fake.roleGets.includes('roles/discoveryengine.admin'), `expected roles/discoveryengine.admin from GCP-03, got ${fake.roleGets.join(',')}`)
   assert.equal(fake.folderGets.length, 1, `shared folder should be fetched once, got ${fake.folderGets.length}`)
+})
+
+test('#201 GCP-08 이 15분 몫으로 쉬었다가 뒤이어 끝나도 새로 발견한 역할 정의를 모두 수집·정규화한다', async () => {
+  const projects = Array.from({ length: 10 }, (_, i) => `proj-${i + 1}`)
+  const fake = makeFakeGcpTransport({
+    projects,
+    iamMinutesPerCall: 5,
+    roleForProject: p => `roles/viewer${p.replace('proj-', '')}`,
+  })
+  const calls = gcpCalls({
+    config: { since: PERIOD.since, gcp: { projects, discoveryLocations: ['global'], regions: ['us-central1'] } },
+    creds: makeGcpCreds(),
+    transport: fake.transport,
+  })
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-gcp-yield-roles-'))
+  try {
+    const rawRoot = path.join(tmp, 'raw')
+    const deadline = fake.at() + 600 * 60_000
+    const run = await new Runner({
+      store: new CollectStore(rawRoot, 'run-gcp-yield-roles'),
+      http: new HttpLayer({ transport: fake.transport, retryDelayMs: 0 }),
+      period: PERIOD,
+      now: fake.now,
+      deadline,
+      timeLimitMinutes: 600,
+      callSliceMinutes: 15,
+    }).runAll(calls, {})
+
+    assert.equal(run.ended, 'complete')
+    const byId = new Map(run.calls.map(c => [c.call_id, c]))
+    for (const id of ['GCP-01', 'GCP-02', 'GCP-03', 'GCP-04', 'GCP-05', 'GCP-06', 'GCP-07', 'GCP-08']) {
+      assert.equal(byId.get(id)!.completeness, 'full', `${id}: ${byId.get(id)!.reasons.join(',')}`)
+    }
+    assert.ok(byId.get('GCP-08')!.notes.some(n => n.startsWith('call_slice_yielded:')), 'GCP-08 should have yielded mid-way')
+
+    const expectedRoles = Array.from({ length: 10 }, (_, i) => `roles/viewer${i + 1}`)
+    for (const r of expectedRoles) {
+      assert.ok(fake.roleGets.includes(r), `missing role definition ${r}; got: ${fake.roleGets.join(', ')}`)
+    }
+    assert.equal(new Set(fake.roleGets).size, fake.roleGets.length, `duplicate role fetches: ${fake.roleGets.join(', ')}`)
+
+    const res = await normalizeProfiles(parseOptions(['--raw', rawRoot, '--run', 'run-gcp-yield-roles', '--out', path.join(tmp, 'out'), '--model', IM_MODEL_DIR]))
+    assert.equal(res.verification.status, 'passed', JSON.stringify(res.verification.checks.filter((c: { ok: boolean }) => !c.ok)))
+    const normalizedRoleIds = new Set(
+      res.files.objects
+        .filter((o: any) => o.canonical.object_type === 'Role')
+        .map((o: any) => o.canonical.properties.role_name),
+    )
+    for (const r of expectedRoles) {
+      assert.ok(normalizedRoleIds.has(r), `missing normalized Role ${r}; got: ${[...normalizedRoleIds].join(', ')}`)
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 function writeGcpRun(root: string, runId: string, split: boolean): void {

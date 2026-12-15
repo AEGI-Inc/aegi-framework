@@ -507,7 +507,7 @@
 | `GCP-05` | Agent Identity | GET `https://agentidentity.googleapis.com/v1/{parent}/authProviders`<br>GET `https://agentidentity.googleapis.com/v1/{parent}/authorizations`<br>GET `https://agentidentity.googleapis.com/v1/{parent}/locations` |
 | `GCP-06` | Agent Platform reasoningEngines | GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/memories`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/reasoningEngines`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/revisions`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironmentSnapshots`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironmentTemplates`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/sandboxEnvironments`<br>GET `https://{region}-aiplatform.googleapis.com/v1/{parent}/sessions` |
 | `GCP-07` | Gemini Enterprise 감사 로그 (Cloud Logging) | POST `https://logging.googleapis.com/v2/entries:list` |
-| `GCP-08` | 프로젝트·조직 IAM 명단 | GET `https://cloudasset.googleapis.com/v1/{scope}/effectiveIamPolicies:batchGet` |
+| `GCP-08` | 프로젝트·조직 IAM 명단 | GET `https://cloudasset.googleapis.com/v1/{scope}/effectiveIamPolicies:batchGet`<br>GET `https://iam.googleapis.com/v1/{name}` (roles, `GCP-02` 가 먼저 끝난 경우 추가 발견 역할 보완) |
 
 ---
 
