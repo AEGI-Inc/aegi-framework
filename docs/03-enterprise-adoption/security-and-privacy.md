@@ -38,3 +38,32 @@ npm run check:safety
 - 개발자 로컬 PC 절대경로(사용자 홈 디렉터리 경로) 미포함 여부
 - 실제 토큰·키 패턴(GitHub PAT, Slack Token, AWS Key, Anthropic Key, Google API/OAuth Key, 1Password 토큰, PEM Private Key) 미포함 여부
 - 내부 시험 도메인·계정, 팀 운영 주소, 개인 이메일, Google Drive/Docs 공유 링크 미포함 여부
+
+## 5. 도입 종료와 PC 회수
+
+수집 원본은 실행마다 쌓이고 자동으로 지우지 않는다. 같은 원본이 합치기와 게시 단계에서 여러 벌 복사된다. 도입을 끝내거나 PC 를 돌려받을 때는 아래를 지운다.
+
+**데이터 폴더** (`runtime/data/`, `AEGI_DATA_DIR` 로 바꿨다면 그 폴더)
+
+| 경로 | 담긴 것 |
+| --- | --- |
+| `collected/raw/<run id>/`, `collected/runs/<run id>.json` | 수집 원본과 실행 기록. 실행 기록에는 요청 주소와 오류 본문이 남는다 |
+| `merged-session/`, `merged/`, `merged-import/` | 게시하려고 합친 원본 사본 |
+| `datasets/<run id>/` | 정규화 결과 |
+| `standards/<run id>/` | 기준별 판정 결과 |
+| `aegi.sqlite` | 게시한 스냅샷, 판정, 예외와 조치 상태 |
+| `setup-output/secrets/` | 화면에서 만든 GitHub App 개인키 |
+| `tls/` | 로컬 HTTPS 인증서와 키 |
+| `jobs/`, `jobs-check/`, `estimate/`, `collector.config.json`, `collect.lock`, `publish-failures.json` | 작업 상태와 설정 |
+
+`aegi reset --yes` 가 이 폴더를 통째로 지운다. `AEGI_DATA_DIR` 를 썼다면 같은 값을 준 채로 실행한다. 서버와 수집은 먼저 끈다.
+
+**데이터 폴더 밖** (`reset` 이 지우지 않는다)
+- `runtime/.env`(`AEGI_ENV_FILE` 로 바꿨다면 그 파일): SaaS 토큰·키, AI 키, Splunk 토큰이 평문으로 들어 있다.
+- `.env` 의 `*_KEY_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE` 이 가리키는 키 파일
+- `runtime/setup-output/secrets/`: 옛 판이 GitHub App 개인키를 둔 곳. 있으면 지운다.
+- `aegi import --raw` 로 가져온 수집 폴더. 다른 PC 에서 옮겨 온 원본이다.
+- OS 임시 폴더의 `aegi-activities-*`: 감사 로그를 정규화할 때 쓰고 지운다. 중간에 멈췄으면 남는다.
+- 브라우저 저장소: 대시보드가 화면 설정과 수집 자격증명 대장(비밀값 없음)을 localStorage 에 둔다. 브라우저에서 이 사이트 데이터를 지운다.
+
+SaaS 쪽에서 만든 수집용 앱·토큰·서비스 계정은 PC 를 지워도 남는다. 각 SaaS 관리 화면에서 회수한다([saas-adapter-scopes.md](../../runtime/docs/saas-adapter-scopes.md)에 SaaS 별 자격증명이 있다).
