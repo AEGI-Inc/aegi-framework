@@ -33,7 +33,32 @@ export function failedDetectors(value: unknown): string[] {
   return (value as { failed_detectors: unknown[] }).failed_detectors.filter((d): d is string => typeof d === 'string' && d.length > 0)
 }
 
-export type PreparedStandards = { state: 'prepared'; value: unknown; failed: string[] } | Extract<StandardsResult, { state: 'skipped' }>
+/** causes 는 실패한 판정기마다 run_all 이 찍은 마지막 오류 줄(예: MemoryError). 로그에 원인을 같이 적으려고 둔다 */
+export type PreparedStandards = { state: 'prepared'; value: unknown; failed: string[]; causes?: Record<string, string> } | Extract<StandardsResult, { state: 'skipped' }>
+
+/**
+ * run_all.py 출력에서 실패한 판정기마다 마지막 오류 줄(예: MemoryError)을 찾는다.
+ * run_all 은 `<판정기> FAIL` 다음 줄부터 그 판정기 stderr 끝부분을 찍는다. 다음 판정기 상태 줄 앞까지가 그 판정기 몫이다
+ */
+export function failureCauses(stdout: string, failed: string[]): Record<string, string> {
+  const lines = stdout.split(/\r?\n/)
+  // `\b` 는 u 플래그를 줘도 한글 뒤에서 맞지 않는다(낱말 글자가 ASCII 뿐). 「해당 없음」 줄도 결과 줄로 알아보게 공백이나 줄 끝으로 끊는다
+  const status = /^(\S+)\s+(ok|FAIL|해당 없음)(?=\s|$)/
+  const causes: Record<string, string> = {}
+  for (let i = 0; i < lines.length; i++) {
+    const m = status.exec(lines[i]!.trim())
+    if (!m || m[2] !== 'FAIL' || !failed.includes(m[1]!)) continue
+    let last = ''
+    for (let j = i + 1; j < lines.length && !status.test(lines[j]!.trim()); j++) if (lines[j]!.trim()) last = lines[j]!.trim()
+    if (last) causes[m[1]!] = last.length > 160 ? `${last.slice(0, 160)}…` : last
+  }
+  return causes
+}
+
+/** 「기준별 판정 일부 실패」 로그 줄. 원인 줄이 없으면 어느 판정기가 왜 실패했는지 로그만으로는 알 수 없다(#192 slack_help) */
+export function describeFailedDetectors(failed: string[], causes?: Record<string, string>): string {
+  return `기준별 판정 일부 실패: ${failed.map(d => (causes?.[d] ? `${d} (${causes[d]})` : d)).join(', ')}`
+}
 
 /** 판정 파일을 준비하고 이력과 current 는 건드리지 않는다. */
 export function prepareStandards(rawDir: string, runId: string, datasetDir: string, options?: JudgeStandardsOptions): PreparedStandards {
@@ -56,16 +81,17 @@ export function prepareStandards(rawDir: string, runId: string, datasetDir: stri
     return { state: 'skipped', reason: `판정기 실패${failed.length ? ` (${failed.join(', ')})` : ''}` }
   }
   const value = JSON.parse(fs.readFileSync(file, 'utf8'))
-  return { state: 'prepared', value, failed: failedDetectors(value) }
+  const failed = failedDetectors(value)
+  return { state: 'prepared', value, failed, causes: failureCauses(typeof r.stdout === 'string' ? r.stdout : '', failed) }
 }
 
 /** 독립 실행으로 기준별 판정 이력만 게시한다. */
 export async function judgeStandards(local: LocalDb, rawDir: string, runId: string, datasetDir: string, snapshotId: string | null, log: (line: string) => void, options?: JudgeStandardsOptions): Promise<StandardsResult> {
   const prepared = prepareStandards(rawDir, runId, datasetDir, options)
   if (prepared.state === 'skipped') return prepared
-  const { value, failed } = prepared
+  const { value, failed, causes } = prepared
   const published = await publishAssessment(local.exec, value, snapshotId)
-  if (failed.length) log(`기준별 판정 일부 실패: ${failed.join(', ')}`)
+  if (failed.length) log(describeFailedDetectors(failed, causes))
   log(`기준별 판정: 기준 ${published.standards}, finding ${published.findings}`)
   return { state: 'published', id: published.id, standards: published.standards, findings: published.findings }
 }
