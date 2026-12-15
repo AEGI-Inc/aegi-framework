@@ -1334,3 +1334,68 @@ test('GW-07: files.list 에 inline permissions 가 오면 permissions.list 를 �
   // my-inline-1 은 inline 으로 충분하므로 호출하지 않고, my-truncated-1 과 sd-1 만 정확히 1번씩 호출한다
   assert.deepEqual(permFileIds, ['my-truncated-1', 'sd-1'])
 })
+
+test('GW-07: 같은 파일이 20명의 files.list 에 반복되면 inline permissions 는 최초 1쪽에만 저장되고 나머지 19쪽에서는 제거된다 (#218)', async () => {
+  const seenUrls: string[] = []
+  const users = Array.from({ length: 20 }, (_, i) => `user${String(i + 1).padStart(2, '0')}@example.test`)
+  const fivePerms = [
+    { id: 'p-1', type: 'user', role: 'owner', emailAddress: 'user01@example.test' },
+    { id: 'p-2', type: 'user', role: 'writer', emailAddress: 'user02@example.test' },
+    { id: 'p-3', type: 'group', role: 'reader', emailAddress: 'eng@example.test' },
+    { id: 'p-4', type: 'anyone', role: 'reader', allowFileDiscovery: false },
+    { id: 'p-5', type: 'user', role: 'commenter', emailAddress: 'guest@partner.test' },
+  ]
+  const saKey = JSON.stringify({
+    client_email: 'sa@example.test',
+    private_key: crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  })
+  const transport: Transport = async req => {
+    seenUrls.push(req.url)
+    const u = new URL(req.url)
+    if (req.method === 'POST' && u.pathname === '/token') {
+      return json(200, { access_token: 'tok', expires_in: 3600 })
+    }
+    if (u.pathname === '/drive/v3/files') {
+      return json(200, {
+        files: [
+          {
+            id: 'shared-doc-1',
+            name: 'Shared Handbook',
+            mimeType: 'application/vnd.google-apps.document',
+            owners: [{ emailAddress: 'user01@example.test', permissionId: 'p-1' }],
+            permissionIds: fivePerms.map(p => p.id),
+            permissions: fivePerms,
+          },
+        ],
+      })
+    }
+    return json(404, {})
+  }
+  const store = new CollectStore(null, 'run-gw07-dedup')
+  const config: CollectorConfig = { ...CONFIG, gws: { ...CONFIG.gws, driveUsers: users } }
+  const ctx: ProviderContext = { config, creds: new Credentials({ GWS_COLLECTOR_SA_KEY: saKey }, '/'), transport }
+  const runner = new Runner({
+    store,
+    http: new HttpLayer({ transport, retryDelayMs: 0 }),
+    period: { since: config.since, until: '2026-09-27T00:00:00.000Z' },
+    now: () => new Date('2026-09-27T00:00:00Z'),
+  })
+  const run = await runner.runAll(gwsCalls(ctx).filter(c => c.id === 'GW-07'), {})
+  const gw07 = run.calls.find(c => c.call_id === 'GW-07')!
+  assert.equal(gw07.completeness, 'full', gw07.reasons.join('; '))
+  assert.equal(seenUrls.filter(u => /\/drive\/v3\/files\/[^/]+\/permissions/.test(u)).length, 0)
+
+  const gw07Pages = rawFiles(store).filter(e => e.call_id === 'GW-07')
+  assert.equal(gw07Pages.length, 20)
+  const pagesWithPerms = gw07Pages.filter(e => {
+    const f = ((e.payload as any)?.files ?? []).find((x: any) => x.id === 'shared-doc-1')
+    return Array.isArray(f?.permissions)
+  })
+  const pagesWithPermIds = gw07Pages.filter(e => {
+    const f = ((e.payload as any)?.files ?? []).find((x: any) => x.id === 'shared-doc-1')
+    return Array.isArray(f?.permissionIds)
+  })
+  assert.equal(pagesWithPerms.length, 1, 'permissions 는 20쪽 중 최초 1쪽에만 남아야 한다')
+  assert.equal(pagesWithPermIds.length, 1, 'permissionIds 도 20쪽 중 최초 1쪽에만 남아야 한다')
+  assert.equal((pagesWithPerms[0].payload as any).files[0].permissions.length, 5)
+})

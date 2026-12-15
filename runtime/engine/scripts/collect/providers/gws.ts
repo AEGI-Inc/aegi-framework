@@ -256,16 +256,34 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     // 디렉터리의 활성 사용자 전부(설정에 driveUsers 가 있으면 그것). Form 과 독립 Apps Script 를 여기서 찾는다
     call('GW-07', 'Drive 파일·권한 (모든 사용자)', async api => {
       const fetchedPerms = new Set<string>()
+      // 여러 사용자에게 같은 공유 파일이 반복될 때, 완전한 권한을 이미 저장한 파일은
+      // 뒤쪽 사용자의 files.list 원본에서 inline permissions·permissionIds 를 덜어 중복 저장·정규화 부풀림을 막는다.
+      const dedupInlinePermissions = (body: any) => {
+        if (!Array.isArray(body?.files)) return body
+        return {
+          ...body,
+          files: body.files.map((f: any) => {
+            const id = f?.id
+            if (!id) return f
+            if (fetchedPerms.has(id)) {
+              if (!('permissions' in f) && !('permissionIds' in f)) return f
+              const { permissions: _permissions, permissionIds: _permissionIds, ...rest } = f
+              return rest
+            }
+            if (hasCompleteInlinePermissions(f)) fetchedPerms.add(id)
+            return f
+          }),
+        }
+      }
       for (const user of g.driveUsers?.length ? g.driveUsers : activeUsers()) {
         const auth = as(user, GWS_COLLECT_SCOPES.drive)
         // 한 사용자의 403(Drive 꺼짐, 권한)이나 가장 실패는 그 사용자만 빼고 다음 사용자를 받는다
-        const files = await api.optional(`drive:${user}`, () => list(api, auth, buildUrl('https://www.googleapis.com/drive/v3/files', { corpora: 'user', pageSize: 1000, q: 'trashed = false', fields: FILE_FIELDS, supportsAllDrives: true, includeItemsFromAllDrives: true }), b => b?.files ?? [], { user }))
+        const files = await api.optional(`drive:${user}`, () => list(api, auth, buildUrl('https://www.googleapis.com/drive/v3/files', { corpora: 'user', pageSize: 1000, q: 'trashed = false', fields: FILE_FIELDS, supportsAllDrives: true, includeItemsFromAllDrives: true }), b => b?.files ?? [], { user }, { transform: dedupInlinePermissions }))
         if (!files) continue
         for (const f of files) {
           const owner = (f.owners ?? [])[0]?.emailAddress ?? user
           if (f.mimeType === 'application/vnd.google-apps.form' && !state.forms.has(f.id)) state.forms.set(f.id, owner)
           if (f.mimeType === 'application/vnd.google-apps.script' && !state.scripts.has(f.id)) state.scripts.set(f.id, owner)
-          if (f?.id && hasCompleteInlinePermissions(f)) fetchedPerms.add(f.id)
         }
         // files.list 에서 권한이 함께 오면 별도 permissions.list 를 부르지 않는다.
         // 공유 드라이브 항목처럼 permissions 가 빠지거나 잘린 파일만 소유자·공유 드라이브 기준으로 보완한다.

@@ -6,7 +6,7 @@ STD = "Google Workspace Security health page"
 SLUG = "gws_security_health"
 import std_paths as P
 import json, sys, glob, os, datetime, urllib.parse
-from gws_common import Run, dur
+from gws_common import Run, dur, load_drive_files_and_perms
 
 RAW, UNIQ, DS, OUT = P.RAW, P.UNIQ, P.DS, P.out(SLUG)
 ITEMS = P.ITEMS
@@ -102,14 +102,7 @@ for pg in R.payloads("GW-02"):
         org_domains.add(d["domainName"].lower())
         for a in d.get("domainAliases", []): org_domains.add(a["domainAliasName"].lower())
 
-files = {}
-perms = {}
-for p in sorted(glob.glob(os.path.join(R.gw, "GW-07-*.json"))):
-    e = json.load(open(p, encoding="utf-8")); pl = e["payload"] or {}
-    for f in pl.get("files", []):
-        files[f["id"]] = f
-        if isinstance(f.get("permissions"), list): perms.setdefault(f["id"], f["permissions"])
-    if "permissions" in pl: perms[e["request_params"]["file"]] = pl["permissions"]
+files, perms = load_drive_files_and_perms(R.gw)
 
 
 def perm_class(p):
