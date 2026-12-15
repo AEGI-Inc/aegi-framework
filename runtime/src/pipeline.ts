@@ -532,6 +532,7 @@ export async function collectAndPublish(
   const sessionRuns: RunRecord[] = []
   const completedConfigProviders = new Set<string>()
   const failedPublishProviders = new Map<string, string>()
+  const fullyExcludedProviders = new Set<string>()
   const failedLogPublishProviders = new Map<string, string>()
   const timeLimitedProviders: TimeLimitedProvider[] = []
   const failedLogCalls = new Set<string>()
@@ -546,9 +547,16 @@ export async function collectAndPublish(
   // 게시에 성공한 적이 있는 실행. 원인 후보에서 뺀다
   const publishedRuns = new Set(readPublishedRuns().map(r => publishedRunKey(r.run_id, r.provider)))
   const hasPublishedRun = (provider: string): boolean => {
+    if (fullyExcludedProviders.has(provider)) return false
     const suffix = `\0${provider}`
+    const all = readRuns()
     for (const k of publishedRuns) {
-      if (k.endsWith(suffix)) return true
+      if (!k.endsWith(suffix)) continue
+      const runId = k.slice(0, -suffix.length)
+      const r = all.find(run => run.run_id === runId)
+      if (!r) continue
+      const pCalls = r.calls.filter(c => c.provider === provider && (c.completeness === 'full' || c.completeness === 'partial'))
+      if (pCalls.some(c => !blockedRunCalls.has(failedRunCallKey(runId, provider, c.call_id)))) return true
     }
     return false
   }
@@ -580,6 +588,7 @@ export async function collectAndPublish(
       path.join(DATA_DIR, 'merged'),
       sessionMerged.root,
       {
+        excludeProviders: fullyExcludedProviders.size ? fullyExcludedProviders : undefined,
         onlyPublishedProviders: failedPublishProviders.size ? new Set(failedPublishProviders.keys()) : undefined,
         publishedRuns,
         excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
@@ -784,10 +793,6 @@ export async function collectAndPublish(
    * 함께 합쳤던 그 SaaS 의 이전 실행과 게시된 적 없는 이전 후보 실행을 다음 게시에도 합치지 않도록 기록한다
    */
   const excludeCauseProvider = (provider: string, msg: string, pendingRunIds?: ReadonlySet<string>): void => {
-    const suffix = hasPublishedRun(provider)
-      ? `${provider} 는 이번 수집을 게시하지 못해 지난 게시 결과를 그대로 씁니다`
-      : '이번·이전 실행 모두 병합에서 제외됩니다'
-    log(`경고: ${provider} 가 검증 오류의 원인으로 지목되어 이번 게시에서 뺍니다 (${msg}) — ${suffix}`)
     const all = readRuns()
     const sessionIds = new Set(sessionRuns.map(r => r.run_id))
     const recordedIds = new Set<string>()
@@ -806,6 +811,10 @@ export async function collectAndPublish(
       rememberFailure(r, provider, 'older', msg)
       recordedIds.add(r.run_id)
     }
+    const suffix = hasPublishedRun(provider)
+      ? `${provider} 는 이번 수집을 게시하지 못해 지난 게시 결과를 그대로 씁니다`
+      : '이전 결과도 이번 스냅샷에서 빠집니다'
+    log(`경고: ${provider} 가 검증 오류의 원인으로 지목되어 이번 게시에서 뺍니다 (${msg}) — ${suffix}`)
     excludeProvider(provider, msg)
   }
 
@@ -838,30 +847,50 @@ export async function collectAndPublish(
         return retryWithoutOlder(stageLabel, provider, run, errorMessage(retryErr), pendingRunIds)
       }
     }
-    // 게시에 성공한 적이 있는 이전 실행은 원인 후보가 아니다
+    // 게시에 성공한 적이 있는 이전 실행은 1차 원인 후보가 아니다
     const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
+    if (older.length) {
+      // 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
+      const all = readRuns()
+      const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
+        .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
+        .filter(k => !blockedRunCalls.has(k))
+      for (const k of keys) blockedRunCalls.add(k)
+      try {
+        log(`${provider} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
+        await publishSession(stageLabel, provider, pendingRunIds)
+        // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
+        const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
+        if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
+        return true
+      } catch (retryErr) {
+        if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        for (const k of keys) blockedRunCalls.delete(k)
+      }
+    }
+    // 이미 실패한 SaaS(P)의 게시된 옛 실행이 함께 병합되어 검증 오류를 냈을 수 있다(detail 이 없거나 이미 P 를 가리키는 경우).
+    // Q 를 실패로 기록하기 전에 P 를 통째로 빼고 한 번 더 게시해 본다
+    const failedPublishedCauses = [...new Set([
+      ...validationFailureProviders(msg).filter(p => p !== provider && failedPublishProviders.has(p) && !fullyExcludedProviders.has(p)),
+      ...lastMergedOlder.map(o => o.provider).filter(p => p !== provider && failedPublishProviders.has(p) && !fullyExcludedProviders.has(p)),
+    ])]
+    if (failedPublishedCauses.length) {
+      for (const p of failedPublishedCauses) fullyExcludedProviders.add(p)
+      try {
+        await publishSession(stageLabel, provider, pendingRunIds)
+        for (const p of failedPublishedCauses) {
+          log(`경고: ${p} 의 지난 게시 결과도 이번 검증에 걸려 이번 스냅샷에서 뺍니다 (이전 결과도 이번 스냅샷에서 빠집니다)`)
+        }
+        return true
+      } catch (retryErr) {
+        if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+        for (const p of failedPublishedCauses) fullyExcludedProviders.delete(p)
+      }
+    }
     if (!older.length) {
       rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
-      return false
     }
-    // 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
-    const all = readRuns()
-    const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
-      .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
-      .filter(k => !blockedRunCalls.has(k))
-    for (const k of keys) blockedRunCalls.add(k)
-    try {
-      log(`${provider} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
-      await publishSession(stageLabel, provider, pendingRunIds)
-      // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
-      const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
-      if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
-      return true
-    } catch (retryErr) {
-      if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-      for (const k of keys) blockedRunCalls.delete(k)
-      return false
-    }
+    return false
   }
 
   const publishStageBatch = async (
@@ -1130,11 +1159,61 @@ export function validationFailureProviders(msg: string): string[] {
 
 let normalizerFingerprintCache: string | undefined
 
+function readGitCommitHash(startDir: string): string | null {
+  try {
+    let dir = path.resolve(startDir)
+    let gitDir: string | null = null
+    for (let i = 0; i < 4; i++) {
+      const candidate = path.join(dir, '.git')
+      if (fs.existsSync(candidate)) {
+        const stat = fs.statSync(candidate)
+        if (stat.isDirectory()) {
+          gitDir = candidate
+        } else if (stat.isFile()) {
+          const text = fs.readFileSync(candidate, 'utf8')
+          const m = /^gitdir:\s*(.+)$/m.exec(text)
+          if (m) gitDir = path.resolve(dir, m[1]!.trim())
+        }
+        break
+      }
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    if (!gitDir || !fs.existsSync(path.join(gitDir, 'HEAD'))) return null
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim()
+    if (!head) return null
+    if (!head.startsWith('ref: ')) return head
+    const ref = head.slice(5).trim()
+    const commonDirFile = path.join(gitDir, 'commondir')
+    const commonDir = fs.existsSync(commonDirFile)
+      ? path.resolve(gitDir, fs.readFileSync(commonDirFile, 'utf8').trim())
+      : gitDir
+    for (const base of [gitDir, commonDir]) {
+      const refFile = path.join(base, ...ref.split('/'))
+      if (fs.existsSync(refFile)) return fs.readFileSync(refFile, 'utf8').trim() || null
+    }
+    for (const base of [gitDir, commonDir]) {
+      const packed = path.join(base, 'packed-refs')
+      if (!fs.existsSync(packed)) continue
+      for (const line of fs.readFileSync(packed, 'utf8').split(/\r?\n/)) {
+        if (!line || line.startsWith('#') || line.startsWith('^')) continue
+        const [sha, refName] = line.split(' ')
+        if (refName === ref && sha) return sha.trim()
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 /**
  * 정규화 코드(프로파일·overlay·runner)의 지문. profile-binding 아래 모든 파일과 설치판 묶음(dist/aegi.mjs)을 경로순으로 sha256 한다.
- * 설치판은 profile-binding/runner 를 싣지 않고 dist/aegi.mjs 에 묶으므로 묶음 파일이 있으면 함께 해시한다
+ * 설치판은 profile-binding/runner 를 싣지 않고 dist/aegi.mjs 에 묶으므로 묶음 파일이 있으면 함께 해시한다.
+ * 저장소 실행(dist/aegi.mjs 없음)에서는 package.json 의 version 과 git 커밋 해시(있으면)를 함께 해시한다
  */
-export function computeNormalizerFingerprint(homeDir = HOME): string {
+export function computeNormalizerFingerprint(homeDir = HOME, opts: { gitCommitHash?: string | null } = {}): string {
   const normalizerDir = path.join(homeDir, 'engine', 'scripts', 'collect', 'profile-binding')
   const files: string[] = []
   const walk = (dir: string, rel: string): void => {
@@ -1153,6 +1232,17 @@ export function computeNormalizerFingerprint(homeDir = HOME): string {
   const bundleFile = path.join(homeDir, 'dist', 'aegi.mjs')
   if (fs.existsSync(bundleFile)) {
     hash.update('dist/aegi.mjs').update('\0').update(fs.readFileSync(bundleFile)).update('\0')
+  } else {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(homeDir, 'package.json'), 'utf8')) as { version?: unknown }
+      if (typeof pkg.version === 'string' && pkg.version) {
+        hash.update('package.json:version').update('\0').update(pkg.version).update('\0')
+      }
+    } catch { /* package.json 없음 또는 읽기 실패 */ }
+    const commitHash = opts.gitCommitHash !== undefined ? opts.gitCommitHash : readGitCommitHash(homeDir)
+    if (commitHash) {
+      hash.update('git:HEAD').update('\0').update(commitHash).update('\0')
+    }
   }
   return hash.digest('hex')
 }

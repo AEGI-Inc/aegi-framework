@@ -96,12 +96,16 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
   const get = (api: CallApi, kind: TokenKind, m: string, query: Record<string, string | number | boolean | undefined> = {}, params: Record<string, unknown> = {}) =>
     api.get({ url: method(m, query), auth: auth(kind), classify: slackClassifier, params: { method: m, ...params } })
 
+  const invalidBase = (): string | null => {
+    try { slackApiBase(); return null } catch { return 'slack_api_base_invalid' }
+  }
+
   const call = (id: string, title: string, tokens: TokenKind[], run: (api: CallApi) => Promise<void>, depends?: () => string | null): CallDef => ({
     id,
     provider: 'slack',
     title,
     credential: TOKEN[tokens[0]].cred,
-    unavailable: () => missing(...tokens)() ?? depends?.() ?? null,
+    unavailable: () => invalidBase() ?? missing(...tokens)() ?? depends?.() ?? null,
     // 채널마다 멤버를 받는 SL-04 는 채널이 수만 개면 몇 시간이다. 한 몫을 쓰면 쉬고 뒤 호출을 먼저 돌린다(SL-04 가 채우는 상태는 없다)
     ...(id === 'SL-04' ? { yieldable: true } : {}),
     run,
@@ -115,7 +119,7 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
       provider: 'slack',
       title: '엔터프라이즈·워크스페이스',
       credential: 'CRED-SL-01',
-      unavailable: () => (missing('ORG')() && missing('BOT')() ? missing('ORG')() : null),
+      unavailable: () => invalidBase() ?? (missing('ORG')() && missing('BOT')() ? missing('ORG')() : null),
       // 테넌트 확인을 먼저 한다(tenant.ts). 토큰이 설정과 다른 조직이면 저장하지 않고 멈추고, 남은 Slack 호출은 건너뛴다
       run: async api => {
         if (!missing('BOT')()) await api.get({ url: method('team.info', { team: s.teamId }), auth: auth('BOT'), classify: slackClassifier, params: { method: 'team.info' }, verify: b => slackTeamInfoMismatch(b, s) })

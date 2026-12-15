@@ -414,6 +414,26 @@ test('1-7. offset 과 nextPageCursor 에서 last: true 만 오고 nextPageCursor
   assert.equal(run.calls[0].record_count, 2)
 })
 
+test('1-8. offset 과 nextPageCursor 에서 빈 쪽에 nextPageCursor 가 계속 와도 요청 1번에 full 로 끝난다', async () => {
+  let count = 0
+  const h = harness([
+    route('GET', '/empty-cursor', () => {
+      count++
+      if (count > 3) throw new Error('infinite pagination loop')
+      return json(200, { values: [], isLast: false, nextPageCursor: `cursor-${count}` })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'EMPTY-CURSOR-01', provider: 'atlassian', title: 'empty-cursor', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/empty-cursor?startAt=0&maxResults=50', auth: null, paginate: { kind: 'offset', pageSize: 50 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(count, 1)
+  assert.equal(run.calls[0].completeness, 'full', `reasons=${run.calls[0].reasons}`)
+  assert.equal(run.calls[0].record_count, 0)
+})
+
 test('2. 200 HTML 본문이면 html_response 오류로 실패하고, items 가 배열이 아니면 partial(items_not_array)로 0건 처리한다', async () => {
   const hHtml = harness([
     route('GET', '/html', () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '  <!DOCTYPE html><html><body>SSO Login</body></html>' })),

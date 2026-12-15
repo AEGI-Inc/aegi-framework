@@ -87,16 +87,49 @@ test('Slack 연결 상태: 셸(process.env)에만 AEGI_SLACK_API_BASE 를 둔 �
   }
 })
 
-test('Slack 연결 상태: 확인 못 함(unknown)은 60초 캐시에 넣지 않아 일시 오류 뒤 다시 부르면 실제로 다시 확인한다', async () => {
+test('Slack 연결 상태: 확인 못 함(unknown)은 30초 동안 캐시하고 30초가 지나면 다시 확인한다', async () => {
   let n = 0
   const { transport, seen } = fake(() => {
     n++
     return n === 1 ? { status: 429, body: { ok: false, error: 'ratelimited' } } : { body: { ok: true } }
   })
-  const env = { SLACK_COLLECTOR_USER_TOKEN: `${USER_TOKEN}-unknown-nocache` }
-  const first = slackRow(await collectorStatusLive(env, { transport }))
+  const env = { SLACK_COLLECTOR_USER_TOKEN: `${USER_TOKEN}-unknown-30s` }
+  const t0 = 1_700_000_000_000
+  const first = slackRow(await collectorStatusLive(env, { transport, now: new Date(t0) }))
   assert.equal(first.live?.state, 'unknown')
-  const second = slackRow(await collectorStatusLive(env, { transport }))
-  assert.equal(second.live?.state, 'ok')
+  const second = slackRow(await collectorStatusLive(env, { transport, now: new Date(t0 + 29_000) }))
+  assert.equal(second.live?.state, 'unknown')
+  assert.equal(seen.length, 1)
+  const third = slackRow(await collectorStatusLive(env, { transport, now: new Date(t0 + 30_000) }))
+  assert.equal(third.live?.state, 'ok')
   assert.equal(seen.length, 2)
+})
+
+test('Slack 연결 상태: 같은 토큰 확인이 진행 중이면 동시에 불러도 transport 는 한 번만 부른다', async () => {
+  let calls = 0
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const transport: Transport = async () => {
+    calls++
+    await gate
+    return { status: 200, headers: {}, body: { ok: true } }
+  }
+  const env = { SLACK_COLLECTOR_USER_TOKEN: `${USER_TOKEN}-inflight` }
+  const p1 = collectorStatusLive(env, { transport })
+  const p2 = collectorStatusLive(env, { transport })
+  release()
+  const [r1, r2] = await Promise.all([p1, p2])
+  assert.equal(calls, 1)
+  assert.deepEqual(slackRow(r1).live, { state: 'ok' })
+  assert.deepEqual(slackRow(r2).live, { state: 'ok' })
+})
+
+test('Slack 연결 상태: 응답 없는 transport 는 시간 제한 뒤 unknown(시간 초과)으로 끝난다', async () => {
+  const hanging: Transport = () => new Promise(() => {})
+  const env = { SLACK_COLLECTOR_USER_TOKEN: `${USER_TOKEN}-timeout` }
+  const status = await collectorStatusLive(env, { transport: hanging, ttlMs: 0, timeoutMs: 30 } as Parameters<typeof collectorStatusLive>[1])
+  const row = slackRow(status)
+  assert.equal(row.live?.state, 'unknown')
+  assert.match(row.live?.state === 'unknown' ? row.live.reason : '', /시간 초과/)
+  assert.equal(row.ready, true)
 })

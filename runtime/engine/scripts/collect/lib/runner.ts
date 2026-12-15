@@ -1008,7 +1008,7 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
       const isLast = isObj ? (body.isLast ?? body.last) : undefined
       const offsetKey = p.offsetParam ?? 'startAt'
       // Jira getPlans 처럼 startAt 을 무시하고 nextPageCursor 로만 넘어가는 응답: cursor 로 넘기고 startAt 은 붙이지 않는다
-      const pageCursor = isObj && isLast !== true ? body.nextPageCursor : undefined
+      const pageCursor = isObj && isLast !== true && count > 0 ? body.nextPageCursor : undefined
       if (typeof pageCursor === 'string' && pageCursor) {
         const u = new URL(current)
         u.searchParams.delete(offsetKey)
