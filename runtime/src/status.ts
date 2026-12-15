@@ -66,7 +66,12 @@ export function collectorStatus(env: Record<string, string>, now = new Date()): 
 const SLACK_TRANSIENT_ERRORS = new Set(['ratelimited', 'rate_limited', 'service_unavailable', 'internal_error', 'fatal_error', 'request_timeout'])
 /** 연결 상태를 화면이 자주 다시 읽어도 Slack 을 매번 부르지 않게 하는 시간 */
 const LIVE_CACHE_MS = 60_000
+/** 확인 못 함(unknown: 429, 네트워크 오류, 시간 초과) 캐시 시간 */
+const LIVE_UNKNOWN_CACHE_MS = 30_000
+/** Slack 토큰 확인 요청 시간 제한 */
+const SLACK_CHECK_TIMEOUT_MS = 5_000
 const liveCache = new Map<string, { at: number; live: LiveCheck }>()
+const liveInFlight = new Map<string, Promise<LiveCheck>>()
 /** 수집 토큰이 있는 Slack 자격증명 → 토큰 이름 */
 const SLACK_LIVE_TOKENS: Array<{ id: string; key: string }> = [
   { id: 'CRED-SL-01', key: 'SLACK_COLLECTOR_USER_TOKEN' },
@@ -79,9 +84,20 @@ const slackEnvFor = (env: Record<string, string | undefined>): Record<string, st
     : env
 
 /** Slack auth.test 로 토큰을 확인한다(AEGI_SLACK_API_BASE 를 따른다). 토큰 값은 결과에 남기지 않는다 */
-export async function checkSlackToken(token: string, env: Record<string, string | undefined>, transport: Transport = fetchTransport): Promise<LiveCheck> {
+export async function checkSlackToken(
+  token: string,
+  env: Record<string, string | undefined>,
+  transport: Transport = fetchTransport,
+  timeoutMs = SLACK_CHECK_TIMEOUT_MS,
+): Promise<LiveCheck> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const res = await transport({ method: 'GET', url: `${slackApiBase(slackEnvFor(env))}/auth.test`, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } })
+    const res = await Promise.race([
+      transport({ method: 'GET', url: `${slackApiBase(slackEnvFor(env))}/auth.test`, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`요청 시간 초과 (${timeoutMs}ms)`)), timeoutMs)
+      }),
+    ])
     let body: { ok?: boolean; error?: string } = {}
     if (res.body && typeof res.body === 'object') body = res.body as typeof body
     else if (typeof res.body === 'string') { try { body = JSON.parse(res.body) } catch { /* 본문 아님 */ } }
@@ -93,7 +109,12 @@ export async function checkSlackToken(token: string, env: Record<string, string 
     return { state: 'unknown', reason: `Slack 응답 HTTP ${res.status}` }
   } catch (err) {
     const text = (err instanceof Error ? err.message : String(err)).split(token).join('[REDACTED]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    if (text.includes('시간 초과') || /timeout|aborted/i.test(text)) {
+      return { state: 'unknown', reason: `요청 시간 초과 (${text.slice(0, 120)})` }
+    }
     return { state: 'unknown', reason: `네트워크 오류 (${text.slice(0, 120)})` }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
@@ -103,11 +124,13 @@ export async function checkSlackToken(token: string, env: Record<string, string 
  */
 export async function collectorStatusLive(
   env: Record<string, string>,
-  opts: { now?: Date; transport?: Transport; ttlMs?: number } = {},
+  opts: { now?: Date; transport?: Transport; ttlMs?: number; timeoutMs?: number } = {},
 ): Promise<CollectorStatus> {
   const status = collectorStatus(env, opts.now)
   const creds = new Credentials(env, path.dirname(ENV_FILE))
   const ttl = opts.ttlMs ?? LIVE_CACHE_MS
+  const unknownTtl = opts.ttlMs !== undefined ? Math.min(opts.ttlMs, LIVE_UNKNOWN_CACHE_MS) : LIVE_UNKNOWN_CACHE_MS
+  const nowMs = opts.now ? opts.now.getTime() : Date.now()
   const slackEnv = slackEnvFor(env)
   let base = ''
   try { base = slackApiBase(slackEnv) } catch { /* 주소 오류는 확인 결과(unknown)로 나온다 */ }
@@ -117,11 +140,21 @@ export async function collectorStatusLive(
     if (!row || !row.ready || !token) return
     const cacheKey = sha256Hex(`${base}\n${token}`)
     const hit = ttl > 0 ? liveCache.get(cacheKey) : undefined
+    const hitTtl = hit?.live.state === 'unknown' ? unknownTtl : ttl
     let live: LiveCheck
-    if (hit && Date.now() - hit.at < ttl) live = hit.live
+    if (hit && nowMs - hit.at < hitTtl) live = hit.live
     else {
-      live = await checkSlackToken(token, slackEnv, opts.transport)
-      if (ttl > 0 && live.state !== 'unknown') liveCache.set(cacheKey, { at: Date.now(), live })
+      let pending = liveInFlight.get(cacheKey)
+      if (!pending) {
+        pending = checkSlackToken(token, slackEnv, opts.transport, opts.timeoutMs).then(res => {
+          if (ttl > 0) liveCache.set(cacheKey, { at: opts.now ? opts.now.getTime() : Date.now(), live: res })
+          return res
+        }).finally(() => {
+          liveInFlight.delete(cacheKey)
+        })
+        liveInFlight.set(cacheKey, pending)
+      }
+      live = await pending
     }
     row.live = live
     if (live.state === 'rejected') row.ready = false

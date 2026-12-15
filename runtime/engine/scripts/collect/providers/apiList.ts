@@ -218,7 +218,12 @@ export function apiListCalls(ctx: ProviderContext, entries: ApiListEntry[] = loa
       const missing = missingCredential(creds, entry.params?.token === 'slack_bot' ? 'CRED-SL-02' : spec.credential)
       if (missing) return missing
       if (strikesOf(spec.provider).n >= AUTH_STRIKE_LIMIT) return `auth_failures:${AUTH_STRIKE_LIMIT}`
-      if (!host(spec)) return `host_not_configured:${spec.hostFrom?.credential ?? entry.source}`
+      try {
+        if (!host(spec)) return `host_not_configured:${spec.hostFrom?.credential ?? entry.source}`
+      } catch {
+        if (spec.provider === 'slack') return 'slack_api_base_invalid'
+        throw new Error(`host_invalid:${entry.source}`)
+      }
       for (const [name, r] of [...consts, ...Object.entries(entry.params?.query ?? {})]) if (r.kind === 'const' && !configValue(ctx, r.config)) return `config_missing:${r.config} (${name})`
       if (spec.provider === 'okta' && entry.scopes.basis === 'inventory_document' && !creds.get('OKTA_API_TOKEN')) {
         const activeScopes = oktaGrantedScopes(ctx)

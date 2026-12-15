@@ -17,7 +17,7 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { Credentials, loadConfig, loadEnv } from './config'
-import { slackApiBaseWarning } from './lib/auth'
+import { slackApiBase, slackApiBaseWarning } from './lib/auth'
 import { fetchTransport, HttpLayer, logHttpWait } from './lib/http'
 import { CollectStore } from './lib/store'
 import { Runner, type CallDef } from './lib/runner'
@@ -127,6 +127,11 @@ async function main(): Promise<void> {
     callSliceMinutes,
     log: line => console.log(line),
   })
+  try {
+    slackApiBase(process.env)
+  } catch {
+    console.warn('[경고] AEGI_SLACK_API_BASE 값이 주소가 아니어서 Slack 을 수집하지 않습니다')
+  }
   const slackWarn = slackApiBaseWarning(process.env)
   if (slackWarn) console.warn(`[경고] ${slackWarn}`)
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)

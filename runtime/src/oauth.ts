@@ -612,7 +612,12 @@ export async function lookupSlackWorkspaceTeamId(
   env: Record<string, string | undefined> = process.env,
 ): Promise<SlackTeamLookupResult> {
   const failures: string[] = []
-  const apiBase = slackApiBase(env)
+  let apiBase: string
+  try {
+    apiBase = slackApiBase(env)
+  } catch (err) {
+    return { reason: err instanceof Error ? err.message : String(err) }
+  }
   const parseBody = (raw: unknown): Record<string, any> => {
     if (raw && typeof raw === 'object') return raw as Record<string, any>
     if (typeof raw === 'string' && raw.trim()) {
@@ -916,20 +921,32 @@ export async function handleOAuthCallback(query: URLSearchParams, opts: HandleCa
   }
 
   const transport = opts.transport ?? fetchTransport
-  const tokenUrl =
-    entry.provider === 'okta'
-      ? `${entry.orgUrl}/oauth2/v1/token`
-      : entry.provider === 'salesforce'
-        ? `${entry.orgUrl}/services/oauth2/token`
-        : entry.provider === 'slack'
-          ? (opts.env.AEGI_SLACK_TOKEN_URL || `${slackApiBase(opts.env)}/oauth.v2.access`)
-          : entry.provider === 'github'
-            ? (opts.env.AEGI_GITHUB_TOKEN_URL || 'https://github.com/login/oauth/access_token')
-            : entry.provider === 'atlassian'
-              ? (opts.env.AEGI_ATLASSIAN_TOKEN_URL || 'https://auth.atlassian.com/oauth/token')
-              : entry.provider === 'gcp'
-                ? (opts.env.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token')
-                : (opts.env.AEGI_GWS_TOKEN_URL || 'https://oauth2.googleapis.com/token')
+  let tokenUrl: string
+  try {
+    tokenUrl =
+      entry.provider === 'okta'
+        ? `${entry.orgUrl}/oauth2/v1/token`
+        : entry.provider === 'salesforce'
+          ? `${entry.orgUrl}/services/oauth2/token`
+          : entry.provider === 'slack'
+            ? (opts.env.AEGI_SLACK_TOKEN_URL || `${slackApiBase(opts.env)}/oauth.v2.access`)
+            : entry.provider === 'github'
+              ? (opts.env.AEGI_GITHUB_TOKEN_URL || 'https://github.com/login/oauth/access_token')
+              : entry.provider === 'atlassian'
+                ? (opts.env.AEGI_ATLASSIAN_TOKEN_URL || 'https://auth.atlassian.com/oauth/token')
+                : entry.provider === 'gcp'
+                  ? (opts.env.AEGI_GCP_TOKEN_URL || 'https://oauth2.googleapis.com/token')
+                  : (opts.env.AEGI_GWS_TOKEN_URL || 'https://oauth2.googleapis.com/token')
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    return {
+      status: 400,
+      ok: false,
+      provider: entry.provider,
+      error,
+      html: renderCallbackHtml(opts.port, { ok: false, provider: entry.provider, error }),
+    }
+  }
 
   const form: Record<string, string> = {
     grant_type: 'authorization_code',

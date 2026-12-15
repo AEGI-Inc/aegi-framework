@@ -213,3 +213,49 @@ test('AEGI_SLACK_API_BASE: 워크스페이스 탐지, 설정 토큰 확인·갱�
     assert.deepEqual(urls, [`${GATEWAY}/auth.test`, `${GATEWAY}/tooling.tokens.rotate`])
   })
 })
+
+test('AEGI_SLACK_API_BASE: 잘못된 값이면 Slack 호출은 skipped(slack_api_base_invalid), 다른 provider 는 실행되고, trustedHost·OAuth 는 던지지 않는다', async () => {
+  await withSlackBase('slack-gw.corp.example/api', async () => {
+    assert.equal(trustedHost('slack', 'slack.com'), true)
+    assert.equal(trustedHost('slack', 'slack-gw.corp.example'), false)
+
+    let otherRan = false
+    const config = { since: '2026-01-01T00:00:00Z', slack: { teamId: 'T1', enterpriseId: 'E1' } }
+    const creds = { get: () => 'xoxp-test', has: () => true }
+    const transport: Transport = async () => { throw new Error('Slack transport should not be called') }
+    const calls = slackCalls({ config, creds, transport } as never).slice(0, 2)
+    calls.push({
+      id: 'OTHER-01',
+      provider: 'github' as never,
+      title: 'other',
+      credential: 'CRED-GH-01',
+      run: async () => { otherRan = true },
+    })
+    const runner = new Runner({
+      store: new CollectStore(null, 'run-slack-invalid-base'),
+      http: new HttpLayer({ transport, retryDelayMs: 0 }),
+      period: { since: config.since, until: '2026-01-03T00:00:00Z' },
+    })
+    const run = await runner.runAll(calls, { only: null, calls: null, full: true })
+    const byId = new Map(run.calls.map(c => [c.call_id, c]))
+    assert.equal(byId.get('SL-00')?.completeness, 'skipped')
+    assert.ok(byId.get('SL-00')?.reasons.includes('slack_api_base_invalid'))
+    assert.equal(byId.get('SL-01')?.completeness, 'skipped')
+    assert.ok(byId.get('SL-01')?.reasons.includes('slack_api_base_invalid'))
+    assert.equal(otherRan, true)
+    assert.equal(byId.get('OTHER-01')?.completeness, 'full')
+
+    const teamRes = await lookupSlackWorkspaceTeamId('xoxp-x', '', transport, '', { AEGI_SLACK_API_BASE: 'slack-gw.corp.example/api' })
+    assert.equal(teamRes.teamId, undefined)
+    assert.match(teamRes.reason ?? '', /AEGI_SLACK_API_BASE/)
+
+    const env: Record<string, string> = { SLACK_CLIENT_ID: '1.2', SLACK_CLIENT_SECRET: 'test-secret', AEGI_SLACK_API_BASE: 'slack-gw.corp.example/api' }
+    const started = startOAuth({ provider: 'slack', clientId: '1.2', clientSecret: 'test-secret', scopes: ['users:read'] }, { port: 5199, env })
+    const cb = await handleOAuthCallback(new URLSearchParams({ code: 'c', state: new URL(started.authorizeUrl).searchParams.get('state')! }), {
+      port: 5199, env, transport,
+    })
+    assert.equal(cb.ok, false)
+    assert.equal(cb.status, 400)
+    assert.match(cb.error ?? '', /AEGI_SLACK_API_BASE/)
+  })
+})

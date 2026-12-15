@@ -115,7 +115,10 @@ export function trustedHost(provider: Provider, host: string): boolean {
     case 'github': return h === 'api.github.com'
     case 'okta': return /\.(okta|oktapreview|okta-emea)\.com$/.test(h)
     case 'gws': return h === 'www.googleapis.com' || /^[a-z]+\.googleapis\.com$/.test(h)
-    case 'slack': return h === 'slack.com' || h === new URL(slackApiBase()).hostname.toLowerCase()
+    case 'slack': {
+      if (h === 'slack.com') return true
+      try { return h === new URL(slackApiBase()).hostname.toLowerCase() } catch { return false }
+    }
     case 'salesforce': return /\.(salesforce|force)\.com$/.test(h)
     case 'atlassian': return h.endsWith('.atlassian.net') || h === 'api.atlassian.com'
     default: return false
