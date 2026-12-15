@@ -35,11 +35,11 @@ export interface MergeResult {
 /**
  * 같은 실행 안에서 앞 호출이 모은 값을 받아 쓰는 호출 → 값을 주는 호출.
  * 둘을 서로 다른 실행에서 고르면, 받는 호출의 실행에 없던 값이 빠진다. 합치기는 그대로 하고 경고만 남긴다.
- * - gcp/GCP-02 는 GCP-01(프로젝트 IAM 명단)과 GCP-03(Gemini 에이전트 IAM)에 나온 역할의 정의만 받는다(providers/gcp.ts noteRoles).
+ * - gcp/GCP-02 는 GCP-08(프로젝트·조직 IAM 명단, 옛 실행은 GCP-01)과 GCP-03(Gemini 에이전트 IAM)에 나온 역할의 정의만 받는다(providers/gcp.ts noteRoles).
  *   4회차 합친 실행은 GCP-03 을 13:34 실행에서, GCP-02 를 13:30 실행에서 골라 agentOwner 역할 정의가 빠졌다.
  */
 export const CALL_FEEDS: Record<string, string[]> = {
-  'gcp/GCP-02': ['gcp/GCP-01', 'gcp/GCP-03'],
+  'gcp/GCP-02': ['gcp/GCP-01', 'gcp/GCP-08', 'gcp/GCP-03'],
 }
 
 const usable = (c: Completeness) => c === 'full' || c === 'partial'
