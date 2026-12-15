@@ -7,6 +7,7 @@
  */
 import type { Credentials } from '../config'
 import type { HttpResponse, Transport } from './http'
+import { slackApiBase } from './auth'
 
 export interface SlackConfigTokenResult {
   status: 'valid' | 'rotated' | 'no_refresh_token' | 'rotate_failed' | 'persist_failed'
@@ -47,7 +48,7 @@ export async function ensureSlackConfigToken(creds: Credentials, transport: Tran
     try {
       const res = await transport({
         method: 'POST',
-        url: 'https://slack.com/api/auth.test',
+        url: `${slackApiBase()}/auth.test`,
         headers: {
           Authorization: `Bearer ${configToken}`,
           Accept: 'application/json',
@@ -76,7 +77,7 @@ export async function ensureSlackConfigToken(creds: Credentials, transport: Tran
   try {
     rotateRes = await transport({
       method: 'POST',
-      url: 'https://slack.com/api/tooling.tokens.rotate',
+      url: `${slackApiBase()}/tooling.tokens.rotate`,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',

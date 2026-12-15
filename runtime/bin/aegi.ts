@@ -23,7 +23,8 @@ import { DATA_DIR, DB_FILE, ENV_FILE, HOME, WEB_DIR } from '../src/paths.ts'
 import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample, runCollector } from '../src/pipeline.ts'
 import { estimateFromOktaUserCount, formatDurationCompact, formatEstimateWarnings, summarizeCollectedScale } from '../src/scaleEstimate.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
-import { collectorStatus, readRuns } from '../src/status.ts'
+import { collectorStatusLive, readRuns } from '../src/status.ts'
+import { slackApiBaseWarning } from '../engine/scripts/collect/lib/auth.ts'
 import { findPython } from '../src/standards.ts'
 
 const args = process.argv.slice(2)
@@ -102,7 +103,7 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
   console.log(`  ${ok(fs.existsSync(ENV_FILE))} 설정 파일: ${ENV_FILE}${fs.existsSync(ENV_FILE) ? '' : ' (없음. .env.example 을 복사한다)'}`)
   const ai = assistantEnv(env)
   console.log(`  ${ok(!!ai.AEGI_ASSISTANT_API_KEY)} AI: ${ai.AEGI_ASSISTANT_API_KEY ? `${ai.AEGI_ASSISTANT_PROVIDER ?? 'anthropic'} / ${ai.AEGI_ASSISTANT_MODEL}` : '키 없음 (AI 질문 기능이 꺼진다)'}`)
-  const status = collectorStatus(env)
+  const status = await collectorStatusLive(env)
   console.log(`\n수집 자격증명`)
   for (const c of status.credentials) {
     const filled = c.keys.filter(k => k.set).length
@@ -115,10 +116,14 @@ async function doctor(local: LocalDb, env: Record<string, string>) {
       : afterPrev > 0
         ? `바로 부를 수 있는 호출 ${callable}/${c.calls.length}, 나머지는 앞 호출 결과로 부름`
         : `호출 ${callable}/${c.calls.length} 가능`
-    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (${detail})` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
+    if (c.live?.state === 'rejected') { console.log(`  ✗ ${c.id}: 준비 안 됨 (Slack auth.test 거부: ${c.live.code}. 토큰을 다시 받아 넣는다)`); continue }
+    const liveNote = c.live?.state === 'unknown' ? `, 토큰 확인 못 함: ${c.live.reason}` : c.live?.state === 'ok' ? ', auth.test 통과' : ''
+    console.log(`  ${ok(c.ready)} ${c.id}: ${c.ready ? `준비됨 (${detail}${liveNote})` : `빠짐 ${c.keys.filter(k => !k.set).map(k => k.name).join(', ')}`}`)
   }
   for (const m of missingIdentifiers(env)) console.log(`  ✗ 식별값 없음: ${m}`)
   if (status.callsProblem) console.log(`  ✗ ${status.callsProblem}`)
+  const slackWarn = slackApiBaseWarning({ ...env, ...(process.env.AEGI_SLACK_API_BASE !== undefined ? { AEGI_SLACK_API_BASE: process.env.AEGI_SLACK_API_BASE } : {}) })
+  if (slackWarn) console.log(`  [주의] ${slackWarn}`)
   const snap = await current(local)
   console.log(`\n데이터`)
   const currentLabel = snap

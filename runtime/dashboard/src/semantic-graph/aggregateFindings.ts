@@ -78,28 +78,30 @@ export function aggregateFindings(
     }
   })
 
+  // 관계, 연결 → 위협 순번. 선마다 위협을 모두 대조하면 선 수 x 위협 수라 1배 객체 단계(선 188만, 위협 406)에서 15초가 더 걸린다
+  const findingsByRelation = new Map<string, number[]>()
+  const findingsByLink = new Map<string, number[]>()
+  const addTo = (map: Map<string, number[]>, key: string, index: number) => {
+    const list = map.get(key)
+    if (list) list.push(index)
+    else map.set(key, [index])
+  }
+  v2Findings.forEach((f, index) => {
+    for (const key of f.involvedRelationKeys) addTo(findingsByRelation, key, index)
+    for (const id of f.involvedLinkIds) addTo(findingsByLink, id, index)
+  })
+
   // Apply to edges
   const updatedEdges = edges.map(edge => {
-    const edgeFindingIds = new Set<string>()
+    // Only explicit relation/link evidence is marked as a Finding edge.
+    // Both endpoints participating in the same Finding does not prove that
+    // every edge between them belongs to the evidence path.
+    const affected = new Set<number>()
+    for (const key of edge.relationKeys) for (const index of findingsByRelation.get(key) ?? []) affected.add(index)
+    for (const id of edge.resolutionIds) for (const index of findingsByLink.get(id) ?? []) affected.add(index)
 
-    for (const f of v2Findings) {
-      let isAffected = false
-      // Direct relation key match
-      if (edge.relationKeys.some(rk => f.involvedRelationKeys.includes(rk))) {
-        isAffected = true
-      }
-      // Link match
-      if (edge.resolutionIds.some(lid => f.involvedLinkIds.includes(lid))) {
-        isAffected = true
-      }
-      // Only explicit relation/link evidence is marked as a Finding edge.
-      // Both endpoints participating in the same Finding does not prove that
-      // every edge between them belongs to the evidence path.
-
-      if (isAffected) edgeFindingIds.add(f.id)
-    }
-
-    const findingIds = Array.from(edgeFindingIds)
+    // 순서는 위협 목록 순서
+    const findingIds = [...new Set([...affected].sort((x, y) => x - y).map(index => v2Findings[index].id))]
     const selectedInEdge = findingIds.filter(id => selectedFindingIds.includes(id))
 
     return {

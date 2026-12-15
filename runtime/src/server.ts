@@ -23,7 +23,7 @@ import { handleOAuthCallback, issueGithubSetupState, listGitHubOrganizations, re
 import { ENGINE_DIR, WEB_DIR } from './paths.ts'
 import { CollectionCancelledError, CollectStopController, collectAndPublish, publishSample } from './pipeline.ts'
 import { findPython } from './standards.ts'
-import { collectorStatus } from './status.ts'
+import { collectorStatusLive } from './status.ts'
 import { checkSplunk, ensureSplunkSourcesFile } from './splunk.ts'
 import { attachHttpAndHttpsMultiplexer, ensureLocalTls } from './tls.ts'
 import type { Wire } from '../engine/scripts/stream/splunk/transport.ts'
@@ -306,7 +306,7 @@ export async function startServer(o: ServerOptions): Promise<http.Server> {
         if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, '{"error":"loopback_only"}', TYPES['.json']!)
         const port = actualPort()
         const statusPayload = {
-          ...collectorStatus(o.env),
+          ...(await collectorStatusLive(o.env, { transport: o.oauthTransport })),
           port,
           defaultPort: DEFAULT_PORT,
           redirectUri: `http://127.0.0.1:${port}/__aegi/oauth/callback`,

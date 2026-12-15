@@ -253,6 +253,13 @@ export function eaObj(graph: Graph, key: string): EaObj {
 
 const LINK_STRONG = new Set(['resolved', 'disclosed_relation'])
 
+/** 묶음의 출발 이름. 5개를 넘으면 앞 5개와 「외 N개」로 적는다(이름은 explainEaRow 가 쓰는 eaObj 와 같다) */
+export const EA_SOURCE_NAMES = 5
+export function eaSourceNames(graph: Graph, sourceKeys: readonly string[]): string[] {
+  const names = [...new Set(sourceKeys.slice(0, EA_SOURCE_NAMES).map(key => eaObj(graph, key).name))]
+  return sourceKeys.length > EA_SOURCE_NAMES ? [...names, `외 ${sourceKeys.length - EA_SOURCE_NAMES}개`] : names
+}
+
 export function explainEaRow(graph: Graph, row: EffectiveAccessRow): EaExplanation {
   const path = eaPath(graph, row)
   const saasTrail: string[] = []

@@ -17,6 +17,7 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { Credentials, loadConfig, loadEnv } from './config'
+import { slackApiBaseWarning } from './lib/auth'
 import { fetchTransport, HttpLayer, logHttpWait } from './lib/http'
 import { CollectStore } from './lib/store'
 import { Runner, type CallDef } from './lib/runner'
@@ -50,8 +51,8 @@ async function main(): Promise<void> {
   // `_FILE` 경로는 .env 파일이 있는 폴더 기준이다 (다른 체크아웃의 .env.collector 를 가리켜도 열쇠 파일을 찾는다)
   // 갱신한 토큰(Slack 설정 토큰 등)은 이 env 파일에 원자 갱신으로 다시 쓴다
   const creds = new Credentials(loadEnv(envFile), path.dirname(envFile), undefined, envFile)
-  // 공급자와 실행기가 읽는 수집 상한은 셸에서 지정한 값을 우선한다.
-  for (const name of ['AEGI_COLLECT_FANOUT_LIMIT', 'AEGI_COLLECT_MAX_PAGES', 'AEGI_COLLECT_GITHUB_MAX_PAGES']) {
+  // 공급자와 실행기가 읽는 수집 상한과 Slack API 주소는 셸에서 지정한 값을 우선한다.
+  for (const name of ['AEGI_COLLECT_FANOUT_LIMIT', 'AEGI_COLLECT_MAX_PAGES', 'AEGI_COLLECT_GITHUB_MAX_PAGES', 'AEGI_SLACK_API_BASE']) {
     const value = creds.get(name)
     if (process.env[name] === undefined && value !== undefined) process.env[name] = value
   }
@@ -126,6 +127,8 @@ async function main(): Promise<void> {
     callSliceMinutes,
     log: line => console.log(line),
   })
+  const slackWarn = slackApiBaseWarning(process.env)
+  if (slackWarn) console.warn(`[경고] ${slackWarn}`)
   console.log(`수집 시작 run_id=${runId}, 기간 ${config.since} ~ ${now.toISOString()}${args.includes('--full') ? ' (커서 무시)' : ''}\n`)
   let run
   try {

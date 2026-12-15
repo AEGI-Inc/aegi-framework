@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { ArrowRight, ChevronRight, Link2, TriangleAlert, X, Zap } from 'lucide-react'
-import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
-import { EA_RULE_LABEL, explainEaRow } from '../findings/eaExplain'
-import { EaBrief, groupEa } from '../findings/EaPath'
+import { eaGroups, useEaIndex } from '../data/effectiveAccessStore'
+import { EaGroupRows } from './EaCard'
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FindingV2 } from '../model/findingV2'
 import type { SemanticEdge, SemanticLevel, SemanticNode } from './types'
@@ -25,9 +24,9 @@ interface EdgeInspectorProps {
   onOpenThreat?: (findingId: string) => void
   /** 개별 객체(L4)에서 그 객체를 중심으로 보기 */
   onFocusObject?: (objectKey: string) => void
-  /** 같은 두 칸 사이의 Effective Access 결론. 관계선과 겹쳐 그 선을 누를 수 없을 때 여기서 연다 */
-  overlappingEa?: EffectiveAccessRow[]
-  onOpenEa?: (rowIds: string[]) => void
+  /** 같은 두 칸 사이의 Effective Access 결론의 행 번호. 관계선과 겹쳐 그 선을 누를 수 없을 때 여기서 연다 */
+  overlappingEa?: ArrayLike<number>
+  onOpenEa?: (positions: ArrayLike<number>) => void
   belowToolbar?: boolean
   onAskSelection?: () => void
 }
@@ -68,6 +67,9 @@ function EvidenceLine({ ids }: { ids: string[] }) {
   )
 }
 const PREVIEW = 6
+const NO_POSITIONS: number[] = []
+/** 같은 두 칸 사이의 Effective Access 묶음은 처음 이만큼만 그리고 「더 보기」로 이만큼씩 늘린다 */
+const EA_GROUP_PAGE = 20
 
 
 function ObjectChip({ obj, onFocus }: { obj: ObjectRef; onFocus?: (key: string) => void }) {
@@ -100,7 +102,11 @@ function RelationRow({ item, onFocus, hideSentence }: { item: RelationExplanatio
  * 엣지를 누르면 "왜 이 두 대상이 이어져 있는가"를 보여 준다. 어느 표시 수준에서든 엣지는 SaaS 안의 관계와
  * 동일인 연결(Identity Link)의 묶음이다 — 묶음 안의 항목을 문장·근거(API·수집 호출)와 함께 풀어 준다.
  */
-export default function EdgeInspector({ edge, sourceNode, targetNode, activeGraph, currentLevel, v2Findings, onClose, onStop, onOpenThreat, onFocusObject, overlappingEa = [], onOpenEa, belowToolbar, onAskSelection }: EdgeInspectorProps) {
+export default function EdgeInspector({ edge, sourceNode, targetNode, activeGraph, currentLevel, v2Findings, onClose, onStop, onOpenThreat, onFocusObject, overlappingEa = NO_POSITIONS, onOpenEa, belowToolbar, onAskSelection }: EdgeInspectorProps) {
+  const { index: eaIndex } = useEaIndex(false)
+  const eaGroupList = useMemo(() => eaIndex && overlappingEa.length ? eaGroups(eaIndex, overlappingEa) : [], [eaIndex, overlappingEa])
+  const [eaShown, setEaShown] = useState(EA_GROUP_PAGE)
+  const eaVisible = useMemo(() => eaGroupList.slice(0, eaShown), [eaGroupList, eaShown])
   const explanation = useMemo(
     () => explainEdge(activeGraph, edge, { source: sourceNode ?? undefined, target: targetNode ?? undefined }, v2Findings),
     [activeGraph, edge, sourceNode, targetNode, v2Findings],
@@ -146,20 +152,13 @@ export default function EdgeInspector({ edge, sourceNode, targetNode, activeGrap
       {overlappingEa.length > 0 && (
         <section className="szi-sec szi-sec-ea">
           <div className="szi-sec-title"><Zap size={14} strokeWidth={2} aria-hidden="true" /> 두 항목 사이의 Effective Access {overlappingEa.length}건</div>
-          {/* 같은 판정, 같은 대상은 한 칸으로 묶고, 경로는 출발 → 도착과 거쳐 가는 곳만 적는다 */}
-          {groupEa(overlappingEa.map(row => ({ row, x: explainEaRow(activeGraph, row), level: row.level, rule: row.source.rule, targetKey: row.references.target }))).map(group => {
-            const { row, x } = group[0]
-            return (
-              <button key={row.id} type="button" className="szi-sec-row is-ea" onClick={() => onOpenEa?.(group.map(item => item.row.id))}>
-                <Zap size={13} strokeWidth={2} aria-hidden="true" />
-                <span className="szi-ea-row">
-                  <span className="ea-card-top"><em className={`ea-level ${row.level}`}>{x.levelLabel}</em><span>{EA_RULE_LABEL[row.source.rule]}</span></span>
-                  <EaBrief chain={x.chain} sources={[...new Set(group.map(item => item.x.source.name))]} paths={group.length} />
-                </span>
-                <ChevronRight size={13} aria-hidden="true" />
-              </button>
-            )
-          })}
+          {/* 같은 판정, 같은 대상은 한 칸으로 묶고, 경로는 출발 → 도착과 거쳐 가는 곳만 적는다. 묶음마다 첫 행만 받는다 */}
+          <EaGroupRows graph={activeGraph} groups={eaVisible} onOpen={onOpenEa} />
+          {eaGroupList.length > eaShown && (
+            <button type="button" className="sz-edge-more" onClick={() => setEaShown(count => count + EA_GROUP_PAGE)}>
+              {Math.min(EA_GROUP_PAGE, eaGroupList.length - eaShown)}개 더 보기
+            </button>
+          )}
         </section>
       )}
 

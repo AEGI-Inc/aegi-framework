@@ -52,7 +52,7 @@ import {
 import { hasLocalServer, hidesAccessGaps, hidesAdapters, isDemoMode } from './demoMode'
 import { isPublicDemo } from './publicDemo'
 import { opensOnLanding } from './tutorial/tutorialStorage'
-import { applyExceptions, fingerprintOf } from './exceptions/applyExceptions'
+import { applyExceptions, fingerprintOf, keepSameList } from './exceptions/applyExceptions'
 import { buildExceptions, snapshotOf, useExceptions, type ExceptionDraft } from './exceptions/useExceptions'
 import { falsePositiveHints, likeExceptionDraft } from './exceptions/falsePositiveHints'
 import { saveActor } from './exceptions/store'
@@ -73,6 +73,7 @@ import SaasConnect from './credentials/SaasConnect'
 import DemoSettingsCards from './credentials/DemoSettingsCards'
 import { adapterCardState, vercelDeploymentSummary } from './credentials/adapterCardState'
 import { PageErrorBoundary } from './PageErrorBoundary'
+import { eaRowsForAssistant } from './data/effectiveAccessStore'
 
 /* 화면 단위 코드 분할. 15KB 넘는 화면만 나눈다(작은 모듈은 요청 왕복이 더 비싸다).
    그래프와 App 은 빌드 때 index.html 에 modulepreload 로 걸어 데이터와 함께 받는다(vite.config.ts appPreloadPlugin).
@@ -397,7 +398,10 @@ export default function App() {
     () => applyExceptions(evaluatedFindings, exceptionsApi.exceptions, now),
     [exceptionsApi.exceptions, now]
   )
-  const visibleFindings = exceptionResult.visibleFindings
+  /* 예외 새로고침과 now 갱신이 1분마다 돌아도 보이는 위협이 그대로면 같은 배열을 쓴다. 새 배열이면 그래프 전체를 다시 계산해 1배에서 4초 넘게 멈춘다 */
+  const visibleFindingsRef = useRef(exceptionResult.visibleFindings)
+  const visibleFindings = keepSameList(visibleFindingsRef.current, exceptionResult.visibleFindings)
+  useEffect(() => { visibleFindingsRef.current = visibleFindings }, [visibleFindings])
   /* 위협 처리 상태. 배포본의 실측은 팀 공용 D1, 그 밖에는 이 브라우저에 둔다(예외와 같은 곳) */
   const handlingApi = useHandling(activeDataset, EXCEPTION_BACKEND)
   const handlingNotice = handlingApi.notice
@@ -844,7 +848,6 @@ export default function App() {
             findings={visibleFindings}
             exceptedFindingCount={exceptionResult.summary.exceptedFindings}
             platformDefaultsHidden={aegiData.platformDefaultsHidden}
-            effectiveAccess={aegiData.effectiveAccess}
             onOpenBlastRadius={credentialKey => {
               window.location.hash = credentialDetailHash(credentialKey)
               setPage('Credentials')
@@ -1099,7 +1102,7 @@ export default function App() {
               <Suspense fallback={null}>
                 <AiRemediation
                   finding={currentFinding}
-                  context={{ evidence: aegiData.evidenceStore, graph: aegiData.graph, eaRows: aegiData.effectiveAccess?.rows, hiddenDefaults: aegiData.hiddenDefaults,
+                  context={{ evidence: aegiData.evidenceStore, graph: aegiData.graph, eaRows: eaRowsForAssistant(), hiddenDefaults: aegiData.hiddenDefaults,
                     findings: visibleFindings.some(f => f.id === currentFinding.id) ? visibleFindings : [...visibleFindings, currentFinding],
                     collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
                     investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
@@ -1146,7 +1149,7 @@ export default function App() {
       <div className="assistant-global-mount" hidden={!assistantOpen || page === 'EventBoard'}>
         {assistantMounted && page !== 'EventBoard' && <Suspense fallback={null}>
         <AssistantPanel graph={aegiData.graph} findings={visibleFindings} isOpen={assistantOpen} snapshotId={snapshotId} onClose={() => { setAssistantOpen(false); focusAiLauncher() }} onOpenThreat={findingId => goThreatFinding(findingId)}
-          context={{ evidenceStore: aegiData.evidenceStore, effectiveAccess: aegiData.effectiveAccess?.rows, hiddenDefaults: aegiData.hiddenDefaults,
+          context={{ evidenceStore: aegiData.evidenceStore, effectiveAccess: eaRowsForAssistant, hiddenDefaults: aegiData.hiddenDefaults,
             collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
             investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
             exceptionCounts: { exceptedFindings: exceptionResult.summary.exceptedFindings, review: exceptionResult.summary.review },

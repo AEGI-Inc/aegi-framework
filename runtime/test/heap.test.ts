@@ -47,10 +47,12 @@ test('규칙 2: AEGI_MAX_HEAP_MB 가 양의 정수면 그 값을 쓰고, 잘못�
   assert.deepEqual(built.argv, ['--max-old-space-size=8192', 'dist/aegi.mjs', 'normalize-publish'])
 })
 
-test('규칙 3: PC 메모리의 60%를 최소 2048MB, 최대 16384MB 로 자른다', () => {
+test('규칙 3: PC 메모리의 60%를 쓰고 최소 2048MB 로 올린다. 고정 상한은 없다', () => {
   assert.equal(resolveMaxHeapMb({ env: {}, nodeOptions: '', totalMemBytes: 2 * GB }), 2048)
   assert.equal(resolveMaxHeapMb({ env: {}, nodeOptions: '', totalMemBytes: 16 * GB }), 9830)
-  assert.equal(resolveMaxHeapMb({ env: {}, nodeOptions: '', totalMemBytes: 64 * GB }), 16384)
+  // 31.5GB PC 는 16GB 로 막히지 않고 60%(19354MB)를 쓴다
+  assert.equal(resolveMaxHeapMb({ env: {}, nodeOptions: '', totalMemBytes: 31.5 * GB }), 19354)
+  assert.equal(resolveMaxHeapMb({ env: {}, nodeOptions: '', totalMemBytes: 64 * GB }), 39322)
 })
 
 test('메모리 한도 로그: 8GB 이상은 일반 문구, 8GB 미만은 경고를 덧붙인다', () => {

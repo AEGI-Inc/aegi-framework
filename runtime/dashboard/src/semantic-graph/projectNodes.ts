@@ -7,6 +7,23 @@ import { SERVICE_TENANT_MARK } from './hierarchy'
 import { objectDisplayName } from './objectChip'
 
 
+/** 양 끝이 같은 칸 안인 관계 수를 칸마다. 칸마다 관계를 모두 다시 훑지 않게 한 번에 센다 */
+function internalRelationCounts(
+  graph: GraphStore,
+  hierarchyMap: Map<string, SemanticHierarchy>,
+  nodeIdOf: (h: SemanticHierarchy) => string
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const rel of graph.relationsByKey.values()) {
+    const srcH = hierarchyMap.get(rel.sourceKey)
+    const tgtH = hierarchyMap.get(rel.targetKey)
+    if (!srcH || !tgtH) continue
+    const id = nodeIdOf(srcH)
+    if (id === nodeIdOf(tgtH)) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return counts
+}
+
 /**
  * Projects GraphStore objects into SemanticNodes for the specified level.
  */
@@ -24,27 +41,21 @@ export function projectNodes(
     const present = new Set<string>([...PROVIDER_GRID.flat(), ...[...graph.objectsByKey.values()].map(obj => obj.canonical.provider)])
     const providers = orderedProviders(present)
 
+    const groups = new Map<string, { keys: string[]; ifaces: Set<InterfaceType> }>()
+    for (const obj of graph.objectsByKey.values()) {
+      const h = hierarchyMap.get(obj.fixture_key)
+      if (!h) continue
+      let group = groups.get(h.ecosystemNodeId)
+      if (!group) groups.set(h.ecosystemNodeId, group = { keys: [], ifaces: new Set() })
+      for (const i of obj.canonical.interfaces) group.ifaces.add(i)
+      group.keys.push(obj.fixture_key)
+    }
+    const relationCounts = internalRelationCounts(graph, hierarchyMap, h => h.ecosystemNodeId)
+
     for (const provider of providers) {
-      const memberKeys: string[] = []
-      const ifacesSet = new Set<InterfaceType>()
-
-      for (const obj of graph.objectsByKey.values()) {
-        const h = hierarchyMap.get(obj.fixture_key)
-        if (h?.ecosystemNodeId === provider) {
-          memberKeys.push(obj.fixture_key)
-          obj.canonical.interfaces.forEach(i => ifacesSet.add(i))
-        }
-      }
-
-      // Count internal relations
-      let relationCount = 0
-      for (const rel of graph.relationsByKey.values()) {
-        const srcH = hierarchyMap.get(rel.sourceKey)
-        const tgtH = hierarchyMap.get(rel.targetKey)
-        if (srcH?.ecosystemNodeId === provider && tgtH?.ecosystemNodeId === provider) {
-          relationCount++
-        }
-      }
+      const memberKeys = groups.get(provider)?.keys ?? []
+      const ifacesSet = groups.get(provider)?.ifaces ?? new Set<InterfaceType>()
+      const relationCount = relationCounts.get(provider) ?? 0
 
       const anchor = ecosystemAnchor(provider, present)
 
@@ -82,6 +93,7 @@ export function projectNodes(
       obj.canonical.interfaces.forEach(i => group!.ifaces.add(i))
     }
 
+    const relationCounts = internalRelationCounts(graph, hierarchyMap, h => h.tenantNodeId)
     for (const [tenantId, group] of tenantGroups.entries()) {
       const anchor = anchors.get(tenantAnchorKey(tenantId)) || { x: 1200, y: 900 }
       const tenantObj = graph.objectsByKey.get(tenantId)
@@ -94,14 +106,7 @@ export function projectNodes(
         tenantId
 
       // Internal relations
-      let relationCount = 0
-      for (const rel of graph.relationsByKey.values()) {
-        const srcH = hierarchyMap.get(rel.sourceKey)
-        const tgtH = hierarchyMap.get(rel.targetKey)
-        if (srcH?.tenantNodeId === tenantId && tgtH?.tenantNodeId === tenantId) {
-          relationCount++
-        }
-      }
+      const relationCount = relationCounts.get(tenantId) ?? 0
 
       nodes.push({
         id: tenantId,
@@ -160,17 +165,11 @@ export function projectNodes(
       obj.canonical.interfaces.forEach(i => group!.ifaces.add(i))
     }
 
+    const relationCounts = internalRelationCounts(graph, hierarchyMap, h => h.scopeNodeId)
     for (const [scopeId, group] of scopeGroups.entries()) {
       const anchor = anchors.get(scopeId) || { x: 1200, y: 900 }
 
-      let relationCount = 0
-      for (const rel of graph.relationsByKey.values()) {
-        const srcH = hierarchyMap.get(rel.sourceKey)
-        const tgtH = hierarchyMap.get(rel.targetKey)
-        if (srcH?.scopeNodeId === scopeId && tgtH?.scopeNodeId === scopeId) {
-          relationCount++
-        }
-      }
+      const relationCount = relationCounts.get(scopeId) ?? 0
 
       nodes.push({
         id: scopeId,

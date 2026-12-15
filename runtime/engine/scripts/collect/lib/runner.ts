@@ -694,7 +694,7 @@ export class Runner {
       if (!rec.reasons.includes(reason)) rec.reasons.push(reason)
     }
 
-    async function fetchPage(opts: GetOptions, keep = true): Promise<{ res: HttpResponse; payload: unknown } | null> {
+    async function fetchPage(opts: GetOptions, keep = true, beforeSave?: (payload: unknown) => boolean): Promise<{ res: HttpResponse; payload: unknown } | null> {
       await self.yieldPoint(call)
       const stop = self.stopInfo()
       if (stop) throw new StopRunError(stop.kind, stop.reason)
@@ -756,6 +756,7 @@ export class Runner {
       const mismatch = opts.verify?.(res.body)
       if (mismatch) throw new TenantMismatchError(mismatch)
       if (replayedFile) {
+        if (beforeSave && !beforeSave(res.body)) return { res, payload: res.body }
         self.opts.store.linkOrCopyRaw(replayedFile, call.provider, call.id)
         rec.pages++
         if (keep && self.keepsPage(call, opts.url, opts.params ?? {})) {
@@ -771,7 +772,7 @@ export class Runner {
       if ((opts.method ?? 'GET') === 'GET' && opts.auth) self.lastOkGet.set(credKey, { url: opts.url, auth: opts.auth, classify: opts.classify })
       const payload = savePage({
         endpoint: opts.url, method: opts.method ?? 'GET', requestKey, responseHeaders: res.headers, params: opts.params, status: res.status, original: bodyText(res),
-        body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation,
+        body: res.body, transform: opts.transform, rules: opts.rules, credentialRef: opts.auth?.ref, operation: opts.operation, beforeSave,
       }, keep)
       return { res, payload }
     }
@@ -784,16 +785,39 @@ export class Runner {
       let url: string | undefined = opts.url
       let pages = 0
       const seenUrls = new Set<string>([opts.url])
+      /** 지나간 쪽 항목의 해시 집합. 주소가 달라도 같은 본문이 되풀이되는지(번갈아·나중에 되돌아옴 포함) 본다 */
+      const seenPageHashes = new Set<string>()
       while (url) {
-        const r = await fetchPage({ ...opts, url }, keep)
+        let repeated = false
+        let items: any[] = []
+        let itemsNotArray = false
+        const r = await fetchPage({ ...opts, url }, keep, payload => {
+          const rawItems = opts.items(payload) ?? []
+          itemsNotArray = !Array.isArray(rawItems)
+          items = Array.isArray(rawItems) ? rawItems : []
+          if (items.length > 0) {
+            const pageHash = sha256Hex(JSON.stringify(items))
+            if (seenPageHashes.has(pageHash)) {
+              repeated = true
+              return false
+            }
+            seenPageHashes.add(pageHash)
+          }
+          return true
+        })
         if (!r) {
           // 앞 쪽이 가리킨 다음 쪽을 못 받았다(404 등). 받은 만큼만 남으니 full 로 두지 않는다
           if (pages > 0) markPartial('next_page_unavailable')
           break
         }
-        const rawItems = opts.items(r.payload) ?? []
-        const items = Array.isArray(rawItems) ? rawItems : []
-        if (!Array.isArray(rawItems)) markPartial('items_not_array')
+        if (itemsNotArray) markPartial('items_not_array')
+        if (repeated) {
+          // 같은 내용이 또 왔다. 쪽 넘김 인자를 서버가 무시하는 것이다. 중복으로 쌓지 않고 멈춘다
+          markPartial('page_body_repeated')
+          const again = nextUrl(opts.paginate, url, r.res, r.payload, items.length, markPartial)
+          if (again && seenUrls.has(again)) markPartial('page_token_repeated')
+          break
+        }
         onItems(items)
         rec.record_count += items.length
         pages++
@@ -825,10 +849,12 @@ export class Runner {
     function savePage(p: {
       endpoint: string; method: string; requestKey?: string; responseHeaders?: Record<string, string>; params?: Record<string, unknown>; status: number; original: string; body: unknown
       transform?: (body: any) => any; rules?: RuleOverrides; credentialRef?: string; operation?: EnvelopeOperation
+      beforeSave?: (payload: unknown) => boolean
     }, keep = true): unknown {
       const transformed = p.transform ? p.transform(p.body) : p.body
       const sanitizer = new Sanitizer(mergeRules(DEFAULT_RULES, p.rules))
       const payload = sanitizer.value(transformed)
+      if (p.beforeSave && !p.beforeSave(payload)) return payload
       const replayable =
         p.requestKey &&
         sanitizer.stats.secrets === 0 &&
@@ -978,11 +1004,21 @@ function nextUrl(p: Paginate, current: string, res: HttpResponse, payload: any, 
     }
     case 'offset': {
       const body = res.body as any
+      const isObj = body !== null && typeof body === 'object' && !Array.isArray(body)
+      const isLast = isObj ? (body.isLast ?? body.last) : undefined
       const offsetKey = p.offsetParam ?? 'startAt'
+      // Jira getPlans 처럼 startAt 을 무시하고 nextPageCursor 로만 넘어가는 응답: cursor 로 넘기고 startAt 은 붙이지 않는다
+      const pageCursor = isObj && isLast !== true ? body.nextPageCursor : undefined
+      if (typeof pageCursor === 'string' && pageCursor) {
+        const u = new URL(current)
+        u.searchParams.delete(offsetKey)
+        u.searchParams.set('cursor', pageCursor)
+        return u.toString()
+      }
       const limitKey = p.limitParam ?? 'maxResults'
       const startAt = Number(new URL(current).searchParams.get(offsetKey) ?? 0)
       const more = Array.isArray(body) ? count >= p.pageSize
-        : body?.isLast === false || (body?.isLast === undefined && typeof body?.total === 'number' && startAt + count < body.total)
+        : isLast === false || (isLast === undefined && typeof body?.total === 'number' && startAt + count < body.total)
       return more && count > 0 ? withParam(withParam(current, offsetKey, String(startAt + count)), limitKey, String(p.pageSize)) : undefined
     }
     case 'jira-token': {

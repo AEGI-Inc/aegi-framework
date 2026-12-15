@@ -9,13 +9,13 @@ const CONNECTION = '실측 데이터를 받지 못했습니다. 잠시 뒤 다�
 const MAX_SNAPSHOT_RETRIES = 3
 const BUNDLE_KEYS = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 
+/** 유효 권한(effective_access)은 나눠 받는 경로에서 행을 받지 않는다. 색인과 행 내용은 필요할 때 받는다(effectiveAccessStore.ts) */
 const PART_ORDER = [
   'objects',
   'relations',
   'links',
   'observations',
   'evidence_links',
-  'effective_access',
   'findings',
   'blast_summary',
 ] as const
@@ -26,7 +26,6 @@ const PART_LABEL: Record<string, string> = {
   links: '연결',
   observations: '관찰',
   evidence_links: '증거',
-  effective_access: '접근',
   findings: '위협',
   blast_summary: '피해 범위',
 }
@@ -140,7 +139,8 @@ export function createDatasetSession(
           return false
         }
 
-        // 접근 표 v2: 줄은 받지 않는다. 계정 묶음만 싣고 사람, 대상 줄은 서버 API 로 필요할 때 받는다(accessTableStore.ts)
+        // 접근 표 v2: 줄은 받지 않는다. 계정 묶음만 싣고 사람, 대상 줄은 서버 API 로 필요할 때 받는다(accessTableStore.ts).
+        // 유효 권한도 행을 받지 않고 메타와 remote 만 싣는다(effectiveAccessStore.ts)
         const accessV2Meta = small.access_v2 as Record<string, unknown> | undefined
         const effectiveAccessMeta = small.effective_access_meta as Record<string, unknown> | undefined
 
@@ -152,7 +152,7 @@ export function createDatasetSession(
           observations: collected.observations,
           evidence_links: collected.evidence_links,
           ...(small.coverage !== undefined ? { coverage: small.coverage } : {}),
-          ...(effectiveAccessMeta ? { effective_access: { ...effectiveAccessMeta, rows: collected.effective_access } } : {}),
+          ...(effectiveAccessMeta ? { effective_access: { ...effectiveAccessMeta, rows: [], remote: { snapshotId: manifestBody.snapshot_id, total: manifestBody.parts.effective_access?.count ?? 0 } } } : {}),
           ...(small.latest_collected_by_provider ? { latest_collected_by_provider: small.latest_collected_by_provider as Record<string, string> } : {}),
           derived: {
             snapshot_id: manifestBody.snapshot_id,
