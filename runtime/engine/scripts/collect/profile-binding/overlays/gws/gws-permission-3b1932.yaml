@@ -136,10 +136,18 @@ runtime_rules:
         request:
           file: present
         items: permissions
+      - call: GW-07
+        request:
+          file: absent
+        items: files
+        each: permissions
     vars:
       file:
         op: str
-        of: $req.file
+        of:
+          any:
+            - $req.file
+            - $parent.id
       grantee_kind:
         op: map
         of: type
@@ -363,10 +371,18 @@ relation_rules:
         request:
           file: present
         items: permissions
+      - call: GW-07
+        request:
+          file: absent
+        items: files
+        each: permissions
     vars:
       file:
         op: str
-        of: $req.file
+        of:
+          any:
+            - $req.file
+            - $parent.id
       grantee_kind:
         op: map
         of: type

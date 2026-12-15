@@ -90,9 +90,17 @@ export function summarizeScriptContent(body: any): any {
   }
 }
 
-const FILE_FIELDS = 'nextPageToken,files(id,name,mimeType,owners(emailAddress,permissionId),parents,driveId,shared,webViewLink,createdTime,modifiedTime)'
-const PERM_FIELDS = 'nextPageToken,permissions(id,type,role,emailAddress,domain,allowFileDiscovery,deleted,displayName,pendingOwner)'
+const PERM_ITEM_FIELDS = 'id,type,role,emailAddress,domain,allowFileDiscovery,deleted,displayName,pendingOwner'
+const FILE_FIELDS = `nextPageToken,files(id,name,mimeType,owners(emailAddress,permissionId),parents,driveId,shared,webViewLink,createdTime,modifiedTime,permissionIds,permissions(${PERM_ITEM_FIELDS}))`
+const PERM_FIELDS = `nextPageToken,permissions(${PERM_ITEM_FIELDS})`
 const DRIVE_PERM_CONCURRENCY = 8
+
+/** files.list 응답의 inline permissions 가 비어 있지 않고 permissionIds 수만큼 모두 들어 왔는지 본다 */
+function hasCompleteInlinePermissions(file: any): boolean {
+  if (!Array.isArray(file?.permissions)) return false
+  if (Array.isArray(file.permissionIds) && file.permissions.length < file.permissionIds.length) return false
+  return true
+}
 /** 사용자·그룹마다 도는 조회를 한 번에 몇 개 보낼지. 요청 수는 그대로다. 한도 초과는 HTTP 층이 기다렸다 다시 보낸다 */
 export const GWS_FANOUT_CONCURRENCY = 4
 /**
@@ -247,6 +255,7 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
     }),
     // 디렉터리의 활성 사용자 전부(설정에 driveUsers 가 있으면 그것). Form 과 독립 Apps Script 를 여기서 찾는다
     call('GW-07', 'Drive 파일·권한 (모든 사용자)', async api => {
+      const fetchedPerms = new Set<string>()
       for (const user of g.driveUsers?.length ? g.driveUsers : activeUsers()) {
         const auth = as(user, GWS_COLLECT_SCOPES.drive)
         // 한 사용자의 403(Drive 꺼짐, 권한)이나 가장 실패는 그 사용자만 빼고 다음 사용자를 받는다
@@ -256,11 +265,23 @@ export function gwsCalls(ctx: ProviderContext): CallDef[] {
           const owner = (f.owners ?? [])[0]?.emailAddress ?? user
           if (f.mimeType === 'application/vnd.google-apps.form' && !state.forms.has(f.id)) state.forms.set(f.id, owner)
           if (f.mimeType === 'application/vnd.google-apps.script' && !state.scripts.has(f.id)) state.scripts.set(f.id, owner)
+          if (f?.id && hasCompleteInlinePermissions(f)) fetchedPerms.add(f.id)
         }
-        // 권한은 소유자 쪽에서 한 번만 받는다 (공유받은 파일은 소유자 가장 때 나온다)
-        const ownedFiles = files.filter((x: any) => (x.owners ?? []).some((o: any) => o.emailAddress === user))
-        await mapWithConcurrency(ownedFiles, DRIVE_PERM_CONCURRENCY, async f => {
-          await api.optional(`permissions:${f.id}`, () => list(api, auth, buildUrl(`https://www.googleapis.com/drive/v3/files/${f.id}/permissions`, { supportsAllDrives: true, fields: PERM_FIELDS }), b => b?.permissions ?? [], { user, file: f.id }))
+        // files.list 에서 권한이 함께 오면 별도 permissions.list 를 부르지 않는다.
+        // 공유 드라이브 항목처럼 permissions 가 빠지거나 잘린 파일만 소유자·공유 드라이브 기준으로 보완한다.
+        const seenInUser = new Set<string>()
+        const needPerms = files.filter((x: any) => {
+          if (!x?.id || fetchedPerms.has(x.id) || seenInUser.has(x.id)) return false
+          if (hasCompleteInlinePermissions(x)) return false
+          const isOwned = (x.owners ?? []).some((o: any) => o.emailAddress === user)
+          const isSharedDrive = Boolean(x.driveId)
+          if (!isOwned && !isSharedDrive) return false
+          seenInUser.add(x.id)
+          return true
+        })
+        await mapWithConcurrency(needPerms, DRIVE_PERM_CONCURRENCY, async f => {
+          const perms = await api.optional(`permissions:${f.id}`, () => list(api, auth, buildUrl(`https://www.googleapis.com/drive/v3/files/${f.id}/permissions`, { supportsAllDrives: true, fields: PERM_FIELDS }), b => b?.permissions ?? [], { user, file: f.id }))
+          if (perms !== null) fetchedPerms.add(f.id)
         })
       }
       state.driveDone = true

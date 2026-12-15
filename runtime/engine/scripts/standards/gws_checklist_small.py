@@ -75,7 +75,9 @@ files = {}
 perms = {}
 for p in sorted(glob.glob(os.path.join(R.gw, "GW-07-*.json"))):
     e = json.load(open(p, encoding="utf-8")); pl = e["payload"] or {}
-    for f in pl.get("files", []): files[f["id"]] = f
+    for f in pl.get("files", []):
+        files[f["id"]] = f
+        if isinstance(f.get("permissions"), list): perms.setdefault(f["id"], f["permissions"])
     if "permissions" in pl: perms[e["request_params"]["file"]] = pl["permissions"]
 
 
