@@ -168,6 +168,7 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
   - `collected/`: 수집 원본
   - `datasets/`: 정규화 결과
 - 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다. 비우면 Node.js가 확인한 메모리 한도의 60%(최소 2048MB, 고정 상한 없음)를 쓴다. 컨테이너 한도를 Node.js가 확인하지 못하면 `AEGI_MAX_HEAP_MB`를 직접 지정한다.
+- Slack Web API가 사내 게이트웨이를 거쳐야 하면 `.env`에 `AEGI_SLACK_API_BASE`(예: `https://<사내 게이트웨이>/api`, 기본 `https://slack.com/api`)를 지정한다. 수집, 연결 확인, OAuth, `doctor` 점검의 토큰 확인이 모두 이 주소를 쓴다.
 
 **접속과 보안**
 - 서버는 기본으로 `127.0.0.1:5199`에서만 열리고 로그인이 없다.
