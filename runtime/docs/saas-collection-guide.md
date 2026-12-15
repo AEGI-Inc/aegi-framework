@@ -38,7 +38,7 @@
 ## SaaS 3. Slack (Workspace & Enterprise Grid)
 
 * **필수/선택 식별자**: `SLACK_TEAM_ID` (OAuth 동의 시 자동 감지. 앱이 추가된 워크스페이스가 여러 개면 직접 지정) / `SLACK_ENTERPRISE_ID` (Enterprise Grid인 경우)
-* **Slack Web API 주소**: 사내 게이트웨이를 거쳐야 하면 `.env` 에 `AEGI_SLACK_API_BASE` 를 적는다(기본 `https://slack.com/api`, http(s) 주소만). 수집, 연결 확인, `aegi doctor` 의 토큰 확인(`auth.test`)이 모두 이 주소를 쓴다
+* **Slack Web API 주소**: 사내 게이트웨이를 거쳐야 하면 `.env` 에 `AEGI_SLACK_API_BASE` 를 적는다(기본 `https://slack.com/api`, http(s) 주소만. 셸 환경변수에 설정한 값이 있으면 `.env` 보다 먼저 쓰인다). 수집, 연결 확인, `aegi doctor` 의 토큰 확인(`auth.test`)이 모두 이 주소를 쓴다
 * **1순위에서 기업이 직접 해야 하는 일**: Slack API 콘솔에서 App Manifest로 사내 전용 Slack 앱 생성 후 OAuth 로그인(Client ID/Secret 입력) 또는 Bot·User 토큰 직접 입력 + **(Enterprise Grid) 조직 관리에서 `Add to more workspaces`로 워크스페이스 추가**
 
 | 수집 방법 (우선순위 순) | 필요한 계정 (후순위까지) | 발급 방법 |
