@@ -2,7 +2,6 @@ import os from 'node:os'
 import { loadEnv } from './env.ts'
 
 export const MIN_CHILD_HEAP_MB = 2048
-export const MAX_CHILD_HEAP_MB = 16384
 const DEFAULT_HEAP_RATIO = 0.6
 const LOW_MEMORY_BYTES = 8 * 1024 * 1024 * 1024
 const BYTES_PER_MB = 1024 * 1024
@@ -32,14 +31,14 @@ function totalMemoryBytes(opts?: HeapResolveOptions): number {
 
 function autoHeapMb(totalMemBytes: number): number {
   const totalMb = totalMemBytes / BYTES_PER_MB
-  return Math.min(MAX_CHILD_HEAP_MB, Math.max(MIN_CHILD_HEAP_MB, Math.round(totalMb * DEFAULT_HEAP_RATIO)))
+  return Math.max(MIN_CHILD_HEAP_MB, Math.round(totalMb * DEFAULT_HEAP_RATIO))
 }
 
 /**
  * 정규화·판정 자식 프로세스의 `--max-old-space-size`(MB)를 결정한다.
  * 1) NODE_OPTIONS 에 이미 `--max-old-space-size` 가 있으면 null(건드리지 않음)
  * 2) `.env` 또는 환경 변수 `AEGI_MAX_HEAP_MB` 가 양의 정수면 그 값
- * 3) 그 외는 PC 메모리의 60%를 [2048, 16384]MB 범위로 자른 값
+ * 3) 그 외는 PC 메모리의 60%(최소 2048MB). 고정 상한은 두지 않는다(메모리가 큰 PC 는 그만큼 쓴다)
  */
 export function resolveMaxHeapMb(opts?: HeapResolveOptions): number | null {
   const nodeOptions = readNodeOptions(opts)

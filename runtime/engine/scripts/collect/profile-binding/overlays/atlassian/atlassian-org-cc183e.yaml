@@ -1,6 +1,14 @@
 overlay_basis:
   from: 2026-11-03 수집 run 20261103T061203Z-0db1
-  note: RG-AT-getOrgs 응답이 비어 있어(data:[]) Policy와 Domain의 parent_scope($req.parent_id)에서 스텁으로 생성된다
+  note: RG-AT-getOrgs 응답이 비어 있어(data:[]) Policy와 Domain의 parent_scope($req.parent_id)에서 스텁으로 생성된다. 응답에 조직이 오면 원소({id, type, attributes:{name}, links})에서 필드 data(응답 묶음 칸)가 비어 속성 없는 객체가 되므로 원소의 실제 칸을 선언한다
+fields:
+  data: null
+  name:
+    path: attributes.name
+    source: collected_response
+fields_basis: 조직 이름. 원소의 type(orgs)과 links 는 JSON:API 껍데기라 선언하지 않는다
+# 생성 Profile 의 references(data -> Org, no_relation)는 응답 묶음 칸을 가리켜 원소에는 값이 없다. 관계도 만들지 않는 항목이라 비운다
+references: []
 runtime_stub:
   display: "{id} (수집 목록에 없음)"
 runtime_key: AT-ORG-{id}

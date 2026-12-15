@@ -551,6 +551,239 @@ test('게시된 적이 있는 이전 실행은 원인 후보에서 빼고, 실�
   assert.equal(publishCalls - mid, slackPublishCalls, '다시 게시해 보는 단계가 끼었다')
 })
 
+test('validationFailureProviders: 타입 검사 detail 의 "provider:Type (n)" 에서 SaaS 이름을 뽑는다', async () => {
+  const { validationFailureProviders } = await import('../src/pipeline.ts')
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_property_less_types ["atlassian:Org (1)"]'), ['atlassian'])
+  // 여러 검사와 여러 SaaS, 같은 SaaS 는 한 번만, 검사 이름이 detail 없는 것은 건너뛴다
+  assert.deepEqual(
+    validationFailureProviders('IM Profile validation failed: object_shape, no_property_less_types ["okta:User (2)","slack:Bot (1)","okta:Group (1)"], no_identifier_only_types ["gws:Drive (3)"]'),
+    ['okta', 'slack', 'gws'],
+  )
+  // 연구 provider(jira, confluence)는 대시보드 provider(atlassian)로 바꾼다. 경로형 타입 이름도 첫 콜론 앞만 본다
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_api_path_object_types ["jira:parent:rest/{}","confluence:Space (1)"]'), ['atlassian'])
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_dropped_field_bundles ["salesforce:Account Permissions* (25)"]'), ['salesforce'])
+  // 못 뽑는 문구
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_property_less_types'), [])
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_secret_values'), [])
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: no_property_less_types [깨진'), [])
+  assert.deepEqual(validationFailureProviders('IM Profile validation failed: membership_enforced_consistent ["okta:User (1)"]'), [])
+  assert.deepEqual(validationFailureProviders('boom'), [])
+})
+
+/** 합성 수집 폴더와 가짜 게시 훅. 원본에 들어 있는 SaaS 이름(예: bad:okta)을 보고 지정한 문구로 검증 실패를 흉내 낸다 */
+function isolateHarness(failures: Record<string, string>) {
+  const attempts: string[][] = []
+  let runSeq = 0
+  const hooks = (COLLECTED_DIR: string) => ({
+    runCollector: async (args: string[]) => {
+      const p = args[args.indexOf('--only') + 1]!
+      const calls = args[args.indexOf('--calls') + 1]!.split(',')
+      const runId = `run-iso-${String(++runSeq).padStart(2, '0')}`
+      fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+      for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId }))
+      fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+        run_id: runId,
+        started_at: `2026-12-09T05:${String(runSeq).padStart(2, '0')}:00Z`,
+        finished_at: `2026-12-09T05:${String(runSeq).padStart(2, '0')}:10Z`,
+        calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+      }))
+    },
+    normalizeAndPublish: async (_local: unknown, rawDir: string, runId: string) => {
+      const base = path.join(rawDir, 'raw', runId)
+      const sources = fs.readdirSync(base).flatMap(p => fs.readdirSync(path.join(base, p)).map(f => `${p}:${JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8')).src_run}`))
+      attempts.push([...new Set(sources)].sort())
+      for (const [provider, message] of Object.entries(failures)) {
+        if (sources.some(s => s.startsWith(`${provider}:`))) throw new Error(message)
+      }
+      return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+    },
+    getHead: async () => null,
+    deleteIntermediateSnapshot: async () => {},
+    pruneSnapshots: async () => {},
+  })
+  return { attempts, hooks }
+}
+
+const isolateEnv: Record<string, string> = {
+  OKTA_ORG_URL: 'https://example.test',
+  OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+  OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+  OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+  SLACK_TEAM_ID: 'T12345',
+  SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+}
+
+test('이전에 게시된 적 있는 Atlassian 실행이 Slack 게시를 막으면 원인 SaaS 만 빼고 Slack 은 게시한다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const cause = 'IM Profile validation failed: no_property_less_types ["atlassian:Org (1)"]'
+
+  // 이전에 정상 게시된 Atlassian 실행(게시 기록에 있다)
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', 'run-iso-old-atlassian', 'atlassian'), { recursive: true })
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', 'run-iso-old-atlassian.json'), JSON.stringify({
+    run_id: 'run-iso-old-atlassian',
+    started_at: '2026-12-08T00:00:00Z',
+    finished_at: '2026-12-08T00:01:00Z',
+    calls: [{ provider: 'atlassian', call_id: 'AT-02', completeness: 'full', page_count: 1 }],
+  }))
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', 'run-iso-old-atlassian', 'atlassian', 'AT-02-0001.json'), JSON.stringify({ src_run: 'run-iso-old-atlassian' }))
+  fs.writeFileSync(path.join(DATA_DIR, 'publish-failures.json'), JSON.stringify({ version: 1, failures: [], published: [{ run_id: 'run-iso-old-atlassian', provider: 'atlassian' }] }))
+
+  const h = isolateHarness({ atlassian: cause })
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), { only: 'slack', hooks: h.hooks(COLLECTED_DIR) as any })
+
+  assert.deepEqual(h.attempts.map(a => a.some(s => s.startsWith('atlassian:'))), [true, false, ...h.attempts.slice(2).map(() => false)], 'Atlassian 을 뺀 게시가 이어져야 한다')
+  assert.ok(h.attempts.at(-1)!.some(s => s.startsWith('slack:')), 'Slack 이 게시되지 않았다')
+  assert.equal(h.attempts.some((a, i) => i > 0 && a.some(s => s.startsWith('atlassian:'))), false)
+  assert.deepEqual(result.failedProviders, [{ provider: 'atlassian', stage: 'config', reason: cause }])
+  assert.ok(logs.some(l => l.includes('atlassian') && l.includes(cause) && l.includes('원인')), '원인 SaaS 와 오류가 로그에 있어야 한다')
+  // 다시 시작해도 그 이전 실행은 합치지 않는다
+  assert.deepEqual(readPublishFailures().map(f => `${f.provider}:${f.run_id}`), ['atlassian:run-iso-old-atlassian'])
+})
+
+test('일괄 게시가 한 SaaS 때문에 막히면 SaaS 별로 나누지 않고 그 SaaS 만 빼고 한 번에 다시 게시한다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const cause = 'IM Profile validation failed: no_property_less_types ["okta:User (2)"]'
+
+  const h = isolateHarness({ okta: cause })
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), { hooks: h.hooks(COLLECTED_DIR) as any })
+
+  const withOkta = h.attempts.filter(a => a.some(s => s.startsWith('okta:')))
+  assert.equal(withOkta.length, 1, 'Okta 가 든 게시는 일괄 게시 한 번뿐이어야 한다')
+  assert.deepEqual(h.attempts[0]!.map(s => s.split(':')[0]), ['okta', 'slack'])
+  assert.deepEqual(h.attempts[1]!.map(s => s.split(':')[0]), ['slack'])
+  assert.equal(logs.some(l => l.includes('SaaS 별로 분리해')), false)
+  assert.deepEqual(result.failedProviders, [{ provider: 'okta', stage: 'config', reason: cause }])
+})
+
+test('오류 문구에서 원인 SaaS 를 못 뽑거나 이번 게시에 없는 이름이면 기존 동작(SaaS 별 분리)을 따른다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  for (const cause of ['IM Profile validation failed: no_property_less_types', 'IM Profile validation failed: no_property_less_types ["zzz:Thing (1)"]']) {
+    fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+    fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+    const h = isolateHarness({ okta: cause })
+    const logs: string[] = []
+    const result = await collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), { hooks: h.hooks(COLLECTED_DIR) as any })
+    assert.ok(logs.some(l => l.includes('SaaS 별로 분리해')), cause)
+    assert.deepEqual(result.failedProviders?.map(f => f.provider), ['okta'], cause)
+    assert.deepEqual(h.attempts[0]!.map(s => s.split(':')[0]), ['okta', 'slack'], cause)
+  }
+})
+
+test('게시 실패 기록은 정규화 코드 지문이 같을 때만 병합에서 뺀다. 지문이 다르거나 없는 옛 기록은 버리고 그 실행을 다시 합친다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+  const failuresFile = path.join(DATA_DIR, 'publish-failures.json')
+  const seedRuns = () => {
+    fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+    for (const [runId, day] of [['run-fp-good-okta', '04'], ['run-fp-bad-okta', '05']] as const) {
+      fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta'), { recursive: true })
+      fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+        run_id: runId,
+        started_at: `2026-12-${day}T00:00:00Z`,
+        finished_at: `2026-12-${day}T00:01:00Z`,
+        calls: [{ provider: 'okta', call_id: 'OK-01', completeness: 'full', page_count: 1 }],
+      }))
+      fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, 'okta', 'OK-01-0001.json'), JSON.stringify({ src_run: runId }))
+    }
+  }
+  const writeFailure = (normalizer?: string) => {
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    fs.writeFileSync(failuresFile, JSON.stringify({
+      version: 1,
+      failures: [{ run_id: 'run-fp-bad-okta', provider: 'okta', call_ids: ['OK-01'], stage: 'config', reason: 'IM Profile validation failed', recorded_at: '2026-12-05T01:00:00Z', ...(normalizer === undefined ? {} : { normalizer }) }],
+      published: [],
+    }))
+  }
+  let runSeq = 0
+  const session = async (fingerprint: string) => {
+    const published: string[][] = []
+    const logs: string[] = []
+    await collectAndPublish(fakeLocal, env, msg => logs.push(msg), {
+      only: 'slack',
+      hooks: {
+        normalizerFingerprint: () => fingerprint,
+        runCollector: async (args) => {
+          const p = args[args.indexOf('--only') + 1]!
+          const calls = args[args.indexOf('--calls') + 1]!.split(',')
+          const runId = `run-fp-c-${String(++runSeq).padStart(2, '0')}`
+          fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+          for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId }))
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+            run_id: runId,
+            started_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:00Z`,
+            finished_at: `2026-12-07T05:${String(runSeq).padStart(2, '0')}:10Z`,
+            calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+          }))
+        },
+        normalizeAndPublish: async (_local, rawDir, runId) => {
+          const sources: string[] = []
+          const base = path.join(rawDir, 'raw', runId)
+          for (const p of fs.readdirSync(base)) {
+            for (const f of fs.readdirSync(path.join(base, p))) sources.push(`${p}:${JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8')).src_run}`)
+          }
+          published.push([...new Set(sources)].sort())
+          return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+        },
+        getHead: async () => null,
+        deleteIntermediateSnapshot: async () => {},
+        pruneSnapshots: async () => {},
+      },
+    })
+    return { last: published.at(-1) ?? [], logs }
+  }
+
+  // 같은 지문의 기록: 그 실행은 계속 병합에서 빠지고 정상 실행이 대신 들어간다
+  seedRuns()
+  writeFailure('fp-A')
+  assert.deepEqual(readPublishFailures(() => 'fp-A').map(f => f.run_id), ['run-fp-bad-okta'])
+  const same = await session('fp-A')
+  assert.ok(same.last.includes('okta:run-fp-good-okta'))
+  assert.ok(!same.last.includes('okta:run-fp-bad-okta'))
+  assert.ok(!same.logs.some(l => l.includes('이전 게시 실패 기록')))
+
+  // 지문이 다른 기록과 칸이 없는 옛 기록: 무시하고 그 실행을 다시 합친다
+  for (const stored of ['fp-A', undefined]) {
+    seedRuns()
+    writeFailure(stored)
+    assert.deepEqual(readPublishFailures(() => 'fp-B'), [])
+    const changed = await session('fp-B')
+    assert.ok(changed.last.includes('okta:run-fp-bad-okta'), `${stored ?? '칸 없음'}: 옛 기록 때문에 실행이 빠졌다`)
+    assert.ok(!changed.last.includes('okta:run-fp-good-okta'))
+    assert.ok(changed.logs.some(l => l.includes('정규화 코드가 바뀌어 이전 게시 실패 기록 1건을 지웁니다')))
+    assert.deepEqual(readPublishFailures(() => 'fp-B'), [])
+  }
+})
+
+test('정규화 코드 지문: 한 번만 계산해 기억하고 64자리 sha256 이다', async () => {
+  const { normalizerFingerprint } = await import('../src/pipeline.ts')
+  const a = normalizerFingerprint()
+  assert.match(a, /^[0-9a-f]{64}$/)
+  assert.equal(normalizerFingerprint(), a)
+})
 test('SQLite 정리는 로컬 PRAGMA의 행을 읽고 비어 있는 페이지를 회수한다', async () => {
   const { maybeVacuumDb } = await import('../src/pipeline.ts')
   const { openDb } = await import('../src/db.ts')
@@ -638,4 +871,304 @@ test('수집 게시는 표준 출처를 함께 전환하고, 저장 실패나 �
   } finally {
     local.close()
   }
+})
+
+test('1. 게시 실패한 SaaS 도 이전에 게시에 성공한 실행은 다음 스냅샷 병합에 남기고 실패 실행만 뺀다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'test-slack-token',
+  }
+
+  let runSeq = 0
+  let slackBad = false
+  const session = async (only?: string) => {
+    const published: string[][] = []
+    const logs: string[] = []
+    const result = await collectAndPublish(fakeLocal, env, msg => logs.push(msg), {
+      only,
+      hooks: {
+        runCollector: async (args) => {
+          const p = args[args.indexOf('--only') + 1]!
+          const calls = args[args.indexOf('--calls') + 1]!.split(',')
+          const runId = `run-keep-${String(++runSeq).padStart(2, '0')}`
+          fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+          for (const c of calls) {
+            fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId, bad: p === 'slack' && slackBad }))
+          }
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+            run_id: runId,
+            started_at: `2026-12-10T01:${String(runSeq).padStart(2, '0')}:00Z`,
+            finished_at: `2026-12-10T01:${String(runSeq).padStart(2, '0')}:10Z`,
+            calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+          }))
+        },
+        normalizeAndPublish: async (_local, rawDir, runId) => {
+          const sources: string[] = []
+          const base = path.join(rawDir, 'raw', runId)
+          for (const p of fs.readdirSync(base)) {
+            for (const f of fs.readdirSync(path.join(base, p))) {
+              const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+              if (raw.bad) throw new Error('IM Profile validation failed: no_secret_values')
+              sources.push(`${p}:${raw.src_run}`)
+            }
+          }
+          published.push([...new Set(sources)].sort())
+          return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+        },
+        getHead: async () => null,
+        deleteIntermediateSnapshot: async () => {},
+        pruneSnapshots: async () => {},
+      },
+    })
+    return { result, last: published.at(-1) ?? [], logs }
+  }
+
+  // 1차: Slack 첫 수집 게시 성공
+  const first = await session('slack')
+  assert.equal(first.result.failedProviders, undefined)
+  const firstSlackSources = first.last.filter(s => s.startsWith('slack:'))
+  assert.ok(firstSlackSources.length > 0, '첫 Slack 실행이 게시되어야 한다')
+
+  // 2차: Slack 수집은 실패하고 Okta 는 성공
+  slackBad = true
+  const second = await session()
+  assert.deepEqual(second.result.failedProviders?.map(f => f.provider), ['slack'])
+  assert.ok(second.logs.some(l => l.includes('slack 는 이번 수집을 게시하지 못해 지난 게시 결과를 그대로 씁니다')))
+  assert.equal(second.logs.some(l => l.includes('이전 실행의 slack 데이터도 이번 스냅샷 병합에서 제외')), false)
+  for (const s of firstSlackSources) {
+    assert.ok(second.last.includes(s), `지난 Slack 게시 실행(${s})이 병합에 남아야 한다`)
+  }
+  assert.ok(
+    second.last.filter(s => s.startsWith('slack:')).every(s => firstSlackSources.includes(s)),
+    '실패한 새 Slack 실행은 빠져야 한다',
+  )
+  assert.ok(second.last.some(s => s.startsWith('okta:')))
+})
+
+test('2. excludeCauseProvider 는 게시된 적 없는 이전 후보 실행을 모두 실패 기록에 남겨 다음 세션의 헛도는 정규화를 막는다', async () => {
+  const { collectAndPublish, readPublishFailures } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const cause = 'IM Profile validation failed: no_property_less_types ["atlassian:Org (1)"]'
+
+  const seedAtlassian = (runId: string, day: string, bad: boolean) => {
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, 'atlassian'), { recursive: true })
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+      run_id: runId,
+      started_at: `2026-12-${day}T00:00:00Z`,
+      finished_at: `2026-12-${day}T00:01:00Z`,
+      calls: [{ provider: 'atlassian', call_id: 'AT-02', completeness: 'full', page_count: 1 }],
+    }))
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, 'atlassian', 'AT-02-0001.json'), JSON.stringify({ src_run: runId, bad }))
+  }
+  seedAtlassian('run-cause-pub', '01', false)
+  seedAtlassian('run-cause-unpub-1', '02', true)
+  seedAtlassian('run-cause-unpub-2', '03', true)
+  fs.writeFileSync(path.join(DATA_DIR, 'publish-failures.json'), JSON.stringify({
+    version: 1,
+    failures: [],
+    published: [{ run_id: 'run-cause-pub', provider: 'atlassian' }],
+  }))
+
+  let runSeq = 0
+  let publishAttempts = 0
+  const published: string[][] = []
+  const runSlack = () => collectAndPublish(fakeLocal, isolateEnv, () => {}, {
+    only: 'slack',
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        const runId = `run-cause-sl-${String(++runSeq).padStart(2, '0')}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId, bad: false }))
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: `2026-12-10T02:${String(runSeq).padStart(2, '0')}:00Z`,
+          finished_at: `2026-12-10T02:${String(runSeq).padStart(2, '0')}:10Z`,
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        publishAttempts++
+        const sources: string[] = []
+        const base = path.join(rawDir, 'raw', runId)
+        for (const p of fs.readdirSync(base)) {
+          for (const f of fs.readdirSync(path.join(base, p))) {
+            const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+            if (raw.bad) throw new Error(cause)
+            sources.push(`${p}:${raw.src_run}`)
+          }
+        }
+        published.push([...new Set(sources)].sort())
+        return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+
+  await runSlack()
+  const recorded = readPublishFailures().map(f => `${f.provider}:${f.run_id}`).sort()
+  assert.deepEqual(recorded, ['atlassian:run-cause-unpub-1', 'atlassian:run-cause-unpub-2'])
+
+  // 다음 세션: 미게시 실패 실행 둘 다 이미 막혀 있으므로 게시된 실행(run-cause-pub)을 바로 합쳐 1·2단계 각 1번씩만 게시한다
+  const before = publishAttempts
+  await runSlack()
+  assert.equal(publishAttempts - before, 2, '헛도는 정규화 없이 1·2단계 각 한 번씩만 게시되어야 한다')
+  assert.ok(published.at(-1)!.includes('atlassian:run-cause-pub'))
+})
+
+test('3. 원인으로 빠졌던 SaaS 가 SaaS 별 게시에서 자기 이번 실행으로 성공하면 failedProviders 에서 뺀다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+
+  // 이전 slack 실행(원인 오류)을 심어 두어 okta 단독 게시 때 함께 합쳐지게 한다
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', 'run-old-bad-slack', 'slack'), { recursive: true })
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', 'run-old-bad-slack.json'), JSON.stringify({
+    run_id: 'run-old-bad-slack',
+    started_at: '2026-12-09T00:00:00Z',
+    finished_at: '2026-12-09T00:01:00Z',
+    calls: [{ provider: 'slack', call_id: 'SL-01', completeness: 'full', page_count: 1 }],
+  }))
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', 'run-old-bad-slack', 'slack', 'SL-01-0001.json'), JSON.stringify({ src_run: 'run-old-bad-slack', oldBad: true }))
+
+  let runSeq = 0
+  let batchForced = false
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), {
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        const runId = `run-recover-${String(++runSeq).padStart(2, '0')}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId }))
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: `2026-12-10T03:${String(runSeq).padStart(2, '0')}:00Z`,
+          finished_at: `2026-12-10T03:${String(runSeq).padStart(2, '0')}:10Z`,
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        const base = path.join(rawDir, 'raw', runId)
+        const providers = fs.readdirSync(base)
+        // 첫 일괄 게시는 detail 없는 검증 오류로 SaaS 별 분리 경로로 보낸다
+        if (!batchForced && providers.includes('okta') && providers.includes('slack')) {
+          batchForced = true
+          throw new Error('IM Profile validation failed: no_property_less_types')
+        }
+        for (const p of providers) {
+          for (const f of fs.readdirSync(path.join(base, p))) {
+            const raw = JSON.parse(fs.readFileSync(path.join(base, p, f), 'utf8'))
+            if (raw.oldBad) throw new Error('IM Profile validation failed: no_property_less_types ["slack:Bot (1)"]')
+          }
+        }
+        return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+
+  assert.equal(result.failedProviders, undefined)
+  assert.equal(logs.some(l => l.includes('게시하지 못한 SaaS:')), false)
+})
+
+test('4. retryWithoutOlder 첫머리 causes.length 갈래: 단독 게시가 이전 원인 SaaS 로 막히면 그 SaaS 만 빼고 다시 게시한다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const cause = 'IM Profile validation failed: no_property_less_types ["atlassian:Org (1)"]'
+
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', 'run-rwo-old-atl', 'atlassian'), { recursive: true })
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', 'run-rwo-old-atl.json'), JSON.stringify({
+    run_id: 'run-rwo-old-atl',
+    started_at: '2026-12-09T00:00:00Z',
+    finished_at: '2026-12-09T00:01:00Z',
+    calls: [{ provider: 'atlassian', call_id: 'AT-02', completeness: 'full', page_count: 1 }],
+  }))
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', 'run-rwo-old-atl', 'atlassian', 'AT-02-0001.json'), JSON.stringify({ src_run: 'run-rwo-old-atl', bad: true }))
+
+  let runSeq = 0
+  let batchForced = false
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), {
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        const runId = `run-rwo-${String(++runSeq).padStart(2, '0')}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ src_run: runId }))
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: `2026-12-10T04:${String(runSeq).padStart(2, '0')}:00Z`,
+          finished_at: `2026-12-10T04:${String(runSeq).padStart(2, '0')}:10Z`,
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        const base = path.join(rawDir, 'raw', runId)
+        const providers = fs.readdirSync(base)
+        if (!batchForced && providers.includes('okta') && providers.includes('slack')) {
+          batchForced = true
+          throw new Error('IM Profile validation failed: no_property_less_types')
+        }
+        if (providers.includes('atlassian')) throw new Error(cause)
+        return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+
+  assert.deepEqual(result.failedProviders, [{ provider: 'atlassian', stage: 'config', reason: cause }])
+  assert.ok(logs.some(l => l.includes('atlassian') && l.includes('원인')))
+})
+
+test('5. 정규화 코드 지문은 설치판 묶음(dist/aegi.mjs)이나 프로파일 입력이 바뀌면 달라진다', async () => {
+  const { computeNormalizerFingerprint } = await import('../src/pipeline.ts')
+  const homeDir = fs.mkdtempSync(path.join(tmpRoot, 'norm-fp-'))
+  const bindingDir = path.join(homeDir, 'engine', 'scripts', 'collect', 'profile-binding')
+  const distDir = path.join(homeDir, 'dist')
+  fs.mkdirSync(bindingDir, { recursive: true })
+  fs.mkdirSync(distDir, { recursive: true })
+  fs.writeFileSync(path.join(bindingDir, 'runtime-config.json'), '{"v":1}')
+  fs.writeFileSync(path.join(distDir, 'aegi.mjs'), 'console.log("v1")\n')
+
+  const fp1 = computeNormalizerFingerprint(homeDir)
+  assert.match(fp1, /^[0-9a-f]{64}$/)
+
+  fs.writeFileSync(path.join(distDir, 'aegi.mjs'), 'console.log("v2")\n')
+  const fp2 = computeNormalizerFingerprint(homeDir)
+  assert.notEqual(fp2, fp1)
+
+  fs.writeFileSync(path.join(bindingDir, 'runtime-config.json'), '{"v":2}')
+  const fp3 = computeNormalizerFingerprint(homeDir)
+  assert.notEqual(fp3, fp2)
 })
