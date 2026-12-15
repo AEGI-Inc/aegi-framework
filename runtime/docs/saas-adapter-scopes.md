@@ -154,7 +154,7 @@
 | `OK-12` | System Log | GET `/api/v1/logs` | `okta.logs.read` |
 | `OK-13` | Group Push 매핑 | GET `/api/v1/apps/{a_id}/group-push/mappings` | `okta.apps.read`, `okta.groups.read` |
 | `OK-14` | 사용자 프로필 스키마 | GET `/api/v1/meta/schemas/user/default` | `okta.schemas.read` |
-| `OK-15` | API 서비스 통합 인스턴스, 비밀값 | GET `/integrations/api/v1/api-services`<br>GET `/integrations/api/v1/api-services/{inst_id}/secrets` | `okta.oauthIntegrations.read` |
+| `OK-15` | API 서비스 통합 인스턴스, 비밀값 | GET `/integrations/api/v1/api-services`<br>GET `/integrations/api/v1/api-services/{inst_id}/credentials/secrets` | `okta.oauthIntegrations.read` |
 | `OK-16` | API 토큰 (토큰 값은 API 가 주지 않는다) | GET `/api/v1/api-tokens` | `okta.apiTokens.read` |
 | `OK-17` | 이벤트 훅, 인라인 훅, 로그 스트림 | GET `/api/v1/eventHooks` | `okta.eventHooks.read` |
 |  |  | GET `/api/v1/inlineHooks` | `okta.inlineHooks.read` |

@@ -712,6 +712,33 @@ test('OK-03: 그룹 구성원 조회를 OKTA_FANOUT_CONCURRENCY 개씩 보내고
   for (const [g, ids] of byGroup) assert.deepEqual(ids.sort(), [`${g}-u1`, `${g}-u2`])
 })
 
+test('OK-15: API 서비스 통합 비밀값은 /credentials/secrets 로 읽고 client_secret 은 지문만 남긴다 (#192)', async () => {
+  // Okta 명세: GET /integrations/api/v1/api-services/{apiServiceId}/credentials/secrets (listApiServiceIntegrationInstanceSecrets)
+  const requested: string[] = []
+  const transport: Transport = async req => {
+    const u = new URL(req.url)
+    requested.push(u.pathname)
+    if (u.pathname === '/integrations/api/v1/api-services') return json(200, [{ id: 'svc1' }, { id: 'svc2' }])
+    const m = /^\/integrations\/api\/v1\/api-services\/(svc\d)\/credentials\/secrets$/.exec(u.pathname)
+    if (m) return json(200, [{ id: `ocs-${m[1]}`, status: 'ACTIVE', client_secret: 'fake-secret-value', secret_hash: 'fake-hash' }])
+    return json(405, { errorCode: 'E0000022', errorSummary: 'The endpoint does not support the provided HTTP method' })
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-ok15-'))
+  try {
+    const ctx: ProviderContext = { config: CONFIG, creds: new Credentials({ OKTA_ORG_URL: 'https://org.okta.test', OKTA_API_TOKEN: 'fake-token' }, '/'), transport }
+    const runner = new Runner({ store: new CollectStore(dir, 'run-ok15'), http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-09-27T00:00:00.000Z' }, now: () => new Date('2026-09-27T00:00:00Z') })
+    const run = await runner.runAll(oktaCalls(ctx).filter(c => c.id === 'OK-15'), {})
+    const rec = run.calls.find(c => c.call_id === 'OK-15')!
+    assert.equal(rec.completeness, 'full', rec.reasons.join('; '))
+    assert.deepEqual(requested.filter(p => p.includes('secrets')), ['/integrations/api/v1/api-services/svc1/credentials/secrets', '/integrations/api/v1/api-services/svc2/credentials/secrets'])
+    const saved = fs.readdirSync(path.join(dir, 'raw', 'run-ok15', 'okta')).map(f => fs.readFileSync(path.join(dir, 'raw', 'run-ok15', 'okta', f), 'utf8')).join('\n')
+    assert.ok(!saved.includes('fake-secret-value'), '비밀값 원문이 원본에 남았다')
+    assert.match(saved, /"secret_sha256":\s*"[0-9a-f]{64}"/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('OK-03: 남은 한도가 절반 아래면 창이 풀릴 때까지 보내지 않고, 기다린 시간을 기록에 남긴다', async () => {
   // 가짜 시계: 기다리면 그만큼 앞으로 간다. 한도 10, 창은 60초
   let nowMs = 1_000_000_000_000
