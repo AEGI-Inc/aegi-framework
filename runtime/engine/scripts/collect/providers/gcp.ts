@@ -270,6 +270,8 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     provider: 'gcp',
     title,
     credential: 'CRED-GCP-01',
+    // GCP-01 이 쉬는 동안 프로젝트 목록을 쓰지 않는 호출(프로젝트를 설정에 적은 GCP-07)만 먼저 돈다. 나머지는 GCP-01 의 프로젝트·조직·역할을 읽는다
+    ...(id === 'GCP-01' ? { yieldable: true } : id === 'GCP-07' ? {} : { after: ['GCP-01'] }),
     unavailable: () =>
       missingCredential(creds, 'CRED-GCP-01') ??
       // GCP-07 은 프로젝트를 적었으면 바로, 찾기만 켰으면 GCP-01 이 찾은 프로젝트로 읽는다

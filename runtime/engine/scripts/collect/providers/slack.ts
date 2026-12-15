@@ -102,6 +102,8 @@ export function slackCalls(ctx: ProviderContext): CallDef[] {
     title,
     credential: TOKEN[tokens[0]].cred,
     unavailable: () => missing(...tokens)() ?? depends?.() ?? null,
+    // 채널마다 멤버를 받는 SL-04 는 채널이 수만 개면 몇 시간이다. 한 몫을 쓰면 쉬고 뒤 호출을 먼저 돌린다(SL-04 가 채우는 상태는 없다)
+    ...(id === 'SL-04' ? { yieldable: true } : {}),
     run,
   })
 

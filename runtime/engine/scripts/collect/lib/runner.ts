@@ -242,8 +242,35 @@ export interface CallDef {
   fanoutFrom?: string
   /** fanoutFrom 과 같이 쓴다: 부모의 쪽 가운데 이 호출이 읽는 쪽인가. 없으면 부모의 쪽을 전부 보관한다 */
   fanoutReads?: (page: { url: string; request_params: Record<string, unknown> }) => boolean
+  /**
+   * 오래 걸릴 수 있는 호출(사용자·파일·채널마다 도는 것). 한 몫(callSliceMinutes)을 넘기면 다음 요청 앞에서 쉬고,
+   * 아직 시작하지 않은 호출을 먼저 돌린 뒤 이어 간다. 이 호출이 채우는 상태를 읽는 뒤 호출은 after 에 이 호출을 적어야 한다
+   */
+  yieldable?: boolean
+  /** 이 호출이 손코드 상태로 읽는 앞 호출 ID. 그 호출이 끝나기 전(쉬는 동안 포함)에는 시작하지 않는다 */
+  after?: string[]
   run(api: CallApi): Promise<void>
 }
+
+/** 오래 걸리는 호출 하나가 한 번에 쓰는 시간(분). 넘기면 시작하지 않은 호출에 차례를 넘긴다 */
+export const DEFAULT_CALL_SLICE_MINUTES = 15
+
+/** 실행 중인 호출 하나의 차례 상태 */
+interface CallTurn {
+  sliceStart: number
+  yields: number
+  /** 닫혀 있으면 이 호출의 다음 요청이 여기서 기다린다 */
+  gate: Promise<void> | null
+  open: () => void
+  /** runAll 에 "쉬러 들어갔다"를 알린다 */
+  onYield: () => void
+  /** 다시 쉬지 않는다 (시간 상한 뒤 마무리, 기다리던 호출만 남은 경우) */
+  noYield?: boolean
+  /** 호출이 끝났을 때 한 번만 닫는다. 이어 받을 때마다 새로 걸면 기록 메모가 그만큼 겹친다(#193 리뷰) */
+  closed?: Promise<Turn>
+}
+
+type Turn = { rec: CallRecord } | { paused: { call: CallDef; turn: CallTurn; done: Promise<CallRecord> } }
 
 export interface RunnerOptions {
   store: CollectStore
@@ -272,6 +299,8 @@ export interface RunnerOptions {
   resumeFromRunId?: string
   /** 호출당 최대 쪽 수 상한 (탐침 제외) */
   maxPages?: number
+  /** yieldable 호출이 한 번에 쓰는 시간(분). 없으면 DEFAULT_CALL_SLICE_MINUTES, 0 이면 끈다(앞 호출이 끝나야 다음 호출) */
+  callSliceMinutes?: number
 }
 
 export class Runner {
@@ -294,6 +323,9 @@ export class Runner {
   private replayQueues = new Map<string, string[]>()
   private replaySecret: Buffer | null = null
   private resumedRunByProvider = new Map<Provider, { runId: string; replayed: number }>()
+  /** runAll 의 호출 차례: 시작하지 않은 호출, 쉬는 호출, 쉬는 호출을 기다리는 호출, 끝난 호출 */
+  private sched: { pending: CallDef[]; paused: Array<{ call: CallDef; turn: CallTurn; done: Promise<CallRecord> }>; held: Set<CallDef>; finished: Set<string>; ids: Set<string> } | null = null
+  private turns = new Map<string, CallTurn>()
   labels: LabelEntry[] = []
 
   constructor(private opts: RunnerOptions) {
@@ -394,33 +426,60 @@ export class Runner {
     this.initReplay(calls)
     this.opts.store.writeRun(run)
     let stopTriggered: { kind: 'stopped' | 'time_limit'; reason: string } | null = null
-    for (const call of calls) {
-      stopTriggered ??= this.stopInfo()
-      if (stopTriggered) {
-        const skipped: CallRecord = {
-          run_id: this.opts.store.runId,
-          call_id: call.id,
-          provider: call.provider,
-          title: call.title,
-          started_at: this.now(),
-          finished_at: this.now(),
-          pages: 0,
-          record_count: 0,
-          completeness: 'skipped',
-          reasons: [stopTriggered.reason],
-          notes: [],
-        }
-        run.calls.push(skipped)
-        this.opts.log?.(formatCall(skipped))
-        this.opts.store.writeRun(run)
-        continue
-      }
-      const rec = await this.runOne(call)
+    const finish = (rec: CallRecord) => {
       run.calls.push(rec)
       this.opts.log?.(formatCall(rec))
       this.opts.store.writeRun(run)
-      if (this.lastStop) stopTriggered = this.lastStop
+      this.sched?.finished.add(rec.call_id)
+      if (this.lastStop) stopTriggered ??= this.lastStop
     }
+    // 호출은 목록 차례로 돈다. yieldable 호출이 한 몫을 넘기면 쉬고(paused), 시작하지 않은 호출을 먼저 돌린 뒤 쉬던 차례대로 이어 간다.
+    // 시간 상한에 닿으면 시작하지 않은 호출은 skipped, 쉬던 호출은 깨워서 partial(time_limit) 로 끝낸다
+    const sched = this.sched = { pending: [...calls], paused: [] as Array<{ call: CallDef; turn: CallTurn; done: Promise<CallRecord> }>, held: new Set<CallDef>(), finished: new Set<string>(), ids: new Set(calls.map(c => c.id)) }
+    while (sched.pending.length || sched.paused.length) {
+      stopTriggered ??= this.stopInfo()
+      if (stopTriggered) {
+        for (const p of sched.paused.splice(0)) finish(await this.resumeToEnd(p))
+        for (const call of sched.pending.splice(0)) {
+          finish({
+            run_id: this.opts.store.runId,
+            call_id: call.id,
+            provider: call.provider,
+            title: call.title,
+            started_at: this.now(),
+            finished_at: this.now(),
+            pages: 0,
+            record_count: 0,
+            completeness: 'skipped',
+            reasons: [stopTriggered!.reason],
+            notes: [],
+          })
+        }
+        break
+      }
+      const idx = this.nextReady(false)
+      if (idx >= 0) {
+        const call = sched.pending[idx]
+        // 쉬는 호출이 채울 상태를 기다리는 호출(unavailable 이 depends_on 등)은 쉬는 호출이 끝난 뒤 다시 본다
+        if (sched.paused.length && call.unavailable?.()) { sched.held.add(call); continue }
+        sched.pending.splice(idx, 1)
+        const t = await this.startCall(call)
+        if ('rec' in t) finish(t.rec)
+        else sched.paused.push(t.paused)
+        continue
+      }
+      if (sched.paused.length) {
+        const t = await this.resumeCall(sched.paused.shift()!)
+        if ('rec' in t) finish(t.rec)
+        else sched.paused.push(t.paused)
+        continue
+      }
+      // 기다리던 호출만 남았다(앞 호출이 목록에 없거나 차례가 꼬임). 막지 않고 목록 차례로 돌린다
+      sched.held.clear()
+      const t = await this.startCall(sched.pending.shift()!, true)
+      finish('rec' in t ? t.rec : await this.resumeToEnd(t.paused))
+    }
+    this.sched = null
     run.ended = stopTriggered ? stopTriggered.kind : 'complete'
     run.finished_at = this.now()
     for (const [p, info] of this.resumedRunByProvider) {
@@ -432,6 +491,73 @@ export class Runner {
     this.opts.store.writeCursors({ ...this.opts.store.readCursors(msg => this.opts.log?.(msg)), ...this.pendingCursors })
     this.opts.store.appendLabels(this.labels)
     return run
+  }
+
+  /** 앞 호출(after, fanoutFrom)이 이번 실행에서 다 끝났으면 바로 돌릴 수 있다. 쉬는 호출에게서 차례를 받을 때는 held 를 빼고 본다 */
+  private nextReady(fromRunning: boolean): number {
+    const s = this.sched
+    if (!s) return -1
+    return s.pending.findIndex(c =>
+      (!s.held.has(c) || (!fromRunning && !s.paused.length)) &&
+      [...(c.after ?? []), ...(c.fanoutFrom ? [c.fanoutFrom] : [])].every(id => !s.ids.has(id) || s.finished.has(id)))
+  }
+
+  private callSliceMs(): number {
+    const m = this.opts.callSliceMinutes ?? DEFAULT_CALL_SLICE_MINUTES
+    return Number.isFinite(m) && m > 0 ? m * 60_000 : 0
+  }
+
+  private nowMs(): number {
+    return (this.opts.now?.() ?? new Date()).getTime()
+  }
+
+  /** 다음 요청 앞에서 부른다. 몫을 넘겼고 차례를 받을 호출이 있으면 runAll 이 깨울 때까지 기다린다 */
+  private async yieldPoint(call: CallDef): Promise<void> {
+    const turn = this.turns.get(call.id)
+    if (!turn) return
+    if (turn.gate) { await turn.gate; return }
+    const slice = this.callSliceMs()
+    if (!call.yieldable || !slice || turn.noYield || this.nowMs() - turn.sliceStart < slice) return
+    if (this.nextReady(true) < 0 && !(this.sched?.paused.length)) return
+    turn.gate = new Promise<void>(resolve => { turn.open = resolve })
+    turn.yields++
+    this.opts.log?.(`… [${call.provider}] ${call.id}: ${Math.round(slice / 60_000)}분을 써서 쉬고, 시작하지 않은 호출을 먼저 돌립니다`)
+    turn.onYield()
+    await turn.gate
+  }
+
+  private waitTurn(call: CallDef, turn: CallTurn, done: Promise<CallRecord>): Promise<Turn> {
+    const paused = new Promise<Turn>(resolve => { turn.onYield = () => resolve({ paused: { call, turn, done } }) })
+    turn.closed ??= done.then(rec => this.closeTurn(call, turn, rec))
+    return Promise.race([turn.closed, paused])
+  }
+
+  private closeTurn(call: CallDef, turn: CallTurn, rec: CallRecord): Turn {
+    this.turns.delete(call.id)
+    if (turn.yields) rec.notes.push(`call_slice_yielded:${turn.yields}`)
+    return { rec }
+  }
+
+  private startCall(call: CallDef, noYield = false): Promise<Turn> {
+    const turn: CallTurn = { sliceStart: this.nowMs(), yields: 0, gate: null, open: () => {}, onYield: () => {}, noYield }
+    this.turns.set(call.id, turn)
+    return this.waitTurn(call, turn, this.runOne(call))
+  }
+
+  private resumeCall(p: { call: CallDef; turn: CallTurn; done: Promise<CallRecord> }): Promise<Turn> {
+    const out = this.waitTurn(p.call, p.turn, p.done)
+    p.turn.sliceStart = this.nowMs()
+    const open = p.turn.open
+    p.turn.gate = null
+    open()
+    return out
+  }
+
+  /** 다시 쉬지 않고 끝까지 (시간 상한이면 다음 요청에서 partial 로 끝난다) */
+  private async resumeToEnd(p: { call: CallDef; turn: CallTurn; done: Promise<CallRecord> }): Promise<CallRecord> {
+    p.turn.noYield = true
+    const t = await this.resumeCall(p)
+    return 'rec' in t ? t.rec : p.done
   }
 
   async runOne(call: CallDef): Promise<CallRecord> {
@@ -569,6 +695,7 @@ export class Runner {
     }
 
     async function fetchPage(opts: GetOptions, keep = true, beforeSave?: (payload: unknown) => boolean): Promise<{ res: HttpResponse; payload: unknown } | null> {
+      await self.yieldPoint(call)
       const stop = self.stopInfo()
       if (stop) throw new StopRunError(stop.kind, stop.reason)
       let requestKey: string | undefined
