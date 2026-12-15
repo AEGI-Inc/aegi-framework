@@ -8,6 +8,7 @@
  */
 import type { D1Like } from './exceptions'
 import { currentSnapshotId, hiddenObject, linkIdsOf, loadSubgraph, objectExists, rowsById, visibleObject, visibleRelation } from './snapshotGraph'
+import { unpackJson, type PackedJson } from '../../engine/scripts/loader/jsonBlob.ts'
 import { countEntries, emptyKgResult, executeKgTool, finishKgExecution, HIDDEN_NOTE_NAMES, hiddenSearchNote, identityLinksBySaas, LEVEL_TEXT, objectTypeCounts, principalCounts, propertyNote, rankCredentials, relationListSummary, roleLevelCode, SERVER_KG_TOOLS, typeNote, type KgContext, type KgExecution, type PrecomputedBlast } from '../src/assistant/kgTools'
 import { parseKgCall, parseToolArgs, type KgCall, type ToolArgs } from '../src/assistant/chatProtocol'
 import { EvidenceBuilder } from '../src/assistant/extendedQuery'
@@ -327,9 +328,9 @@ async function accounts({ db, snapshotId, hide }: Scope, call: KgCall, index: nu
 async function credentialBlast({ db, snapshotId, hide }: Scope, call: KgCall, index: number, args: ToolArgs): Promise<KgExecution> {
   // 자격증명 종류(type)로 거르려고 객체 종류를 같이 읽는다
   const rows = (await db.prepare(`SELECT b.id, b.detail, json_extract(o.detail, '$.canonical.object_type') AS type FROM snap_blast_radius b
-    LEFT JOIN snap_objects o ON o.snapshot_id = b.snapshot_id AND o.id = b.id WHERE b.snapshot_id = ? ORDER BY b.ord`).bind(snapshotId).all<{ id: string; detail: string; type: string | null }>()).results
+    LEFT JOIN snap_objects o ON o.snapshot_id = b.snapshot_id AND o.id = b.id WHERE b.snapshot_id = ? ORDER BY b.ord`).bind(snapshotId).all<{ id: string; detail: PackedJson; type: string | null }>()).results
   const blastRadii: PrecomputedBlast = new Map(rows.map(r => {
-    const b = JSON.parse(r.detail) as { provider: string; token: BlastRadius; account: BlastRadius }
+    const b = unpackJson<{ provider: string; token: BlastRadius; account: BlastRadius }>(r.detail)
     return [r.id, { provider: b.provider, ...(r.type ? { type: r.type } : {}), token: b.token, account: b.account }]
   }))
   const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 10)

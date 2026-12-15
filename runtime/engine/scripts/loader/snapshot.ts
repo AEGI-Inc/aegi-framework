@@ -5,6 +5,7 @@
 import crypto from 'node:crypto'
 import { splitDocument } from '../standards/history.ts'
 import { DOCUMENT_FILES, OPTIONAL_FILES, REQUIRED_FILES, type ComputedSnapshot } from './engine.ts'
+import { packJson, unpackJson, type PackedJson } from './jsonBlob.ts'
 import { insertStatements, rowBytes, type SqlExecutor, type Statement } from './sql.ts'
 
 export const SNAPSHOT_TABLES = [
@@ -34,7 +35,7 @@ export function* accessV2TableRows(c: ComputedSnapshot, table: AccessV2Table): G
   if (!c.accessV2) return
   if (table === 'snap_access_holders') for (const h of c.accessV2.holders()) yield [h.holder, h.target, h.direct[0], h.direct[1], h.directSure[0], h.directSure[1]]
   else if (table === 'snap_access_members') for (const m of c.accessV2.members()) yield [m.person, m.ord, m.account, m.holder]
-  else for (const e of c.accessV2.exceptions()) yield [e.person, e.target, JSON.stringify(e.row)]
+  else for (const e of c.accessV2.exceptions()) yield [e.person, e.target, packJson(e.row)]
 }
 
 /** 한 번에 넣는 접근 표 v2 줄 수 */
@@ -174,7 +175,7 @@ function* objectSourceRows(objects: any[]): Generator<unknown[]> {
 function* effectiveAccessRowsOf(c: ComputedSnapshot): Generator<unknown[]> {
   let ord = 0
   for (const r of (c.effectiveAccessRows ? c.effectiveAccessRows() : c.files.effective_access?.rows ?? []) as Iterable<any>) {
-    yield [r.id, ord++, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]
+    yield [r.id, ord++, r.references.source, r.references.target, str(r.level), packJson(r.via ?? []), packJson(r)]
   }
 }
 
@@ -249,7 +250,7 @@ export function snapshotTable(c: ComputedSnapshot, table: SnapshotTable): Snapsh
     case 'snap_blast_radius':
       return {
         columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'],
-        rows: () => each(c.blast, (b, i) => [b.key, i, b.provider, str(b.token.highest?.level), str(b.account.highest?.level), JSON.stringify(b)]),
+        rows: () => each(c.blast, (b, i) => [b.key, i, b.provider, str(b.token.highest?.level), str(b.account.highest?.level), packJson(b)]),
       }
     case 'snap_aggregates':
       return {
@@ -776,7 +777,7 @@ export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishe
       let val = text !== undefined ? JSON.parse(text) : undefined
       if (name === 'effective_access' && val && typeof val === 'object' && !Array.isArray(val)) {
         if (val.rows && typeof val.rows === 'object' && !Array.isArray(val.rows) && (val.rows as any).$rows_table === 'snap_effective_access') {
-          const eaRows = (await exec.query<{ detail: string }>('SELECT detail FROM snap_effective_access WHERE snapshot_id = ? ORDER BY ord', [id])).map(r => JSON.parse(r.detail))
+          const eaRows = (await exec.query<{ detail: PackedJson }>('SELECT detail FROM snap_effective_access WHERE snapshot_id = ? ORDER BY ord', [id])).map(r => unpackJson(r.detail))
           val = { ...val, rows: eaRows }
         }
       }

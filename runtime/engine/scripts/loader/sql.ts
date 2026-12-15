@@ -30,7 +30,7 @@ export const MAX_ROW_BYTES = 1_000_000
 const MAX_BATCH_STATEMENTS = 40
 const MAX_BATCH_BYTES = 900_000
 
-const sizeOf = (v: unknown) => (typeof v === 'string' ? Buffer.byteLength(v) : 16)
+const sizeOf = (v: unknown) => (typeof v === 'string' ? Buffer.byteLength(v) : v instanceof Uint8Array ? v.byteLength : 16)
 /** 한 행의 바인딩 값 크기 합. MAX_ROW_BYTES 와 견준다 */
 export const rowBytes = (row: unknown[]) => row.reduce<number>((n, v) => n + sizeOf(v), 0)
 
