@@ -540,7 +540,7 @@ test('게시된 적이 있는 이전 실행은 원인 후보에서 빼고, 실�
   const before = publishCalls
   const okta = await session('okta', true)
   assert.match(okta.error ?? '', /validation failed/)
-  assert.deepEqual(readPublishFailures().map(f => f.provider), ['okta'])
+  assert.deepEqual([...new Set(readPublishFailures().map(f => f.provider))], ['okta'])
   assert.equal(publishCalls - before, 1, '다시 게시해 보는 단계가 끼었다')
 
   // 다시 시작한 뒤 slack 만 수집: 막힌 okta 실행 없이 한 번에 게시된다
@@ -1171,4 +1171,76 @@ test('5. 정규화 코드 지문은 설치판 묶음(dist/aegi.mjs)이나 프로
   fs.writeFileSync(path.join(bindingDir, 'runtime-config.json'), '{"v":2}')
   const fp3 = computeNormalizerFingerprint(homeDir)
   assert.notEqual(fp3, fp2)
+})
+
+test('collectAndPublish collects stage 2 logs when stage 1 config publish fails, without publishing stage 2', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'xoxb-test-slack-bot-token',
+  }
+
+  let runSeq = 0
+  const collectedCalls: string[] = []
+  const withoutFull: string[] = []
+  const publishedCallsByRun: Record<string, string[]> = {}
+  const logs: string[] = []
+
+  const result = await collectAndPublish(fakeLocal, env, msg => logs.push(msg), {
+    hooks: {
+      runCollector: async (args) => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        for (const c of calls) collectedCalls.push(`${p}:${c}`)
+        if (!args.includes('--full')) withoutFull.push(p)
+        runSeq++
+        const runId = `run-s2-${runSeq}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) {
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ provider: p, call_id: c }))
+        }
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: '2026-12-07T06:00:00Z',
+          finished_at: '2026-12-07T06:00:10Z',
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        const runJson = JSON.parse(fs.readFileSync(path.join(rawDir, 'runs', `${runId}.json`), 'utf8'))
+        const callTags: string[] = runJson.calls.map((c: any) => `${c.provider}:${c.call_id}`)
+        publishedCallsByRun[runId] = callTags
+        if (callTags.some(t => t.startsWith('okta:'))) {
+          throw new Error('config normalize failed')
+        }
+        return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+
+  assert.ok(result.snapshotId.startsWith('snap-'))
+  assert.ok(collectedCalls.includes('okta:OK-12'), '1단계 게시가 실패해도 2단계 로그(OK-12) 수집은 실행된다')
+  // 게시하지 않은 로그 실행은 실패로 남겨 병합에서 빼도 된다: 수집은 늘 --full(커서 무시)이라 다음 수집이 같은 기간을 다시 받는다
+  assert.deepEqual(withoutFull, [], '화면 수집은 커서를 읽지 않고 수집 기간 전체를 다시 받는다')
+  assert.equal(
+    Object.values(publishedCallsByRun).some(tags => tags.includes('okta:OK-12')),
+    false,
+    '1단계 게시가 실패한 SaaS 의 로그 호출은 2단계 게시에 들어가지 않는다',
+  )
+  assert.ok(
+    logs.some(l => l.includes('okta 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 다음 수집이 같은 기간(AEGI_COLLECT_DAYS)을 다시 받아')),
+    '경고 문구가 찍혀야 한다',
+  )
+  assert.deepEqual(result.failedProviders, [{ provider: 'okta', stage: 'config', reason: 'config normalize failed' }])
 })

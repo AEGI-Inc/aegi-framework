@@ -641,7 +641,6 @@ export async function collectAndPublish(
     const stageCollected: Array<{ provider: string; run: RunRecord }> = []
     for (let i = 0; i < providers.length; i++) {
       const p = providers[i]!
-      if (failedPublishProviders.has(p)) continue
       const pCalls = callsByProvider[p] ?? []
       if (!pCalls.length) continue
       if (effectiveSignal?.aborted) throw new CollectionCancelledError()
@@ -964,7 +963,14 @@ export async function collectAndPublish(
       const stoppedStr = stoppedRunInfo ? `, 멈춘 SaaS: ${stoppedRunInfo.provider} 호출 ${stoppedRunInfo.done}/${stoppedRunInfo.total}` : ''
       log(`중지: 받은 데까지 게시합니다 (끝난 SaaS: ${doneStr}${stoppedStr})`)
     }
-    await publishStageBatch('2단계', stage2Collected)
+    const stage2ToPublish = stage2Collected.filter(item => {
+      const stage1Reason = failedPublishProviders.get(item.provider)
+      if (!stage1Reason) return true
+      rememberFailure(item.run, item.provider, 'log', stage1Reason)
+      log(`경고: ${item.provider} 는 설정 게시가 실패해 감사 로그는 받기만 하고 게시하지 않습니다. 다음 수집이 같은 기간(AEGI_COLLECT_DAYS)을 다시 받아 설정 게시가 되면 함께 게시합니다. 지금 받은 원본을 바로 쓰려면 고친 뒤 \`aegi import --raw\` 로 게시합니다`)
+      return false
+    })
+    await publishStageBatch('2단계', stage2ToPublish)
   }
 
   const failedProviders: FailedPublishProvider[] = [
