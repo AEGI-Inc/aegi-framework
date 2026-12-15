@@ -30,10 +30,16 @@ export interface CallState {
   last?: { runId: string; at: string; completeness: Completeness; reasons: string[] }
 }
 
+/** 값이 있는 토큰을 실제로 불러 본 결과. rejected 는 서비스가 토큰을 거부한 것, unknown 은 확인하지 못한 것(네트워크 오류 등) */
+export type LiveCheck = { state: 'ok' } | { state: 'rejected'; code: string } | { state: 'unknown'; reason: string }
+
 export interface CredentialReadiness {
   id: string
   keys: KeyState[]
+  /** 값이 모두 있고, live 가 있으면 거부되지 않았다 */
   ready: boolean
+  /** Slack 토큰의 auth.test 결과. 확인하지 않았으면 없다 */
+  live?: LiveCheck
   calls: CallState[]
   /** 마지막으로 이 자격증명을 쓴 실행 시각 (skipped 가 아닌 호출 기준) */
   lastUsedAt: string | null

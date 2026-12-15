@@ -231,6 +231,156 @@ test('1. 같은 다음 쪽이 반복되면 모든 paginate 방식에서 partial(
   }
 })
 
+test('1-1. Jira getPlans 처럼 startAt 을 무시하고 nextPageCursor 로만 넘어가는 목록은 cursor 로 넘겨 175건을 full 로 받는다', async () => {
+  const all = Array.from({ length: 175 }, (_, i) => ({ planId: i + 1 }))
+  const queries: URLSearchParams[] = []
+  const h = harness([
+    route('GET', '/plans', req => {
+      const q = new URL(req.url).searchParams
+      queries.push(q)
+      if (queries.length > 10) throw new Error('infinite pagination loop')
+      // startAt 은 무시한다. cursor 가 없으면 첫 쪽
+      const from = Number(q.get('cursor') ?? 0)
+      const values = all.slice(from, from + 50)
+      const last = from + 50 >= all.length
+      return json(200, { values, total: all.length, isLast: last, ...(last ? {} : { nextPageCursor: String(from + 50) }) })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'PLANS-01', provider: 'atlassian', title: 'plans', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/plans?startAt=0&maxResults=50', auth: null, paginate: { kind: 'offset', pageSize: 50 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(run.calls[0].record_count, 175)
+  assert.equal(run.calls[0].completeness, 'full', `reasons=${run.calls[0].reasons}`)
+  assert.equal(queries.length, 4)
+  // cursor 를 넘기는 요청에는 startAt 을 붙이지 않는다
+  assert.ok(queries.slice(1).every(q => q.has('cursor') && !q.has('startAt')))
+})
+
+test('1-2. startAt 쪽 넘김(nextPageCursor 없음)은 그대로 startAt 을 늘린다', async () => {
+  const all = Array.from({ length: 120 }, (_, i) => ({ id: i }))
+  const h = harness([
+    route('GET', '/issues', req => {
+      const q = new URL(req.url).searchParams
+      const at = Number(q.get('startAt') ?? 0)
+      return json(200, { values: all.slice(at, at + 50), total: all.length, startAt: at })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'OFF-01', provider: 'atlassian', title: 'off', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/issues?startAt=0&maxResults=50', auth: null, paginate: { kind: 'offset', pageSize: 50 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(run.calls[0].record_count, 120)
+  assert.equal(run.calls[0].completeness, 'full')
+})
+
+test('1-3. 주소는 매번 다르지만 본문이 같은 쪽이 되풀이되면 2쪽째에서 partial(page_body_repeated)로 멈춘다', async () => {
+  let count = 0
+  const h = harness([
+    route('GET', '/loop', () => {
+      count++
+      if (count > 6) throw new Error('infinite pagination loop')
+      return json(200, { items: [{ id: 1 }, { id: 2 }], total: 1000, isLast: false })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'LOOP-01', provider: 'atlassian', title: 'loop', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/loop?startAt=0&maxResults=2', auth: null, paginate: { kind: 'offset', pageSize: 2 }, items: b => b.items })
+    },
+  }], {})
+  assert.equal(count, 2)
+  assert.equal(run.calls[0].completeness, 'partial')
+  assert.ok(run.calls[0].reasons.includes('page_body_repeated'), `reasons=${run.calls[0].reasons}`)
+})
+
+test('1-4. 비어 있는 쪽이 이어지는 것은 page_body_repeated 가 아니다', async () => {
+  const h = harness([
+    route('GET', '/empty', () => json(200, { items: [] })),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'EMPTY-01', provider: 'slack', title: 'empty', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/empty', auth: null, paginate: { kind: 'none' }, items: b => b.items })
+    },
+  }], {})
+  assert.equal(run.calls[0].completeness, 'full')
+})
+
+test('1-5. 반복 판정된 쪽은 원본 파일로 남지 않고 pages·record_count 에도 들어가지 않는다', async () => {
+  let count = 0
+  const h = harness([
+    route('GET', '/loop-raw', () => {
+      count++
+      if (count > 5) throw new Error('infinite pagination loop')
+      return json(200, { items: [{ id: 1 }, { id: 2 }], total: 1000, isLast: false })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'LOOP-RAW-01', provider: 'atlassian', title: 'loop raw', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/loop-raw?startAt=0&maxResults=2', auth: null, paginate: { kind: 'offset', pageSize: 2 }, items: b => b.items })
+    },
+  }], {})
+  assert.equal(count, 2)
+  assert.equal(rawFiles(h.store).length, 1)
+  assert.equal(run.calls[0].pages, 1)
+  assert.equal(run.calls[0].record_count, 2)
+  assert.ok(run.calls[0].reasons.includes('page_body_repeated'), `reasons=${run.calls[0].reasons}`)
+})
+
+test('1-6. 지나간 쪽 해시를 Set 으로 기억해 번갈아 반복(A,B,A,B)과 나중 반복(A,B,C,A)도 잡는다', async () => {
+  for (const [name, uniqueCount, pages] of [
+    ['번갈아 반복 A,B,A,B', 2, [[{ id: 1 }], [{ id: 2 }], [{ id: 1 }], [{ id: 2 }]]],
+    ['나중 반복 A,B,C,A', 3, [[{ id: 1 }], [{ id: 2 }], [{ id: 3 }], [{ id: 1 }]]],
+  ] as const) {
+    let idx = 0
+    const h = harness([
+      route('GET', '/cycle', () => {
+        if (idx >= pages.length + 2) throw new Error(`${name}: infinite pagination loop`)
+        const items = pages[Math.min(idx, pages.length - 1)]
+        idx++
+        return json(200, { items, total: 1000, isLast: false })
+      }),
+    ], {})
+    const run = await h.runner().runAll([{
+      id: `CYC-${name}`, provider: 'atlassian', title: name, credential: 'CRED-X',
+      run: async api => {
+        await api.list({ url: 'https://example.test/cycle?startAt=0&maxResults=1', auth: null, paginate: { kind: 'offset', pageSize: 1 }, items: b => b.items })
+      },
+    }], {})
+    assert.equal(idx, uniqueCount + 1, `${name}: idx`)
+    assert.equal(rawFiles(h.store).length, uniqueCount, `${name}: rawFiles`)
+    assert.equal(run.calls[0].pages, uniqueCount, `${name}: pages`)
+    assert.equal(run.calls[0].record_count, uniqueCount, `${name}: record_count`)
+    assert.ok(run.calls[0].reasons.includes('page_body_repeated'), `${name}: reasons=${run.calls[0].reasons}`)
+  }
+})
+
+test('1-7. offset 과 nextPageCursor 에서 last: true 만 오고 nextPageCursor 가 없으면 다음 요청 없이 full 로 끝난다', async () => {
+  let count = 0
+  const h = harness([
+    route('GET', '/last-only', () => {
+      count++
+      if (count > 3) throw new Error('infinite pagination loop')
+      return json(200, { values: [{ id: 1 }, { id: 2 }], total: 100, last: true })
+    }),
+  ], {})
+  const run = await h.runner().runAll([{
+    id: 'LAST-01', provider: 'atlassian', title: 'last', credential: 'CRED-X',
+    run: async api => {
+      await api.list({ url: 'https://example.test/last-only?startAt=0&maxResults=2', auth: null, paginate: { kind: 'offset', pageSize: 2 }, items: b => b.values })
+    },
+  }], {})
+  assert.equal(count, 1)
+  assert.equal(run.calls[0].completeness, 'full', `reasons=${run.calls[0].reasons}`)
+  assert.equal(run.calls[0].record_count, 2)
+})
+
 test('2. 200 HTML 본문이면 html_response 오류로 실패하고, items 가 배열이 아니면 partial(items_not_array)로 0건 처리한다', async () => {
   const hHtml = harness([
     route('GET', '/html', () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '  <!DOCTYPE html><html><body>SSO Login</body></html>' })),
@@ -871,4 +1021,70 @@ test('#132 아티팩트 목록: 순서가 어긋나 기간 안 항목이 뒤 쪽
   assert.deepEqual(f.requested, [1, 2])
   assert.equal(rec.record_count, 2)
   assert.ok(rec.notes.some(n => n.startsWith('period_stop:test-org/repo-a:')), rec.notes.join('; '))
+})
+
+test('api-list: Jira 명세(jira_openapi_v3)에 쪽 넘김 인자가 없는 GET 호출 아홉 개는 paginate none 이고, 쪽 넘김 인자가 있는 호출은 offset 으로 남는다', async () => {
+  const NINE = [
+    'getProjectVersions',
+    'getProjectComponents',
+    'getAllStatuses',
+    'getAllProjectCategories',
+    'getAllScreenTabs',
+    'getAllApplicationRoles',
+    'getAvailableTimeTrackingImplementations',
+    'getAllUserDataClassificationLevels',
+    'getFeaturesForProject',
+  ]
+  const PAGINATION_PARAMS = new Set(['startAt', 'maxResults', 'cursor', 'nextPageToken'])
+  const specPath = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'apiWatch/baseline/jira_openapi_v3.json')
+  const specOps = JSON.parse(fs.readFileSync(specPath, 'utf8')).ops as Record<string, { params?: Record<string, { in?: string }> }>
+  const entries = loadApiList()
+  const jiraList = entries.filter(e => e.source === 'jira_openapi_v3' && e.status === 'approved' && e.method === 'GET' && e.items !== '')
+
+  for (const e of jiraList) {
+    const op = specOps[e.operation_id]
+    assert.ok(op, `명세에 operation 이 있어야 함: ${e.operation_id}`)
+    const queryNames = Object.entries(op.params ?? {}).filter(([, v]) => v.in === 'query').map(([k]) => k)
+    const hasPag = queryNames.some(k => PAGINATION_PARAMS.has(k))
+    assert.equal((e as any).paginate, hasPag ? undefined : 'none', `${e.id}: hasPag=${hasPag}`)
+  }
+
+  for (const name of NINE) {
+    const entry = jiraList.find(e => e.operation_id === `op:jira_openapi_v3:${name}`)
+    assert.ok(entry, `아홉 개 중 ${name} 이 approved 목록에 있어야 함`)
+    assert.equal((entry as any).paginate, 'none', `${name} 은 paginate: none 이어야 함`)
+  }
+
+  // 실제 실행 검증: 배열 50건을 돌려주는 가짜 서버에 RG-JI-getAllApplicationRoles (none) 와 RG-JI-getAllDashboards (offset) 를 돌린다
+  const seenUrls: string[] = []
+  const creds = new Credentials({
+    ATLASSIAN_SITE_URL: 'https://test.atlassian.net',
+    ATLASSIAN_COLLECTOR_EMAIL: 'bot@example.test',
+    ATLASSIAN_COLLECTOR_API_TOKEN: 'tok-test',
+  }, os.tmpdir())
+  const transport: Transport = async req => {
+    seenUrls.push(req.url)
+    const u = new URL(req.url)
+    if (u.pathname.endsWith('/applicationrole')) {
+      return json(200, Array.from({ length: 50 }, (_, i) => ({ key: `role-${i}` })))
+    }
+    if (u.pathname.endsWith('/dashboard')) {
+      const startAt = Number(u.searchParams.get('startAt') ?? 0)
+      return json(200, { dashboards: startAt === 0 ? Array.from({ length: 50 }, (_, i) => ({ id: i })) : [{ id: 50 }], total: 51, isLast: startAt > 0 })
+    }
+    return json(404, {})
+  }
+  const h = harness([], {})
+  const ctx: ProviderContext = { config: { ...CONFIG, atlassian: { cloudId: 'c1' } }, creds, transport }
+  const runner = new Runner({ store: h.store, http: new HttpLayer({ transport, retryDelayMs: 0 }), period: { since: CONFIG.since, until: '2026-10-01T00:00:00Z' }, log: () => {} })
+  const targetIds = new Set(['RG-JI-getAllApplicationRoles', 'RG-JI-getAllDashboards'])
+  const run = await runner.runAll(apiListCalls(ctx, jiraList.filter(e => targetIds.has(e.id))), {})
+  const roles = run.calls.find(c => c.call_id === 'RG-JI-getAllApplicationRoles')!
+  const dashboards = run.calls.find(c => c.call_id === 'RG-JI-getAllDashboards')!
+  assert.equal(roles.completeness, 'full', `roles reasons=${roles.reasons}`)
+  assert.equal(roles.record_count, 50)
+  assert.deepEqual(seenUrls.filter(u => u.includes('/applicationrole')), ['https://test.atlassian.net/rest/api/3/applicationrole'])
+  assert.equal(dashboards.completeness, 'full', `dashboards reasons=${dashboards.reasons}`)
+  assert.equal(dashboards.record_count, 51)
+  assert.equal(seenUrls.filter(u => u.includes('/dashboard')).length, 2)
 })

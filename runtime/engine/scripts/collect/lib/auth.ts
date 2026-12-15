@@ -163,6 +163,40 @@ export function normalizeOktaOrgUrl(url: string): string {
   return url.trim().replace(/\/+$/, '').replace(/-admin\.okta(preview)?\.com$/, '.okta$1.com')
 }
 
+/** Slack Web API 기본 주소. 사내 게이트웨이를 거쳐야 하는 환경은 AEGI_SLACK_API_BASE 로 바꾼다 */
+export const SLACK_API_DEFAULT = 'https://slack.com/api'
+
+/**
+ * Slack Web API 주소를 한 곳에서 읽는다. AEGI_SLACK_API_BASE 가 비면 기본 주소, 끝의 `/` 는 뗀다.
+ * http(s) 주소가 아니면 오류(값은 오류 문장에 적지 않는다)
+ */
+export function slackApiBase(env: Record<string, string | undefined> = process.env): string {
+  const raw = env.AEGI_SLACK_API_BASE?.trim()
+  if (!raw) return SLACK_API_DEFAULT
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('AEGI_SLACK_API_BASE 가 주소가 아니다. https://호스트/경로 꼴로 적는다')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('AEGI_SLACK_API_BASE 는 http 또는 https 주소여야 한다')
+  if (url.username || url.password || url.search || url.hash) throw new Error('AEGI_SLACK_API_BASE 에는 계정, 쿼리, 해시를 넣지 않는다')
+  return raw.replace(/\/+$/, '')
+}
+
+/** AEGI_SLACK_API_BASE 가 http: 면 막지 않고 토큰 평문 전송 경고를 돌려준다 */
+export function slackApiBaseWarning(env: Record<string, string | undefined> = process.env): string | null {
+  try {
+    const base = slackApiBase(env)
+    if (base.startsWith('http://')) {
+      return 'AEGI_SLACK_API_BASE 가 http: 주소입니다. Slack 토큰이 평문으로 게이트웨이까지 전송됩니다'
+    }
+  } catch {
+    // 주소 형식 오류는 slackApiBase 호출부에서 처리한다
+  }
+  return null
+}
+
 /** Okta SSWS API 토큰 (Security > API > Tokens). 발급한 관리자의 읽기 범위로 동작한다 */
 export function oktaSswsAuth(ref: string, apiToken: string): Auth {
   return { ref, headers: async () => ({ Authorization: `SSWS ${apiToken}` }) }
