@@ -2,8 +2,8 @@
  * AEGI 로컬 설치판 명령.
  *
  *   aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 게시된 데이터가 없으면 내장 샘플을 먼저 올린다
- *   aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시 (→ 대시보드)
- *   aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
+ *   aegi collect [--only github,okta] [--on-fail keep-previous|exclude|stop] [--serve]   .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시 (→ 대시보드)
+ *   aegi import --raw <수집 폴더> [--run <id>] [--exclude github,okta] [--serve]         다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
  *   aegi doctor [--estimate]                                    Node, Python, .env, AI 키, 수집 자격증명, 데이터, 규모 예측, Splunk 연결을 점검
  *   aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
  *   aegi sample                                                 내장 샘플을 다시 올리고 current 로
@@ -31,8 +31,8 @@ const args = process.argv.slice(2)
 const USAGE = `AEGI 로컬 설치판
 
   aegi start [--port 5199] [--host 127.0.0.1] [--no-open]   대시보드를 연다. 명령을 안 쓰면 start
-  aegi collect [--only github,okta] [--serve]                .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시
-  aegi import --raw <수집 폴더> [--run <id>] [--serve]          다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
+  aegi collect [--only github,okta] [--on-fail keep-previous|exclude|stop] [--serve]   .env 의 SaaS 를 수집 → 정규화 → 판정 → 게시
+  aegi import --raw <수집 폴더> [--run <id>] [--exclude github,okta] [--serve]         다른 PC 에서 수집한 원본을 정규화 → 판정 → 게시
   aegi doctor [--estimate]                                    Node, Python, .env, AI 키, 수집 자격증명, 데이터, 규모 예측, Splunk 연결 점검
   aegi splunk                                                 Splunk 연결과 출처별 최근 7일 이벤트 수만 점검
   aegi sample                                                 내장 샘플을 다시 올리고 current 로
@@ -225,8 +225,11 @@ async function main() {
       return
     }
     if (command === 'collect') {
+      if (args.includes('--on-fail') && !option('--on-fail')) {
+        throw new Error('aegi collect --on-fail <keep-previous|exclude|stop>')
+      }
       console.log('수집과 게시')
-      const r = await collectAndPublish(local, env, log, { only: option('--only'), resume: !args.includes('--no-resume') })
+      const r = await collectAndPublish(local, env, log, { only: option('--only'), resume: !args.includes('--no-resume'), onFail: option('--on-fail') })
       console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}`)
       if (r.failedProviders?.length) {
         console.log(`경고: 일부 SaaS 게시 실패 — ${r.failedProviders.map(f => `${f.provider}(${f.stage}): ${f.reason}`).join(', ')}`)
@@ -236,9 +239,12 @@ async function main() {
     }
     if (command === 'import') {
       const raw = option('--raw')
-      if (!raw) throw new Error('aegi import --raw <수집 폴더> [--run <run id>]')
+      if (!raw) throw new Error('aegi import --raw <수집 폴더> [--run <run id>] [--exclude <provider,...>]')
+      if (args.includes('--exclude') && !option('--exclude')) {
+        throw new Error('aegi import --raw <수집 폴더> --exclude <provider,...>')
+      }
       console.log('수집 원본 가져오기')
-      const r = await importCollection(local, path.resolve(raw), option('--run'), log)
+      const r = await importCollection(local, path.resolve(raw), option('--run'), log, { exclude: option('--exclude') })
       console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}`)
       if (args.includes('--serve')) { await serve(local, env); serving = true }
       return
