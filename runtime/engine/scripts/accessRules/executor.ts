@@ -547,6 +547,31 @@ class Executor {
   }
 }
 
+/** V8 단일 Set 최대 크기(2^24)를 넘기지 않도록 문자열을 여러 버킷으로 나눠 중복을 거른다 */
+export function createShardedStringSet(buckets = 64) {
+  const sets = Array.from({ length: buckets }, () => new Set<string>())
+  const mask = (buckets & (buckets - 1)) === 0 ? buckets - 1 : -1
+  const bucketFor = (s: string): Set<string> => {
+    let h = 2166136261
+    const start = Math.max(0, s.length - 8)
+    for (let i = start; i < s.length; i++) {
+      h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+    }
+    return sets[mask >= 0 ? h & mask : (h >>> 0) % buckets]!
+  }
+  return {
+    has(s: string): boolean { return bucketFor(s).has(s) },
+    add(s: string): boolean {
+      const b = bucketFor(s)
+      if (b.has(s)) return false
+      b.add(s)
+      return true
+    },
+    bucketSizes(): number[] { return sets.map(b => b.size) },
+    get size(): number { return sets.reduce((n, b) => n + b.size, 0) },
+  }
+}
+
 /** 규칙 파일의 규칙을 그래프에 돌리며 중복을 뺀 행을 하나씩 콜백으로 넘긴다 */
 export function streamAccessRules(
   graph: GraphStoreV2,
@@ -558,7 +583,7 @@ export function streamAccessRules(
   const ex = new Executor(graph, opts.core ?? new ReachCore(new EdgeIndex(graph, buildEvidenceStore([], [])), opts.semantics as never))
   // 운영 EA 에 넣을 때는 손코드와 같은 행 맥락(계산 시각, 입력 view 판)을 받는다
   const ctx: RowContext = opts.ctx ?? { computedAt: opts.computedAt ?? '1970-01-01T00:00:00Z', inputsViewVersion: 2 }
-  const seen = new Set<string>()
+  const seen = createShardedStringSet(64)
   const skipped: RunResult['skipped'] = []
   const unasked: string[] = []
   let rowCount = 0
@@ -574,8 +599,7 @@ export function streamAccessRules(
     for (const q of asks) if (q) checkQuestion(rule, q)
     for (const q of asks) {
       for (const row of ex.iterRule(rule, ctx, q)) {
-        if (seen.has(row.id)) continue
-        seen.add(row.id)
+        if (!seen.add(row.id)) continue
         rowCount++
         onRow(row)
       }

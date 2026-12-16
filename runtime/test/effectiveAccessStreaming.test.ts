@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { streamAccessRules, runAccessRules } from '../engine/scripts/accessRules/executor.ts'
+import { createShardedStringSet, streamAccessRules, runAccessRules } from '../engine/scripts/accessRules/executor.ts'
 import { datasetEffectiveAccess, streamDatasetEffectiveAccess } from '../engine/scripts/accessRules/production.ts'
 import {
   buildProducts,
@@ -121,4 +121,25 @@ test('buildProductsStreaming: buildProducts + cutActionsShadow 와 산출물·�
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('createShardedStringSet: 64개 버킷으로 분산 저장하고 중복을 정확히 거른다', () => {
+  const set = createShardedStringSet(64)
+  assert.equal(set.add('EA-abc12345678'), true)
+  assert.equal(set.add('EA-abc12345678'), false)
+  assert.equal(set.has('EA-abc12345678'), true)
+  assert.equal(set.has('EA-zzz99999999'), false)
+  assert.equal(set.add('x'), true)
+  assert.equal(set.add('x'), false)
+
+  const total = 2000
+  for (let i = 0; i < total; i++) {
+    const id = `EA-${i.toString(36).padStart(11, '0')}`
+    assert.equal(set.add(id), true)
+    assert.equal(set.add(id), false)
+  }
+  assert.equal(set.size, total + 2)
+  const sizes = set.bucketSizes()
+  assert.equal(sizes.length, 64)
+  assert.ok(sizes.every(n => n > 0), `모든 버킷에 고르게 분산되어야 한다: ${JSON.stringify(sizes)}`)
 })

@@ -55,3 +55,54 @@ test('extractChildErrorReason: 일반 메시지·빈 stderr·시그널을 처리
     '정규화·게시가 실패했습니다 (종료 코드 1)',
   )
 })
+
+test('extractChildErrorReason: 경고 줄 오탐을 막고 signal 이 있으면 시그널 폴백을 우선한다', () => {
+  // 1) verify warning 만 있고 signal 이 있으면 시그널 폴백 문구
+  assert.equal(
+    extractChildErrorReason([
+      'verify warning: membership_enforced_consistent "okta:User"',
+    ], null, 'SIGKILL'),
+    '정규화·게시가 실패했습니다 (종료 코드 null, 시그널 SIGKILL)',
+  )
+
+  // 2) verify warning, [경고], 경고:, [mem], (node:123), Warning: 만 있고 signal 이 없으면 종료 코드 폴백
+  assert.equal(
+    extractChildErrorReason([
+      'verify warning: some check',
+      '[경고] 깨진 원본 쪽 1건',
+      '경고: 디스크 여유가 부족합니다',
+      '[mem] runtime heap 0.50GB at 10s, payload reads 10 (0.01GB)',
+      '(node:12345) MaxListenersExceededWarning: Possible EventEmitter memory leak detected.',
+      'Warning: Deprecated API usage',
+    ], 1, null),
+    '정규화·게시가 실패했습니다 (종료 코드 1)',
+  )
+
+  // 3) verify warning 뒤에 FATAL ERROR 가 있고 signal 이 있으면 1순위 FATAL ERROR 반환
+  assert.equal(
+    extractChildErrorReason([
+      'verify warning: some check',
+      'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+      '----- Native stack trace -----',
+      '10: 0000023D1FE81F3A',
+    ], null, 'SIGABRT'),
+    'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+  )
+})
+
+test('extractChildErrorReason: Node.js 에러 코드([ERR_*])를 2순위로 뽑고 Node.js v* 줄은 건너뛴다', () => {
+  assert.equal(
+    extractChildErrorReason([
+      "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'react' imported from /app/a.ts",
+      '    at Object.<anonymous> (file:///app/a.ts:1:1)',
+      'Node.js v24.19.0',
+    ], 1, null),
+    "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'react' imported from /app/a.ts",
+  )
+  assert.equal(
+    extractChildErrorReason([
+      'Node.js v24.19.0',
+    ], 1, null),
+    '정규화·게시가 실패했습니다 (종료 코드 1)',
+  )
+})

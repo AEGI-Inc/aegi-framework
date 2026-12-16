@@ -1631,6 +1631,7 @@ const NATIVE_FRAME_RE = /^\d+:\s+[0-9A-Fa-f]{8,}\b/
 const JS_FRAME_RE = /^at\s+/
 const V8_GC_RE = /^\[\d+:[0-9A-Fa-f]+\]/
 const V8_SECTION_RE = /^(?:-----\s*Native stack trace\s*-----|<---\s*Last few GCs\s*--->|<---\s*JS stacktrace\s*--->)$/
+const WARNING_DIAG_RE = /^(?:verify warning:|\[경고\]|경고:|\[mem\]|\(node:\d+\)|Warning:|Node\.js v\d+)/
 
 /**
  * 자식 프로세스 stderr 줄들에서 사람에게 보여 줄 핵심 실패 사유를 뽑는다.
@@ -1643,17 +1644,20 @@ export function extractChildErrorReason(lines: readonly string[], code: number |
   }
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!.trim()
-    if (/^\[오류\]\s*.+/.test(line) || /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError):\s*.+/.test(line)) {
+    if (/^\[오류\]\s*.+/.test(line) || /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError)(?:\s+\[[A-Z0-9_]+\])?:\s*.+/.test(line)) {
       return line
     }
+  }
+  if (signal) {
+    return `정규화·게시가 실패했습니다 (종료 코드 ${code}, 시그널 ${signal})`
   }
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!.trim()
     if (!line) continue
-    if (NATIVE_FRAME_RE.test(line) || JS_FRAME_RE.test(line) || V8_GC_RE.test(line) || V8_SECTION_RE.test(line)) continue
+    if (NATIVE_FRAME_RE.test(line) || JS_FRAME_RE.test(line) || V8_GC_RE.test(line) || V8_SECTION_RE.test(line) || WARNING_DIAG_RE.test(line)) continue
     return line
   }
-  return `정규화·게시가 실패했습니다 (종료 코드 ${code}${signal ? `, 시그널 ${signal}` : ''})`
+  return `정규화·게시가 실패했습니다 (종료 코드 ${code})`
 }
 
 /**
