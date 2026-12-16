@@ -530,3 +530,79 @@ test('8. importCollection: exclude 로 지정한 provider 호출을 빼고 게�
     /모르는 provider: nonexistent/,
   )
 })
+
+/** 두 SaaS(okta, slack)를 수집하는 시험 실행. 수집기는 가짜이고, 게시 성공 여부는 fails 가 정한다 */
+async function runTwoProviders(tag: string, onFailEnv: Record<string, string>, fails: (calls: string[], logCalls: Set<string>) => boolean) {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { DATA_DIR, COLLECTED_DIR } = await import('../src/paths.ts')
+  resetCollectedState(DATA_DIR, COLLECTED_DIR)
+  const env: Record<string, string> = {
+    OKTA_ORG_URL: 'https://example.test',
+    OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
+    OKTA_COLLECTOR_KEY_ID: 'fake-okta-key-id',
+    OKTA_COLLECTOR_PRIVATE_KEY: 'fake-okta-private-key',
+    SLACK_TEAM_ID: 'T12345',
+    SLACK_COLLECTOR_BOT_TOKEN: 'fake-slack-token',
+    ...onFailEnv,
+  }
+  let runSeq = 0
+  const seen = new Set<string>()
+  const logCalls = new Set<string>()
+  const published: string[][] = []
+  const logs: string[] = []
+  const outcome = await collectAndPublish({ exec: async () => ({ rows: [] }) } as any, env, msg => logs.push(msg), {
+    hooks: {
+      runCollector: async args => {
+        const p = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        // 같은 SaaS 의 두 번째 수집이 2단계(감사 로그)다
+        if (seen.has(p)) for (const c of calls) logCalls.add(`${p}:${c}`)
+        seen.add(p)
+        const runId = `run-${tag}-${++runSeq}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+        for (const c of calls) fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${c}-0001.json`), JSON.stringify({ provider: p, call_id: c }))
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: '2026-12-07T03:00:00Z',
+          finished_at: '2026-12-07T03:00:10Z',
+          calls: calls.map(c => ({ provider: p, call_id: c, completeness: 'full', page_count: 1 })),
+        }))
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        const calls: string[] = JSON.parse(fs.readFileSync(path.join(rawDir, 'runs', `${runId}.json`), 'utf8')).calls.map((c: any) => `${c.provider}:${c.call_id}`)
+        if (fails(calls, logCalls)) throw OOM_ERROR()
+        published.push(calls)
+        return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  }).then(result => ({ result, error: null }), (error: Error) => ({ result: null, error }))
+  return { ...outcome, published, logs, logCalls }
+}
+
+test('9. stop 을 slack 에만 주면 먼저 게시된 okta 스냅샷은 남고, 오류가 그 사실을 알린다', async () => {
+  const r = await runTwoProviders('t9', { AEGI_PUBLISH_ON_FAIL_SLACK: 'stop' }, calls => calls.some(c => c.startsWith('slack:')))
+  assert.equal(r.published.length, 1)
+  assert.ok(r.published[0]!.every(c => c.startsWith('okta:')))
+  assert.match(r.error!.message, /^slack 게시 실패로 중단합니다/)
+  assert.match(r.error!.message, /이번 실행에서 먼저 게시한 결과\(1단계 okta\)는 그대로 남습니다/)
+  assert.ok(r.logs.some(l => l.includes('이번 실행에서 먼저 게시한 결과(1단계 okta)는 그대로 남습니다')))
+})
+
+test('9-1. 먼저 게시한 것이 없으면 stop 오류에 그 문구가 없다', async () => {
+  const r = await runTwoProviders('t91', { AEGI_PUBLISH_ON_FAIL: 'stop' }, () => true)
+  assert.equal(r.published.length, 0)
+  assert.doesNotMatch(r.error!.message, /먼저 게시한 결과/)
+})
+
+test('10. exclude 여도 감사 로그(2단계)만 실패하면 1단계에서 게시한 설정은 남고 로그만 빠진다', async () => {
+  const r = await runTwoProviders('t10', { AEGI_PUBLISH_ON_FAIL_OKTA: 'exclude' }, (calls, logCalls) => calls.some(c => c.startsWith('okta:') && logCalls.has(c)))
+  assert.equal(r.error, null)
+  assert.ok([...r.logCalls].some(c => c.startsWith('okta:')), '2단계 okta 수집이 있어야 시험이 된다')
+  const last = r.published.at(-1)!
+  assert.ok(last.some(c => c.startsWith('okta:')), 'okta 설정은 남는다')
+  assert.ok(!last.some(c => c.startsWith('okta:') && r.logCalls.has(c)), 'okta 감사 로그는 빠진다')
+  assert.deepEqual(r.result!.failedProviders?.map(f => [f.provider, f.stage]), [['okta', 'log']])
+})

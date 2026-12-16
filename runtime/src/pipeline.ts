@@ -622,6 +622,8 @@ export async function collectAndPublish(
   }
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
+  /** 이번 실행에서 마지막으로 게시한 단계와 거기 들어간 SaaS. stop 으로 끝날 때 무엇이 이미 반영됐는지 알린다 */
+  let lastPublishedLabel = ''
 
   const finishPublish = async (
     stageLabel: string,
@@ -633,6 +635,7 @@ export async function collectAndPublish(
     const prevSnapId = lastPublishedSnapId
     lastPublishedSnapId = res.snapshotId
     lastResult = res
+    lastPublishedLabel = `${stageLabel} ${[...new Set(publishedCandidates.map(c => c.provider))].join(', ')}`
     log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
     const nowPublished = publishedCandidates.filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
     if (nowPublished.length) {
@@ -816,8 +819,10 @@ export async function collectAndPublish(
 
   const stopSession = (providerLabel: string, msg: string): never => {
     log(`오류: ${providerLabel} 정규화·게시 실패 (${msg}) — 게시 실패 중단 정책(stop)에 따라 더 게시하지 않고 끝냅니다`)
+    const kept = lastPublishedLabel ? `이번 실행에서 먼저 게시한 결과(${lastPublishedLabel})는 그대로 남습니다` : ''
+    if (kept) log(kept)
     log(`수집 원본은 ${COLLECTED_DIR} 에 남아 있어 문제를 고친 뒤 \`aegi import --raw ${COLLECTED_DIR}\` 로 다시 게시할 수 있습니다`)
-    throw new Error(`${providerLabel} 게시 실패로 중단합니다 (${msg}). 수집 원본은 ${COLLECTED_DIR} 에 남아 있어 \`aegi import --raw ${COLLECTED_DIR}\` 로 다시 게시할 수 있습니다`)
+    throw new Error(`${providerLabel} 게시 실패로 중단합니다 (${msg}). ${kept ? `${kept}. ` : ''}수집 원본은 ${COLLECTED_DIR} 에 남아 있어 \`aegi import --raw ${COLLECTED_DIR}\` 로 다시 게시할 수 있습니다`)
   }
 
   /** 이번 게시에 들어간 적이 있는 SaaS(이번 단계, 이번 세션, 함께 합친 이전 실행) */
