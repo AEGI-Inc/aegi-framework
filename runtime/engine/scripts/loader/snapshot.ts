@@ -3,8 +3,9 @@
  * 실행기(SqlExecutor)만 받으므로 D1 과 node:sqlite 테스트가 같은 코드를 탄다.
  */
 import crypto from 'node:crypto'
+import path from 'node:path'
 import { splitDocument } from '../standards/history.ts'
-import { DOCUMENT_FILES, OPTIONAL_FILES, REQUIRED_FILES, type ComputedSnapshot } from './engine.ts'
+import { DOCUMENT_FILES, OPTIONAL_FILES, REQUIRED_FILES, readJsonArrayItems, type ComputedSnapshot } from './engine.ts'
 import { insertStatements, rowBytes, type SqlExecutor, type Statement } from './sql.ts'
 
 export const SNAPSHOT_TABLES = [
@@ -87,7 +88,7 @@ const endpointKey = (v: unknown) => str(v !== null && typeof v === 'object' ? (v
 
 /** 스냅샷 한 개의 표별 행. snapshot_id 열은 적재할 때 앞에 붙인다 */
 /** 관찰이 가리키는 객체 키마다 한 행(관찰 안에서 겹치는 키는 한 번). 객체 상세가 키로 관찰을 찾는 색인이다 */
-function* observationKeyRows(observations: any[]): Generator<unknown[]> {
+function* observationKeyRows(observations: Iterable<any>): Generator<unknown[]> {
   let n = 0
   for (const o of observations) {
     if (!Array.isArray(o.objectKeys)) continue
@@ -151,7 +152,7 @@ function isStandardObs(item: unknown): item is { api?: string; params?: Record<s
   return true
 }
 
-function* objectSourceRows(objects: any[]): Generator<unknown[]> {
+function* objectSourceRows(objects: Iterable<any>): Generator<unknown[]> {
   for (const o of objects) {
     const obs = o?.canonical?.source?.observations
     if (!Array.isArray(obs)) continue
@@ -176,52 +177,62 @@ export interface SnapshotTableStream {
   rows: () => Iterable<unknown[]>
 }
 
-/** 배열 원소마다 행 하나를 하나씩 낸다 */
-function* each<T>(items: readonly T[], row: (item: T, i: number) => unknown[]): Generator<unknown[]> {
-  for (let i = 0; i < items.length; i++) yield row(items[i], i)
+/** 이터러블 원소마다 행 하나를 하나씩 낸다 */
+function* each<T>(items: Iterable<T>, row: (item: T, i: number) => unknown[]): Generator<unknown[]> {
+  let i = 0
+  for (const item of items) {
+    yield row(item, i)
+    i++
+  }
+}
+
+function datasetItems<T>(c: ComputedSnapshot, name: 'objects' | 'relations' | 'links' | 'observations' | 'evidence_links'): Iterable<T> {
+  if (c.filesStreamedFromDisk) {
+    return readJsonArrayItems(path.join(c.datasetDir, `${name}.json`)) as Iterable<T>
+  }
+  return c.files[name] as unknown as Iterable<T>
 }
 
 export function snapshotTable(c: ComputedSnapshot, table: SnapshotTable): SnapshotTableStream {
-  const f = c.files
   const relKey = (r: any) => r.fixture_key ?? r.id
   switch (table) {
     case 'snap_objects':
       return {
         columns: ['id', 'ord', 'provider', 'display_name', 'interfaces', 'context', 'detail'],
-        rows: () => each(f.objects, (o: any, i) => [o.fixture_key ?? o.id, i, o.canonical?.provider ?? o.provider ?? 'unknown', o.canonical?.displayName ?? o.display_name ?? o.fixture_key ?? o.id,
+        rows: () => each(datasetItems<any>(c, 'objects'), (o, i) => [o.fixture_key ?? o.id, i, o.canonical?.provider ?? o.provider ?? 'unknown', o.canonical?.displayName ?? o.display_name ?? o.fixture_key ?? o.id,
           Array.isArray(o.canonical?.interfaces) ? o.canonical.interfaces.join(',') : '', json(o.context), JSON.stringify(stripObjectObservations(o))]),
       }
     case 'snap_object_sources':
       return {
         columns: ['object_key', 'ord', 'provider', 'api', 'call_id', 'params_json', 'record', 'collected_at', 'detail'],
-        rows: () => objectSourceRows(f.objects),
+        rows: () => objectSourceRows(datasetItems<any>(c, 'objects')),
       }
     case 'snap_relations':
       return {
         columns: ['id', 'ord', 'type', 'from_key', 'to_key', 'reverse_type', 'confidence', 'evidence_refs', 'detail'],
-        rows: () => each(f.relations, (r: any, i) => [relKey(r), i, r.canonical?.relation_type ?? r.type ?? 'related_to',
+        rows: () => each(datasetItems<any>(c, 'relations'), (r, i) => [relKey(r), i, r.canonical?.relation_type ?? r.type ?? 'related_to',
           String(r.canonical?.references?.source?.value ?? r.from_key ?? r.from ?? ''), String(r.canonical?.references?.target?.value ?? r.to_key ?? r.to ?? ''),
           str(r.reverse_type), r.confidence ? String(r.confidence) : str(r.canonical?.properties?.basis), json(r.evidence_refs ?? r.canonical?.source), JSON.stringify(r)]),
       }
     case 'snap_links':
       return {
         columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
-        rows: () => each(f.links, (l: any, i) => [String(l.link_id ?? l.id), i, str(l.set?.[0]?.object_key), str(l.set?.[1]?.object_key), JSON.stringify(l)]),
+        rows: () => each(datasetItems<any>(c, 'links'), (l, i) => [String(l.link_id ?? l.id), i, str(l.set?.[0]?.object_key), str(l.set?.[1]?.object_key), JSON.stringify(l)]),
       }
     case 'snap_observations':
       return {
         columns: ['id', 'ord', 'kind', 'detail'],
-        rows: () => each(f.observations, (o: any, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
+        rows: () => each(datasetItems<any>(c, 'observations'), (o, i) => [String(o.id), i, str(o.kind), JSON.stringify(o)]),
       }
     case 'snap_observation_keys':
       return {
         columns: ['id', 'ord', 'object_key', 'observation_id'],
-        rows: () => observationKeyRows(f.observations),
+        rows: () => observationKeyRows(datasetItems<any>(c, 'observations')),
       }
     case 'snap_evidence_links':
       return {
         columns: ['id', 'ord', 'from_key', 'to_key', 'detail'],
-        rows: () => each(f.evidence_links, (l: any, i) => [String(l.id), i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]),
+        rows: () => each(datasetItems<any>(c, 'evidence_links'), (l, i) => [String(l.id), i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]),
       }
     case 'snap_findings':
       // 위협 판정 V2 위협만 싣는다(rule_id threat-v2). 옛 판정 행은 싣지 않는다
@@ -259,7 +270,7 @@ function documentRows(c: ComputedSnapshot): unknown[][] {
   DOCUMENT_FILES.filter(name => f[name] !== undefined).forEach((name, i) => {
     items.push({ id: name, ord: i, detail: JSON.stringify(f[name]) })
   })
-  items.push({ id: '_files', ord: DOCUMENT_FILES.length, detail: JSON.stringify(Object.keys(f)) })
+  items.push({ id: '_files', ord: DOCUMENT_FILES.length, detail: JSON.stringify(c.fileKeys ?? Object.keys(f)) })
   if (c.displayText) {
     items.push({ id: 'display_text', ord: DOCUMENT_FILES.length + 1, detail: JSON.stringify(c.displayText) })
   }

@@ -5,13 +5,13 @@
 import { judgedValue, type EdgeIndex } from '../v2/engine/edges'
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { ADMIN, SUBMIT_ONLY, WRITE, buildVocabulary, type VocabEdge } from './vocabulary'
-import type { JudgeEdge, JudgeGraph, JudgeNode, Level } from './judge'
+import type { DirectHooks, JudgeEdge, JudgeGraph, JudgeNode, Level } from './judge'
 import type { HopRef } from './contract'
 import { addCallerLogs, addVendorEdges } from './vendorEdges'
 import { edgesFrom, hasEdge } from './edgeIndex'
 import { addTo } from '../../utils/multimap'
 import { linkPairGrade, principalKind } from '../v2/identity'
-import { automationActionReaches, automationHasScope, automationScopeReaches } from '../v2/engine/accessModel'
+import { automationActionReaches, automationHasScope, automationScopeReaches, scopeGraphOf, type ScopeGraph } from '../v2/engine/accessModel'
 import { edgeTenantReach, objectClass } from '../v2/engine/directAccess'
 import { needOf, underCeiling } from '../v2/engine/semantic/ceiling'
 import type { Edge } from '../v2/engine/types'
@@ -74,6 +74,48 @@ function levelOf(e: VocabEdge): Level | undefined {
   if (e.level & WRITE) return 'write'
   if (e.level) return 'read'
   return undefined
+}
+
+/** 직접 권한 규칙이 객체에서 읽는 값. 값이 같은 객체끼리 한 벌을 나눠 쓴다 */
+interface DirectNode { provider?: string; type?: string; interfaces: readonly string[]; tenantAccount: boolean }
+
+/**
+ * 직접 권한 규칙에 줄 함수들. 판정 그래프가 이 함수를 쥐므로, 함수가 간선 색인(ix)이나 그래프를 붙잡으면 판정과 조치 지점 확인이 끝날 때까지
+ * 원본 객체와 관계까지 남는다(#227). 필요한 값만 옮겨 담고, 이 함수 안에서 만드는 클로저는 ix 를 읽지 않게 detachedHooks 로 넘긴다
+ */
+function directHooksOf(ix: EdgeIndex, judgeEdges: readonly JudgeEdge[]): DirectHooks {
+  const nodes = new Map<string, DirectNode>()
+  const shared = new Map<string, DirectNode>()
+  for (const [key, o] of ix.graph.objectsByKey) {
+    const n: DirectNode = {
+      provider: ix.provider(key), type: ix.type(key), interfaces: o.canonical.interfaces,
+      tenantAccount: ix.has(key, 'Principal') && !ix.isGroupLike(key),
+    }
+    const same = JSON.stringify([n.provider, n.type, n.interfaces, n.tenantAccount])
+    const had = shared.get(same)
+    if (!had) shared.set(same, n)
+    nodes.set(key, had ?? n)
+  }
+  const grants = new Map<string, Edge>()
+  for (const { id } of judgeEdges) {
+    const e = id ? ix.edges.get(id) : undefined
+    if (e?.kind === 'G') grants.set(e.id, e)
+  }
+  return detachedHooks(nodes, grants, ix.ceilings, ix.roleExcludes)
+}
+
+function detachedHooks(nodes: ReadonlyMap<string, DirectNode>, grants: ReadonlyMap<string, Edge>, ceilings: EdgeIndex['ceilings'], roleExcludes: EdgeIndex['roleExcludes']): DirectHooks {
+  const need = { read: needOf('read'), write: needOf('write'), admin: needOf('admin') }
+  const has = (k: string, iface: string) => !!nodes.get(k)?.interfaces.includes(iface)
+  const view = { has, provider: (k: string) => nodes.get(k)?.provider, type: (k: string) => nodes.get(k)?.type, isTenant: (k: string) => has(k, 'Tenant') }
+  return {
+    grantAt: (je, x, lv, limit) => {
+      const e = je.id ? grants.get(je.id) : undefined
+      return e ? underCeiling(view, ceilings, e, x, undefined, need[lv], limit) : null
+    },
+    tenantAccount: k => !!nodes.get(k)?.tenantAccount,
+    roleExcluded: (role, m) => !!role && !!roleExcludes.get(role)?.has(m),
+  }
 }
 
 /** 권한 간선이 직접 권한 규칙에 넘기는 것(directAccess.ts edgeIndexSource 와 같은 값) */
@@ -201,15 +243,7 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
   }
   // 묻는 능력(의미 층 켬 여부는 환경 변수)은 판정 그래프를 만들 때 한 번 정한다. 권한 간선과 대상마다 부르는 훅이라
   // 환경 변수를 매번 읽으면 다시 판정이 많은 조치 지점 확인에서 느리다(Windows 에서 process.env 읽기가 비싸다)
-  const need = { read: needOf('read'), write: needOf('write'), admin: needOf('admin') }
-  g.direct = {
-    grantAt: (je, x, lv, limit) => {
-      const e = je.id ? ix.edges.get(je.id) : undefined
-      return e ? underCeiling(ix, ix.ceilings, e, x, undefined, need[lv], limit) : null
-    },
-    tenantAccount: k => ix.has(k, 'Principal') && !ix.isGroupLike(k),
-    roleExcluded: (role, m) => !!role && !!ix.roleExcludes.get(role)?.has(m),
-  }
+  g.direct = directHooksOf(ix, g.edges)
   for (const k of ix.graph.objectsByKey.keys()) touch(k)
   // 호출받거나 실행 신원으로 도는 객체는 자동화로 판정한다(Slack 앱, Apps Script 프로젝트 등).
   // 벤더 표가 이미 있는 흐름을 알아보도록 표 앞에서 한 번, 표가 더한 간선에 한 번 더
@@ -248,16 +282,29 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
  * 추적성 상실은 거르지 않는다(judge.ts callerScope 설명)
  * 범위는 목록 대신 함수로 단다(규칙마다 대상 목록을 쥐면 노드 수만큼 배열이 둘씩 는다). 판정 그래프 노드이고 객체가 있는 대상만 묻는다
  */
+/** 별도 함수로 나눠, 클로저가 addRuleScopes 의 ix(EdgeIndex)와 원본 그래프를 붙잡지 않게 한다 */
+function attachRuleScope(
+  graph: ScopeGraph,
+  nodes: JudgeGraph['nodes'],
+  e: JudgeEdge,
+): void {
+  const from = e.from
+  const editScope = (t: string) =>
+    Object.prototype.hasOwnProperty.call(nodes, t) &&
+    graph.objectsByKey.has(t) &&
+    automationScopeReaches(graph, from, t)
+  e.editScope = editScope
+  e.editLevel = 'admin'
+  e.callerScope = (t: string) => editScope(t) && automationActionReaches(graph, from, t)
+}
+
 export function addRuleScopes(ix: Pick<EdgeIndex, 'obj' | 'graph'>, g: JudgeGraph): void {
-  const rules = g.edges.filter(e => e.kind === '실행 신원' && e.from !== e.to && automationHasScope(ix.obj(e.from)))
-  if (!rules.length) return
-  const inGraph = (t: string) => Object.prototype.hasOwnProperty.call(g.nodes, t) && !!ix.obj(t)
-  for (const e of rules) {
-    const from = e.from
-    const editScope = (t: string) => inGraph(t) && automationScopeReaches(ix.graph, from, t)
-    e.editScope = editScope
-    e.editLevel = 'admin'
-    e.callerScope = (t: string) => editScope(t) && automationActionReaches(ix.graph, from, t)
+  const nodes = g.nodes
+  let graph: ScopeGraph | undefined
+  for (const e of g.edges) {
+    if (e.kind !== '실행 신원' || e.from === e.to) continue
+    if (!automationHasScope(ix.obj(e.from))) continue
+    attachRuleScope((graph ??= scopeGraphOf(ix.graph)), nodes, e)
   }
 }
 

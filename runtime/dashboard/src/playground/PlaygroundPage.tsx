@@ -8,7 +8,7 @@ import { SUPPORTED_PROVIDERS } from '../findings/providers'
 import { ScenarioGraph } from '../scenario-builder/scenarioGraph'
 import { COLUMNS, TECHNIQUES, colName, techByKey, techKey, techLabel, type Technique } from './board'
 import { engineCheck } from './engineCheck'
-import { cutSentences } from './cutLines'
+import { cutSentences, cutsSkippedText } from './cutLines'
 /** 매트릭스 칸 밖 시나리오 표시(연동 지점 없는 팀 시나리오) */
 const OFF_BOARD = 'off-board'
 import { accountsOf } from '../data/accessTableStore'
@@ -241,7 +241,7 @@ export default function PlaygroundPage({ graph, findings, evidence, coverage, ha
             return {
               name: sg.name(h.point), type: sg.typeLabel(h.point), starts: h.people.length, targets: h.targets.length, sample: h.finding.title, id: h.finding.id, fp: h.finding.fingerprint,
               occ: h.finding.occurrence,
-              cut: cut ? `막는 곳: ${cut.title}${cut.action && !cut.title.includes(cut.action) ? `, ${cut.action}` : ''}${cut.closedText ? ` (${cut.closedText} 차단)` : ''}` : rem ? `권장 조치: ${rem.title}` : h.finding.threatCutsSkipped === 'budget' ? '조치 지점 검증을 시간 상한으로 건너뛰었습니다' : undefined,
+              cut: cut ? `막는 곳: ${cut.title}${cut.action && !cut.title.includes(cut.action) ? `, ${cut.action}` : ''}${cut.closedText ? ` (${cut.closedText} 차단)` : ''}` : rem ? `권장 조치: ${rem.title}` : cutsSkippedText(h.finding.threatCutsSkipped),
               // 이벤트 조회 객체: 연동 지점과 대상만. 대상자(사람)를 넣으면 그 사람의 모든 활동이 딸려 와 이 길과 무관한 이벤트가 섞임(12/1 배포본 확인)
               objs: [...new Set([h.point, ...h.targets])].filter(real).slice(0, 20),
               pn: h.people.slice(0, 8).map(personName),

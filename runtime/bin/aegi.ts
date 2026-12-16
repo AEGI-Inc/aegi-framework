@@ -20,7 +20,7 @@ import { effectiveMaxHeapMb } from '../src/heap.ts'
 import { createLogServices } from '../src/logs.ts'
 import { checkSplunk, tlsLabel } from '../src/splunk.ts'
 import { DATA_DIR, DB_FILE, ENV_FILE, HOME, WEB_DIR } from '../src/paths.ts'
-import { collectAndPublish, importCollection, normalizeAndPublishInProcess, publishEmpty, publishSample, runCollector } from '../src/pipeline.ts'
+import { collectAndPublish, importCollection, normalizeAndPublishInProcess, normalizeOnlyInProcess, publishEmpty, publishOnlyInProcess, publishSample, runCollector } from '../src/pipeline.ts'
 import { estimateFromOktaUserCount, formatDurationCompact, formatEstimateWarnings, summarizeCollectedScale } from '../src/scaleEstimate.ts'
 import { buildPortWarning, startServer } from '../src/server.ts'
 import { collectorStatusLive, readRuns } from '../src/status.ts'
@@ -210,6 +210,14 @@ async function main() {
     console.log(`지웠다: ${DATA_DIR}`)
     return
   }
+  if (command === 'normalize-only') {
+    const raw = option('--raw')
+    const run = option('--run')
+    if (!raw || !run) throw new Error('aegi normalize-only --raw <dir> --run <id>')
+    const r = await normalizeOnlyInProcess(path.resolve(raw), run, line => console.log(line), Number(option('--step') ?? '2'))
+    console.log(`__AEGI_RESULT__:${JSON.stringify(r)}`)
+    return
+  }
   const local = await open()
   let serving = false
   try {
@@ -221,6 +229,15 @@ async function main() {
       const run = option('--run')
       if (!raw || !run) throw new Error('aegi normalize-publish --raw <dir> --run <id>')
       const r = await normalizeAndPublishInProcess(local, path.resolve(raw), run, line => console.log(line), Number(option('--step') ?? '2'), args.includes('--no-prune'))
+      console.log(`__AEGI_RESULT__:${JSON.stringify(r)}`)
+      return
+    }
+    if (command === 'publish-only') {
+      const raw = option('--raw')
+      const run = option('--run')
+      const dataset = option('--dataset')
+      if (!raw || !run || !dataset) throw new Error('aegi publish-only --raw <dir> --run <id> --dataset <dir>')
+      const r = await publishOnlyInProcess(local, path.resolve(raw), run, path.resolve(dataset), line => console.log(line), Number(option('--step') ?? '2'), args.includes('--no-prune'))
       console.log(`__AEGI_RESULT__:${JSON.stringify(r)}`)
       return
     }

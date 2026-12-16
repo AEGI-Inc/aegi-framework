@@ -26,6 +26,7 @@ import { addCuts } from '../../src/detection/threat/cuts.ts'
 import { applyApprovals, type ApprovalRow } from '../../src/detection/threat/approvals.ts'
 import { judge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge.ts'
 import { gapSummary } from '../../src/detection/threat/threatGap.ts'
+import { createValueSharer } from './shareValues.ts'
 import type { AccessV2Rows } from '../../src/detection/threat/accessV2.ts'
 import { composeDisplayText } from '../displayText/compose.ts'
 import { CACHE_FILE, loadCanonical, readCache } from '../displayText/files.ts'
@@ -76,6 +77,13 @@ export interface ComputedSnapshot {
   inputsSha256?: string
   /** 데이터셋 파일 내용 */
   files: DatasetFiles
+  /**
+   * true 이면 objects/relations/links/observations/evidence_links 배열을 메모리에서 이미 놓았다.
+   * loadSnapshot 은 datasetDir 의 JSON 파일에서 한 건씩 흘려 읽어 SQLite 에 적재한다
+   */
+  filesStreamedFromDisk?: boolean
+  /** 원본 DatasetFiles 키 순서(_files 문서 복원용) */
+  fileKeys?: string[]
   /** 위협 판정 V2 결과. snap_findings 에는 이것만 싣는다(0008 migration 의 네 열 포함) */
   threatsV2: ThreatV2[]
   blast: unknown[]
@@ -360,6 +368,16 @@ export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes =
   }
 }
 
+/** 같은 값을 한 벌만 두고 읽는 파일. 큰 환경에서 힙의 대부분을 차지한다(#228) */
+const SHARED_FILES = new Set(['objects', 'relations'])
+
+function readSharedArray(file: string, chunkBytes: number): unknown[] {
+  const share = createValueSharer()
+  const out: unknown[] = []
+  for (const item of readJsonArrayItems(file, chunkBytes)) out.push(share(item))
+  return out
+}
+
 export interface ReadDatasetOptions {
   /** 읽지 않을 파일 이름(확장자 뺀 것). 값은 undefined 로 두니 호출자가 따로 채운다 */
   skip?: readonly string[]
@@ -373,7 +391,7 @@ export function readDatasetFiles(dir: string, chunkBytes = 1 << 20, opts: ReadDa
     const file = path.join(dir, `${f}.json`)
     // 건너뛴 파일도 키 자리는 잡아 둔다(_files 의 키 순서가 같아야 한다). 값은 호출자가 채운다
     if (opts.skip?.includes(f)) { if (fs.existsSync(file)) out[f] = undefined; continue }
-    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes)
+    if (fs.existsSync(file)) out[f] = SHARED_FILES.has(f) && firstJsonChar(file) === '[' ? readSharedArray(file, chunkBytes) : readJsonFile(file, chunkBytes)
   }
   const files = out as unknown as DatasetFiles
   if (!Array.isArray(files.objects) || !files.objects.length) throw new Error('objects.json 이 비어 있다')
@@ -448,16 +466,60 @@ export function engineSha256(root = ENGINE_ROOT): string {
   return sha
 }
 
+/** verifyCuts: 'auto' 에서 기본으로 조치 지점 계산을 건너뛰는 데이터셋 규모 문턱. 끝까지 게시해 본 합성 1배(객체 34.6만, 관계 132만)는 계산한다 */
+export const AUTO_SKIP_VERIFY_CUTS_OBJECTS = 500_000
+export const AUTO_SKIP_VERIFY_CUTS_RELATIONS = 2_000_000
+
+/**
+ * 게시 경로의 조치 지점 계산(verifyCuts) 실행 여부를 정한다. 건너뛰면 위협에 조치 지점이 없고 이유(skipped)를 단다.
+ * AEGI_VERIFY_CUTS(0/1, false/true, off/on, no/yes)가 있으면 그것을 따르고,
+ * 없으면 대규모 데이터셋(객체 50만 또는 관계 200만 이상)에서 기본 비활성화한다.
+ */
+export function resolveVerifyCuts(
+  envValue: string | undefined,
+  counts: { objects: number; relations: number },
+): { enabled: boolean; reason?: string; skipped?: 'off' | 'scale' } {
+  const raw = envValue?.trim().toLowerCase()
+  if (raw) {
+    if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') {
+      return { enabled: false, reason: `AEGI_VERIFY_CUTS=${envValue!.trim()}`, skipped: 'off' }
+    }
+    if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') {
+      return { enabled: true }
+    }
+  }
+  if (counts.objects >= AUTO_SKIP_VERIFY_CUTS_OBJECTS || counts.relations >= AUTO_SKIP_VERIFY_CUTS_RELATIONS) {
+    return {
+      enabled: false,
+      skipped: 'scale',
+      reason: `대규모 데이터셋(객체 ${counts.objects.toLocaleString()}, 관계 ${counts.relations.toLocaleString()}); 켜려면 AEGI_VERIFY_CUTS=1`,
+    }
+  }
+  return { enabled: true }
+}
+
+function formatMemoryUsage(mem = process.memoryUsage()): string {
+  const mb = (n: number) => (n / (1024 * 1024)).toFixed(1)
+  return `heap ${mb(mem.heapUsed)}/${mb(mem.heapTotal)}MB, rss ${mb(mem.rss)}MB`
+}
+
 export interface SnapshotOptions {
   /** 대시보드 승인 목록(D1 destination_approvals, 취소 안 한 행). 게시 때 publish.ts 가 읽어 넘긴다 */
   approvals?: ApprovalRow[]
-  /** 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 확인한다. 느려서 게시 때만 켠다 */
-  verifyCuts?: boolean
+  /** 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 확인한다. 'auto' 는 AEGI_VERIFY_CUTS 및 규모 문턱을 따른다 */
+  verifyCuts?: boolean | 'auto'
   selfIds?: ReadonlySet<string>
   /** 수집기 자신의 그래프 객체 키. AEGI_SELF_KEYS_FILE 의 키와 합친다 */
   selfKeys?: ReadonlySet<string>
   /** 사건 기록 대조의 판정 줄(logUsage.verdicts)을 얼마나 남기나. 기본 'all'(점수판이 다 쓴다). 게시는 'integration'(위협 「발생」 대조만 쓴다) */
   verdicts?: 'all' | 'integration'
+  /** 단계별 경과 시간과 힙/RSS 사용량을 출력하는 로거 */
+  log?: (line: string) => void
+  /**
+   * true 이면 색인·집계 생성 직후 원본 배열(objects/relations/links/observations/evidence_links) 참조를 놓는다.
+   * 반환값에는 문서 파일만 남기고 loadSnapshot 이 datasetDir 에서 스트리밍 적재한다
+   */
+  releaseFiles?: boolean
 }
 
 /** 승인 행 지문. 읽은 순서와 상관없게 정렬한다 */
@@ -467,60 +529,152 @@ export function approvalsSha256(rows: ApprovalRow[]): string {
 }
 
 export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): ComputedSnapshot {
-  const files = readDatasetFiles(dir)
-  const graph = buildGraphStoreV2(files.objects, files.relations, files.links)
-  const evidence = buildEvidenceStore(files.observations, files.evidence_links)
+  const log = opts.log
+  const tStart = Date.now()
+  let tPrev = tStart
+  const mark = (stage: string, detail?: string) => {
+    if (!log) return
+    const now = Date.now()
+    const stepMs = now - tPrev
+    const totalMs = now - tStart
+    tPrev = now
+    log(`[판정] ${stage}${detail ? ` (${detail})` : ''} — ${stepMs}ms (누적 ${totalMs}ms), ${formatMemoryUsage()}`)
+  }
+
+  mark('start')
+  let files: DatasetFiles | undefined = readDatasetFiles(dir)
+  const objectCount = files.objects.length
+  const relationCount = files.relations.length
+  const linkCount = files.links.length
+  const obsCount = files.observations.length
+  const evLinkCount = files.evidence_links.length
+  mark('readDatasetFiles', `객체 ${objectCount}, 관계 ${relationCount}, 연결 ${linkCount}, 관찰 ${obsCount}, 증거연결 ${evLinkCount}`)
+
+  const fileKeys = Object.keys(files)
+  const manifest = files.manifest
+  const coverage = files.coverage
+  const hrRecords = files.hr_records
+  const retainedDocs: DatasetFiles = {
+    manifest,
+    objects: [],
+    relations: [],
+    links: [],
+    observations: [],
+    evidence_links: [],
+    ...(coverage !== undefined ? { coverage } : {}),
+    ...(files.lineage_events !== undefined ? { lineage_events: files.lineage_events } : {}),
+    ...(files.standard_results !== undefined ? { standard_results: files.standard_results } : {}),
+    ...(hrRecords !== undefined ? { hr_records: hrRecords } : {}),
+  }
 
   const displayText = composeDisplayText(files.objects, loadCanonical(), readCache())
+  mark('composeDisplayText')
+
+  const baseAgg = datasetAggregatesOf(files)
+  let graph: ReturnType<typeof buildGraphStoreV2> | undefined = buildGraphStoreV2(files.objects, files.relations, files.links)
+  mark('buildGraphStoreV2')
+
+  let evidence: ReturnType<typeof buildEvidenceStore> | undefined = buildEvidenceStore(files.observations, files.evidence_links)
+  mark('buildEvidenceStore')
+
+  // 원본 5개 배열은 graph/evidence 색인과 displayText/기초 집계가 끝나면 메모리에서 놓을 수 있다
+  if (opts.releaseFiles) {
+    files = undefined
+  }
+
   // 범용 접근 엔진의 간선 색인(access.engine.ix)을 위협 판정과 사건 기록 대조가 같이 쓴다
-  const access = runAccessEngine({ graph, evidence, coverage: files.coverage })
+  let access: ReturnType<typeof runAccessEngine> | undefined = runAccessEngine({ graph, evidence, coverage })
+  mark('runAccessEngine', `간선 ${access.engine.ix.edges.size}`)
+
   // 조직 경계: 벤더가 계정 속성으로 밝힌 게스트, 고객, 외부 워크스페이스 계정 (src/detection/threat/boundary.ts)
   // 인사 자료 퇴사자도 같이 본다. 기준 시각은 데이터셋 만든 시각(퇴사 예정자는 아직 재직)
-  const outside = outsideAccounts(graph, { hr: files.hr_records, asOf: files.manifest?.created_at })
+  const outside = outsideAccounts(graph, { hr: hrRecords, asOf: manifest?.created_at })
   const left = new Set([...outside].filter(([, why]) => isLeftReason(why)).map(([k]) => k))
   const judgeGraph = judgeGraphFromIndex(access.engine.ix, { outside: new Set(outside.keys()), left, inactive: inactiveAccounts(graph) })
   // 퇴사 뒤 남은 활성 계정(비활성 IdP 계정 자신은 뺌). 이 계정이 직접 받은 권한은 계정마다 한 건으로 묶고 계정 비활성화로 조치한다(assemble.ts mergeLeftover)
   const leftover = new Set([...outside].filter(([k, why]) => {
-    const o = graph.objectsByKey.get(k)
+    const o = graph!.objectsByKey.get(k)
     return isLeftReason(why) && !!o && !isIdpAccountInactive(o)
   }).map(([k]) => k))
   if (opts.approvals?.length) applyApprovals(judgeGraph, opts.approvals, graph)
   // 침입 탐지: 감사 로그를 수집한 SaaS(수집 범위에 그 호출이 있고 비지 않음)
-  judgeGraph.logged = auditLogged(files.coverage)
+  judgeGraph.logged = auditLogged(coverage)
+  mark('judgeGraphFromIndex', `노드 ${Object.keys(judgeGraph.nodes).length}, 간선 ${judgeGraph.edges.length}`)
+
+  // evidence 는 EdgeIndex 생성과 judgeGraphFromIndex(addCallerLogs) 뒤에는 쓰지 않는다
+  evidence = undefined
+
+  // 사건 기록 유무를 판정 전에 확인한다. 0 건이면 judge() 전에 EdgeIndex(access)를 먼저 풀어 피크 힙을 낮춘다
+  const acts = iterActivities(dir)
+  const firstAct = acts.next()
+  if (firstAct.done) {
+    access = undefined
+    graph = undefined
+  }
+
+  let activityUsage: ActivityUsageReport | undefined
   const { threatsV2, callers, trusted, usage, accessV2 } = (() => {
     const judged = judge(judgeGraph)
-    // 사건 기록은 한 건씩 흘려 읽어 한 번 돈다. 0 건이면 대조하지 않는다(사건 기록이 없는 것과 같다)
-    const acts = iterActivities(dir)
-    const first = acts.next()
-    const usage = first.done
+    mark('judge', `후보 ${judged.threats.length}`)
+    const usage = firstAct.done
       ? undefined
-      : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
+      : collectLogUsage(access!.engine, (function* () { yield firstAct.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access!.engine.ix.edges), verdicts: opts.verdicts })
+    if (usage) {
+      mark('collectLogUsage', `사건 ${usage.activities}`)
+      const withUsage = attachEdgeUsage(access!.engine.ix.edges.values(), usage)
+      activityUsage = {
+        activities: usage.activities,
+        windows: usage.windows,
+        edges: { with_usage: withUsage, observed_with_usage: [...access!.engine.ix.edges.values()].filter(e => e.usage && e.observed).length },
+        relations: Object.fromEntries([...usage.relations].sort(([a], [b]) => a.localeCompare(b))),
+      }
+      access = undefined
+      graph = undefined
+    }
     const threatsV2 = mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, leftover), leftover, judged)
     // 제외 행과 대상별 보유 주체 역색인은 Access Gap 벤을 만든 뒤 쓰지 않는다
     judged.releaseGapRows()
+    const accessV2 = judged.accessV2()
+    mark('assemble', `위협 ${threatsV2.length}`)
     return {
       threatsV2,
       callers: judged.callers, trusted: judged.trusted,
-      accessV2: judged.accessV2(),
+      accessV2,
       usage,
     }
   })()
+
+  const cutsDecision = opts.verifyCuts === 'auto'
+    ? resolveVerifyCuts(process.env.AEGI_VERIFY_CUTS, { objects: objectCount, relations: relationCount })
+    : { enabled: !!opts.verifyCuts, reason: undefined, skipped: undefined }
+  if (!cutsDecision.enabled && cutsDecision.reason) {
+    mark('addCuts 건너뜀', cutsDecision.reason)
+  }
   // 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 위협이 닫히는지 확인한다
-  addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers, trusted, leftover })
+  addCuts(judgeGraph, threatsV2, { verify: cutsDecision.enabled, skipped: cutsDecision.skipped, callers, trusted, leftover })
+  if (cutsDecision.enabled) mark('addCuts', `위협 ${threatsV2.length}`)
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined
-  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, threatsV2, blast: [], aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
-  // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
-  if (usage) {
-    const withUsage = attachEdgeUsage(access.engine.ix.edges.values(), usage)
-    out.logUsage = usage
-    out.activityUsage = {
-      activities: usage.activities,
-      windows: usage.windows,
-      edges: { with_usage: withUsage, observed_with_usage: [...access.engine.ix.edges.values()].filter(e => e.usage && e.observed).length },
-      relations: Object.fromEntries([...usage.relations].sort(([a], [b]) => a.localeCompare(b))),
-    }
+  const aggregates = finalizeAggregates(baseAgg, threatsV2.map(t => ({ category: t.primaryType })), threatsV2)
+  const out: ComputedSnapshot = {
+    datasetDir: dir,
+    datasetSha256: datasetSha256(dir),
+    engineSha256: engineSha256(),
+    ...(inputsSha256 ? { inputsSha256 } : {}),
+    files: files ?? retainedDocs,
+    ...(opts.releaseFiles ? { filesStreamedFromDisk: true, fileKeys } : {}),
+    threatsV2,
+    blast: [],
+    aggregates,
+    displayText,
+    accessV2,
   }
+  // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
+  if (usage && activityUsage) {
+    out.logUsage = usage
+    out.activityUsage = activityUsage
+  }
+  mark('done')
   return out
 }
 
@@ -570,28 +724,63 @@ export function occurredOf(usage: Pick<LogUsage, 'verdicts'>, judged: Pick<Judge
   return out
 }
 
-/**
- * 화면이 첫 칸에 쓰는 숫자들. 화면이 전체 그래프를 받지 않아도 그릴 수 있게 미리 센다. findings 는 게시하는 위협(V2)의 대표 유형.
- * threats: 게시하는 위협(V2). 위협 Access Gap 벤 집계 threat_access_gap 을 센다
- */
-export function aggregatesOf(files: DatasetFiles, findings: Array<{ category?: string }>, threats: ReadonlyArray<Pick<ThreatV2, 'accessGap'>> = []): Aggregate[] {
-  const providerOf = new Map(files.objects.map(o => [o.fixture_key, o.canonical?.provider ?? 'unknown']))
-  const countBy = <T>(items: T[], key: (x: T) => string) => items.reduce<Record<string, number>>((acc, x) => { const k = key(x); acc[k] = (acc[k] ?? 0) + 1; return acc }, {})
+interface DatasetBaseAggregates {
+  objectsByProvider: Record<string, number>
+  relationsByType: Record<string, number>
+  relationsByProviderPair: Record<string, number>
+  objectCount: number
+  relationCount: number
+  linkCount: number
+  identityPairsApart: ReturnType<typeof apartPairs>
+}
+
+function countBy<T>(items: readonly T[], key: (x: T) => string): Record<string, number> {
+  const acc: Record<string, number> = {}
+  for (const x of items) {
+    const k = key(x)
+    acc[k] = (acc[k] ?? 0) + 1
+  }
+  return acc
+}
+
+function datasetAggregatesOf(files: DatasetFiles): DatasetBaseAggregates {
+  const providerOf = new Map<string, string>()
+  for (const o of files.objects) providerOf.set(o.fixture_key, o.canonical?.provider ?? 'unknown')
   const relProvider = (r: FixtureRelation) => {
     const ref = (r as any).canonical?.references
     const from = providerOf.get(String(ref?.source?.value ?? (r as any).from_key ?? '')) ?? 'unknown'
     const to = providerOf.get(String(ref?.target?.value ?? (r as any).to_key ?? '')) ?? 'unknown'
     return `${from}>${to}`
   }
+  return {
+    objectsByProvider: countBy(files.objects, o => o.canonical?.provider ?? 'unknown'),
+    relationsByType: countBy(files.relations, r => (r as any).canonical?.relation_type ?? (r as any).type ?? 'unknown'),
+    relationsByProviderPair: countBy(files.relations, relProvider),
+    objectCount: files.objects.length,
+    relationCount: files.relations.length,
+    linkCount: files.links.length,
+    identityPairsApart: apartPairs(files.links),
+  }
+}
+
+function finalizeAggregates(base: DatasetBaseAggregates, findings: Array<{ category?: string }>, threats: ReadonlyArray<Pick<ThreatV2, 'accessGap'>> = []): Aggregate[] {
   return [
-    { id: 'objects_by_provider', kind: 'count', detail: countBy(files.objects, o => o.canonical?.provider ?? 'unknown') },
-    { id: 'relations_by_type', kind: 'count', detail: countBy(files.relations, r => (r as any).canonical?.relation_type ?? (r as any).type ?? 'unknown') },
-    { id: 'relations_by_provider_pair', kind: 'count', detail: countBy(files.relations, relProvider) },
+    { id: 'objects_by_provider', kind: 'count', detail: base.objectsByProvider },
+    { id: 'relations_by_type', kind: 'count', detail: base.relationsByType },
+    { id: 'relations_by_provider_pair', kind: 'count', detail: base.relationsByProviderPair },
     { id: 'findings_by_category', kind: 'count', detail: countBy(findings, f => f.category ?? 'uncategorized') },
     // 위협마다 Access Gap 벤(threatGap.ts)의 사람 수
     { id: 'threat_access_gap', kind: 'summary', detail: gapSummary(threats) },
-    { id: 'totals', kind: 'summary', detail: { objects: files.objects.length, relations: files.relations.length, links: files.links.length, findings: findings.length } },
+    { id: 'totals', kind: 'summary', detail: { objects: base.objectCount, relations: base.relationCount, links: base.linkCount, findings: findings.length } },
     // 한 동일인 연결 안에 같이 들었지만 같은 사람으로 보지 않는 계정 쌍(이벤트 연결의 같은 사람 판단). 대시보드 행위 흐름이 따로 표시한다
-    { id: 'identity_pairs_apart', kind: 'pairs', detail: apartPairs(files.links) },
+    { id: 'identity_pairs_apart', kind: 'pairs', detail: base.identityPairsApart },
   ]
+}
+
+/**
+ * 화면이 첫 칸에 쓰는 숫자들. 화면이 전체 그래프를 받지 않아도 그릴 수 있게 미리 센다. findings 는 게시하는 위협(V2)의 대표 유형.
+ * threats: 게시하는 위협(V2). 위협 Access Gap 벤 집계 threat_access_gap 을 센다
+ */
+export function aggregatesOf(files: DatasetFiles, findings: Array<{ category?: string }>, threats: ReadonlyArray<Pick<ThreatV2, 'accessGap'>> = []): Aggregate[] {
+  return finalizeAggregates(datasetAggregatesOf(files), findings, threats)
 }

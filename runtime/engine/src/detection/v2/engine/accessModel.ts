@@ -250,7 +250,7 @@ export function automationHasScope(automation: FixtureObject | undefined): boole
 
 /** 대상에서 below 관계(contained_in)를 따라 올라간 객체들(자기 자신 포함). 그래프마다 메모 */
 const containersMemo = new WeakMap<object, Map<string, Map<string, string[]>>>()
-function containers(graph: GraphStoreV2, key: string, relation: string): string[] {
+function containers(graph: ScopeGraph, key: string, relation: string): string[] {
   let byRelation = containersMemo.get(graph)
   if (!byRelation) containersMemo.set(graph, (byRelation = new Map()))
   // 관계 → 대상 두 단. 조회마다 문자열 키를 새로 만들지 않는다
@@ -266,6 +266,46 @@ function containers(graph: GraphStoreV2, key: string, relation: string): string[
   return out
 }
 
+/** 범위 함수(automationScopeReaches, automationActionReaches)가 읽는 그래프 칸 */
+export type ScopeGraph = {
+  objectsByKey: Pick<GraphStoreV2['objectsByKey'], 'get' | 'has'>
+  outgoingRelationsByObject: { get(key: string): ReadonlyArray<{ relationType: string; targetKey: string }> | undefined }
+}
+
+/**
+ * 범위 함수가 읽는 값만 옮긴 그래프. 판정 그래프의 범위 함수가 객체와 관계 원본 전체를 붙잡지 않게 한다(#227).
+ * 범위 표에 있는 자동화와 범위 객체(Jira 프로젝트)는 원본을 그대로 두고, 나머지는 SaaS·종류·제품·interface 가 같으면 한 벌을 나눠 쓴다
+ */
+export function scopeGraphOf(graph: GraphStoreV2): ScopeGraph {
+  const rows = onto.AUTOMATION_SCOPES
+  const objects = new Map<string, FixtureObject>()
+  const shared = new Map<string, FixtureObject>()
+  const queue: string[] = []
+  for (const [key, o] of graph.objectsByKey) {
+    const c = o.canonical
+    if (rows.some(r => r.select.provider === c.provider)) queue.push(key)
+    if (scopeRow(o) || rows.some(r => scopeObjectIds(o, r).length)) { objects.set(key, o); continue }
+    const same = JSON.stringify([c.provider, c.object_type, c.service, c.interfaces])
+    let s = shared.get(same)
+    if (!s) {
+      const canonical = { provider: c.provider, object_type: c.object_type, service: c.service, interfaces: c.interfaces, identifiers: {}, properties: {} }
+      shared.set(same, (s = { fixture_key: '', canonical } as unknown as FixtureObject))
+    }
+    objects.set(key, s)
+  }
+  // 범위 표의 SaaS 객체에서 위로 올라가는 관계만. 다른 SaaS 대상은 관계를 보기 전에 정해진다
+  const below = new Set<string>(rows.map(r => r.below))
+  const up = new Map<string, Array<{ relationType: string; targetKey: string }>>()
+  const seen = new Set(queue)
+  for (let i = 0; i < queue.length; i++) {
+    const rels = (graph.outgoingRelationsByObject.get(queue[i]) ?? []).filter(r => below.has(r.relationType))
+    if (!rels.length) continue
+    up.set(queue[i], rels.map(r => ({ relationType: r.relationType, targetKey: r.targetKey })))
+    for (const r of rels) if (!seen.has(r.targetKey)) { seen.add(r.targetKey); queue.push(r.targetKey) }
+  }
+  return { objectsByKey: objects, outgoingRelationsByObject: up }
+}
+
 /** 다른 제품(canonical.service)인가 — 둘 다 값이 있고 다를 때만. 값이 없으면 같은 제품으로 본다 */
 function otherProduct(a: FixtureObject, b: FixtureObject): boolean {
   const x = a.canonical.service, y = b.canonical.service
@@ -278,7 +318,7 @@ function otherProduct(a: FixtureObject, b: FixtureObject): boolean {
  * 다만 other_product_interface 가 있으면 다른 제품 대상은 그 interface 일 때만 안이다(Confluence 동작은 내용을 고칠 뿐 권한 설정 · 역할 · 자동화는 못 고친다).
  * 같은 제품 대상은 범위 객체이거나 below 관계로 그 아래일 때만
  */
-export function automationScopeReaches(graph: GraphStoreV2, automationKey: string, targetKey: string): boolean {
+export function automationScopeReaches(graph: ScopeGraph, automationKey: string, targetKey: string): boolean {
   const a = graph.objectsByKey.get(automationKey)
   const t = graph.objectsByKey.get(targetKey)
   const row = scopeRow(a)
@@ -322,7 +362,7 @@ function modifiedProducts(automation: FixtureObject, row: AutomationScope): Set<
  * 동작 범위: 규칙을 그대로 돌릴 때 이 대상이 바뀌는가 — 범위 안 가운데 동작이 고치는 제품 자원만.
  * 밖 SaaS 로 보내는 경로는 그대로 둔다. 범위 표에 없는 자동화는 자르지 않는다
  */
-export function automationActionReaches(graph: GraphStoreV2, automationKey: string, targetKey: string): boolean {
+export function automationActionReaches(graph: ScopeGraph, automationKey: string, targetKey: string): boolean {
   if (!automationScopeReaches(graph, automationKey, targetKey)) return false
   const a = graph.objectsByKey.get(automationKey)
   const t = graph.objectsByKey.get(targetKey)

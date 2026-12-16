@@ -13,6 +13,14 @@ export function cutOutcome(c: { closes?: number; of: number; closedText?: string
   return /^\d+명$/.test(closed) && /^\d+명$/.test(of) ? `차단 ${closed.slice(0, -1)}/${of}` : `차단 ${closed}/${of}`
 }
 
+/** 조치 지점을 계산하지 않은 이유. 조치 지점이 없는 위협과 가린다 */
+export function cutsSkippedText(why: FindingV2['threatCutsSkipped']): string | undefined {
+  if (why === 'budget') return '조치 지점 검증을 시간 상한으로 건너뛰었습니다'
+  if (why === 'scale') return '데이터 규모가 커서 조치 지점을 계산하지 않았습니다'
+  if (why === 'off') return '설정(AEGI_VERIFY_CUTS)에 따라 조치 지점을 계산하지 않았습니다'
+  return undefined
+}
+
 export interface CutSentence {
   title: string
   action: string

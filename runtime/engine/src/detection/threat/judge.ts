@@ -8,7 +8,7 @@ import { ADMIN as ADMIN_BIT, READ as READ_BIT, WRITE as WRITE_BIT, LEVEL_RANK, g
 import { EVERYONE } from '../v2/engine/relationEffects'
 import { L, Z, acc, eq, get, mn, mx, type Acc, type AccMap } from './access'
 import { HolderDirect, HolderIndex, accOf, type Direct } from './holderDirect'
-import { exceptionOf, pairOf, type AccessV2Rows, type ExceptionRow, type HolderRow, type MemberRow } from './accessV2'
+import { exceptionOf, pairOf, type AccessException, type AccessV2Rows, type ExceptionRow, type HolderRow, type MemberRow } from './accessV2'
 import { POST_ONLY, derivedAccess, isFixed, stepOf, unsure, unsureReasons, type Chain, type FlagMaps, type Opening, type Step } from './derived'
 import { gainedOf } from './threatGap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER, type ThreatTypeId, type ThreatTypeName } from '../../ontology/generated'
@@ -716,7 +716,7 @@ export interface JudgeResult {
    */
   accessV2(): AccessV2Rows
   /** accessV2() 가 내는 값을 판정 상태와 떼어 낸 조각(내부용). 여러 성분을 합칠 때 쓴다 */
-  accessV2Part?(): DetachedAccessV2
+  accessV2Part?(shared?: Map<string, AccessException>): DetachedAccessV2
   /** 사람(대표 계정 키)의 계정. 같은 사람 묶음(4절) 전부, 키 순. 사람이 아니면 그 키 하나 */
   accountsOf(p: string): readonly string[]
   /** 계정(account)의 사람이 대상(at)에서 관리자 신뢰를 받는가(같은 SaaS, 관리하는 테넌트 안). 조치 지점은 그 간선의 권한을 줄이라고 하지 않는다(cuts.ts) */
@@ -752,6 +752,17 @@ export interface DetachedAccessV2 {
   members: MemberRow[]
   exceptions: ExceptionRow[]
   accounts: Record<string, string[]>
+}
+
+/** 나눠 쓰려고 기억하는 예외 칸 수 상한. 서로 다른 내용이 이보다 많으면 나머지는 따로 둔다 */
+const SHARED_EXCEPTIONS = 100_000
+/** 내용이 같은 예외 칸을 한 벌만 둔다(#228: 합성 데이터 Slack 70만 줄에 서로 다른 내용 1,348개). 나눠 쓰는 값이라 얼린다 */
+function shareException(shared: Map<string, AccessException>, row: AccessException): AccessException {
+  const key = JSON.stringify(row)
+  const had = shared.get(key)
+  if (had) return had
+  if (shared.size < SHARED_EXCEPTIONS) shared.set(key, Object.freeze(row))
+  return row
 }
 
 /**
@@ -874,7 +885,10 @@ export function judge(g: JudgeGraph, opts: JudgeOptions = {}): JudgeResult {
     access: function* () {
       for (const r of comps) yield* r.access()
     },
-    accessV2: () => detachedAccessV2(comps.map(r => r.accessV2Part!())),
+    accessV2: () => {
+      const shared = new Map<string, AccessException>()
+      return detachedAccessV2(comps.map(r => r.accessV2Part!(shared)))
+    },
     accountsOf: p => compOf.get(p)?.accountsOf(p) ?? [p],
     trusted: trustCheckOf(trustAll),
     releaseGapRows: () => {
@@ -1973,7 +1987,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     }
   }
   // 판정 상태(파생 표, 기억 표, 색인)를 붙잡지 않는 조각으로 떼어 낸다. 보유 주체 표(all, sure), 소속 줄, 예외 줄, 계정 묶음만 담는다
-  const accessV2Part = (): DetachedAccessV2 => {
+  const accessV2Part = (shared = new Map<string, AccessException>()): DetachedAccessV2 => {
     // 보유 주체마다 한 번: 닿는 대상과 수준(확정과 모름 근거 전부 direct, 확정만 directSure)
     const holders: DetachedAccessV2['holders'] = []
     const seen = new Set<object>()
@@ -2003,7 +2017,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         // 파생 접근이 없고 신규 권한도 없는 대상은 줄이 직접 권한뿐이다(보유 주체 줄로 풀린다)
         if (!x[0] && !x[1] && !Object.keys(gained).length) continue
         const row = exceptionOf({ derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained })
-        if (row) exceptions.push({ person: p, target: t, row })
+        if (row) exceptions.push({ person: p, target: t, row: shareException(shared, row) })
       }
     }
     const accounts = Object.fromEntries(P.filter(p => accountsOf(p).length > 1).sort().map(p => [p, [...accountsOf(p)].sort()]))
