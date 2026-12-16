@@ -376,7 +376,7 @@ OAuth scope `api` ✏️ 하나로 모든 호출이 나간다. 실제로 읽히�
 
 `M365-16`(로그인 기록)은 Microsoft Entra ID P1 또는 P2 라이선스가 있는 테넌트에서만 된다. Entra ID Free 테넌트는 권한이 있어도 403 으로 거절된다.
 
-Microsoft Graph 29종과 Office 365 Management APIs 1종(`ActivityFeed.Read`)을 부여한다. 한 API 를 여러 권한으로 읽을 수 있으면 그 권한들에 모두 나온다.
+Microsoft Graph 29종과 Office 365 Management APIs 1종(`ActivityFeed.Read`)을 부여한다. 한 API 를 여러 권한으로 읽을 수 있으면 그 권한들에 모두 나온다. `M365-34`(Domain DNS mail authentication)는 검증된 도메인의 공개 DNS(TXT, CNAME, MX)만 조회하므로 별도 API 권한이 필요 없다.
 
 | 권한 | 호출 | API | 설명 |
 | :--- | :--- | :--- | :--- |
