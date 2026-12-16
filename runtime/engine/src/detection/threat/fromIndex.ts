@@ -248,16 +248,31 @@ export function judgeGraphFromIndex(ix: EdgeIndex, inputs: ThreatInputs = {}): J
  * 추적성 상실은 거르지 않는다(judge.ts callerScope 설명)
  * 범위는 목록 대신 함수로 단다(규칙마다 대상 목록을 쥐면 노드 수만큼 배열이 둘씩 는다). 판정 그래프 노드이고 객체가 있는 대상만 묻는다
  */
+/**
+ * 별도 함수로 분리해 V8 클로저 Context 가 addRuleScopes 의 ix(EdgeIndex)를 공유해 붙잡지 않게 한다.
+ */
+function attachRuleScope(
+  graph: EdgeIndex['graph'],
+  nodes: JudgeGraph['nodes'],
+  e: JudgeEdge,
+): void {
+  const from = e.from
+  const editScope = (t: string) =>
+    Object.prototype.hasOwnProperty.call(nodes, t) &&
+    graph.objectsByKey.has(t) &&
+    automationScopeReaches(graph, from, t)
+  e.editScope = editScope
+  e.editLevel = 'admin'
+  e.callerScope = (t: string) => editScope(t) && automationActionReaches(graph, from, t)
+}
+
 export function addRuleScopes(ix: Pick<EdgeIndex, 'obj' | 'graph'>, g: JudgeGraph): void {
-  const rules = g.edges.filter(e => e.kind === '실행 신원' && e.from !== e.to && automationHasScope(ix.obj(e.from)))
-  if (!rules.length) return
-  const inGraph = (t: string) => Object.prototype.hasOwnProperty.call(g.nodes, t) && !!ix.obj(t)
-  for (const e of rules) {
-    const from = e.from
-    const editScope = (t: string) => inGraph(t) && automationScopeReaches(ix.graph, from, t)
-    e.editScope = editScope
-    e.editLevel = 'admin'
-    e.callerScope = (t: string) => editScope(t) && automationActionReaches(ix.graph, from, t)
+  const graph = ix.graph
+  const nodes = g.nodes
+  for (const e of g.edges) {
+    if (e.kind !== '실행 신원' || e.from === e.to) continue
+    if (!automationHasScope(ix.obj(e.from))) continue
+    attachRuleScope(graph, nodes, e)
   }
 }
 

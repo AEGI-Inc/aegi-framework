@@ -1618,6 +1618,30 @@ export async function normalizeCounts(
   return report.counts
 }
 
+export async function normalizeOnlyInProcess(rawDir: string, runId: string, log: Log, step: number): Promise<{ out: string; counts: Record<string, number> }> {
+  const total = step + 1
+  log(`${step}/${total} 정규화 (run ${runId}) [pid ${process.pid}]`)
+  const out = path.join(DATASETS_DIR, runId)
+  fs.rmSync(out, { recursive: true, force: true })
+  // 엔진 정규화(IM Profile)를 이 프로세스에서 돌린다. CLI(npm run normalize)와 같은 옵션 검사를 거친다
+  const options = parseOptions(['--raw', rawDir, '--run', runId, '--out', out, '--model', IM_MODEL_DIR])
+  const c = await normalizeCounts(options)
+  log(`객체 ${c.objects}, 관계 ${c.relations}, 동일인 연결 ${c.links}, 증거 ${c.observations} (원본 기록 ${c.records})`)
+  return { out, counts: c }
+}
+
+export async function publishOnlyInProcess(local: LocalDb, rawDir: string, runId: string, datasetDir: string, log: Log, step: number, skipPrune = false): Promise<PublishResult> {
+  const total = step + 1
+  log(`${step + 1}/${total} 판정과 게시 [pid ${process.pid}]`)
+  // 이 데이터셋의 EA 는 방금 같은 코드로 정규화가 쓴 것이라 게시에서 다시 견주지 않는다(publish.ts 머리말, 근거 시험 test/importEaFresh.test.ts)
+  const result = await publishCollectionDataset(
+    local, datasetDir, () => prepareStandards(rawDir, runId, datasetDir), { name: `collected/${runId}`, log, skipPrune },
+  )
+  // 객체 키가 바뀌었으므로 이전 그래프로 연결한 로그 조회 결과를 버린다
+  await clearLogCache(local)
+  return result
+}
+
 export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: string, runId: string, log: Log, step: number, skipPrune = false): Promise<PublishResult> {
   const total = step + 1
   log(`${step}/${total} 정규화 (run ${runId})`)
@@ -1697,27 +1721,22 @@ export function createStderrCollector(limit = STDERR_TAIL_LIMIT): {
   }
 }
 
-/**
- * 정규화·판정·게시를 별도 자식 프로세스에서 실행해 HTTP 서버 이벤트 루프를 막지 않는다.
- * 중지 신호가 오면 정규화 단계에서는 자식 프로세스를 끊고, 게시 단계는 서버(409 publishing)에서 막는다.
- */
-export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId: string, log: Log, step: number, signal?: AbortSignal, skipPrune = false): Promise<PublishResult> {
-  if (signal?.aborted) throw new CollectionCancelledError()
+function runAegiChild<T>(args: string[], log: Log, signal?: AbortSignal, logHeap = false): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new CollectionCancelledError())
   const bundled = path.join(HOME, 'dist', 'aegi.mjs')
   const source = path.join(HOME, 'bin', 'aegi.ts')
-  const args = ['normalize-publish', '--raw', rawDir, '--run', runId, '--step', String(step), ...(skipPrune ? ['--no-prune'] : [])]
   const baseArgv = fs.existsSync(bundled) ? [bundled, ...args] : ['--import', 'tsx', source, ...args]
   const heap = buildNormalizeChildArgv(baseArgv)
-  log(formatHeapLimitLog(heap))
+  if (logHeap) log(formatHeapLimitLog(heap))
   const argv = heap.argv
-  return new Promise<PublishResult>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const child = spawn(process.execPath, argv, {
       stdio: ['ignore', 'pipe', 'pipe'],
       cwd: HOME,
       env: { ...process.env, AEGI_HOME: HOME, AEGI_DATA_DIR: DATA_DIR },
     })
     let cancelled = false
-    let result: PublishResult | null = null
+    let result: T | null = null
     const stderr = createStderrCollector()
     const onAbort = () => {
       cancelled = true
@@ -1728,7 +1747,7 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
     const rlOut = readline.createInterface({ input: child.stdout, crlfDelay: Infinity })
     rlOut.on('line', line => {
       if (line.startsWith(RESULT_PREFIX)) {
-        try { result = JSON.parse(line.slice(RESULT_PREFIX.length)) as PublishResult } catch { /* pass */ }
+        try { result = JSON.parse(line.slice(RESULT_PREFIX.length)) as T } catch { /* pass */ }
         return
       }
       log(line)
@@ -1749,13 +1768,34 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
         reject(new CollectionCancelledError())
         return
       }
-      if (code !== 0 || !result) {
+      if (code !== 0 || result === null) {
         reject(new Error(stderr.reason(code, exitSignal)))
         return
       }
       resolve(result)
     })
   })
+}
+
+/**
+ * 정규화와 판정·게시를 각각 별도 자식 프로세스에서 실행한다.
+ * HTTP 서버 이벤트 루프를 막지 않고, 정규화 프로세스가 종료해 힙을 OS 에 돌려준 뒤 깨끗한 힙에서 판정·게시를 시작한다.
+ * 중지 신호가 오면 실행 중인 자식 프로세스를 끊고, 게시 단계는 서버(409 publishing)에서 막는다.
+ */
+export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId: string, log: Log, step: number, signal?: AbortSignal, skipPrune = false): Promise<PublishResult> {
+  if (signal?.aborted) throw new CollectionCancelledError()
+  const norm = await runAegiChild<{ out: string; counts: Record<string, number> }>(
+    ['normalize-only', '--raw', rawDir, '--run', runId, '--step', String(step)],
+    log,
+    signal,
+    true,
+  )
+  return runAegiChild<PublishResult>(
+    ['publish-only', '--raw', rawDir, '--run', runId, '--dataset', norm.out, '--step', String(step), ...(skipPrune ? ['--no-prune'] : [])],
+    log,
+    signal,
+    false,
+  )
 }
 
 /** 내장 샘플: 합성 데이터셋. 감사 로그는 싣지 않는다(Splunk 를 연결하면 그 로그를 본다) */

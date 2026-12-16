@@ -64,9 +64,16 @@ async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: bo
       accessV2: { holders: () => [], members: () => [], exceptions: () => [], accounts: () => ({}) },
     }
   } else {
-    // 운영 게시(engine scripts/loader/publish.ts)와 같이 대시보드 승인 목록을 판정에 넣고 차단 지점을 다시 판정해 확인한다
+    // 운영 게시(engine scripts/loader/publish.ts)와 같이 대시보드 승인 목록을 판정에 넣는다.
+    // verifyCuts 는 AEGI_VERIFY_CUTS 또는 데이터셋 규모 문턱('auto')을 따르고, 로컬 SQLite(insertRows)는 원본 배열을 해제해 디스크에서 흘려 적재한다
     const approvals = await readApprovals(exec)
-    computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true, verdicts: 'integration' })
+    computed = computeSnapshot(datasetDir, {
+      approvals,
+      verifyCuts: 'auto',
+      verdicts: 'integration',
+      log: opts.log,
+      releaseFiles: Boolean(exec.insertRows),
+    })
   }
   const findings = computed.threatsV2.length
   const accessGaps = gapSummary(computed.threatsV2).threats
