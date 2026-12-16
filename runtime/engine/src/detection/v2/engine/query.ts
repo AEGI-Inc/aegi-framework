@@ -73,8 +73,15 @@ class Buckets<T> {
   }
 }
 
+/**
+ * can 답을 기억해 둘 계정 수 합의 상한. 답 하나가 그 대상에 권한이 있는 계정 전부를 담아, 감사 로그 대조처럼 대상마다 물으면
+ * 대상 수 × 계정 수로 쌓인다(#228). 넘으면 오래 안 쓴 답부터 버리고, 다시 물으면 다시 푼다(답은 같다)
+ */
+export const CAN_MEMO_MAX_HITS = 250_000
+
 export class QueryContext {
   private canMemo = new Map<string, SetResult>()
+  private canMemoHits = 0
 
   /**
    * @param excluded 끊어 볼 간선
@@ -100,7 +107,12 @@ export class QueryContext {
   can(need: Need, x: string, asType?: string): SetResult {
     const key = `${needKey(need)}|${x}|${asType ?? ''}`
     const memo = this.canMemo.get(key)
-    if (memo) return memo
+    if (memo) {
+      // 맨 뒤로 옮겨 최근에 쓴 답으로 둔다
+      this.canMemo.delete(key)
+      this.canMemo.set(key, memo)
+      return memo
+    }
     const ix = this.ix
     const t = asType ?? ix.type(x)
     // 테넌트 권한이 이 대상까지 내려오나: 권한 출처 종류와 대상 객체 종류(내용, 설정, 계정)로 정한다 (directAccess.ts tenantLimit, providers.yaml tenant_scope)
@@ -171,8 +183,20 @@ export class QueryContext {
       const now = this.config().can(need, x, asType)
       for (const k of [...result.hits.keys()]) if (before.hits.has(k) && !now.hits.has(k)) result.hits.delete(k)
     }
-    this.canMemo.set(key, result)
+    this.remember(key, result)
     return result
+  }
+
+  private remember(key: string, result: SetResult): void {
+    // 빈 답도 자리를 차지하므로 1을 더해 센다
+    const size = (r: SetResult) => r.hits.size + 1
+    this.canMemo.set(key, result)
+    this.canMemoHits += size(result)
+    for (const [k, old] of this.canMemo) {
+      if (this.canMemoHits <= CAN_MEMO_MAX_HITS || k === key) break
+      this.canMemo.delete(k)
+      this.canMemoHits -= size(old)
+    }
   }
 
   /** 그룹·테넌트를 멤버 계정으로 편다. 시작이 계정이면 그 계정 하나 */

@@ -1992,6 +1992,15 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
     // 보유 주체로 만들 수 없는 값: 파생 접근, 연동 지점, 신규 권한. 신규 권한은 파생 접근이 있거나(조직 안),
     // 조직 밖 사람이 직접 공유(share)로 선 수준이 있을 때만 생기므로 그 대상만 본다
     const exceptions: ExceptionRow[] = []
+    // 줄 내용은 사람과 대상이 달라도 대부분 같다(같은 연동 지점으로 닿는 사람들). 같은 내용은 객체 하나를 나눠 쓴다(#228)
+    const sharedRows = new Map<string, ExceptionRow['row']>()
+    const shared = (row: ExceptionRow['row']): ExceptionRow['row'] => {
+      const key = JSON.stringify(row)
+      const same = sharedRows.get(key)
+      if (same) return same
+      sharedRows.set(key, row)
+      return row
+    }
     for (const p of P) {
       const tb = tables(p)
       const dv = tb?.dv, dvs = tb?.dvs, fl = tb?.fl, fls = tb?.fls
@@ -2003,7 +2012,7 @@ function judgeComponent(g: JudgeGraph, opts: JudgeOptions): JudgeResult {
         // 파생 접근이 없고 신규 권한도 없는 대상은 줄이 직접 권한뿐이다(보유 주체 줄로 풀린다)
         if (!x[0] && !x[1] && !Object.keys(gained).length) continue
         const row = exceptionOf({ derived: x, derivedSure: xs, points: pointsOf(p, t, x, xs, fl, fls), gained })
-        if (row) exceptions.push({ person: p, target: t, row })
+        if (row) exceptions.push({ person: p, target: t, row: shared(row) })
       }
     }
     const accounts = Object.fromEntries(P.filter(p => accountsOf(p).length > 1).sort().map(p => [p, [...accountsOf(p)].sort()]))
