@@ -1541,3 +1541,88 @@ test('이슈2: 여러 --only SaaS 가 모두 실패하고 이전 SaaS 도 실패
   )
   assert.ok(logs.some(l => l.includes('경고: 실패한 SaaS(okta, slack)를 빼고 이전 수집 SaaS(github)만으로 게시를 시도합니다')))
 })
+
+test('이슈2: 이전 게시가 있는 --only atlassian 이 OOM 으로 실패하면 이전 게시된 atlassian 실행을 유지한 채 게시한다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+
+  const olderSaaS: Array<[string, string]> = [
+    ['okta', 'OK-01'],
+    ['slack', 'SL-01'],
+    ['atlassian', 'AT-01'],
+  ]
+  for (const [p, callId] of olderSaaS) {
+    const runId = `run-old-${p}`
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+      run_id: runId,
+      started_at: '2026-12-10T00:00:00Z',
+      finished_at: '2026-12-10T00:01:00Z',
+      calls: [{ provider: p, call_id: callId, completeness: 'full', page_count: 1 }],
+    }))
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${callId}-0001.json`), JSON.stringify({ src_run: runId }))
+  }
+  fs.writeFileSync(path.join(DATA_DIR, 'publish-failures.json'), JSON.stringify({
+    version: 1,
+    failures: [],
+    published: olderSaaS.map(([provider]) => ({ run_id: `run-old-${provider}`, provider })),
+  }))
+
+  const env: Record<string, string> = {
+    ...isolateEnv,
+    ATLASSIAN_SITE_URL: 'https://example.atlassian.net',
+    ATLASSIAN_COLLECTOR_EMAIL: 'bot@example.test',
+    ATLASSIAN_COLLECTOR_API_TOKEN: 'fake-atlassian-token',
+  }
+  const oomMsg = 'FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory'
+  const attempts: string[][] = []
+  let seq = 0
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, env, l => logs.push(l), {
+    only: 'atlassian',
+    hooks: {
+      runCollector: async (args) => {
+        const provider = args[args.indexOf('--only') + 1]!
+        const calls = args[args.indexOf('--calls') + 1]!.split(',')
+        const runId = `run-new-${++seq}-${provider}`
+        fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, provider), { recursive: true })
+        fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+          run_id: runId,
+          started_at: '2026-12-16T00:00:00Z',
+          finished_at: '2026-12-16T00:01:00Z',
+          calls: calls.map(call_id => ({ provider, call_id, completeness: 'full', page_count: 1 })),
+        }))
+        for (const call_id of calls) {
+          fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, provider, `${call_id}-0001.json`), JSON.stringify({ src_run: runId }))
+        }
+      },
+      normalizeAndPublish: async (_local, rawDir, runId) => {
+        const rawRoot = path.join(rawDir, 'raw', runId)
+        const included: string[] = []
+        for (const p of fs.readdirSync(rawRoot).sort()) {
+          const files = fs.readdirSync(path.join(rawRoot, p)).filter(f => f.endsWith('.json')).sort()
+          const runs = [...new Set(files.map(f => JSON.parse(fs.readFileSync(path.join(rawRoot, p, f), 'utf8')).src_run as string))]
+          included.push(`${p}:${runs.join('+')}`)
+        }
+        attempts.push(included)
+        // 새로 수집한 atlassian 실행이 들어 있을 때만 OOM 실패
+        if (included.some(s => s.startsWith('atlassian:run-new-'))) throw new Error(oomMsg)
+        return { snapshotId: `snap-${attempts.length}`, reused: false, findings: 0, accessGaps: 0, blast: 0 }
+      },
+      getHead: async () => null,
+      deleteIntermediateSnapshot: async () => {},
+      pruneSnapshots: async () => {},
+    },
+  })
+
+  assert.ok(result.snapshotId.startsWith('snap-'))
+  assert.deepEqual(result.failedProviders, [{ provider: 'atlassian', stage: 'config', reason: oomMsg }])
+  const lastAttempt = attempts.at(-1)!
+  assert.ok(lastAttempt.includes('atlassian:run-old-atlassian'), `이전 게시된 atlassian 이 빠졌다: ${lastAttempt.join(', ')}`)
+  assert.ok(lastAttempt.includes('okta:run-old-okta'))
+  assert.ok(lastAttempt.includes('slack:run-old-slack'))
+})

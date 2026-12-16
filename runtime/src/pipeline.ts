@@ -920,17 +920,31 @@ export async function collectAndPublish(
     const candidateRunIds = new Set(otherCandidates.map(o => o.runId))
     const baseRun = [...readRuns()].reverse().find(r => candidateRunIds.has(r.run_id))
     if (!baseRun) return false
-    const excludeProviders = new Set<string>([...fullyExcludedProviders, ...failedPublishProviders.keys()])
-    const filteredBaseRun: RunRecord = { ...baseRun, calls: baseRun.calls.filter(c => !excludeProviders.has(c.provider)) }
+    const excludeProviders = fullyExcludedProviders.size ? new Set<string>(fullyExcludedProviders) : undefined
+    const onlyPublishedProviders = failedPublishProviders.size ? new Set<string>(failedPublishProviders.keys()) : undefined
+    const filteredBaseRun: RunRecord = {
+      ...baseRun,
+      calls: baseRun.calls.filter(c => {
+        if (excludeProviders?.has(c.provider)) return false
+        if (onlyPublishedProviders?.has(c.provider)) return publishedRuns.has(publishedRunKey(baseRun.run_id, c.provider))
+        return true
+      }),
+    }
     if (!filteredBaseRun.calls.length) return false
-    log(`경고: 실패한 SaaS(${[...failedPublishProviders.keys()].join(', ')})를 빼고 이전 수집 SaaS(${otherProviders.join(', ')})만으로 게시를 시도합니다`)
+    const keptPublished = [...failedPublishProviders.keys()].filter(hasPublishedRun)
+    const targetLabel = [...new Set([...otherProviders, ...keptPublished])].join(', ')
+    if (keptPublished.length > 0) {
+      log(`경고: 실패한 SaaS(${[...failedPublishProviders.keys()].join(', ')})의 새 수집을 빼고 이전 게시·수집 SaaS(${targetLabel})로 게시를 시도합니다`)
+    } else {
+      log(`경고: 실패한 SaaS(${[...failedPublishProviders.keys()].join(', ')})를 빼고 이전 수집 SaaS(${otherProviders.join(', ')})만으로 게시를 시도합니다`)
+    }
     try {
       checkDiskSpace(DATA_DIR, log, statfsFn, 0)
       const sessionMerged = mergeSessionRuns(
         COLLECTED_DIR,
         [filteredBaseRun],
         path.join(DATA_DIR, 'merged-session'),
-        { only: otherProviders },
+        { only: [...new Set([...otherProviders, ...keptPublished])] },
       )
       const latestMerged = mergeLatestRuns(
         COLLECTED_DIR,
@@ -939,6 +953,8 @@ export async function collectAndPublish(
         sessionMerged.root,
         {
           excludeProviders,
+          onlyPublishedProviders,
+          publishedRuns,
           excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
           excludeRunCalls: blockedRunCalls.size ? blockedRunCalls : undefined,
           excludeRunIds: pendingRunIds,
@@ -949,14 +965,14 @@ export async function collectAndPublish(
       const publishedRunId = latestMerged ? latestMerged.runId : sessionMerged.runId
       const publishRoot = latestMerged ? latestMerged.root : sessionMerged.root
       const res = await normPub(local, publishRoot, publishedRunId, log, 2, effectiveSignal, true)
-      await finishPublish(stageLabel, otherProviders.join(', '), publishedRunId, res, [
+      await finishPublish(stageLabel, targetLabel, publishedRunId, res, [
         ...[...new Set(filteredBaseRun.calls.map(c => c.provider))].map(provider => ({ run_id: baseRun.run_id, provider })),
         ...mergedOlder.map(o => ({ run_id: o.runId, provider: o.provider })),
       ])
       return true
     } catch (err) {
       if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-      log(`경고: 이전 수집 SaaS(${otherProviders.join(', ')})만의 게시도 실패했습니다 (${errorMessage(err)})`)
+      log(`경고: 이전 수집 SaaS(${targetLabel})만의 게시도 실패했습니다 (${errorMessage(err)})`)
       return false
     }
   }
