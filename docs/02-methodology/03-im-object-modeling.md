@@ -13,7 +13,7 @@ AEGI는 벤더가 준 사실(Object, Relation)과 엔진이 계산한 결론(Lin
 | **Relation 17종** | 대상 사이의 사실 하나가 한 행. 부여 16 + 구조 1, `stated`/`computed`/`flag` 근거 구분 | [Relation_Schema_v3.md](../../framework/schema/specs/Relation_Schema_v3.md) | [relation_types.yaml](../../framework/schema/ontology/relation_types.yaml) |
 | **Relation Semantic Layer** | 기록 층(관계 17종) 위에 엔진이 읽는 정식 의미 층(사실 9종 + 능력 10종) | [Relation_Semantic_Layer_v1.md](../../framework/schema/specs/Relation_Semantic_Layer_v1.md) | [relation_semantics.yaml](../../framework/schema/ontology/relation_semantics.yaml) |
 | **Link** | 서로 다른 SaaS 계정의 동일인, 동일 자동화 판단. Relation과 별개 저장소 | [Link_Schema_v3.md](../../framework/schema/specs/Link_Schema_v3.md) | [crosswalk.yaml](../../framework/schema/ontology/crosswalk.yaml) |
-| **Effective Access** | 실제로 할 수 있는 일을 합성 계산한 결론. `via`, `cut` 포함 | [Effective_Access_Schema_v1.md](../../framework/schema/specs/Effective_Access_Schema_v1.md) | [access_rules.yaml](../../framework/schema/ontology/access_rules.yaml) |
+| **Effective Access** | 실제로 할 수 있는 일을 합성 계산한 결론. 런타임은 구형 사전 전개 파일(`effective_access.json`) 대신 위협 판정 V2의 보유 주체 단위 접근 표(`access_v2`)로 계산한다 | [Effective_Access_Schema_v1.md](../../framework/schema/specs/Effective_Access_Schema_v1.md) | [access_rules.yaml](../../framework/schema/ontology/access_rules.yaml) |
 | **Cut Action** | 위험 경로 차단을 위해 끊을 SaaS 설정이나 API 정의 | [Cut_Action_Schema_v1.md](../../framework/schema/specs/Cut_Action_Schema_v1.md) | [cut_actions.yaml](../../framework/schema/ontology/cut_actions.yaml) |
 
 ## 2. 오브젝트 모델 변천: v1, v2, V3, V3.2

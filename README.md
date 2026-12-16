@@ -11,7 +11,7 @@ flowchart LR
   S1["1. 정보 수집<br/>벤더 API, 로그 명세<br/>사내 SaaS 읽기 전용 수집"]
   S2["2. Information Map<br/>벤더 API 구조 분석<br/>식별자 연결, 정보 지도"]
   S3["3. IM 오브젝트 모델<br/>V3.2<br/>Interface 9종<br/>Relation 17종"]
-  S4["4. IM Profile 정규화<br/>API 응답을 통합 그래프로<br/>Effective Access, Lineage"]
+  S4["4. IM Profile 정규화<br/>API 응답을 통합 그래프로<br/>Coverage, Lineage"]
   S5["5. 판정과 도입<br/>위협 유형 4종<br/>연결 규칙 265개<br/>컴플라이언스, 대시보드"]
   S1 --> S2 --> S3 --> S4 --> S5
 ```
@@ -25,7 +25,7 @@ flowchart LR
 | **IM** (Information Map, 정보 지도) | SaaS마다 다른 API 문서(OpenAPI, GraphQL 등)의 요청과 응답 구조를 분석해 어떤 API가 어떤 대상을 다루고 어떤 ID 필드가 같은 실체를 가리키는지(ID 공간) 정리한 지도. 스키마를 감으로 설계하지 않고 벤더 공식 명세에서 모델을 도출하는 출발점이다. IM 오브젝트 모델과 IM Profile은 모두 이 지도를 바탕으로 만들어 `IM`이라는 이름을 공유한다 |
 | **IM 오브젝트 모델** (V3.2) | Information Map에서 도출한 표준 오브젝트 모델. 현행 고정본은 V3.2다. 여러 SaaS의 계정, 권한, 자원, 연동, 자동화를 벤더와 무관한 하나의 언어로 표현한다. 모든 객체를 Interface 9종(역할 태그: `Principal`, `Credential`, `Resource`, `Automation` 등)과 Relation 17종(객체 사이의 사실 관계)으로 표준화한다 |
 | **IM Profile** (정규화 계약) | 실제 테넌트에서 수집한 원본 API 응답을 객체(`Object`), 사실 관계(`Relation`), SaaS를 넘는 동일인과 동일 자동화 연결(`Link`)로 바꾸는 선언적 매핑 규칙 |
-| **Effective Access** (실질 접근 권한) | 그룹 상속, 자동화 실행 위임 등을 합성해 **누가 실제로 무엇에 접근할 수 있는가**를 계산한 결과 |
+| **Effective Access** (실질 접근 권한, `access_v2`) | 그룹 상속, 테넌트 역할, 자동화 실행 위임 등을 합성해 **누가 실제로 무엇에 접근할 수 있는가**를 계산한 결과. 정규화 단계의 사전 전개 파일 대신 위협 판정 V2에서 보유 주체 단위 접근 표(`access_v2`)로 계산한다 |
 | **수집 누락 기록** | 권한 부족이나 API 오류로 못 읽은 영역은 `coverage.json`에 따로 남긴다. 수집 누락을 「접근 권한 없음」이나 「컴플라이언스 통과」로 잘못 판정하지 않기 위해서다 |
 
 ## 저장소 구성
@@ -50,7 +50,7 @@ aegi-framework/
 │       └── guidance/              권고 가이드
 ├── specs/                         엔진 설계 명세 7편
 │                                  IM Profile 파이프라인, 전수 수집, 위협 판정 V2,
-│                                  범용 접근 엔진, Blast Radius, 계보, 수집 자격증명
+│                                  범용 접근 엔진, 계보, 수집 자격증명 (구형 Blast Radius 보관)
 ├── runtime/                       로컬 실행 런타임
 │                                  클라우드나 외부 DB 없이 PC 한 대에서
 │                                  수집, 정규화, 판정, 대시보드, AI 조사 실행
@@ -67,7 +67,7 @@ aegi-framework/
 2. [정보 수집](docs/02-methodology/01-metadata-collection.md): 벤더 명세와 테넌트 수집
 3. [Information Map 도출](docs/02-methodology/02-ir-and-information-map.md): 정보 지도와 ID 공간
 4. [IM 모델과 오브젝트 도출](docs/02-methodology/03-im-object-modeling.md): V3.2
-5. [IM Profile 정규화와 Effective Access](docs/02-methodology/04-profile-and-normalization.md)
+5. [IM Profile 정규화와 산출물](docs/02-methodology/04-profile-and-normalization.md)
 6. [위협 판정, 연결 규칙, 컴플라이언스](docs/02-methodology/05-threat-and-compliance.md)
 7. [SaaS API 변경 감시](docs/02-methodology/06-api-change-watch.md): 벤더 API 변경과 수집 결과 어긋남 찾기
 

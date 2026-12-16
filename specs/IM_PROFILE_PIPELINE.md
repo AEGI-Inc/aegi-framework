@@ -13,9 +13,9 @@ flowchart LR
   PROFILE --> COMMON["🔗 공통 처리<br/>동일인 Link · 판정 · 관측 · 증거"]
   INPUT --> COMMON
   COMMON --> VALIDATE["✅ 형식·끝점·어휘·비밀값 검사"]
-  VALIDATE --> PRODUCTS["🧮 Effective Access<br/>coverage · lineage"]
+  VALIDATE --> PRODUCTS["🧮 파생 산출물<br/>coverage · lineage"]
   PRODUCTS --> OUT["📦 Loader 데이터셋"]
-  OUT --> LOADER["📊 publish에서 판정<br/>위협 · 접근 격차 · blast radius"]
+  OUT --> LOADER["📊 publish에서 판정<br/>위협 · 접근 격차 · access_v2"]
   LOADER --> D1[("D1 스냅샷")]
   classDef source fill:#ecfeff,stroke:#0891b2,color:#164e63
   classDef profile fill:#f3e8ff,stroke:#9333ea,color:#581c87
@@ -39,7 +39,7 @@ npm run normalize -- --raw collected --run <완료된-수집-run-ID> --out datas
 - 모든 추출·증거·coverage는 지정한 run만 읽는다. 다른 run의 최신 상태나 로그를 자동으로 합치지 않는다. run 사이의 누적 이벤트는 기존 Splunk/D1 흐름이 담당한다.
 - 일반 binding은 provider·call·HTTP method·API 경로를 통해 현재 응답에 연결한다. Profile의 명시적 binding 경로와 모델의 검토된 operation 연결을 사용한다. 모델에 남은 과거 raw 파일명으로 현재 페이지를 찾지 않는다.
 - `runtime_rules`도 같은 입력 페이지를 읽는다. 이 두 방식은 하나의 Profile 실행기 안의 추출 방식이며 별도 정규화 파이프라인이 아니다.
-- `--check`도 추출, 데이터셋 검사, EA lint, OpenLineage 스키마 검사를 모두 수행한다. 출력 폴더를 만들거나 파일을 쓰지 않는다. 검증 실패는 종료 코드 1이다.
+- `--check`도 추출, 데이터셋 검사, OpenLineage 스키마 검사를 모두 수행한다. 출력 폴더를 만들거나 파일을 쓰지 않는다. 검증 실패는 종료 코드 1이다.
 - 출력은 원본·모델·Profile 폴더와 겹칠 수 없다. 비어 있거나 기존 IM 데이터셋인 폴더만 허용한다. 이전 손코드/카탈로그/v1 데이터셋은 별도 출력 폴더로 전환한다.
 
 ## 출력과 소비자
@@ -53,7 +53,7 @@ npm run normalize -- --raw collected --run <완료된-수집-run-ID> --out datas
 | `lineage_events.json` | OpenLineage 스키마 검사를 통과한 계보와 원본 데이터셋 해시 |
 | `runner-report.json`, `verify.json` | 추출 건수, 미해결, 미사용 페이지, 출력 검사 결과. `identity_link_pairs` 는 사람, 자동화 링크 안 계정 쌍을 링크마다 EA 가 잇는 방법으로 나눈 수이고, `blocked` 는 약한 간선 둘 이상이라 잇지 않은 쌍이다(10-29 결정 C2 의 다시 볼 조건, 0 이 아니면 다시 본다). 세다가 실패하면 `status: error` 만 남고 정규화는 멈추지 않는다. 명령줄 출력의 `link_pairs_blocked` 도 같은 수 |
 
-시나리오 바인딩과 기대 정답을 생성하지 않는다. 위협·접근 격차·blast radius는 기존 Loader `computeSnapshot`에서 계산한다. 정규화 명령은 publish, D1 쓰기 또는 SaaS 수집을 자동 실행하지 않는다.
+시나리오 바인딩과 기대 정답을 생성하지 않는다. 위협·접근 격차·실질 접근 표(`access_v2`)는 기존 Loader `computeSnapshot`에서 계산한다(구형 `effective_access.json` 사전 전개와 `blast radius`는 #223에서 제거). 정규화 명령은 publish, D1 쓰기 또는 SaaS 수집을 자동 실행하지 않는다.
 
 ## 제거한 경로와 자립화 범위
 

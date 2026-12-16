@@ -1,4 +1,4 @@
-# 04. IM Profile 정규화와 Effective Access
+# 04. IM Profile 정규화와 산출물
 
 **IM 모델**은 무엇을 어떤 객체와 관계로 이해할지 정한다. **IM Profile**은 수집된 실제 API 응답에서 그 객체와 관계를 어떻게 추출할지 선언하는 실행 계약이다.
 
@@ -13,7 +13,7 @@ flowchart LR
   PROF["Profiles & Overlays<br/>binding, runtime_rules"] --> RUNNER
   RUNNER --> SHARED["공통 처리기<br/>Identity Link, 관측, 증거"]
   SHARED --> CHECK["형식, 끝점, 어휘, 비밀값 검사"]
-  CHECK --> PROD["파생 산출물 계산<br/>Effective Access, Coverage, Lineage"]
+  CHECK --> PROD["파생 산출물 계산<br/>Coverage, Lineage"]
 ```
 
 - Profile 형식 규격: [Profile_Schema_v4.2.md](../../framework/schema/specs/Profile_Schema_v4.2.md)
@@ -38,5 +38,5 @@ flowchart LR
 ## 3. 사실과 추론의 분리 원칙
 
 - **Relation**은 벤더 API가 돌려준 설정 사실이다.
-- **Link**와 **Effective Access(EA)**는 여러 사실을 조합해 계산한 결론이다.
-- **EA 행이 없다고 해서 "접근 불가"를 단정하지 않는다.** `coverage.json`과 `undecomposed` 필드를 함께 검토해 미확인 영역을 드러낸다.
+- **Link**와 게시 시 위협 판정 V2가 계산하는 **Effective Access(접근 표 `access_v2`)**는 여러 사실을 조합해 계산한 결론이다(구형 정규화 단계의 `effective_access.json` 사전 전개 대신 보유 주체 단위 `access_v2` 구조로 계산한다).
+- **접근 행이 없다고 해서 "접근 불가"를 단정하지 않는다.** `coverage.json`과 판정의 미확정 사유(`reasons`)를 함께 검토해 미확인 영역을 드러낸다.

@@ -108,5 +108,5 @@ AEGI 엔진의 `scripts/collect/apiWatch/`에 구현돼 있다. 감시는 서버
 
 관련 문서:
 - [벤더 명세와 테넌트 정보 수집](01-metadata-collection.md)
-- [IM Profile 정규화와 Effective Access](04-profile-and-normalization.md)
+- [IM Profile 정규화와 산출물](04-profile-and-normalization.md)
 - [새 SaaS 추가](../03-enterprise-adoption/adding-new-saas.md)
