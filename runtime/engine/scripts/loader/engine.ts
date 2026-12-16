@@ -108,7 +108,7 @@ export interface ActivityUsageReport {
  * 최상위 배열의 원소를 차례로 JSON.parse 해 내보낸다. 서식(공백, 줄바꿈)에 기대지 않고 문자열 안의 괄호, 쉼표, 이스케이프를 건너뛴다.
  * 최상위가 배열이 아니면 아무것도 내보내지 않는다. 깨진 JSON 은 JSON.parse 오류가 난다.
  */
-export function* readJsonArrayItems(file: string, chunkBytes = 1 << 20, map?: (item: unknown) => unknown): Generator<unknown> {
+export function* readJsonArrayItems(file: string, chunkBytes = 1 << 20): Generator<unknown> {
   const fd = fs.openSync(file, 'r')
   try {
     const buf = Buffer.alloc(Math.max(1, chunkBytes))
@@ -142,7 +142,7 @@ export function* readJsonArrayItems(file: string, chunkBytes = 1 << 20, map?: (i
         else if (depth === 0 && (c === ',' || c === ']')) {
           item += text.slice(from, i)
           from = i + 1
-          if (item.trim()) yield map ? map(JSON.parse(item)) : JSON.parse(item)
+          if (item.trim()) yield JSON.parse(item)
           item = ''
           if (c === ']') ended = true
         }
@@ -338,11 +338,11 @@ function readJsonObject(file: string, chunkBytes = 1 << 20): Record<string, unkn
  * 큰 JSON 파일(배열 또는 큰 배열 속성을 가진 객체)을 한 문자열로 읽지 않고 파싱한다.
  * V8 문자열 한도(약 512MB)를 넘는 objects.json, relations.json, effective_access.json 등에 쓴다.
  */
-export function readJsonFile(file: string, chunkBytes = 1 << 20, map?: (value: unknown) => unknown): unknown {
+export function readJsonFile(file: string, chunkBytes = 1 << 20): unknown {
   const first = firstJsonChar(file)
-  if (first === '[') return [...readJsonArrayItems(file, chunkBytes, map)]
-  const value = first === '{' ? readJsonObject(file, chunkBytes) : JSON.parse(fs.readFileSync(file, 'utf8'))
-  return map ? map(value) : value
+  if (first === '[') return [...readJsonArrayItems(file, chunkBytes)]
+  if (first === '{') return readJsonObject(file, chunkBytes)
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
 
 /** 파일을 조각으로 읽어 해시에 더한다 (2GB 넘는 파일의 ERR_FS_FILE_TOO_LARGE 방지) */
@@ -363,75 +363,17 @@ export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes =
 export interface ReadDatasetOptions {
   /** 읽지 않을 파일 이름(확장자 뺀 것). 값은 undefined 로 두니 호출자가 따로 채운다 */
   skip?: readonly string[]
-  /**
-   * 같은 값을 한 벌만 둔다(createValueSharer). 판정(computeSnapshot)이 켠다. 나눠 쓰는 작은 묶음은 얼리니 읽은 값을 고치는 곳에서는 켜지 않는다.
-   * AEGI_DATASET_SHARE=0 이면 끈다
-   */
-  share?: boolean
-}
-
-/** 나눠 쓰는 글자와 작은 묶음의 길이 상한. 긴 값은 거의 겹치지 않고 찾는 비용만 든다 */
-const SHARE_MAX_STRING = 256
-const SHARE_MAX_LEAF_JSON = 400
-
-/**
- * 읽은 JSON 값에서 같은 값을 한 벌만 두는 함수를 만든다. 데이터셋 하나를 읽는 동안 쓰고 버린다.
- * 판정은 객체, 관계 전부를 힙에 든다(그래프가 읽은 행을 그대로 가리킨다). JSON.parse 는 행마다 글자를 새로 만들어,
- * 같은 SaaS 이름, 객체 종류, 수집 API 주소와 시각, 참조하는 객체 키, 같은 참조 대상과 수집 출처 묶음이 행 수만큼 따로 생긴다.
- * - 글자(256자까지): 처음 본 것을 쓴다. 글자는 바꿀 수 없으니 결과가 같다.
- * - 안에 객체나 배열이 없는 작은 객체, 배열(JSON 400자까지): 키 순서까지 같은 JSON 이면 처음 것을 쓰고 얼린다.
- *   나눠 쓰는 묶음을 누가 고치면 다른 행까지 바뀌니, 조용히 틀리지 않고 바로 오류가 나게 한다.
- */
-export function createValueSharer(): (value: unknown) => unknown {
-  const strings = new Map<string, string>()
-  const leaves = new Map<string, object>()
-  const shareString = (v: string): string => {
-    if (v.length > SHARE_MAX_STRING) return v
-    const seen = strings.get(v)
-    if (seen !== undefined) return seen
-    strings.set(v, v)
-    return v
-  }
-  const shareLeaf = (v: object): object => {
-    const key = JSON.stringify(v)
-    if (key.length > SHARE_MAX_LEAF_JSON) return v
-    const seen = leaves.get(key)
-    if (seen) return seen
-    leaves.set(key, Object.freeze(v))
-    return v
-  }
-  const walk = (v: unknown): unknown => {
-    if (typeof v === 'string') return shareString(v)
-    if (v === null || typeof v !== 'object') return v
-    let leaf = true
-    if (Array.isArray(v)) {
-      for (let i = 0; i < v.length; i++) {
-        const x = v[i] = walk(v[i])
-        if (x !== null && typeof x === 'object') leaf = false
-      }
-    } else {
-      const o = v as Record<string, unknown>
-      for (const k of Object.keys(o)) {
-        const x = o[k] = walk(o[k])
-        if (x !== null && typeof x === 'object') leaf = false
-      }
-    }
-    return leaf ? shareLeaf(v) : v
-  }
-  return walk
 }
 
 export function readDatasetFiles(dir: string, chunkBytes = 1 << 20, opts: ReadDatasetOptions = {}): DatasetFiles {
   const missing = REQUIRED_FILES.filter(f => !fs.existsSync(path.join(dir, `${f}.json`)))
   if (missing.length) throw new Error(`데이터셋 파일이 없다: ${missing.join(', ')} (${dir})`)
   const out: Record<string, unknown> = {}
-  // 파일 사이에도 나눈다(관계가 가리키는 객체 키는 객체 행의 키와 같은 글자다)
-  const map = opts.share && process.env.AEGI_DATASET_SHARE !== '0' ? createValueSharer() : undefined
   for (const f of [...REQUIRED_FILES, ...OPTIONAL_FILES]) {
     const file = path.join(dir, `${f}.json`)
     // 건너뛴 파일도 키 자리는 잡아 둔다(_files 의 키 순서가 같아야 한다). 값은 호출자가 채운다
     if (opts.skip?.includes(f)) { if (fs.existsSync(file)) out[f] = undefined; continue }
-    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes, map)
+    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes)
   }
   const files = out as unknown as DatasetFiles
   if (!Array.isArray(files.objects) || !files.objects.length) throw new Error('objects.json 이 비어 있다')
@@ -525,8 +467,7 @@ export function approvalsSha256(rows: ApprovalRow[]): string {
 }
 
 export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): ComputedSnapshot {
-  // 판정은 객체, 관계 전부를 끝까지 든다. 같은 값을 한 벌만 두어 힙을 줄인다(0.1배 합성에서 읽은 값 284MB → 113MB, 판정 최대 563MB → 403MB)
-  const files = readDatasetFiles(dir, undefined, { share: true })
+  const files = readDatasetFiles(dir)
   const graph = buildGraphStoreV2(files.objects, files.relations, files.links)
   const evidence = buildEvidenceStore(files.observations, files.evidence_links)
 
