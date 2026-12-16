@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { ArrowRight, ChevronRight, Link2, TriangleAlert, X, Zap } from 'lucide-react'
-import { eaGroups, useEaIndex } from '../data/effectiveAccessStore'
-import { EaGroupRows } from './EaCard'
+import { ArrowRight, ChevronRight, Link2, TriangleAlert, X } from 'lucide-react'
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FindingV2 } from '../model/findingV2'
 import type { SemanticEdge, SemanticLevel, SemanticNode } from './types'
@@ -24,9 +22,6 @@ interface EdgeInspectorProps {
   onOpenThreat?: (findingId: string) => void
   /** 개별 객체(L4)에서 그 객체를 중심으로 보기 */
   onFocusObject?: (objectKey: string) => void
-  /** 같은 두 칸 사이의 Effective Access 결론의 행 번호. 관계선과 겹쳐 그 선을 누를 수 없을 때 여기서 연다 */
-  overlappingEa?: ArrayLike<number>
-  onOpenEa?: (positions: ArrayLike<number>) => void
   belowToolbar?: boolean
   onAskSelection?: () => void
 }
@@ -38,7 +33,7 @@ const toLogo = (p: string): ProviderId => (p === 'gws' ? 'google-workspace' : (p
 /** 동일인 연결 묶음 머리 코드에 커서를 올리면 뜨는 뜻 */
 const IDENTITY_LINK_MEANING = '동일인 연결: SaaS 사이는 관계가 아니라 사람, 자동화, Group Push로 복제된 그룹처럼 같은 주체의 대응으로만 잇는다. 권한이나 활동을 뜻하지 않는다.'
 
-/** 동일인 연결 수준 배지: 확정(파랑), 약한 근거(주황), 다름(무채색). Effective Access 판정 배지와 같은 모양 */
+/** 동일인 연결 수준 배지: 확정(파랑), 약한 근거(주황), 다름(무채색) */
 const LINK_STRONG = new Set(['resolved', 'disclosed_relation'])
 function linkBadge(level: string): string {
   return LINK_STRONG.has(level) ? 'is-strong' : level === 'different' ? 'is-none' : 'is-weak'
@@ -67,9 +62,6 @@ function EvidenceLine({ ids }: { ids: string[] }) {
   )
 }
 const PREVIEW = 6
-const NO_POSITIONS: number[] = []
-/** 같은 두 칸 사이의 Effective Access 묶음은 처음 이만큼만 그리고 「더 보기」로 이만큼씩 늘린다 */
-const EA_GROUP_PAGE = 20
 
 
 function ObjectChip({ obj, onFocus }: { obj: ObjectRef; onFocus?: (key: string) => void }) {
@@ -102,11 +94,7 @@ function RelationRow({ item, onFocus, hideSentence }: { item: RelationExplanatio
  * 엣지를 누르면 "왜 이 두 대상이 이어져 있는가"를 보여 준다. 어느 표시 수준에서든 엣지는 SaaS 안의 관계와
  * 동일인 연결(Identity Link)의 묶음이다 — 묶음 안의 항목을 문장·근거(API·수집 호출)와 함께 풀어 준다.
  */
-export default function EdgeInspector({ edge, sourceNode, targetNode, activeGraph, currentLevel, v2Findings, onClose, onStop, onOpenThreat, onFocusObject, overlappingEa = NO_POSITIONS, onOpenEa, belowToolbar, onAskSelection }: EdgeInspectorProps) {
-  const { index: eaIndex } = useEaIndex(false)
-  const eaGroupList = useMemo(() => eaIndex && overlappingEa.length ? eaGroups(eaIndex, overlappingEa) : [], [eaIndex, overlappingEa])
-  const [eaShown, setEaShown] = useState(EA_GROUP_PAGE)
-  const eaVisible = useMemo(() => eaGroupList.slice(0, eaShown), [eaGroupList, eaShown])
+export default function EdgeInspector({ edge, sourceNode, targetNode, activeGraph, currentLevel, v2Findings, onClose, onStop, onOpenThreat, onFocusObject, belowToolbar, onAskSelection }: EdgeInspectorProps) {
   const explanation = useMemo(
     () => explainEdge(activeGraph, edge, { source: sourceNode ?? undefined, target: targetNode ?? undefined }, v2Findings),
     [activeGraph, edge, sourceNode, targetNode, v2Findings],
@@ -148,19 +136,6 @@ export default function EdgeInspector({ edge, sourceNode, targetNode, activeGrap
           </details>
         </section>
       ))}
-
-      {overlappingEa.length > 0 && (
-        <section className="szi-sec szi-sec-ea">
-          <div className="szi-sec-title"><Zap size={14} strokeWidth={2} aria-hidden="true" /> 두 항목 사이의 Effective Access {overlappingEa.length}건</div>
-          {/* 같은 판정, 같은 대상은 한 칸으로 묶고, 경로는 출발 → 도착과 거쳐 가는 곳만 적는다. 묶음마다 첫 행만 받는다 */}
-          <EaGroupRows graph={activeGraph} groups={eaVisible} onOpen={onOpenEa} />
-          {eaGroupList.length > eaShown && (
-            <button type="button" className="sz-edge-more" onClick={() => setEaShown(count => count + EA_GROUP_PAGE)}>
-              {Math.min(EA_GROUP_PAGE, eaGroupList.length - eaShown)}개 더 보기
-            </button>
-          )}
-        </section>
-      )}
 
       {edgeFindings.length > 0 && (
         <section className="sz-edge-group">

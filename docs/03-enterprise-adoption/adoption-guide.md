@@ -22,7 +22,7 @@ AEGI Framework는 기업의 보안 성숙도와 인프라 여건에 따라 1단�
    - 처음 실행 시 필요한 패키지를 설치하고 브라우저에 `http://127.0.0.1:5199`가 열린다.
 3. **샘플 데이터 확인**
    - 대시보드 빈 화면의 「샘플로 둘러보기」를 누르거나 `npm --prefix runtime run aegi -- sample`을 실행하세요.
-   - Overview, Cross-SaaS Graph, Explorer, Threat, Compliance 화면 순서로 판정 결과, 차단 지점(`cut`), Access Gap, Blast Radius를 확인하세요.
+   - Overview, Cross-SaaS Graph, Explorer, Threat, Compliance 화면 순서로 판정 결과, 차단 지점(`cut`), Access Gap을 확인하세요.
 
 ## 2단계 실제 SaaS 테넌트 파일럿
 

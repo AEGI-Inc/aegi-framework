@@ -52,7 +52,7 @@ export default function PersonAccessDialog({ name, rows, onClose }: {
           <button type="button" ref={closeRef} className="pa-close" aria-label="닫기" title="닫기, Esc" onClick={onClose}><X size={18} aria-hidden="true" /></button>
         </header>
         <div className="pa-body">
-          {!rows.length && <p className="pa-empty">수집한 권한 관계와 계산한 접근이 없습니다.</p>}
+          {!rows.length && <p className="pa-empty">수집한 권한 관계가 없습니다.</p>}
           {bySaas.map(([saas, group]) => (
             <section key={saas} className="pa-saas">
               <h3>

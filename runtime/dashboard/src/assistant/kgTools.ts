@@ -4,8 +4,6 @@ import type { EvidenceStore } from '../model/evidence'
 import type { FindingV2, ThreatAccessGapV2, ThreatGapPersonV2 } from '../model/findingV2'
 import type { FixtureObject, Provider } from '../model/object'
 import type { ResolvedRelation } from '../model/relation'
-import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
-import { blastLevelRank, blastPathTo, computeBlastRadius, credentialOwner, listCredentials, type BlastRadius } from '../detection/v2/blastRadius'
 import { objectLabel, identityEvidenceEdges, runAssistantQuery } from './query'
 import { principalKind } from '../detection/v2/identity'
 import { searchObjects } from '../semantic-graph/investigationQuery'
@@ -18,25 +16,20 @@ import type { AssistantEvidence, AssistantResult } from './types'
 import { DASHBOARD_GUIDES, type WorkspaceContext } from './workspace'
 import { RANK, roleRelationCapability } from '../detection/v2/engine/accessModel'
 import { eventGraphFromFacts, mergeEventGraphs } from './eventGraph'
-import { eaUnknownSteps } from '../findings/eaExplain'
 import { principalState } from '../explorer/accountState'
 import { keyName } from '../findings/accessGapNames'
 import { modelProperties, propertyAt } from './propertyRules'
 
-/** 적재 때 계산한 자격증명 피해 범위(D1 snap_blast_radius). 있으면 그래프 전체로 다시 계산하지 않는다. 순서는 listCredentials 순서다 */
-export type PrecomputedBlast = ReadonlyMap<string, { provider: string; type?: string; token: BlastRadius; account: BlastRadius }>
 /** hiddenDefaults: 기본 보기에서 뺀 플랫폼 기본 객체(아무도 쓰지 않음). 검색이 이 객체와 맞으면 결과에서 뺐다고 알린다 */
-export interface KgContext { collection?: CollectionContext; investigation?: InvestigationContext; graph: GraphStoreV2; evidence: EvidenceStore; findings: FindingV2[]; eaRows?: readonly EffectiveAccessRow[]; focus?: AssistantFocus; workspace?: WorkspaceContext; exceptionCounts?: { exceptedFindings: number; review: number }; blastRadii?: PrecomputedBlast; hiddenDefaults?: readonly FixtureObject[] }
+export interface KgContext { collection?: CollectionContext; investigation?: InvestigationContext; graph: GraphStoreV2; evidence: EvidenceStore; findings: FindingV2[]; focus?: AssistantFocus; workspace?: WorkspaceContext; exceptionCounts?: { exceptedFindings: number; review: number }; hiddenDefaults?: readonly FixtureObject[] }
 /** 서버(D1 스냅샷)에서 실행하는 도구. 그래프 전체가 필요하거나 화면 상태에 묶인 나머지 도구는 브라우저에서 실행한다 */
-export const SERVER_KG_TOOLS: ReadonlySet<string> = new Set(['search_objects', 'neighbors', 'kg_schema', 'identity_links', 'accounts', 'relations', 'credential_blast', 'search_events', 'event_connections'])
+export const SERVER_KG_TOOLS: ReadonlySet<string> = new Set(['search_objects', 'neighbors', 'kg_schema', 'identity_links', 'accounts', 'relations', 'search_events', 'event_connections'])
 export interface KgExecution { output: KgOutput; result: AssistantResult; plan?: AssistantPlan }
 export const emptyKgResult = (summary: string): AssistantResult => ({ answer: summary, evidence: [], graph: { objectKeys: [], relationKeys: [], linkIds: [], identityEdges: [] } })
 const empty = emptyKgResult
 const clip = (value: string, length = 512) => value.slice(0, length)
-const modeLabel = (mode: unknown) => mode === 'token' ? '토큰 유출' : '소유 계정 탈취'
-const levelLabel = (level: unknown) => ({ admin: '관리', write: '쓰기', read: '읽기', use: '사용' })[String(level)] ?? '미확인'
 const stateLabel = (state: unknown) => ({ confirmed: '확인', inferred: '추정', unknown: '미확인' })[String(state)] ?? '미확인'
-/** 역할 능력 등급 → 권한 수준 코드. 피해 범위(blastRadius roleLevel)와 같은 경계다. 모르면 unknown */
+/** 역할 능력 등급 → 권한 수준 코드. 모르면 unknown */
 const rankCode = (rank: number | undefined) => rank === undefined ? 'unknown' : rank <= 0 ? 'none' : rank >= RANK.admin ? 'admin' : rank >= RANK.write ? 'write' : 'read'
 /** 권한 수준 코드 → 사실과 요약에 쓰는 말 */
 export const LEVEL_TEXT: Record<string, string> = { admin: '관리', write: '쓰기', read: '읽기', none: '권한 없음', unknown: '미확인' }
@@ -47,18 +40,11 @@ export const roleLevelCode = (graph: GraphStoreV2, r: ResolvedRelation) => rankC
 const categoryOf = (f: FindingV2) => String(f.primaryType ?? '기타')
 const certaintyOf = (f: FindingV2) => f.threatCertainty ? (f.threatCertainty === '확정' ? '확인' : '추정') : '미확인'
 const basisOf = (f: FindingV2) => f.occurrence ? (f.occurrence === '발생' ? '실행 기록' : '구성 기반') : '미확인'
-const notes: Record<string, string> = { factor_alone: '인증 요소 하나만으로 로그인할 수 없습니다.', scope_identity_only: '사용자 정보 확인 권한만 수집됐습니다.', scope_unknown: '토큰 권한 범위를 수집하지 못해 계정 권한을 가정했습니다.', scope_read_only: '토큰은 읽기 권한 범위로 제한했습니다.', scope_outside_graph: '일부 권한의 대상이 현재 그래프에 없습니다.', role_permissions_unknown: '일부 역할의 세부 권한을 수집하지 못했습니다.', sso_account_unknown: '일부 SSO 대상 계정을 연결하지 못했습니다.', weak_link_stopped: '추정 동일인 연결 뒤에서는 추가 연결 탐색을 멈췄습니다.', credential_inactive: '활성 상태가 아닌 자격증명입니다.', truncated: '계산 객체 상한에 도달했습니다.' }
 function factDetail(graph: GraphStoreV2, fact: KgFact): string {
   if (fact.detail) return fact.detail
   const d = fact.data
   if (!d) return fact.label
   const label = (key: unknown) => typeof key === 'string' ? objectLabel(graph, key) : '미확인'
-  if (fact.kind === 'credential' && Array.isArray(d.assessments)) return [`종류: ${d.provider ? providerLabel(String(d.provider)) : '미확인'} ${d.type ?? ''}\n소유 계정: ${d.ownerLabel ?? '미확인'}`, ...d.assessments.map((r: ReturnType<typeof blastSummary>) =>
-    `${modeLabel(r.mode)}\n도달 객체: ${r.reached}개\n최고 권한: ${r.highest ? `${r.highest.label}, ${levelLabel(r.highest.level)}, ${stateLabel(r.highest.certainty)}` : r.highestLevel ? levelLabel(r.highestLevel) : '미확인'}\n${r.providers.map(p => `${providerLabel(p.provider)} ${p.count}개, ${levelLabel(p.highest)}`).join('\n')}\n조직 관리: ${r.tenantAdmins.map(n => `${n.label} (${stateLabel(n.certainty)})`).join(', ') || '확인된 대상 없음'}\n${r.incomplete ? '수집 누락이나 탐색 한계가 있습니다.\n' : ''}${r.notes.map(code => notes[code] ?? code).join('\n')}`)].join('\n\n')
-  if (fact.kind === 'blast_hop') {
-    const kinds: Record<string, string> = { holder: '소유 계정', owner_app: '소유 앱', acts_as: '대리 실행', receives_into: '전달 대상', grant: '역할과 권한', member: '소속', contains: '포함 관계', runs_as: '실행 계정', sso: 'SSO 로그인', automation_link: '같은 자동화의 동일인 연결', takeover: '관리 권한을 통한 계정 탈취', effective_access: '계산된 접근 경로' }
-    return `${modeLabel(d.mode)}\n${label(d.from)} → ${label(d.to)}\n연결: ${kinds[String(d.kind)] ?? String(d.kind)}\n권한: ${levelLabel(d.level)}, ${stateLabel(d.certainty)}${d.roleName ? `\n역할: ${d.roleName}` : ''}${d.throughKey ? `\n경유: ${label(d.throughKey)}` : ''}${d.eaRowId ? `\n접근 근거: ${d.eaRowId}` : ''}`
-  }
   if (fact.kind === 'object') return `${providerLabel(String(d.provider))}, ${d.type}${d.account ? `\n${accountLine(d.account as AccountFact)}` : ''}\n${Object.entries((d.properties ?? {}) as Record<string, unknown>).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`).join('\n')}`
   if (fact.kind === 'relation') return `${label(d.from)} → ${relationLabel(String(d.type))} → ${label(d.to)}\n역할: ${d.role || (d.roleKey ? label(d.roleKey) : '해당 없음')}${d.level ? `\n권한 수준: ${d.level}` : ''}${Array.isArray(d.permissions) ? `\n세부 권한: ${d.permissions.join(', ')}` : ''}`
   if (fact.kind === 'identity_link' && Array.isArray(d.pairs)) return d.pairs.map((e: { from: string; to: string; level: string }) => `${label(e.from)} ↔ ${label(e.to)}\n연결 근거: ${e.level}`).join('\n\n')
@@ -126,7 +112,7 @@ function factsFor(context: KgContext, result: AssistantResult): Omit<KgFact, 'id
       if (f) data = { category: categoryOf(f), ...(f.threatPointLabel ? { point: f.threatPointLabel } : {}), ...(f.types ? { types: f.types } : {}), certainty: certaintyOf(f), basis: basisOf(f), providers: f.providerSet,
         summary: clip(f.summary, 1500), objectKeys: f.involvedObjectKeys, relationKeys: f.involvedRelationKeys, observationIds: f.evidenceObservationIds,
         checks: (f.checks ?? []).map(c => ({ label: clip(c.label), state: c.state, detail: clip(c.detail, 1000) })) }
-    } else if (['access', 'remediation', 'credential', 'reference'].includes(e.kind)) detail = clip(e.detail, 2000)
+    } else if (['access', 'remediation', 'reference'].includes(e.kind)) detail = clip(e.detail, 2000)
     return { kind: e.kind, ref: clip(e.ref), label: clip(e.label), ...(e.state ? { state: e.state } : {}), ...(detail ? { detail } : {}), ...(data ? { data } : {}) }
   })
 }
@@ -343,110 +329,6 @@ function edgeRule(graph: GraphStoreV2, edge: { linkId: string; from: string; to:
   const found = Array.isArray(raw) ? raw.find(e => !!e && typeof e === 'object' && (((e as { a?: unknown }).a === edge.from && (e as { b?: unknown }).b === edge.to) || ((e as { a?: unknown }).a === edge.to && (e as { b?: unknown }).b === edge.from))) as { rule?: unknown } | undefined : undefined
   return typeof found?.rule === 'string' ? found.rule : 'unknown'
 }
-const blastCache = new WeakMap<GraphStoreV2, Map<readonly EffectiveAccessRow[] | undefined, Map<string, BlastRadius>>>()
-function blast(context: KgContext, key: string, mode: 'token' | 'account') {
-  const precomputed = context.blastRadii?.get(key)?.[mode]
-  if (precomputed) return precomputed
-  let cache = blastCache.get(context.graph)
-  if (!cache) { cache = new Map(); blastCache.set(context.graph, cache) }
-  let rows = cache.get(context.eaRows)
-  if (!rows) { rows = new Map(); cache.set(context.eaRows, rows) }
-  const id = `${mode}:${key}`
-  let result = rows.get(id)
-  if (!result) { result = computeBlastRadius(key, mode, { graph: context.graph, eaRows: context.eaRows }); rows.set(id, result) }
-  return result
-}
-const risk = (r: BlastRadius) => (blastLevelRank(r.highest?.level) + 1) * 100 + (r.tenantAdmins.length ? 50 : 0) + (r.certainty === 'confirmed' ? 10 : 0) + (r.crossProvider ? 5 : 0)
-/** 최고 권한. 읽기 이상이 없으면 SaaS별 최고 수준(사용)을 쓴다. 둘 다 없으면 undefined */
-const topLevel = (r: BlastRadius) => r.highest?.level ?? (r.providers.some(p => p.highest === 'use') ? 'use' : undefined)
-function blastSummary(context: KgContext, r: BlastRadius) {
-  return { mode: r.mode, ownerKey: r.ownerKey, reached: r.providers.reduce((sum, p) => sum + p.count, 0), evidenceOnlyObjects: r.nodes.filter(n => n.key !== r.credentialKey && !n.controlled && n.level === undefined).length, providers: r.providers,
-    highest: r.highest ? { key: r.highest.key, label: objectLabel(context.graph, r.highest.key), level: r.highest.level, certainty: r.highest.certainty } : null, highestLevel: topLevel(r) ?? null,
-    tenantAdmins: r.tenantAdmins.map(n => ({ key: n.key, label: objectLabel(context.graph, n.key), certainty: n.certainty })), crossProvider: r.crossProvider, certainty: r.certainty, incomplete: r.incomplete, notes: [...new Set(r.notes.map(n => n.code))] }
-}
-/** 더 위험한 피해 범위가 앞(음수). 최고 권한, 조직 관리, 확인 여부, 다른 SaaS 도달, 도달 수 순 */
-const byRisk = (a: BlastRadius, b: BlastRadius) => risk(b) - risk(a) || b.nodes.length - a.nodes.length
-/**
- * credential_blast 의 순위. 미리 계산한 피해 범위가 있으면 그래프 없이 정한다 (서버가 필요한 객체만 읽을 때 쓴다).
- * both 모드는 자격증명마다 토큰 유출과 소유 계정 탈취 중 더 위험한 쪽으로 순위를 정한다. 단일 모드는 그 모드 하나로 정한다
- */
-export function rankCredentials(context: KgContext, args: ToolArgs): Array<{ key: string; radii: BlastRadius[] }> {
-  const modes = args.mode === 'token' ? ['token'] as const : args.mode === 'account' ? ['account'] as const : ['token', 'account'] as const
-  const candidates = context.blastRadii
-    ? [...context.blastRadii].filter(([key, b]) => (!args.provider || b.provider === args.provider) && (!args.type || b.type === args.type) && (!args.key || key === args.key || b.token.ownerKey === args.key)).map(([key]) => key)
-    : listCredentials(context.graph).filter(o => (!args.provider || o.canonical.provider === args.provider) && (!args.type || o.canonical.object_type === args.type) && (!args.key || o.fixture_key === args.key || credentialOwner(o.fixture_key, context.graph)?.key === args.key)).map(o => o.fixture_key)
-  return candidates.map(key => ({ key, radii: modes.map(m => blast(context, key, m)) }))
-    .map(row => ({ row, worst: row.radii.reduce((w, r) => byRisk(r, w) < 0 ? r : w) }))
-    .sort((a, b) => byRisk(a.worst, b.worst) || a.row.key.localeCompare(b.row.key))
-    .map(({ row }) => row)
-}
-/**
- * credential_blast 조회 전체의 집계. 페이지만 받은 모델이 직접 세다 틀리지 않게 코드가 센다.
- * 서버는 집계를 위해 조회된 자격증명 객체를 모두 읽는다
- */
-const OWNER_NAMES = 5
-function credentialTally(graph: GraphStoreV2, all: ReadonlyArray<{ key: string; radii: BlastRadius[] }>, modes: readonly ('token' | 'account')[]): string {
-  const tally = (values: string[]) => entriesText(countEntries(values))
-  const type = (key: string) => { const o = graph.objectsByKey.get(key)?.canonical; return o ? `${o.provider} ${o.object_type}` : '미확인' }
-  const lines = [`아래 수는 이 조회 전체 ${all.length}개 기준입니다.`, `종류별: ${tally(all.map(row => type(row.key)))}`,
-    `소유 계정: ${tally(all.map(row => row.radii[0]?.ownerKey ? '있음' : '확인 안 됨'))}`]
-  // 소유 계정별 수. 상위만 이름을 적는다
-  const owners = countEntries(all.flatMap(row => row.radii[0]?.ownerKey ? [objectLabel(graph, row.radii[0].ownerKey)] : []))
-  if (owners.length) lines.push(`소유 계정별 상위: ${entriesText(owners.slice(0, OWNER_NAMES))}${owners.length > OWNER_NAMES ? ` 외 ${owners.length - OWNER_NAMES}개 계정` : ''}`)
-  for (const [i, mode] of modes.entries()) {
-    const radii = all.map(row => row.radii[i])
-    lines.push(`${modeLabel(mode)} 최고 권한별: ${tally(radii.map(r => levelLabel(topLevel(r))))}. 조직 관리 도달 ${radii.filter(r => r.tenantAdmins.length).length}개, 다른 SaaS 도달 ${radii.filter(r => r.crossProvider).length}개, 수집 누락이나 탐색 한계 ${radii.filter(r => r.incomplete).length}개`)
-    lines.push(`${modeLabel(mode)} 계산 메모별: ${tally(radii.flatMap(r => [...new Set(r.notes.map(n => notes[n.code] ?? n.code))]))}`)
-  }
-  return lines.join('\n')
-}
-function credentialTool(context: KgContext, args: ToolArgs) {
-  const { graph, evidence } = context
-  const builder = new EvidenceBuilder(graph, evidence)
-  const modes = args.mode === 'token' ? ['token'] as const : args.mode === 'account' ? ['account'] as const : ['token', 'account'] as const
-  const all = rankCredentials(context, args)
-  const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 10), rows = all.slice(offset, offset + limit)
-  // 위험 점수가 같은 자격증명 수. 도달 수는 같은 점수 안의 순서만 정하므로, 한 페이지만 받아도 1위가 단독인지 알 수 있게 넘긴다.
-  // 순위 기준(위험 점수, 도달 범위 크기)이 모두 같은 완전 동점은 따로 센다. 그 안의 순서는 키 이름순이라 순위로 말할 수 없다
-  const worstOf = (row: { radii: BlastRadius[] }) => row.radii.reduce((w, r) => byRisk(r, w) < 0 ? r : w)
-  const scoreOf = (row: { radii: BlastRadius[] }) => risk(worstOf(row))
-  const tieOf = (row: { radii: BlastRadius[] }) => `${scoreOf(row)}:${worstOf(row).nodes.length}`
-  const sameScore = new Map<number, number>(), sameRank = new Map<string, number>()
-  for (const row of all) {
-    sameScore.set(scoreOf(row), (sameScore.get(scoreOf(row)) ?? 0) + 1)
-    sameRank.set(tieOf(row), (sameRank.get(tieOf(row)) ?? 0) + 1)
-  }
-  const facts: Omit<KgFact, 'id'>[] = []
-  for (const [i, row] of rows.entries()) {
-    builder.object(row.key)
-    const data = row.radii.map(r => blastSummary(context, r))
-    const credential = graph.objectsByKey.get(row.key)?.canonical
-    facts.push({ kind: 'credential', ref: row.key, label: objectLabel(graph, row.key), data: { rank: offset + i + 1, type: credential?.object_type ?? null, provider: credential?.provider ?? null, riskScore: scoreOf(row), sameRiskScoreCount: sameScore.get(scoreOf(row)), fullTieCount: sameRank.get(tieOf(row)), ownerLabel: data[0]?.ownerKey ? objectLabel(graph, data[0].ownerKey) : null, assessments: data } })
-    builder.add('credential', row.key, objectLabel(graph, row.key), JSON.stringify(data, null, 2))
-    if ((args.key && row.key === args.key) || (!args.key && row === rows[0])) {
-      for (const r of row.radii) {
-        const target = String(args.targetKey || r.highest?.key || '')
-        const path = blastPathTo(r, target)
-        for (const hop of path) {
-          builder.object(hop.from); builder.object(hop.to)
-          if (hop.throughKey) builder.object(hop.throughKey)
-          hop.relationKeys.forEach(key => builder.relation(key))
-          if (hop.linkId) {
-            const link = graph.linksById.get(hop.linkId)
-            if (link) identityEvidenceEdges(graph, link, 'all').filter(e => (e.from === hop.from && e.to === hop.to) || (e.to === hop.from && e.from === hop.to)).forEach(e => builder.identity(e))
-          }
-          builder.add('credential', `${r.mode}:${hop.id}`, `${objectLabel(graph, hop.from)} → ${objectLabel(graph, hop.to)}`, `${r.mode}, ${hop.kind}, ${hop.level ?? 'use'}${hop.eaRowId ? `, Effective Access ${hop.eaRowId}` : ''}`, hop.certainty)
-          facts.push({ kind: 'blast_hop', ref: `${r.mode}:${hop.id}`, label: `${objectLabel(graph, hop.from)} → ${objectLabel(graph, hop.to)}`, state: hop.certainty, data: { ...hop, mode: r.mode } })
-        }
-        if (args.targetKey && !r.nodes.some(n => n.key === args.targetKey)) facts.push({ kind: 'blast_limit', ref: `${r.mode}:${args.targetKey}`, label: '수집된 데이터에서 해당 대상에 닿는 경로를 확인하지 못했습니다.', state: 'unknown' })
-      }
-    }
-  }
-  const result = builder.result(`자격증명 ${all.length}개 전체를 계산해 정렬한 결과 중 offset ${offset}부터 ${rows.length}개. ${modes.join(', ')} 시나리오입니다. 순위는 ${modes.length > 1 ? '토큰 유출과 소유 계정 탈취 중 더 위험한 쪽의 ' : ''}최고 권한, 조직 관리, 확인 여부, 다른 SaaS 도달, 도달 수 순입니다. 이 페이지의 상위 항목은 전체 순위의 상위 항목입니다.${all.length ? ` 1위와 위험 점수(riskScore)가 같은 자격증명은 ${sameScore.get(scoreOf(all[0]))}개입니다. 도달 수는 같은 점수 안의 순서만 정합니다. 1위와 도달 범위 크기까지 같은 완전 동점(fullTieCount)은 ${sameRank.get(tieOf(all[0]))}개이고, 완전 동점끼리의 순서는 키 이름순이라 순위로 말할 수 없습니다.` : ''}${offset + limit < all.length ? ` 나머지 목록의 다음 offset은 ${offset + limit}입니다. 전체 목록 요청이 아니면 추가 페이지는 필요하지 않습니다.` : ''}${all.length ? `\n${credentialTally(graph, all, modes)}` : ''}`, args.key && graph.objectsByKey.has(String(args.key)) ? { sourceKey: String(args.key) } : undefined)
-  result.credentials = rows.map(row => ({ key: row.key, label: objectLabel(graph, row.key), summary: row.radii.map(r => `${r.mode === 'token' ? '토큰 유출' : '소유 계정 탈취'}: ${r.providers.reduce((sum, p) => sum + p.count, 0)}개, ${levelLabel(r.highest?.level)}`).join(', ') }))
-  return { result, facts, truncated: offset + limit < all.length }
-}
-
 export function executeKgTool(context: KgContext, call: KgCall, index: number): KgExecution {
   let args: ToolArgs | null = null
   try { args = parseToolArgs(call.function.name, JSON.parse(call.function.arguments)) } catch { /* return bounded failure */ }
@@ -473,13 +355,6 @@ export function executeKgTool(context: KgContext, call: KgCall, index: number): 
       s?.linkIds.forEach(id => packets.push(() => { const link = graph.linksById.get(id); if (link) identityEvidenceEdges(graph, link, 'all').forEach(e => builder.identity(e)) }))
       s?.objectKeys.forEach(key => packets.push(() => builder.object(key)))
       s?.findingIds.forEach(id => packets.push(() => { const f = findings.find(f => f.id === id); if (f) { f.involvedObjectKeys.slice(0, 20).forEach(k => builder.object(k)); builder.add('finding', f.id, f.title, f.summary) } }))
-      s?.eaRowIds.forEach(id => packets.push(() => {
-        const row = context.eaRows?.find(r => r.id === id); if (!row) return
-        const certainty = row.level === 'indeterminate' || row.undecomposed.length ? 'unknown' : row.via.some(v => v.kind === 'link' && !['resolved', 'disclosed_relation', 'different'].includes(v.level)) ? 'inferred' : 'confirmed'
-        builder.object(row.references.source); builder.object(row.references.target)
-        row.via.forEach(v => { if (v.kind === 'relation') builder.relation(v.ref); else { const link = graph.linksById.get(v.ref); if (link) identityEvidenceEdges(graph, link, 'all').filter(e => e.from === v.a && e.to === v.b || e.from === v.b && e.to === v.a).forEach(e => builder.identity(e)) } })
-        builder.add('access', row.id, '선택한 Effective Access 결과', `${objectLabel(graph, row.references.source)} → ${objectLabel(graph, row.references.target)}\n접근 질문: ${clip(row.effect_query, 1000)}\n결론: ${{ computed: '계산됨', computed_cross: 'SaaS를 넘는 접근 계산됨', indeterminate: '판정 불충분', denied: '해당 접근 질문에서 거부됨' }[row.level]}\n동일인 연결이나 미해석 구간에 따른 판정: ${stateLabel(certainty)}\n미해석 구간 ${eaUnknownSteps(row)}개. 이 행은 지정된 질문에 대한 결론이며 다른 모든 접근을 대표하지 않습니다.`, certainty)
-      }))
       packets.slice(offset, offset + limit).forEach(add => add()); truncated = offset + limit < packets.length
       result = builder.result(`명시적으로 선택한 항목 ${packets.length}개, offset ${offset}.${packets.length ? ' 선택은 조사 범위이며 보안 결론이 아닙니다.' : ' 선택된 항목이 없습니다. 화면에서 항목을 선택하거나 대상 이름을 질문해 주세요.'}`, context.focus)
       result.navigation = (s?.objectKeys ?? []).filter(k => graph.objectsByKey.has(k)).slice(0, 3).map(objectKey => ({ page: 'Graph', objectKey, label: `${objectLabel(graph, objectKey)} 보기` }))
@@ -543,8 +418,6 @@ export function executeKgTool(context: KgContext, call: KgCall, index: number): 
       const providerOf = (key: string) => graph.objectsByKey.get(key)?.canonical.provider ?? '미확인'
       result = builder.result(relationListSummary(all.length, offset, limit, countEntries(all.map(r => r.relationType)), countEntries(all.map(r => `${providerOf(r.sourceKey)}>${providerOf(r.targetKey)}`)),
         countEntries(all.filter(r => r.relationType === 'has_role_on').map(r => LEVEL_TEXT[roleLevelCode(graph, r)]))))
-    } else if (name === 'credential_blast') {
-      const response = credentialTool(context, args); result = response.result; facts = response.facts; truncated = response.truncated
     } else if (name === 'search_objects') {
       const needle = String(args.text ?? '').trim()
       const exact = graph.objectsByKey.get(String(args.text ?? ''))
@@ -612,7 +485,7 @@ export function finishKgExecution(context: KgContext, name: string, args: ToolAr
   factsIn: Omit<KgFact, 'id'>[] | undefined, truncated: boolean, plan?: AssistantPlan): KgExecution {
   let result = resultIn
   const facts = [...(factsIn ?? factsFor(context, result))]
-  if (!facts.length && args && (name === 'search_objects' || name === 'identity_links' || name === 'accounts' || name === 'relations' || name === 'access_gaps' || name === 'credential_blast' || name === 'findings' && !args.findingId)) facts.push({ kind: 'reference', ref: `lookup:${name}`, label: '조회 범위와 결과', detail: clip(result.answer, 2000) })
+  if (!facts.length && args && (name === 'search_objects' || name === 'identity_links' || name === 'accounts' || name === 'relations' || name === 'access_gaps' || name === 'findings' && !args.findingId)) facts.push({ kind: 'reference', ref: `lookup:${name}`, label: '조회 범위와 결과', detail: clip(result.answer, 2000) })
   // 상한을 넘으면 근거를 버리기 전에 조회 중심이 아닌 객체의 규칙 속성부터 뒤에서 줄인다. 관계와 연결 근거가 속성에 밀려 빠지지 않게
   let trimmed = 0
   const size = () => modelToolJson({ summary: clip(result.answer + trimNote(trimmed), 8000), facts: facts.slice(0, 60).map((f, i) => ({ ...f, id: `T${index}-E${i + 1}` })), truncated: true }).length
@@ -636,7 +509,7 @@ export function finishKgExecution(context: KgContext, name: string, args: ToolAr
     while (modelToolJson(output).length > TOOL_OUTPUT_LIMIT && output.facts.length) { output.facts.pop(); omitted++; output.summary = base + note() }
   }
   // Evidence IDs match exactly what the model received. Raw source details remain only in the existing inspectors.
-  result = { ...result, evidence: output.facts.map(f => ({ id: f.id, kind: f.kind === 'blast_hop' || f.kind === 'blast_limit' ? 'credential' : f.kind === 'schema' ? 'reference' : f.kind as AssistantEvidence['kind'], ref: f.ref, label: f.label, detail: factDetail(context.graph, f), state: f.state as AssistantEvidence['state'], data: f.data })) }
+  result = { ...result, evidence: output.facts.map(f => ({ id: f.id, kind: f.kind === 'schema' ? 'reference' : f.kind as AssistantEvidence['kind'], ref: f.ref, label: f.label, detail: factDetail(context.graph, f), state: f.state as AssistantEvidence['state'], data: f.data })) }
   if (result.focus?.sourceKey && context.graph.objectsByKey.has(result.focus.sourceKey)) result.navigation = [...(result.navigation ?? []), { page: 'Graph', objectKey: result.focus.sourceKey, label: '대상을 그래프에서 보기' }]
   if (result.focus?.findingId && context.findings.some(f => f.id === result.focus?.findingId)) result.navigation = [...(result.navigation ?? []), { page: 'Threat', findingId: result.focus.findingId, label: '탐지 상세 보기' }]
   return { output, result, plan }
@@ -665,7 +538,6 @@ export function mergeKgResults(results: AssistantResult[]): AssistantResult {
     for (const item of r.graph.identityEdges) base.graph.identityEdges.push(item)
     base.focus = { ...base.focus, ...r.focus }
     if (r.paths) { base.paths = r.paths; base.pathsTruncated = r.pathsTruncated }
-    if (r.credentials) base.credentials = r.credentials
     if (r.navigation) base.navigation = [...(base.navigation ?? []), ...r.navigation]
   }
   base.graph.objectKeys = [...new Set(base.graph.objectKeys)]; base.graph.relationKeys = [...new Set(base.graph.relationKeys)]; base.graph.linkIds = [...new Set(base.graph.linkIds)]

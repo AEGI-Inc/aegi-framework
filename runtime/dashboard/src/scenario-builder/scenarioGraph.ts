@@ -3,7 +3,7 @@ import type { AccessEngine } from '../detection/v2/engine'
 import { OBS_PREFIX } from '../detection/v2/engine'
 import type { Edge } from '../detection/v2/engine/types'
 import { NEED_LEVEL, accessRows, accountsOf, hasAccessTable, levelName, pointOf, reaches, type AccessLevel, type Need } from '../data/accessTableStore'
-import { objectLabel, objectTypeLabel } from '../blast-radius/blastLabels'
+import { objectLabel, objectTypeLabel } from '../utils/objectPhrase'
 import { providerName } from '../findings/providers'
 
 /**

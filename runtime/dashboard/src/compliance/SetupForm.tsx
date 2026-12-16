@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { GraphStoreV2 } from '../model/graph'
-import { objectLabel, objectTypeLabel } from '../blast-radius/blastLabels'
+import { objectLabel, objectTypeLabel } from '../utils/objectPhrase'
 import { providerName } from '../findings/providers'
 import type { OfficialItem } from './catalog'
 import type { ComplianceDraft } from './complianceClient'

@@ -1,6 +1,3 @@
-import { listCredentials, credentialOwner, computeBlastRadius, blastLevelRank, blastPathTo } from '../detection/v2/blastRadius'
-import { reachedCountOf } from '../blast-radius/blastLabels'
-import { publishedBlastFor } from '../blast-radius/useBlastRadii'
 import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
 import type { FindingV2 } from '../model/findingV2'
@@ -57,11 +54,10 @@ export class EvidenceBuilder {
   result(answer: string, focus?: AssistantFocus): AssistantResult { return { answer, evidence: this.evidence, graph: this.graph, focus } }
 }
 
-type ExtendedPlan = Extract<AssistantPlan, { intent: 'path_lookup' | 'access_analyze' | 'credential_risk' }>
+type ExtendedPlan = Extract<AssistantPlan, { intent: 'path_lookup' | 'access_analyze' }>
 export function runExtendedQuery(graph: GraphStoreV2, store: EvidenceStore, findings: FindingV2[], plan: ExtendedPlan,
-  selectedKey: string | undefined, options: AssistantQueryOptions, explain: (findingId: string) => AssistantResult): AssistantResult {
+  selectedKey: string | undefined, options: AssistantQueryOptions, _explain: (findingId: string) => AssistantResult): AssistantResult {
   const builder = new EvidenceBuilder(graph, store)
-  if (plan.intent === 'credential_risk') return credentialRisk(graph, store, findings, plan, selectedKey, options, builder)
   const focus = options.focus ?? {}
   const source = resolveSelector(graph, plan.entity, focus, selectedKey)
   if (!source) return builder.result('출발 객체를 찾거나 후보에서 선택해 주세요.')
@@ -146,31 +142,4 @@ export function runExtendedQuery(graph: GraphStoreV2, store: EvidenceStore, find
   if (target && !found.length) rows.push(`${objectLabel(graph, target)}\n${modes.map(m => `${labels[m]}: 미확인`).join('\n')}`)
   const answer = `${objectLabel(graph, source)}의 ${levels[minimum]} 권한 분석\n\n${rows.join('\n\n') || '현재 수집된 데이터에서 권한을 뒷받침하는 경로를 찾지 못했습니다.'}\n\n미확인은 접근 불가를 뜻하지 않습니다. 직접 권한과 파생 접근(자동화, 앱, 토큰을 거쳐 닿는 곳)은 서로 다른 결과입니다.${count > 40 ? `\n대상 ${count}개 중 40개를 표시합니다. 특정 자원을 지정해 주세요.` : ''}`
   return builder.result(answer, nextFocus)
-}
-
-/**
- * Legacy fixture route uses the same blast engine as KG tools.
- * 엔진이 게시한 피해 범위(Credentials 화면과 같은 값)를 쓰고, 없을 때(옛 스냅숏, 데모)만 브라우저에서 세어 「브라우저 추정」을 붙인다.
- * 닿는 수는 Credentials 화면과 같이 요약에 저장된 집계를 우선 사용한다.
- */
-function credentialRisk(graph: GraphStoreV2, _store: EvidenceStore, _findings: FindingV2[], plan: Extract<AssistantPlan, { intent: 'credential_risk' }>,
-  selectedKey: string | undefined, options: AssistantQueryOptions, builder: EvidenceBuilder): AssistantResult {
-  const source = plan.entity ? resolveSelector(graph, plan.entity, options.focus ?? {}, selectedKey) : undefined
-  if (plan.entity && !source) return builder.result('계정이나 자격증명을 선택해 주세요.')
-  const rows = listCredentials(graph).filter(o => (!plan.provider || o.canonical.provider === plan.provider) && (!source || source === o.fixture_key || credentialOwner(o.fixture_key, graph)?.key === source))
-    .map(o => {
-      const published = publishedBlastFor(graph, o.fixture_key)?.account
-      const radius = published ?? computeBlastRadius(o.fixture_key, 'account', { graph })
-      return { key: o.fixture_key, radius, reached: reachedCountOf(radius), estimate: published ? '' : ', 브라우저 추정' }
-    })
-    .sort((a, b) => blastLevelRank(b.radius.highest?.level) - blastLevelRank(a.radius.highest?.level) || b.reached - a.reached).slice(0, 10)
-  const chosen = rows.find(r => r.key === options.credentialKey) ?? rows[0]
-  rows.forEach(row => { builder.object(row.key); builder.add('credential', row.key, objectLabel(graph, row.key), `소유 계정 탈취: ${row.reached}개, ${row.radius.highest?.level ?? '미확인'}, ${row.radius.certainty}${row.estimate}`) })
-  const selectedRadius = chosen && options.credentialBlast?.credentialKey === chosen.key ? options.credentialBlast : chosen?.radius
-  if (selectedRadius?.highest) blastPathTo(selectedRadius, selectedRadius.highest.key).forEach(hop => {
-    builder.object(hop.from); builder.object(hop.to); hop.relationKeys.forEach(k => builder.relation(k))
-  })
-  const pathNote = selectedRadius?.nodeCount !== undefined && (selectedRadius.hopCount ?? 0) > 0 ? ' 이 요약에는 경로 상세가 포함되지 않습니다.' : ''
-  return { ...builder.result(rows.length ? `소유 계정 탈취 시나리오의 피해범위입니다. 토큰 단독 유출과 다릅니다.${pathNote}` : '현재 KG에서 해당 자격증명을 찾지 못했습니다.', source ? { sourceKey: source } : undefined),
-    credentials: rows.map(r => ({ key: r.key, label: objectLabel(graph, r.key), summary: `소유 계정 탈취: ${r.reached}개${r.estimate}` })), credentialKey: chosen?.key }
 }

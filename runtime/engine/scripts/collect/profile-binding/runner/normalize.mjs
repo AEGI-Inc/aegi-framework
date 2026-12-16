@@ -822,17 +822,11 @@ const { buildProductsStreaming, writeProducts, identityLinkPairs } = await tsImp
 memlog('verify')
 objects.clear()
 relations.clear()
-if (!options.check) fs.mkdirSync(OUT, { recursive: true })
-const { products, cut_actions_shadow } = buildProductsStreaming(files, cohortData.raw, {
-  eaOutFile: options.check ? null : path.join(OUT, 'effective_access.json'),
-})
+const { products } = buildProductsStreaming(files, cohortData.raw)
 memlog('products')
-// 동일인 링크 쌍: 약한 간선 둘 이상이라 EA 가 잇지 않은 쌍 수(C2 다시 볼 조건, 0 이 아니면 다시 본다)
+// 동일인 링크 쌍: 약한 간선 둘 이상이라 잇지 않는 쌍 수(C2 다시 볼 조건, 0 이 아니면 다시 본다)
 runnerReport.identity_link_pairs = identityLinkPairs(files)
 if (runnerReport.identity_link_pairs.status === 'error') console.warn('identity link pair count failed: ' + runnerReport.identity_link_pairs.error)
-// 조치 동사 그림자(4층): 사전의 닫은 동사를 끊는 곳에 붙여 본 수. 운영 EA 와 위협 문장은 그대로다
-runnerReport.cut_actions_shadow = cut_actions_shadow
-if (runnerReport.cut_actions_shadow.status === 'error') console.warn('cut actions shadow failed: ' + runnerReport.cut_actions_shadow.error)
 // 사건 기록(Activity): 로그 사건을 사건 사전으로 한 모양으로. 보관만 한다(files 와 products 밖이라 판정에 들지 않는다)
 const { buildActivities } = await tsImport('../../shared/activities.ts', import.meta.url)
 // 기록은 배열에 모으지 않고 activities.json 에 하나씩 흘려 쓴다(감사 로그가 많으면 기록 배열이 힙을 넘는다). check 면 쓰지 않는다

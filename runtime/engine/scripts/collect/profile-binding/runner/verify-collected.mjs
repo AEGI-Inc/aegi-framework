@@ -122,14 +122,11 @@ test('every_output_object_has_measured_source_provenance',()=>{
 try{
   const{tsImport}=await import(pathToFileURL(path.join(ENGINE_ROOT,'node_modules/tsx/dist/esm/api/index.mjs')).href)
   const{buildGraphStoreV2,buildEvidenceStore}=await tsImport(pathToFileURL(path.join(ENGINE_ROOT,'src/data/datasetStore.ts')).href,import.meta.url)
-  const{datasetEffectiveAccess}=await tsImport(pathToFileURL(path.join(ENGINE_ROOT,'scripts/accessRules/production.ts')).href,import.meta.url)
   const graph=buildGraphStoreV2(objects,relations,read('links')),evidence=buildEvidenceStore(read('observations'),read('evidence_links'))
-  // EA is recomputed by the one function the normalizer and publish use (lint and computed_at included), then compared with the stored file
-  const ea=datasetEffectiveAccess({manifest,objects,relations,links:read('links'),observations:read('observations'),evidence_links:read('evidence_links')})
   assert.equal(graph.objectsByKey.size,objects.length);assert.equal(graph.relationsByKey.size,relations.length)
-  assert.deepEqual(read('effective_access').rows,ea.rows)
-  checks.push({name:'dashboard_graph_evidence_and_effective_access_accept_the_dataset',ok:true})
-}catch(e){checks.push({name:'dashboard_graph_evidence_and_effective_access_accept_the_dataset',ok:false,error:e.message})}
+  assert(evidence)
+  checks.push({name:'dashboard_graph_and_evidence_accept_the_dataset',ok:true})
+}catch(e){checks.push({name:'dashboard_graph_and_evidence_accept_the_dataset',ok:false,error:e.message})}
 const result={run:id,status:checks.every(c=>c.ok)?'passed':'failed',checks}
 fs.writeFileSync(path.join(OUT,'collected-verification.json'),JSON.stringify(result,null,2)+'\n')
 console.log(JSON.stringify({status:result.status,checks:checks.length,failed:checks.filter(c=>!c.ok)},null,1))

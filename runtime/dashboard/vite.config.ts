@@ -12,8 +12,8 @@ const MEASURED_V2_DIR = path.join(ROOT, 'src/data/aegi_inc_measured_v2').replace
 const CI_DATASET_DIR = path.join(ROOT, 'fixtures/ci_dataset_v2')
 /** 범용 정규화가 쓰는 파일 */
 const DATASET_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links']
-/** 있으면 싣는 파일 (Effective Access 등. aegi-adapter-engine 의 정규화가 쓴다) */
-const OPTIONAL_FILES = ['effective_access', 'coverage', 'events', 'event_links', 'standard_results', 'display_text', 'derived']
+/** 있으면 싣는 파일 (aegi-adapter-engine 의 정규화가 쓴다) */
+const OPTIONAL_FILES = ['coverage', 'events', 'event_links', 'standard_results', 'display_text', 'derived']
 const VIRTUAL_V2_ID = 'virtual:aegi-measured-v2'
 const VIRTUAL_IM_ID = 'virtual:aegi-measured-im'
 const MEASURED_IM_DIR = path.join(ROOT, 'src/data/aegi_inc_measured_im').replace(/\\/g, '/')

@@ -1,6 +1,5 @@
-import type { BlastHop } from '../detection/v2/blastRadius'
 import type { ScenarioGraph } from '../scenario-builder/scenarioGraph'
-import type { LeakPath, UsePath } from './playgroundSearch'
+import type { UsePath } from './playgroundSearch'
 import { ANY, type ScenarioDef } from './scenarioDef'
 
 /**
@@ -82,8 +81,6 @@ export function useRows(sg: ScenarioGraph, p: UsePath): RowId[][] {
     return [...new Set([...out].map(x => ROW_OF[x]))]
   })
 }
-const LEAK_STEP: Partial<Record<BlastHop['kind'], Step>> = { holder: 'cred', owner_app: 'cred', acts_as: 'run_as', runs_as: 'run_as', automation_link: 'run_as', delivers_to: 'flow', delegated_write: 'effect' }
-export const leakRows = (p: LeakPath): RowId[][] => [[], ...p.hops.map(h => { const s = LEAK_STEP[h.kind]; return s ? [ROW_OF[s]] : [] })]
 
 /** 카드가 켜는 칸, 경로 순서대로. 판에 없는 조합은 뺀다 */
 export function litCells(tactics: TacticId[], stepRows: RowId[][]): string[] {

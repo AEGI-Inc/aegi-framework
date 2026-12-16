@@ -10,7 +10,7 @@ export interface EvidenceGraphSelection {
 }
 export interface AssistantEvidence {
   id: string
-  kind: 'object' | 'relation' | 'identity_link' | 'finding' | 'observation' | 'evidence_link' | 'access' | 'remediation' | 'reference' | 'credential' | 'event' | 'event_link'
+  kind: 'object' | 'relation' | 'identity_link' | 'finding' | 'observation' | 'evidence_link' | 'access' | 'remediation' | 'reference' | 'event' | 'event_link'
   ref: string
   label: string
   detail: string
@@ -35,8 +35,6 @@ export interface AssistantQueryOptions {
   focus?: AssistantFocus
   targetKey?: string
   pathIndex?: number
-  credentialKey?: string
-  credentialBlast?: import('../detection/v2/blastRadius').BlastRadius
 }
 export interface AssistantResult {
   answer: string; evidence: AssistantEvidence[]; graph: EvidenceGraphSelection
@@ -44,8 +42,6 @@ export interface AssistantResult {
   focus?: AssistantFocus
   paths?: InvestigationPath[]
   pathsTruncated?: boolean
-  credentials?: Array<{ key: string; label: string; summary: string }>
-  credentialKey?: string
   navigation?: AssistantNavigation[]
 }
 export interface AssistantCandidates { keys: string[]; truncated: boolean }

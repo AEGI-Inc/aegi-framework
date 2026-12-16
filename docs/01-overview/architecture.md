@@ -22,13 +22,13 @@ flowchart TB
   subgraph L3["3. Collection & Normalization Layer"]
     C1["Read-Only SaaS Collectors<br/>Raw Envelopes + Coverage"]
     C2["IM Profile Runner<br/>Profiles + Overlays"]
-    C3["Normalized Graph<br/>Objects, Relations, Links, EA, Lineage"]
+    C3["Normalized Graph<br/>Objects, Relations, Links, Coverage, Lineage"]
     C1 --> C2 --> C3
   end
 
   subgraph L4["4. Reasoning & Judgment Layer"]
     R1["Access Engine (7 Internal Edges)"]
-    R2["Threat Judgment V2<br/>4 Threat Types, Access Gap, Blast Radius"]
+    R2["Threat Judgment V2<br/>4 Threat Types, Access Gap, access_v2"]
     R3["Compliance Evaluator<br/>ISMS-P, PIPA, ISO 27001"]
   end
 
@@ -52,8 +52,8 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | **Knowledge** | `framework/schema/`, `connection-rules/`, `threat-mapping/`, `compliance/` | 보안 표준, 벤더 공식 문서 | 닫힌 어휘(YAML), 규격 문서, 검증 규칙 | 특정 기업, 테넌트 데이터가 없는 범용 정본 |
 | **Modeling** | `framework/schema/im-model/` | OpenAPI, GraphQL SDL, API 문서 | Information Map, IM Object Model V3.2 | 결정론적 추출. 같은 입력이면 바이트 단위로 같은 출력 |
-| **Collection & Normalization** | `runtime/engine/` | SaaS API(읽기 요청만), IM V3.2, Profile | `objects.json`, `relations.json`, `links.json`, `effective_access.json`, `coverage.json`, `lineage_events.json` | 단일 IM Profile 파이프라인, 실패 응답은 객체 미생성, 수집 누락은 `coverage`로 보존 |
-| **Reasoning & Judgment** | `runtime/engine/src/detection/` | 정규화 그래프 + `coverage` | 위협 유형 4종 목록, Access Gap, Blast Radius, 컴플라이언스 판정 | 사실(`Relation`)과 추론(`Link`, `EA`)의 저장과 질의 분리 |
+| **Collection & Normalization** | `runtime/engine/` | SaaS API(읽기 요청만), IM V3.2, Profile | `objects.json`, `relations.json`, `links.json`, `coverage.json`, `lineage_events.json` | 단일 IM Profile 파이프라인, 실패 응답은 객체 미생성, 수집 누락은 `coverage`로 보존 |
+| **Reasoning & Judgment** | `runtime/engine/src/detection/` | 정규화 그래프 + `coverage` | 위협 유형 4종 목록, Access Gap, `access_v2`, 컴플라이언스 판정 | 사실(`Relation`)과 추론(`Link`, `access_v2`)의 저장과 질의 분리 |
 | **Presentation & Investigation** | `runtime/dashboard/`, `runtime/src/` | SQLite 스냅샷, Splunk 검색 REST(선택), AI API | 웹 대시보드, 경로 탐색, 예외 관리, AI 질의 | 모든 데이터를 도입 기업 로컬이나 사내 저장소에만 유지 |
 
 ## 기업 배포 모델

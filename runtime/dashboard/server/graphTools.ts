@@ -8,12 +8,11 @@
  */
 import type { D1Like } from './exceptions'
 import { currentSnapshotId, hiddenObject, linkIdsOf, loadSubgraph, objectExists, rowsById, visibleObject, visibleRelation } from './snapshotGraph'
-import { countEntries, emptyKgResult, executeKgTool, finishKgExecution, HIDDEN_NOTE_NAMES, hiddenSearchNote, identityLinksBySaas, LEVEL_TEXT, objectTypeCounts, principalCounts, propertyNote, rankCredentials, relationListSummary, roleLevelCode, SERVER_KG_TOOLS, typeNote, type KgContext, type KgExecution, type PrecomputedBlast } from '../src/assistant/kgTools'
+import { countEntries, emptyKgResult, executeKgTool, finishKgExecution, HIDDEN_NOTE_NAMES, hiddenSearchNote, identityLinksBySaas, LEVEL_TEXT, objectTypeCounts, principalCounts, propertyNote, relationListSummary, roleLevelCode, SERVER_KG_TOOLS, typeNote, type KgContext, type KgExecution } from '../src/assistant/kgTools'
 import { parseKgCall, parseToolArgs, type KgCall, type ToolArgs } from '../src/assistant/chatProtocol'
 import { EvidenceBuilder } from '../src/assistant/extendedQuery'
 import { identityEvidenceEdges } from '../src/assistant/lookup'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../src/data/datasetStore'
-import type { BlastRadius } from '../src/detection/v2/blastRadius'
 import type { FixtureObject } from '../src/model/object'
 import type { IdentityEvidenceEdge } from '../src/assistant/types'
 import { EVENT_KG_TOOLS, eventExecution, type EventQueryResult } from '../src/assistant/eventTools'
@@ -108,7 +107,6 @@ async function runOnSnapshot(db: D1Like, snapshotId: string, req: ToolRequest, r
     case 'identity_links': return { status: 200, execution: await identityLinks(s, call, index) }
     case 'relations': return { status: 200, execution: await relations(s, args, index) }
     case 'accounts': return { status: 200, execution: await accounts(s, call, index) }
-    case 'credential_blast': return { status: 200, execution: await credentialBlast(s, call, index, args) }
   }
   return { status: 400, error: 'unsupported_tool' }
 }
@@ -322,36 +320,4 @@ async function accounts({ db, snapshotId, hide }: Scope, call: KgCall, index: nu
   const keys = (await db.prepare(`SELECT o.id FROM snap_objects o WHERE o.snapshot_id = ? AND ${visibleObject('o', hide)}
     AND EXISTS (SELECT 1 FROM json_each(o.detail, '$.canonical.interfaces') i WHERE i.value = 'Principal') ORDER BY o.ord`).bind(snapshotId).all<{ id: string }>()).results.map(r => r.id)
   return executeKgTool({ ...emptyKgContext(), graph: (await loadSubgraph(db, snapshotId, { objectKeys: keys }, hide)).graph }, call, index)
-}
-
-async function credentialBlast({ db, snapshotId, hide }: Scope, call: KgCall, index: number, args: ToolArgs): Promise<KgExecution> {
-  // 자격증명 종류(type)로 거르려고 객체 종류를 같이 읽는다
-  const rows = (await db.prepare(`SELECT b.id, b.detail, json_extract(o.detail, '$.canonical.object_type') AS type FROM snap_blast_radius b
-    LEFT JOIN snap_objects o ON o.snapshot_id = b.snapshot_id AND o.id = b.id WHERE b.snapshot_id = ? ORDER BY b.ord`).bind(snapshotId).all<{ id: string; detail: string; type: string | null }>()).results
-  const blastRadii: PrecomputedBlast = new Map(rows.map(r => {
-    const b = JSON.parse(r.detail) as { provider: string; token: BlastRadius; account: BlastRadius }
-    return [r.id, { provider: b.provider, ...(r.type ? { type: r.type } : {}), token: b.token, account: b.account }]
-  }))
-  const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 10)
-  const ranked = rankCredentials({ ...emptyKgContext(), blastRadii }, args)
-  const shown = ranked.slice(offset, offset + limit)
-  // 조회 전체 집계(종류별, 소유 계정별)는 자격증명과 소유 계정 객체가 있어야 해서 페이지 밖 것도 읽는다
-  const objectKeys = new Set<string>([String(args.key ?? ''), String(args.targetKey ?? ''), ...ranked.flatMap(row => [row.key, ...row.radii.flatMap(r => r.ownerKey ? [r.ownerKey] : [])])])
-  const relationKeys = new Set<string>()
-  const linkIds = new Set<string>()
-  for (const row of shown) {
-    objectKeys.add(row.key)
-    for (const r of row.radii) {
-      if (r.ownerKey) objectKeys.add(r.ownerKey)
-      for (const n of r.nodes) objectKeys.add(n.key)
-      for (const hop of r.hops) {
-        objectKeys.add(hop.from); objectKeys.add(hop.to)
-        if (hop.throughKey) objectKeys.add(hop.throughKey)
-        hop.relationKeys.forEach(k => relationKeys.add(k))
-        if (hop.linkId) linkIds.add(hop.linkId)
-      }
-    }
-  }
-  const sub = await loadSubgraph(db, snapshotId, { objectKeys, relationKeys, linkIds }, hide)
-  return executeKgTool({ graph: sub.graph, evidence: sub.evidence, findings: [], blastRadii }, call, index)
 }

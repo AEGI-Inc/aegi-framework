@@ -14,7 +14,7 @@
  */
 import crypto from 'crypto'
 import { buildGraphStoreV2 } from '../data/datasetStore'
-import { identityVias } from '../detection/v2/effectiveAccess/common'
+import { identityVias } from '../detection/v2/linkPairs'
 import { levelGrade, type IdentityGrade } from '../detection/v2/identity'
 import type { IdentityLink } from '../model/link'
 import type { FixtureObject } from '../model/object'

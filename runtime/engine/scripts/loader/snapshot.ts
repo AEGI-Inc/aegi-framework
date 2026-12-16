@@ -170,14 +170,6 @@ function* objectSourceRows(objects: any[]): Generator<unknown[]> {
   }
 }
 
-/** snap_effective_access 행. computeSnapshot 은 행을 들고 있지 않아 파일을 다시 흘려 읽는다(같은 파일, 같은 JSON 이라 행이 같다) */
-function* effectiveAccessRowsOf(c: ComputedSnapshot): Generator<unknown[]> {
-  let ord = 0
-  for (const r of (c.effectiveAccessRows ? c.effectiveAccessRows() : c.files.effective_access?.rows ?? []) as Iterable<any>) {
-    yield [r.id, ord++, r.references.source, r.references.target, str(r.level), JSON.stringify(r.via ?? []), JSON.stringify(r)]
-  }
-}
-
 /** 표 하나의 열과 행. 행은 부를 때마다 하나씩 만든다(표 전체를 배열로 들고 있지 않는다) */
 export interface SnapshotTableStream {
   columns: string[]
@@ -242,15 +234,11 @@ export function snapshotTable(c: ComputedSnapshot, table: SnapshotTable): Snapsh
       // 옛 정답지 표. 표와 마이그레이션은 두고 행은 싣지 않는다
       return { columns: ['id', 'ord', 'rule_id', 'detail'], rows: () => [] }
     case 'snap_effective_access':
-      return {
-        columns: ['id', 'ord', 'subject_key', 'target_key', 'level', 'paths_json', 'detail'],
-        rows: () => effectiveAccessRowsOf(c),
-      }
+      // 은퇴한 EA 표. 옛 스냅샷 정리(deleteSnapshotRows)만 남기고 새 적재는 비운다
+      return { columns: ['id', 'ord', 'subject_key', 'target_key', 'level', 'paths_json', 'detail'], rows: () => [] }
     case 'snap_blast_radius':
-      return {
-        columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'],
-        rows: () => each(c.blast, (b, i) => [b.key, i, b.provider, str(b.token.highest?.level), str(b.account.highest?.level), JSON.stringify(b)]),
-      }
+      // 은퇴한 자격증명 피해 범위 표. 옛 스냅샷 정리만 남기고 새 적재는 비운다
+      return { columns: ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'], rows: () => [] }
     case 'snap_aggregates':
       return {
         columns: ['id', 'ord', 'kind', 'detail'],
@@ -269,11 +257,7 @@ function documentRows(c: ComputedSnapshot): unknown[][] {
 
   const items: Array<{ id: string; ord: number; detail: string }> = []
   DOCUMENT_FILES.filter(name => f[name] !== undefined).forEach((name, i) => {
-    let val = f[name]
-    if (name === 'effective_access' && val && typeof val === 'object' && Array.isArray((val as any).rows)) {
-      val = { ...val, rows: { $rows_table: 'snap_effective_access' } }
-    }
-    items.push({ id: name, ord: i, detail: JSON.stringify(val) })
+    items.push({ id: name, ord: i, detail: JSON.stringify(f[name]) })
   })
   items.push({ id: '_files', ord: DOCUMENT_FILES.length, detail: JSON.stringify(Object.keys(f)) })
   if (c.displayText) {
@@ -773,14 +757,7 @@ export async function bundleFromSnapshot(exec: SqlExecutor, id: string, publishe
       bundle[name] = items
     } else {
       const text = unpackDoc(name)
-      let val = text !== undefined ? JSON.parse(text) : undefined
-      if (name === 'effective_access' && val && typeof val === 'object' && !Array.isArray(val)) {
-        if (val.rows && typeof val.rows === 'object' && !Array.isArray(val.rows) && (val.rows as any).$rows_table === 'snap_effective_access') {
-          const eaRows = (await exec.query<{ detail: string }>('SELECT detail FROM snap_effective_access WHERE snapshot_id = ? ORDER BY ord', [id])).map(r => JSON.parse(r.detail))
-          val = { ...val, rows: eaRows }
-        }
-      }
-      bundle[name] = val
+      bundle[name] = text !== undefined ? JSON.parse(text) : undefined
     }
   }
   return bundle

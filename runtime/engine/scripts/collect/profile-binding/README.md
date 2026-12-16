@@ -60,7 +60,7 @@ node scripts/collect/profile-binding/runner/verify-output.mjs --dataset src/data
 
 ## 실행기 (runner/)
 
-**binding이 채워진 Profile로 수집 원본에서 객체와 관계를 직접 만든다.** 손코드 정규화기(engine normalize-v2)를 쓰지 않는다. 출력은 Loader 데이터셋 형식이며 기본 그래프 외에 effective_access, coverage, lineage_events를 함께 만든다.
+**binding이 채워진 Profile로 수집 원본에서 객체와 관계를 직접 만든다.** 손코드 정규화기(engine normalize-v2)를 쓰지 않는다. 출력은 Loader 데이터셋 형식이며 기본 그래프 외에 `coverage`, `lineage_events`를 함께 만든다. 실질 접근 권한(Effective Access)은 구형 사전 전개 파일(`effective_access.json`) 대신 Loader 게시 시 위협 판정 V2의 `access_v2` 구조로 계산한다.
 
 ```bash
 npm run normalize -- --raw collected --run <수집-run-ID> --out src/data/aegi_inc_measured_profiles
@@ -73,6 +73,6 @@ node scripts/collect/profile-binding/runner/verify-output.mjs --dataset src/data
 - **참조:** 같은 provider의 대상 Profile(단일 primary)로 키를 만들어 있으면 연결하고, 없거나 여러 개면 `native` 값과 사유(`unresolved`, `ambiguous`)를 남긴다. 보정 `emit.merge_into`로 합친 타입을 가리키는 참조는 대표 타입 객체에서 찾는다.
 - **검토된 추출 규칙:** 변환기는 기존 카탈로그의 객체·관계·보충 규칙을 새 Profile의 `runtime_rules`로 보존한다. 규칙마다 identity·vars·where·require·sources를 따로 쓰므로 Drive 파일/드라이브 권한처럼 한 타입에 여러 API가 있는 경우에도 식별자가 섞이지 않는다. `group_by`, `create`, on-demand 객체, 참조 키, 보충 필드, 색인과 실행 순서를 지원한다. 원본을 읽는 실행 시에는 새 Profile과 복사된 설정을 사용하며 기존 SaaS 정규화 함수를 호출하지 않는다.
 - **관계:** 일반 Profile의 `relation_plans`와 검토된 `runtime_rules`의 관계 선언을 실행한다. 식은 공통 `expr.ts`를 사용한다. parent 참조를 보존하는 것만으로 새 관계를 만들지는 않는다. V3.2에 포함된 R1-D01에 따라 Drive owner 권한은 기존 소유 관계의 `via_assignment` 근거로 남긴다.
-- **Link·관측·증거:** 객체 생성 후 기존 공통 ontology·증거 처리기를 재사용한다. Profile 타입명과 키를 공통 처리기에 대응시킨 뒤 출력 키로 돌려놓는다. 대시보드 그래프·증거 로더와 Effective Access 계산으로 소비 가능 여부를 검사한다.
+- **Link·관측·증거:** 객체 생성 후 기존 공통 ontology·증거 처리기를 재사용한다. Profile 타입명과 키를 공통 처리기에 대응시킨 뒤 출력 키로 돌려놓는다. 대시보드 그래프·증거 로더와 위협 판정(`access_v2`)으로 소비 가능 여부를 검사한다.
 - **객체를 만들지 않는 Profile:** 보정에 `emit: reference_only`를 두면 레코드를 읽고 식별자까지 확인하지만 객체는 만들지 않는다(실행 보고서 `per_profile[].reference_only`에 센다). 이름이 API 경로 조각(`parent:user/{}` 등)이거나 속성이 하나도 남지 않는 타입에 쓴다. 이유는 같은 보정의 `emit_basis`에 적는다.
-- **검증:** `verify-output.mjs`는 형식·타입이 맞는 참조·Link/증거 끝점·개인 토큰 패턴과 모델 버전을 검사한다. 이름에 `parent:`와 `{}`가 함께 있는 타입(`no_api_path_object_types`), 스텁을 뺀 객체가 모두 속성이 빈 타입(`no_property_less_types`)도 실패로 본다. `verify-collected.mjs`는 선택한 raw run에서 권한 쌍·협업자·묶음·누락 대상을 독립적으로 대조하고 그래프·증거 로더와 Effective Access 계산도 확인한다.
+- **검증:** `verify-output.mjs`는 형식·타입이 맞는 참조·Link/증거 끝점·개인 토큰 패턴과 모델 버전을 검사한다. 이름에 `parent:`와 `{}`가 함께 있는 타입(`no_api_path_object_types`), 스텁을 뺀 객체가 모두 속성이 빈 타입(`no_property_less_types`)도 실패로 본다. `verify-collected.mjs`는 선택한 raw run에서 권한 쌍·협업자·묶음·누락 대상을 독립적으로 대조하고 그래프·증거 로더와 위협 판정 입력 호환도 확인한다.

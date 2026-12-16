@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GraphStoreV2 } from '../model/graph'
-import { objectLabel } from '../blast-radius/blastLabels'
+import { objectLabel } from '../utils/objectPhrase'
 import { utcTitle } from '../utils/time'
 import { checkTime, connectionLabel, labelOf, rememberFocus, statusBadge } from './adminCheckParts'
 import { isPublicDemo } from '../publicDemo'

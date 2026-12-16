@@ -303,8 +303,8 @@ g2 실측(2026-10-02 판)을 옛 모양 그대로 한 번, 대시보드 투영 �
 
 | 결정 | 명세 | 왜 |
 | --- | --- | --- |
-| 받는 곳이 정해진 통로는 주인 앱으로 동작하지 않는다 | `relation_semantics.yaml` `owned_by.delivery_endpoint`: 출발이 Endpoint 이고 `receives_into` 가 있으면 `owned_by` 의 A 를 만들지 않는다 | 수신 웹훅 주소를 쥐면 그 채널에 글을 올릴 뿐 앱의 bot token 권한은 못 쓴다. 그 힘은 `receives_into` 가 따로 준다. 대시보드 `blastRadius.ts` 도 수신 웹훅을 「아무것도 못 함」으로 본다 |
-| 역할 객체에 이름이 없으면 scope 로 세기를 정한다 | `capabilities.yaml` `role_scopes_from`(properties.scopes), `scope_rank`(Slack: `admin…` 5, `chat:write(.public)` 3, 채널 `history`, `read` 1, 나머지 0) | 세기를 모르면 엔진이 「관리 작업일 수도」로 계산한다. 규칙은 대시보드 `blastRadius.ts` tokenCapability() 의 Slack 갈래를 그대로 옮겼다 |
+| 받는 곳이 정해진 통로는 주인 앱으로 동작하지 않는다 | `relation_semantics.yaml` `owned_by.delivery_endpoint`: 출발이 Endpoint 이고 `receives_into` 가 있으면 `owned_by` 의 A 를 만들지 않는다 | 수신 웹훅 주소를 쥐면 그 채널에 글을 올릴 뿐 앱의 bot token 권한은 못 쓴다. 그 힘은 `receives_into` 가 따로 준다. 구형 대시보드 blastRadius(제거됨)도 수신 웹훅을 「아무것도 못 함」으로 본다 |
+| 역할 객체에 이름이 없으면 scope 로 세기를 정한다 | `capabilities.yaml` `role_scopes_from`(properties.scopes), `scope_rank`(Slack: `admin…` 5, `chat:write(.public)` 3, 채널 `history`, `read` 1, 나머지 0) | 세기를 모르면 엔진이 「관리 작업일 수도」로 계산한다. 규칙은 구형 대시보드 blastRadius tokenCapability() 의 Slack 갈래를 그대로 옮겼다 |
 
 같은 실측에서 명세대로 다시 계산하면 수신 웹훅의 대행 선이 0 이 되고 Apps Script 는 엔터프라이즈에 닿지 않는다. 앱 다섯의 역할 세기는 DevBot, MFA Reset 3, SLACK-API-TESTER 1, 나머지 둘 0 이다. S5 가 scope 시험 예 6개를, S8 이 새 갈래가 실측에서 걸리는 수(수신 웹훅 3)를 센다.
 

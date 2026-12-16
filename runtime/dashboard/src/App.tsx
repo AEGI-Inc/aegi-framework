@@ -13,7 +13,7 @@ import ThreatIndex, { chooseThreatList, focusThreatGroupOf } from './findings/Th
 import AccessGapsPage from './findings/AccessGapsPage'
 import ExceptionDialog from './exceptions/ExceptionDialog'
 import type { ProviderId } from './providerOverviewData'
-import { House, Waypoints, ShieldAlert, Plug, BookOpen, KeyRound, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap, Route } from 'lucide-react'
+import { House, Waypoints, ShieldAlert, Plug, BookOpen, LogOut, Search as SearchIcon, NotebookPen, ShieldCheck, Zap, Route } from 'lucide-react'
 import LiveCollectionModal from './credentials/LiveCollectionModal'
 import AiLogo from './assistant/AiLogo'
 import AiLauncher, { focusAiLauncher } from './assistant/AiLauncher'
@@ -32,12 +32,10 @@ import { useObjectSensitivity, useThreatRisk } from './risk/useRiskStores'
 import { findingSensitivityKinds, sensitivityTargets } from './risk/sensitivityTargets'
 import { riskRank } from './model/threatRisk'
 import NotFound from './ui/NotFound'
-import { blastRadii, seedBlastRadii } from './blast-radius/useBlastRadii'
 import HomeDashboard from './home/HomeDashboard'
 import { activeDataset, measuredImAvailable, measuredV2Source, switchDataset, logoutMeasured, type DatasetKind } from './data/datasetBootstrap'
 import {
   PAGE_HASH,
-  credentialDetailHash,
   getInitialGraphTarget,
   getInitialFindingId,
   getInitialPage,
@@ -73,7 +71,6 @@ import SaasConnect from './credentials/SaasConnect'
 import DemoSettingsCards from './credentials/DemoSettingsCards'
 import { adapterCardState, vercelDeploymentSummary } from './credentials/adapterCardState'
 import { PageErrorBoundary } from './PageErrorBoundary'
-import { eaRowsForAssistant } from './data/effectiveAccessStore'
 
 /* 화면 단위 코드 분할. 15KB 넘는 화면만 나눈다(작은 모듈은 요청 왕복이 더 비싸다).
    그래프와 App 은 빌드 때 index.html 에 modulepreload 로 걸어 데이터와 함께 받는다(vite.config.ts appPreloadPlugin).
@@ -81,7 +78,6 @@ import { eaRowsForAssistant } from './data/effectiveAccessStore'
 const PAGE_LOADERS = {
   graph: () => import('./UnifiedFullGraph'),
   finding: () => import('./FindingDetail'),
-  credentialRisk: () => import('./blast-radius/CredentialRiskPage'),
   manual: () => import('./manual/ManualPage'),
   exceptions: () => import('./exceptions/ExceptionsPage'),
   credentials: () => import('./credentials/CredentialsPage'),
@@ -96,7 +92,6 @@ const PAGE_LOADERS = {
 }
 const UnifiedFullGraph = lazy(PAGE_LOADERS.graph)
 const FindingDetail = lazy(PAGE_LOADERS.finding)
-const CredentialRiskPage = lazy(PAGE_LOADERS.credentialRisk)
 const ConfigFindingDetail = lazy(PAGE_LOADERS.configDetail)
 const ScenarioBuilderPage = lazy(PAGE_LOADERS.scenarios)
 const PlaygroundPage = lazy(PAGE_LOADERS.playground)
@@ -153,8 +148,6 @@ const derived = aegiData.derived
 const detectedFindings = derived?.findings ?? []
 /** D1 스냅샷 번호. 서버 도구(AI 그래프, 이벤트 조회)와 컴플라이언스 검사가 쓴다. 로컬 데이터셋의 derived.json 은 D1 에 없어 넘기지 않는다 */
 const snapshotId = measuredV2Source === 'remote' ? derived?.snapshotId : undefined
-/** 자격증명 피해 범위도 엔진 결과를 쓴다. 같은 그래프로 다시 묻는 화면(Graph 상세 패널)도 계산하지 않게 미리 넣어 둔다 */
-if (derived) seedBlastRadii(aegiData.graph, derived.blast)
 /** 위협의 SaaS 는 탐지 경로 그림의 SaaS 와 같게 맞춘다 */
 const evaluatedFindings = withPathProviders(detectedFindings, aegiData.graph, aegiData.evidenceStore)
 /* 위협 판정 V2 위협이 닿는 조직 외부 목적지. 예외 처리 창의 「목적지 전체」가 위협마다 꺼내 쓰므로 한 번만 모은다 */
@@ -334,10 +327,6 @@ export default function App() {
     let selected = selection
     if (!selected && submit && question) selected = emptySelection()
     if (!selected && page === 'Threat' && threatDetailOpen) selected = { ...emptySelection(), findingIds: [selectedFindingId] }
-    if (!selected && page === 'Credentials') {
-      const credentialKey = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('cred')
-      if (credentialKey && aegiData.graph.objectsByKey.get(credentialKey)?.canonical.interfaces.includes('Credential')) selected = { ...emptySelection(), objectKeys: [credentialKey] }
-    }
     if (!selected && page === 'Gaps') {
       // Access Gaps 상세 주소의 gap 은 위협 번호다
       const gapId = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('gap')
@@ -511,7 +500,7 @@ export default function App() {
     /* Access Gaps 와 Config Findings 는 없앤 화면이다. 위협 목록으로 보낸다(공개 데모는 Access Gaps 를 연다) */
     if ((next === 'Gaps' && hidesAccessGaps()) || next === 'ConfigFindings' || next === 'Remediation') target = 'Threat'
     else if (isDemoMode()) {
-      if (next === 'Home' || next === 'Explorer' || next === 'Credentials' || next === 'Manual' || (next === 'Adapters' && hidesAdapters())) target = 'Graph'
+      if (next === 'Home' || next === 'Explorer' || next === 'Manual' || (next === 'Adapters' && hidesAdapters())) target = 'Graph'
     }
     if (window.location.hash !== PAGE_HASH[target]) window.location.hash = PAGE_HASH[target]
     setPage(target)
@@ -772,12 +761,6 @@ export default function App() {
             <span className="nav-icon"><ShieldCheck size={18} strokeWidth={1.75} /></span>
             <span className="nav-label">Compliance</span>
           </button>
-          {!isDemoMode() && (
-            <button onClick={() => goPage('Credentials')} className={page === 'Credentials' ? 'active' : ''} title="Credentials" aria-label="Credentials">
-              <span className="nav-icon"><KeyRound size={18} strokeWidth={1.75} /></span>
-              <span className="nav-label">Credentials</span>
-            </button>
-          )}
           {!hidesAdapters() && (
             <button onClick={() => goPage('Adapters')} className={page === 'Adapters' ? 'active' : ''} title="Adapters" aria-label="Adapters">
               <span className="nav-icon"><Plug size={18} strokeWidth={1.75} /></span>
@@ -848,10 +831,6 @@ export default function App() {
             findings={visibleFindings}
             exceptedFindingCount={exceptionResult.summary.exceptedFindings}
             platformDefaultsHidden={aegiData.platformDefaultsHidden}
-            onOpenBlastRadius={credentialKey => {
-              window.location.hash = credentialDetailHash(credentialKey)
-              setPage('Credentials')
-            }}
             initialFocusObjectKey={freshGraphEntry ? graphEntry.objectKey : undefined}
             initialSelectedFindingIds={freshGraphEntry ? graphEntry.findingIds : undefined}
             initialProviderFilter={freshGraphEntry ? graphEntry.provider : undefined}
@@ -1004,14 +983,6 @@ export default function App() {
           <EventBoardPage dataset={activeDataset} backend={EXCEPTION_BACKEND} graph={aegiData.graph} findings={visibleFindings} evidenceStore={aegiData.evidenceStore} snapshotId={snapshotId} onOpenObject={objectKey => openGraph({ objectKey })} onShowEventGraph={(eventEvidence, objectKey) => openGraph({ eventEvidence, objectKey, level: 'object' })} />
         )}
 
-        {page === 'Credentials' && (
-          <CredentialRiskPage
-            credentials={blastRadii(aegiData.graph, aegiData.effectiveAccess?.rows)}
-            graph={aegiData.graph}
-            onSelectObject={(objectKey, path) => openGraph({ objectKey, path })}
-          />
-        )}
-
         {page === 'Threat' && !findingMissing && threatDetailOpen && currentFinding && currentView && (
           <FindingDetail
             key={currentFinding.id}
@@ -1027,7 +998,6 @@ export default function App() {
             evidenceStore={aegiData.evidenceStore}
             onOpenEvents={goRelatedEvents}
             onOpenEventBoard={keys => goEventBoard(keys, currentFinding.id)}
-            effectiveAccess={aegiData.effectiveAccess}
             backLabel={threatEntry === 'graph' ? 'Cross-SaaS Graph' : 'Threat'}
             onBack={() => {
               /* 그 화면에서 바로 왔으면 브라우저 뒤로 가기로 돌아가 기록을 쌓지 않는다 */
@@ -1102,7 +1072,7 @@ export default function App() {
               <Suspense fallback={null}>
                 <AiRemediation
                   finding={currentFinding}
-                  context={{ evidence: aegiData.evidenceStore, graph: aegiData.graph, eaRows: eaRowsForAssistant(), hiddenDefaults: aegiData.hiddenDefaults,
+                  context={{ evidence: aegiData.evidenceStore, graph: aegiData.graph, hiddenDefaults: aegiData.hiddenDefaults,
                     findings: visibleFindings.some(f => f.id === currentFinding.id) ? visibleFindings : [...visibleFindings, currentFinding],
                     collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
                     investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
@@ -1131,7 +1101,7 @@ export default function App() {
         {page === 'Orbs' && <OrbsDemoPage />}
 
         {page === 'Playground' && (
-          <PlaygroundPage graph={aegiData.graph} findings={visibleFindings} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} credentials={blastRadii(aegiData.graph, aegiData.effectiveAccess?.rows)} handling={handlingApi.byFingerprint} onSelectObject={objectKey => openGraph({ objectKey })} />
+          <PlaygroundPage graph={aegiData.graph} findings={visibleFindings} evidence={aegiData.evidenceStore} coverage={aegiData.coverage} handling={handlingApi.byFingerprint} onSelectObject={objectKey => openGraph({ objectKey })} />
         )}
 
         {page === 'Explorer' && (
@@ -1149,7 +1119,7 @@ export default function App() {
       <div className="assistant-global-mount" hidden={!assistantOpen || page === 'EventBoard'}>
         {assistantMounted && page !== 'EventBoard' && <Suspense fallback={null}>
         <AssistantPanel graph={aegiData.graph} findings={visibleFindings} isOpen={assistantOpen} snapshotId={snapshotId} onClose={() => { setAssistantOpen(false); focusAiLauncher() }} onOpenThreat={findingId => goThreatFinding(findingId)}
-          context={{ evidenceStore: aegiData.evidenceStore, effectiveAccess: eaRowsForAssistant, hiddenDefaults: aegiData.hiddenDefaults,
+          context={{ evidenceStore: aegiData.evidenceStore, hiddenDefaults: aegiData.hiddenDefaults,
             collection: { source: EXCEPTION_BACKEND === 'remote' ? 'snapshot' : 'local', snapshotId, createdAt: aegiData.manifest.created_at, providers: aegiData.manifest.providers, coverage: aegiData.coverage },
             investigation: { dataset: activeDataset, backend: EXCEPTION_BACKEND, findings: evaluatedFindings, handling: handlingApi.items, remediation: progressApi.items, exceptions: exceptionsApi.exceptions, risk: riskApi.items, sensitivity: sensitivityApi.items, localSections: RISK_BACKEND === EXCEPTION_BACKEND ? undefined : ['risk', 'sensitivity'] },
             exceptionCounts: { exceptedFindings: exceptionResult.summary.exceptedFindings, review: exceptionResult.summary.review },

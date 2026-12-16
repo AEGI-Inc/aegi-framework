@@ -8,13 +8,11 @@ import { test } from 'node:test'
 import { fakeD1, loadSnapshot, SNAPSHOT_ID, type Dataset } from '../dashboard/server/testSnapshot.ts'
 import { AUTH_KEY, handleMeasured, issueSession, SESSION_COOKIE, type MeasuredEnv } from '../dashboard/server/measured.ts'
 import { createDatasetSession } from '../dashboard/src/data/datasetSession.ts'
-import { clearDetailCache, fetchObjectDetail, isSummaryBlast } from '../dashboard/src/data/detail.ts'
+import { clearDetailCache, fetchObjectDetail } from '../dashboard/src/data/detail.ts'
 import { PART_SPEC } from '../dashboard/server/snapshotView.ts'
 import { bundleFromD1Snapshot, clearSnapshotBundleCache } from '../dashboard/server/snapshotBundle.ts'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../dashboard/src/data/datasetStore.ts'
 import { withoutUnusedPlatformDefaults } from '../dashboard/src/model/platformDefaults.ts'
-import { blastRadii, seedBlastRadii } from '../dashboard/src/blast-radius/useBlastRadii.ts'
-import { listCredentials } from '../dashboard/src/detection/v2/blastRadius.ts'
 import { pickFindings } from '../dashboard/src/findings/threatV2.ts'
 import { collectionState, summarizePartialCalls } from '../dashboard/src/model/collectionFreshness.ts'
 import { projectSemanticGraph } from '../dashboard/src/semantic-graph/projectGraph.ts'
@@ -324,7 +322,6 @@ test('3. snapshot_changed: 받는 중 current 가 바뀌면 409 를 내고, 브�
           observations: { count: 0, page_size: 10, max_limit: 10 },
           evidence_links: { count: 0, page_size: 10, max_limit: 10 },
           findings: { count: 0, page_size: 10, max_limit: 10 },
-          blast_summary: { count: 0, page_size: 10, max_limit: 10 },
         },
         small: {
           manifest: { created_at: '2026-12-06T12:00:00Z', providers: ['okta'], name: snap },
@@ -355,10 +352,10 @@ test('3. snapshot_changed: 받는 중 current 가 바뀌면 409 를 내고, 브�
   assert.ok(progressEvents.length > 0)
 })
 
-test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStoreV2 의 집계 함수 5개 이상과 derived 요약이 같다', async () => {
+test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStoreV2 의 집계 함수와 derived 요약이 같다', async () => {
   const { d1, db } = fakeD1()
   const ds = makeLargeSyntheticDataset(30, 20)
-  const { blast: fullBlast } = loadSnapshot(db, ds)
+  loadSnapshot(db, ds)
   const env = makeEnv(d1)
 
   const mRes = await handleMeasured(await authedReq('/api/measured/view/manifest'), env, { now: NOW })
@@ -374,26 +371,23 @@ test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStor
     return body.items
   }
 
-  const [skObjs, skRels, skLinks, skObs, skEvLinks, skBlast] = await Promise.all([
+  const [skObjs, skRels, skLinks, skObs, skEvLinks] = await Promise.all([
     fetchAll<FixtureObject>('objects'),
     fetchAll<FixtureRelation>('relations'),
     fetchAll<Dataset['links'][number]>('links'),
     fetchAll<Dataset['observations'][number]>('observations'),
     fetchAll<Dataset['evidenceLinks'][number]>('evidence_links'),
-    fetchAll<typeof fullBlast[number]>('blast_summary'),
   ])
 
   // (가) 전체 데이터 그래프
   const shownFull = withoutUnusedPlatformDefaults(ds.objects, ds.relations, ds.links)
   const graphFull = buildGraphStoreV2(shownFull.objects, shownFull.relations, shownFull.links)
   const evFull = buildEvidenceStore(ds.observations, ds.evidenceLinks)
-  seedBlastRadii(graphFull, fullBlast)
 
   // (나) 뼈대 데이터 그래프
   const shownSk = withoutUnusedPlatformDefaults(skObjs, skRels, skLinks)
   const graphSk = buildGraphStoreV2(shownSk.objects, shownSk.relations, shownSk.links)
   const evSk = buildEvidenceStore(skObs, skEvLinks)
-  seedBlastRadii(graphSk, skBlast)
 
   // 1) 기본 객체 제외 수
   assert.equal(shownSk.hidden, shownFull.hidden)
@@ -402,18 +396,7 @@ test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStor
   assert.equal(graphSk.relationsByKey.size, graphFull.relationsByKey.size)
   assert.equal(graphSk.objectsByProvider.get('okta')?.length, graphFull.objectsByProvider.get('okta')?.length)
   assert.equal(graphSk.relationsByType.get('member_of')?.length, graphFull.relationsByType.get('member_of')?.length)
-  // 3) 자격증명 목록 및 blastRadii 요약
-  assert.equal(listCredentials(graphSk).length, listCredentials(graphFull).length)
-  const brFull = blastRadii(graphFull)
-  const brSk = blastRadii(graphSk)
-  assert.equal(brSk.length, brFull.length)
-  assert.deepEqual(brSk[0].token.highest, brFull[0].token.highest)
-  assert.deepEqual(brSk[0].account.providers, brFull[0].account.providers)
-  const riskPlan = { intent: 'credential_risk' } as const
-  const fullRisk = runAssistantQuery(graphFull, evFull, [], riskPlan)
-  const summaryRisk = runAssistantQuery(graphSk, evSk, [], riskPlan)
-  assert.deepEqual(summaryRisk.credentials, fullRisk.credentials)
-  // 4) 위협 pickFindings
+  // 3) 위협 pickFindings
   assert.deepEqual(pickFindings([], graphSk, evSk), pickFindings([], graphFull, evFull))
   // 5) 홈 Cross-SaaS 생태계 투영(projectSemanticGraph) — rawObject 를 뺀 노드·선·계층 구조가 같다
   const pgSk = projectSemanticGraph(graphSk, [])
@@ -428,10 +411,10 @@ test('4. 같은 결과: 전체 데이터와 뼈대 데이터로 만든 GraphStor
   assert.equal(manifest.small.latest_collected_by_provider?.okta, '2026-12-06T11:00:00Z')
 })
 
-test('5. object/blast 상세: 키로 받은 객체가 원본과 같고, 50개 상한·없는 키 빈 결과를 지킨다', async () => {
+test('5. object 상세: 키로 받은 객체가 원본과 같고, 50개 상한·없는 키 빈 결과를 지킨다', async () => {
   const { d1, db } = fakeD1()
   const ds = makeLargeSyntheticDataset(60, 10)
-  const { blast } = loadSnapshot(db, ds)
+  loadSnapshot(db, ds)
   const env = makeEnv(d1)
 
   const res1 = await handleMeasured(
@@ -459,19 +442,8 @@ test('5. object/blast 상세: 키로 받은 객체가 원본과 같고, 50개 �
   const bodyEmpty = await resEmpty.json() as { objects: FixtureObject[]; observations: unknown[]; evidence_links: unknown[] }
   assert.deepEqual(bodyEmpty, { snapshot_id: SNAPSHOT_ID, objects: [], observations: [], evidence_links: [] })
 
-  // blast 상세
-  const blastRes = await handleMeasured(
-    await authedReq('/api/measured/view/blast?key=im:okta:ApiToken:tok-1'),
-    env,
-    { now: NOW },
-  )
-  assert.equal(blastRes.status, 200)
-  const blastBody = await blastRes.json() as { blast: typeof blast[number] | null }
-  assert.deepEqual(blastBody.blast, blast[0])
-  for (const route of ['object', 'blast']) {
-    const stale = await handleMeasured(await authedReq(`/api/measured/view/${route}?snapshot=previous&key=im:okta:ApiToken:tok-1`), env, { now: NOW })
-    assert.equal(stale.status, 409)
-  }
+  const stale = await handleMeasured(await authedReq('/api/measured/view/object?snapshot=previous&key=im:okta:ApiToken:tok-1'), env, { now: NOW })
+  assert.equal(stale.status, 409)
 })
 
 test('6. dataset-v2: 크기 기준을 넘으면 413, 넘지 않으면 200 번들을 돌려준다', async () => {
@@ -563,14 +535,6 @@ test('8. 리뷰 보완: 비기본 identifier 보존, string evidence_links 매�
   const tokDetail = detailMap.get('im:okta:ApiToken:tok-1')
   assert.ok(tokDetail)
   assert.equal(tokDetail.evidenceLinks.length, 1)
-
-  // (d) isSummaryBlast 는 nodeCount === 0 인 요약에서도 상세(notes)를 받을 수 있게 true
-  assert.equal(isSummaryBlast({
-    key: 'k1',
-    provider: 'okta',
-    token: { credentialKey: 'k1', mode: 'token', providers: [], crossProvider: false, tenantAdmins: [], certainty: 'confirmed', incomplete: true, nodes: [], hops: [], notes: [], nodeCount: 0, hopCount: 0, reachedCount: 0 },
-    account: { credentialKey: 'k1', mode: 'account', providers: [], crossProvider: false, tenantAdmins: [], certainty: 'confirmed', incomplete: false, nodes: [], hops: [], notes: [], nodeCount: 0, hopCount: 0, reachedCount: 0 },
-  }), true)
 
   // (e) fanout_limit:200 · integration_logs:max_pages:100 분류 및 무관한 partial(feature_not_enabled) 제외
   const map2 = new Map([

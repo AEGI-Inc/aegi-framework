@@ -2,11 +2,10 @@
  * D1 Graph Store API — 저장소 2(Cloudflare D1)의 보안 지식 그래프 데이터를 대시보드에 제공합니다.
  * 실측 데이터라 server/measured.ts 가 실측 로그인 세션을 확인한 뒤에만 부른다.
  *
- *   GET /api/measured/graph/bundle             → { objects, relations, findings, effectiveAccess } (화면 초기 로딩용)
+ *   GET /api/measured/graph/bundle             → { objects, relations, findings } (화면 초기 로딩용)
  *   GET /api/measured/graph/objects            → { items: FixtureObject[] } (provider, iface 쿼리 필터 지원)
  *   GET /api/measured/graph/objects/:id/expand → { center: FixtureObject, neighbors: FixtureObject[], edges: FixtureRelation[] }
  *   GET /api/measured/graph/findings           → { items: FindingV2[] }
- *   GET /api/measured/graph/blast-radius       → { items: CredentialBlast[] } (자격증명 피해 범위)
  *   GET /api/measured/graph/aggregates         → { items: Array<{ id, kind, detail }> } (화면 집계)
  *   GET /api/measured/graph/summary            → { snapshotId, datasetName, datasetCreatedAt, loadedAt, counts, aggregates } (current 스냅샷 요약)
  *   GET /api/measured/graph/search             → { total, items } (q, provider, interface, offset, limit 최대 200. defaults=shown 이면 플랫폼 기본 객체 포함)
@@ -26,7 +25,7 @@ interface Row {
   detail: string
 }
 
-type GraphView = 'objects' | 'relations' | 'findings' | 'effective_access'
+type GraphView = 'objects' | 'relations' | 'findings'
 
 /**
  * graph_* 뷰는 graph_head current 만 보여 고정 스냅샷(공개 데모 AEGI_GRAPH_SNAPSHOT_ID)을 따르지 않는다.
@@ -64,18 +63,16 @@ export async function handleGraphRequest(
 
   // 1. 전체 그래프 번들 조회 (초기 로딩 및 호환용)
   if (subPath === '' || subPath === 'bundle') {
-    const [objs, rels, finds, ea] = await Promise.all([
+    const [objs, rels, finds] = await Promise.all([
       (await selectRows(db, 'detail', 'objects')).all<Row>(),
       (await selectRows(db, 'detail', 'relations')).all<Row>(),
       (await selectRows(db, 'detail', 'findings')).all<Row>(),
-      (await selectRows(db, 'detail', 'effective_access')).all<Row>(),
     ])
 
     return json(200, {
       objects: await objectsOf(db, objs.results),
       relations: rels.results.map(r => JSON.parse(r.detail)),
       findings: finds.results.map(r => JSON.parse(r.detail)),
-      effectiveAccess: ea.results.map(r => JSON.parse(r.detail)),
       serverTime: new Date().toISOString(),
     })
   }
@@ -130,21 +127,6 @@ export async function handleGraphRequest(
       items: results.map(r => JSON.parse(r.detail)),
       total: results.length,
     })
-  }
-
-  // 7. 자격증명 피해 범위 (Credential Blast Radius)
-  if (subPath === 'blast-radius') {
-    try {
-      const { results } = await db.prepare(
-        "SELECT detail FROM snap_blast_radius WHERE snapshot_id = ? ORDER BY ord"
-      ).bind(await currentSnapshotId(db)).all<Row>()
-      return json(200, {
-        items: results.map(r => JSON.parse(r.detail)),
-        total: results.length,
-      })
-    } catch {
-      return json(200, { items: [], total: 0 })
-    }
   }
 
   // 8. 화면 집계 (Aggregates)

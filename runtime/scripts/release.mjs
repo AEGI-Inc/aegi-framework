@@ -85,7 +85,6 @@ const ENGINE_DATA = [
 const ENGINE_FINGERPRINT = [
   ['src', f => /\.(ts|tsx)$/.test(f) || (f.endsWith('.json') && !f.startsWith('engine/src/data/'))],
   ['scripts/loader/engine.ts'],
-  ['scripts/accessRules/production.ts'], ['scripts/accessRules/executor.ts'],
   // 화면 설명 문구 정본: composeDisplayText 가 실행 중에 읽고 engineSha256 이 지문에 넣는다
   ['display-text', f => /\.(yaml|md|json)$/.test(f)],
   ['scripts/collect/shared/match.ts'], ['scripts/loader/fromCurrent.ts'],

@@ -1,6 +1,6 @@
 /**
  * 게시를 흘려 넣고 흘려 비교하는 경로(#164)를 지키는 시험.
- * 넣는 묶음 크기, 흘려 넣은 DB 와 batch 경로 DB 의 일치, 흘린 비교 함수, EA 흘려 읽기를 본다. 데이터는 합성이다.
+ * 넣는 묶음 크기, 흘려 넣은 DB 와 batch 경로 DB 의 일치, 흘린 비교 함수를 본다. 데이터는 합성이다.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { migrate, openDb } from '../src/db.ts'
 import { publishDataset } from '../src/publish.ts'
 import { SAMPLE_DIR } from '../src/paths.ts'
-import { computeSnapshot, iterEffectiveAccess, readJsonFile, streamEffectiveAccess, type ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
+import { computeSnapshot, type ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
 import { bundleFromFiles, sameBundle } from '../engine/scripts/loader/kv.ts'
 import { ACCESS_V2_TABLES, bundleFromSnapshot, loadSnapshot, ordPages, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
 import { snapshotDiffersFromFiles } from '../engine/scripts/loader/snapshotCompare.ts'
@@ -85,8 +85,6 @@ test('흘려 넣은 DB 와 batch 경로(insertRows 없음)로 넣은 DB 의 모�
       const rowsBatch = await batch.exec.query(`SELECT * FROM ${table} WHERE snapshot_id = ? ORDER BY ${order}`, [b.id])
       assert.deepEqual(rowsFlow, rowsBatch, `표 ${table} 내용이 같다`)
     }
-    const eaRows = await flow.exec.query<{ n: number }>('SELECT COUNT(*) AS n FROM snap_effective_access WHERE snapshot_id = ?', [a.id])
-    assert.ok(eaRows[0].n > 0, '시험 자료에 EA 행이 있어야 한다')
     const [{ n: holders }] = await flow.exec.query<{ n: number }>('SELECT COUNT(*) AS n FROM snap_access_holders WHERE snapshot_id = ?', [a.id])
     assert.ok(holders > 0, '시험 자료에 접근 표 v2 줄이 있어야 한다')
     const [sa] = await flow.exec.query<{ counts: string; status: string }>('SELECT counts, status FROM graph_snapshots WHERE id = ?', [a.id])
@@ -126,7 +124,7 @@ function sampleCopy(): string {
   return dir
 }
 
-test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행·문서 하나를 바꾸거나 지우면 다른 곳을 돌려주고 sameBundle 과 판정이 같다', async () => {
+test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·문서 하나를 바꾸거나 지우면 다른 곳을 돌려주고 sameBundle 과 판정이 같다', async () => {
   const dir = sampleCopy()
   const local = openDb(':memory:')
   try {
@@ -168,10 +166,7 @@ test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행
     assert.match(await change('객체 출처 기록', 'snap_object_sources', 'api', "object_key = 'gws:User:stream-1' AND ord = 0", () => 'x-tamper'), /^objects: /)
     assert.match(await change('비표준 출처 기록', 'snap_object_sources', 'detail', "object_key = 'gws:User:stream-2' AND ord = 1", tamper), /^objects: /)
     assert.match(await remove('객체 출처 기록 삭제', 'snap_object_sources', "object_key = 'gws:User:stream-0' AND ord = 1"), /^objects: /)
-    assert.match(await change('EA 행', 'snap_effective_access', 'detail', 'ord = 3', tamper), /^effective_access 행: 3번째/)
-    assert.match(await remove('EA 행 삭제(마지막)', 'snap_effective_access', 'ord = (SELECT MAX(ord) FROM snap_effective_access WHERE snapshot_id = ?)'.replace('?', `'${id}'`)), /^effective_access 행: /)
     assert.match(await change('문서 manifest', 'snap_documents', 'detail', "id = 'manifest'", tamper), /^manifest: /)
-    assert.match(await change('EA 머리', 'snap_documents', 'detail', "id = 'effective_access'", tamper), /effective_access: 행을 뺀 머리/)
     assert.match(await change('파일 목록 문서', 'snap_documents', 'detail', "id = '_files'", orig => JSON.stringify(JSON.parse(orig).filter((n: string) => n !== 'links'))), /^파일 목록이 다르다/)
     assert.match(await remove('원소 삭제(마지막 증거 연결)', 'snap_evidence_links', 'ord = (SELECT MAX(ord) FROM snap_evidence_links)'), /^evidence_links: /)
 
@@ -193,45 +188,10 @@ test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행
   }
 })
 
-test('iterEffectiveAccess: 아주 작은 조각 크기(7바이트)와 한글·이스케이프 문자열에서도 readJsonFile 과 같은 행·머리를 낸다', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegi-stream-ea-'))
-  try {
-    const ea = {
-      version: 1,
-      note: '한글 "머리" \\역슬래시\n줄바꿈',
-      rows: [
-        { id: 'ea-1', level: 'admin', label: '한글 "인용" \\슬래시\n줄바꿈, [배열] {중괄호}', via: [{ edge: 'a' }] },
-        { id: 'ea-2', level: 'read', label: '쉼표,괄호][}{', via: [] },
-        { id: 'ea-3', level: 'write', via: [{ n: { deep: [1, 2, { k: '가나다' }] } }] },
-      ],
-      tail: { count: 3, list: [1, 2] },
-    }
-    const file = path.join(dir, 'effective_access.json')
-    fs.writeFileSync(file, JSON.stringify(ea, null, 1) + '\n')
-    const whole = readJsonFile(file) as typeof ea
-    for (const chunk of [1, 7, 64, undefined]) {
-      const it = iterEffectiveAccess(file, chunk)
-      const rows: unknown[] = []
-      let step = it.next()
-      while (!step.done) { rows.push(step.value); step = it.next() }
-      assert.deepEqual(rows, whole.rows, `조각 ${chunk} 행`)
-      assert.deepEqual(step.value, { ...whole, rows: [] }, `조각 ${chunk} 머리`)
-      assert.deepEqual(Object.keys(step.value), Object.keys(whole), `조각 ${chunk} 머리 키 순서`)
-    }
-    // 콜백 형태(streamEffectiveAccess)도 같다
-    const viaCallback: unknown[] = []
-    const head = streamEffectiveAccess(file, row => { viaCallback.push(row) }, 7)
-    assert.deepEqual(viaCallback, whole.rows)
-    assert.deepEqual(head, { ...whole, rows: [] })
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test('적재 검증: 건수가 같아도 두 행의 id 가 바뀌어 있으면 표 이름과 함께 실패하고 ready 가 되지 않는다', async () => {
   const c = computeSnapshot(SAMPLE_DATASET, { verdicts: 'integration' })
   // 파일과 견주지 않는 표는 이 검증만 본다. snap_documents 는 id 로 찾는 문서라 함께 본다
-  for (const table of ['snap_findings', 'snap_blast_radius', 'snap_observation_keys', 'snap_objects', 'snap_documents']) {
+  for (const table of ['snap_findings', 'snap_observation_keys', 'snap_objects', 'snap_documents']) {
     const local = openDb(':memory:')
     try {
       await migrate(local)

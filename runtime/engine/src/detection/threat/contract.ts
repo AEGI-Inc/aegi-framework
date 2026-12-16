@@ -149,7 +149,7 @@ export interface ThreatV2 {
   entries: Entry[]
   /**
    * 손실 범위. some 대상 하나, mid 그릇 하나, wide 여러 대상, all SaaS 둘 이상이나 테넌트 전체.
-   * 판정 줄 가운데 가장 넓은 것이고 대상이 자격증명이면 그 피해 범위와 견줘 넓은 쪽
+   * 판정 줄 가운데 가장 넓은 것
    */
   extent: Extent
 }

@@ -77,9 +77,9 @@ const hook = (level: 'post' | 'write' | 'admin', target: { cls: 'content' | 'con
   nodes: { p: { kind: 'person', ...extra }, hook: { kind: 'auto', ...auto }, id: { kind: 'identity' }, t: { kind: 'res', ...target } },
   edges: [{ kind: '호출', from: 'p', to: 'hook' }, { kind: '실행 신원', from: 'hook', to: 'id', cap: { t: level } }, { kind: '권한', from: 'id', to: 't', level }],
 })
-const factOf = (g: JudgeGraph, credentialExtent?: Map<string, 'some' | 'wide' | 'all'>) => {
+const factOf = (g: JudgeGraph) => {
   const j = judge(g)
-  return assemble(g, j.threats, j.trace, undefined, undefined, credentialExtent).find(x => x.target === 't' && x.primaryType !== '추적성 상실')!
+  return assemble(g, j.threats, j.trace).find(x => x.target === 't' && x.primaryType !== '추적성 상실')!
 }
 /** 자기 계정으로 봇을 부르는 사람: 특정 사람, 호출(읽기), 평소대로, 고정 신원만 남음 */
 const CALL = { spot: 'member', need: 'read', effort: 'usual', recorded: false, outside: false }
@@ -142,13 +142,12 @@ test('사실값: 연동 지점 신원이 테넌트에 걸린 권한으로 닿으
   assert.equal(factOf(g('t')).extent, 'some')
 })
 
-test('사실값: 대상이 자격증명이면 범위를 피해 범위와 견줘 넓은 쪽', () => {
+test('사실값: 대상이 자격증명이어도 일반 대상과 같은 범위 기준을 따른다', () => {
   const g: JudgeGraph = {
     nodes: { p: { kind: 'person' }, hook: { kind: 'auto' }, id: { kind: 'identity' }, t: { kind: 'identity', credential: true } },
     edges: [{ kind: '호출', from: 'p', to: 'hook' }, { kind: '실행 신원', from: 'hook', to: 'id' }, { kind: '권한', from: 'id', to: 't', level: 'write' }],
   }
   assert.equal(factOf(g).extent, 'some')
-  assert.equal(factOf(g, new Map([['t', 'all']])).extent, 'all')
 })
 
 test('사실값: 부르는 자리가 특정 채널이면 member, 조직 전원이 그 채널에서 부를 수 있어야 org', () => {

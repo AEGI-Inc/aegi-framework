@@ -3,7 +3,6 @@ import type { GraphStoreV2 } from '../model/graph'
 import type { EvidenceStore } from '../model/evidence'
 import type { CoverageFile } from '../detection/v2/engine/types'
 import { AccessEngine } from '../detection/v2/engine'
-import type { CredentialBlast } from '../blast-radius/useBlastRadii'
 import type { FindingV2 } from '../model/findingV2'
 import { SUPPORTED_PROVIDERS } from '../findings/providers'
 import { ScenarioGraph } from '../scenario-builder/scenarioGraph'
@@ -47,7 +46,6 @@ export interface PlaygroundPageProps {
   findings: FindingV2[]
   evidence: EvidenceStore
   coverage?: CoverageFile
-  credentials: CredentialBlast[]
   /** 위협 목록 처리 상태 (위협 지문별) */
   handling: Map<string, ThreatHandling>
   onSelectObject: (objectKey: string) => void

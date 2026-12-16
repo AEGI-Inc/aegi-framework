@@ -31,13 +31,13 @@ function runtimeVersion(): string | null {
   }
 }
 
-export interface PublishResult { snapshotId: string; reused: boolean; findings: number; accessGaps: number; blast: number }
+export interface PublishResult { snapshotId: string; reused: boolean; findings: number; accessGaps: number }
 
 /**
  * 판정을 계산해 스냅샷으로 적재한다. 판정 결과(ComputedSnapshot)는 이 함수 안에서만 산다.
  * 호출한 쪽은 반환의 건수만 받으므로 뒤의 파일 비교 단계가 판정 결과와 함께 메모리에 남지 않는다
  */
-async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: boolean, opts: { name?: string; log: (line: string) => void }): Promise<{ id: string; reused: boolean; findings: number; accessGaps: number; blast: number; previousHead: string | null }> {
+async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: boolean, opts: { name?: string; log: (line: string) => void }): Promise<{ id: string; reused: boolean; findings: number; accessGaps: number; previousHead: string | null }> {
   const t0 = Date.now()
   let computed: ComputedSnapshot
   if (isEmpty) {
@@ -69,9 +69,8 @@ async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: bo
     computed = computeSnapshot(datasetDir, { approvals, verifyCuts: true, verdicts: 'integration' })
   }
   const findings = computed.threatsV2.length
-  const blast = computed.blast.length
   const accessGaps = gapSummary(computed.threatsV2).threats
-  opts.log(`판정: 위협 ${findings}, 권한 차집합 위협 ${accessGaps}, 자격증명 피해 범위 ${blast} (${Date.now() - t0}ms)`)
+  opts.log(`판정: 위협 ${findings}, 권한 차집합 위협 ${accessGaps} (${Date.now() - t0}ms)`)
 
   const head = await getHead(exec)
   const loaded = await loadSnapshot(exec, computed, {
@@ -79,7 +78,7 @@ async function computeAndLoad(exec: SqlExecutor, datasetDir: string, isEmpty: bo
     engineVersion: runtimeVersion(),
     knowledgeVersion: ONTOLOGY_SOURCE.commit.slice(0, 7),
   })
-  return { id: loaded.id, reused: loaded.reused, findings, accessGaps, blast, previousHead: head?.snapshot_id ?? null }
+  return { id: loaded.id, reused: loaded.reused, findings, accessGaps, previousHead: head?.snapshot_id ?? null }
 }
 
 type PublishOptions = { name?: string; log?: (line: string) => void; skipPrune?: boolean }
@@ -118,7 +117,7 @@ async function stageDataset(exec: SqlExecutor, datasetDir: string, opts: Publish
     const differs = await snapshotDiffersFromFiles(exec, loaded.id, datasetDir)
     if (differs) throw new Error(`${mismatch} (${differs})`)
   }
-  return { snapshotId: loaded.id, previousHead: loaded.previousHead, reused: loaded.reused, findings: loaded.findings, accessGaps: loaded.accessGaps, blast: loaded.blast }
+  return { snapshotId: loaded.id, previousHead: loaded.previousHead, reused: loaded.reused, findings: loaded.findings, accessGaps: loaded.accessGaps }
 }
 
 async function finishPublication(exec: SqlExecutor, stage: StagedDataset, opts: PublishOptions): Promise<PublishResult> {

@@ -1,7 +1,7 @@
 import { hidesAccessGaps, hidesAdapters, isDemoMode } from './demoMode'
 import type { ThreatView } from './findings/ThreatViewSwitch'
 
-export type Page = 'Home' | 'Explorer' | 'Compliance' | 'Threat' | 'Gaps' | 'Credentials' | 'Graph' | 'Adapters' | 'Remediation' | 'Manual' | 'Orbs' | 'Timeline' | 'EventBoard' | 'ConfigFindings' | 'Playground'
+export type Page = 'Home' | 'Explorer' | 'Compliance' | 'Threat' | 'Gaps' | 'Graph' | 'Adapters' | 'Remediation' | 'Manual' | 'Orbs' | 'Timeline' | 'EventBoard' | 'ConfigFindings' | 'Playground'
 
 /* 화면과 주소를 짝지어 둔다. getInitialPage가 읽는 접두사와 같아야 한다. */
 export const PAGE_HASH: Record<Page, string> = {
@@ -13,7 +13,6 @@ export const PAGE_HASH: Record<Page, string> = {
   Timeline: '#event-board',
   EventBoard: '#event-board',
   Explorer: '#explorer',
-  Credentials: '#credentials',
   Adapters: '#adapters',
   Remediation: '#remediation',
   Manual: '#manual',
@@ -31,7 +30,7 @@ export const PAGE_HASH: Record<Page, string> = {
  * Access Gaps 와 Config Findings 는 없앤 화면이라 운영에서도 Threat 로 보낸다. 공개 데모만 Access Gaps 를 연다(hidesAccessGaps, 메뉴에는 없음).
  * Exceptions 화면은 없앴다. #exceptions(?id=) 와 옛 승인 보기(view=approvals)는 Threat 의 예외 보기로 보낸다.
  * 조치 보기(#remediation)는 없앴다. 위협이 있으면(?finding=) 그 위협 상세로, 없으면 위협 목록으로 보낸다.
- * 데모 모드에서는 숨긴 화면(Overview, Explorer, Credentials, Manual, Scenario Builder)을 남은 화면으로 보낸다. 공개 데모는 Adapters 도 숨긴다(hidesAdapters).
+ * 데모 모드에서는 숨긴 화면(Overview, Explorer, Manual, Scenario Builder)을 남은 화면으로 보낸다. 공개 데모는 Adapters 도 숨긴다(hidesAdapters).
  * 바꿨으면 새 주소, 아니면 null
  */
 export function legacyHash(hash: string): string | null {
@@ -129,7 +128,6 @@ export function getInitialPage(rawHash?: string): Page {
   if (hash.startsWith('#explorer')) return 'Explorer'
   if (!isDemoMode() && hash.startsWith('#scenario-matrix')) return 'Playground'
   if (hash.startsWith('#adapters')) return 'Adapters'
-  if (hash.startsWith('#credentials')) return 'Credentials'
   if (hash.startsWith('#manual')) return 'Manual'
   return isDemoMode() ? 'Graph' : 'Home'
 }
@@ -224,16 +222,10 @@ export const PAGE_TITLE: Record<Page, string> = {
   Explorer: 'Explorer',
   Timeline: 'Event Board',
   EventBoard: 'Event Board',
-  Credentials: 'Credentials',
   Adapters: 'Adapters',
   Remediation: 'Threat 조치',
   Manual: 'Manual',
   Orbs: 'Orbs',
   ConfigFindings: 'Config Findings',
   Playground: '시나리오 매트릭스',
-}
-
-/** Credentials 상세 주소. 화면(CredentialRiskPage)도 이 함수를 쓴다 */
-export function credentialDetailHash(key: string, mode: 'token' | 'account' = 'token'): string {
-  return `${PAGE_HASH.Credentials}?cred=${encodeURIComponent(key)}&mode=${mode}`
 }

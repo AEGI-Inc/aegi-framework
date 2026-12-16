@@ -241,6 +241,21 @@ export function objectName(graph: GraphStoreV2, key: string): string {
   return o?.canonical.provider === 'github' && /hook/i.test(o.canonical.object_type) ? name.replace(/^hook /, '') : name
 }
 
+export function objectLabel(key: string, graph: GraphStoreV2): string {
+  const o = graph.objectsByKey.get(key)
+  if (!o) return key
+  if (!o.fixture_meta?.display_name && o.canonical.properties.label && !o.canonical.properties.name) return String(o.canonical.properties.label)
+  return objectName(graph, key)
+}
+
+export function objectTypeLabel(key: string, graph: GraphStoreV2): string {
+  const o = graph.objectsByKey.get(key)
+  // 표 이름이나 수집기 경로를 바꾼 한글 종류는 SaaS 이름을 붙이고, 읽히는 SaaS 용어는 그대로 둔다
+  const noun = shownKind(o)
+  if (o && noun && noun !== String(o.catalog_ref?.provider_term ?? o.canonical.object_type)) return `${providerName(o.canonical.provider as Provider)} ${noun}`
+  return noun
+}
+
 /** 「Google Workspace의 Team Directory Apps Script 웹앱」. withSaas=false 면 「Team Directory Apps Script 웹앱」 */
 export function objectPhrase(graph: GraphStoreV2, key: string, withSaas = true): string {
   const o = graph.objectsByKey.get(key)
