@@ -240,7 +240,7 @@ Slack    워크스페이스 멤버십
 
 여기에 함정이 하나 있다. **Okta는 "전원"을 `Everyone` 그룹을 명시적으로 include 하는 모양으로 표현한다**(§3.2). 겉모양만 보면 `binding: explicit`으로 잘못 판정된다.
 
-> **정함 (2026-10-29, Relation 담당 결정) — Okta 그룹이 `type: BUILT_IN`이고 이름이 `Everyone`이면 전원(`binding: ambient`)으로 본다.** Drive 「누구나」 공유처럼 한 덩어리로 다루고 사람마다 `x_member_grant` 행을 펴지 않는다(질문 모드 손코드 `memberGrant.ts`가 도메인 공유와 anyone 공유를 배경으로 보고 행을 내지 않는 것과 같은 자리). provider마다 표현이 달라 겉모양으로는 못 가르므로 provider마다 규칙을 둔다. 이 규칙이 고르는 그룹은 이미 `judged.origin: platform_builtin`으로 표시돼 있다(Interface_Spec_v3 `origin`, 판단표 G4-Q03, G4-Q04). 다른 `BUILT_IN` 그룹 하나는 `platform_default`다.
+> **정함 (2026-10-29, Relation 담당 결정) — Okta 그룹이 `type: BUILT_IN`이고 이름이 `Everyone`이면 전원(`binding: ambient`)으로 본다.** Drive 「누구나」 공유처럼 한 덩어리로 다루고 사람마다 `x_member_grant` 행을 펴지 않는다(구형 질문 모드 손코드 memberGrant가 도메인 공유와 anyone 공유를 배경으로 보고 행을 내지 않는 것과 같은 자리). provider마다 표현이 달라 겉모양으로는 못 가르므로 provider마다 규칙을 둔다. 이 규칙이 고르는 그룹은 이미 `judged.origin: platform_builtin`으로 표시돼 있다(Interface_Spec_v3 `origin`, 판단표 G4-Q03, G4-Q04). 다른 `BUILT_IN` 그룹 하나는 `platform_default`다.
 
 > **함정은 이미 데이터에 있다.** 10-29에 받은 D1 current(10-27 게시)와 10-03 정규화본 모두 정책 → `Everyone` `applies_to` 3행이 `binding: explicit`이다. 지금 엔진에는 `binding`을 읽는 코드가 없어 EA 답은 아직 바뀌지 않는다. 구현할 몫은 둘이다. 이 `applies_to`를 `ambient`로 내는 것(엔진 후속), 그 그룹이 권한을 받는 관계가 수집에 생길 때 사람마다 행을 펴지 않는 것. 같은 D1에서 Okta `BUILT_IN` 그룹은 2개(그 가운데 `Everyone` 1개), 들어오는 관계는 정책 `applies_to` 3과 사용자 `member_of` 9, 그 그룹에서 나가는 권한 관계는 0이다.
 

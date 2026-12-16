@@ -469,7 +469,7 @@ Windows PowerShell 에서는 `$env:AEGI_DATA_DIR = '...'` 로 먼저 정한다. 
 
 ### 9단계. 감사 로그(선택)
 
-Splunk 로 이 SaaS 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/`(`eventClasses.ts`, `mapper.ts`, `query/events.ts`, `types.ts`)와 `runtime/splunk.sources.example.json` 에 출처를 더한다.
+Splunk 로 이 SaaS 감사 로그를 읽으려면 `runtime/engine/scripts/stream/splunk/`(`eventClasses.ts`, `mapper.ts`, `query/events.ts`, `stream/splunk/types.ts`)와 `runtime/splunk.sources.example.json` 에 출처를 더한다.
 
 - 화면에 보이는 이벤트 이름(한국어 표시 이름)은 `runtime/engine/ontology/splunk-event-labels-v1.json` 에 `<provider>|<event_type>` 키로 넣는다(`mapper.ts` 와 `eventLabelCoverage.ts` 가 이 파일을 읽는다).
 - 사건의 행위·효과·원본 칸 위치는 사건 사전 `activity_types.yaml` 에 호출(`calls`) 줄과 종류(`types`) 줄로 더하고 `npm run ontology:gen` 을 돌린다. 정본 `framework/schema/ontology/` 와 사본 `runtime/engine/ontology/` 두 곳에 같이 넣는다(함정 1). 정규화(`normalize.mjs`)가 수집한 감사 로그로 사건 기록(Activity)을 만들 때 이 사전을 읽고, 사전에 없는 종류는 건수만 세고 기록을 만들지 않는다.
