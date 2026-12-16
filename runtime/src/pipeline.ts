@@ -1710,14 +1710,14 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
       signal?.removeEventListener('abort', onAbort)
       reject(cancelled || signal?.aborted ? new CollectionCancelledError() : err)
     })
-    child.on('close', (code, signal) => {
+    child.on('close', (code, exitSignal) => {
       signal?.removeEventListener('abort', onAbort)
       if (cancelled || signal?.aborted) {
         reject(new CollectionCancelledError())
         return
       }
       if (code !== 0 || !result) {
-        reject(new Error(extractChildErrorReason(stderrLines, code, signal)))
+        reject(new Error(extractChildErrorReason(stderrLines, code, exitSignal)))
         return
       }
       resolve(result)

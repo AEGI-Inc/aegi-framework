@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { extractChildErrorReason } from '../src/pipeline.ts'
+import { CollectionCancelledError, extractChildErrorReason, normalizeAndPublish } from '../src/pipeline.ts'
 
 test('extractChildErrorReason: V8 OOM stderr 에서 네이티브 스택 대신 FATAL ERROR 를 뽑는다', () => {
   const oomLines = [
@@ -105,4 +105,17 @@ test('extractChildErrorReason: Node.js 에러 코드([ERR_*])를 2순위로 뽑�
     ], 1, null),
     '정규화·게시가 실패했습니다 (종료 코드 1)',
   )
+})
+
+test('normalizeAndPublish: 실행 중 AbortSignal 로 취소하면 서버 예외 없이 CollectionCancelledError 로 종료한다', async () => {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 150)
+  try {
+    await assert.rejects(
+      () => normalizeAndPublish({} as never, '.', 'nonexistent-cancel-run', () => {}, 1, ac.signal),
+      err => err instanceof CollectionCancelledError,
+    )
+  } finally {
+    clearTimeout(timer)
+  }
 })
