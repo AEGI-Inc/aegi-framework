@@ -31,7 +31,6 @@ flowchart LR
 | `relations.json` | 설정, 구조 기반 Relation 17종. `stated`, `computed`, `flag` |
 | `links.json` | `crosswalk.yaml` 기반 Cross-SaaS 동일인, 동일 자동화 연결. `resolved`, `possibly_same` 등 |
 | `observations.json`, `evidence_links.json` | 봇 호출, 자격증명 사용, 전송 관측과 근거 연결 |
-| `effective_access.json` | 그룹 상속(`x_member_grant`), 자동화 실행 신원 상속(`runs_as_inherits`) 등을 합성 계산한 실질 접근 결과. `via`, `cut` 포함 |
 | `coverage.json` | 지정된 run의 API 호출 완결성. 수집 실패를 권한 부재로 오판하지 않기 위한 입력 |
 | `lineage_events.json` | OpenLineage 스키마 검사를 통과한 데이터 계보 기록 ([AEGI_LINEAGE_V1.md](../../specs/AEGI_LINEAGE_V1.md)) |
 | `runner-report.json`, `verify.json` | 추출 건수, 미해결 참조, 미사용 페이지, 검증 결과 요약 |

@@ -289,10 +289,10 @@ function gainsWrite(t: JudgedThreat): { newW: boolean; newA: boolean } {
   return { newW: a ? a.base[1] < 2 && a.derived[1] >= 2 : t.level !== 'read', newA: a ? a.base[1] < 3 && a.derived[1] >= 3 : t.level === 'admin' }
 }
 
-/** 위협의 사실값. 들어오는 길은 판정 줄 모두에서, 손실 범위는 가장 넓은 것. 대상이 자격증명이면 피해 범위(credentialExtent)와 견줘 넓은 쪽 */
-function factsOf(g: JudgeGraph, rows: readonly JudgedThreat[], credentialExtent?: ReadonlyMap<string, Extent>): Pick<ThreatV2, 'entries' | 'extent'> {
+/** 위협의 사실값. 들어오는 길은 판정 줄 모두에서, 손실 범위는 가장 넓은 것 */
+function factsOf(rows: readonly JudgedThreat[]): Pick<ThreatV2, 'entries' | 'extent'> {
   let extent: Extent = 'some'
-  for (const t of rows) extent = widest(widest(extent, t.extent), g.nodes[t.target]?.credential ? credentialExtent?.get(t.target) : undefined)
+  for (const t of rows) extent = widest(extent, t.extent)
   return { entries: uniqueEntries(rows.flatMap(t => t.entries)), extent }
 }
 
@@ -305,10 +305,9 @@ export const usedKey = (point: string, person: string, target: string): string =
 /**
  * observed: 사건 기록이 쓰임을 확인한 열쇠(usedKey, 추적성 상실은 신원 키). 위협의 판정 행 하나라도 들어 있거나 데이터 반출 판정 행에 전송 기록(sent)이 있으면 「발생」(명세 5절 규칙 12).
  * gap: 판정의 제외 행, 직접 권한과 그 계정, 닿기만 하는 사람(JudgeResult.excluded, holders, holderAccounts, reach). 주면 Access Gap 벤에 넣는다.
- * credentialExtent: 자격증명마다 피해 범위의 손실 범위(blastExtent). 대상이 자격증명인 위협의 손실 범위에 쓴다
  * leftover: 퇴사 뒤 남은 활성 계정. 주면 그런 사람만 있는 위협을 사람마다 나눠 mergeLeftover 에 넘긴다
  */
-export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, credentialExtent?: ReadonlyMap<string, Extent>, leftover?: ReadonlySet<string>): ThreatV2[] {
+export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedTrace[], observed: ReadonlySet<string> = new Set(), gap?: Partial<Pick<JudgeResult, 'excluded' | 'holders' | 'holderAccounts' | 'reach'>>, leftover?: ReadonlySet<string>): ThreatV2[] {
   const rep = collapseTargets(g, threats)
   const parents = new Map<string, string[]>()
   const children = new Map<string, string[]>()
@@ -417,7 +416,7 @@ export function assemble(g: JudgeGraph, threats: JudgedThreat[], traces: JudgedT
       subjects,
       headcount: headcountOf(list.map(t => t.person)),
       ...(accessGap ? { accessGap } : {}),
-      ...factsOf(g, rows, credentialExtent),
+      ...factsOf(rows),
     }
   }
   for (const [key, list] of groups) {

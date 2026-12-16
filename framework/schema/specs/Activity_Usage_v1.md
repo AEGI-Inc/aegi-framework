@@ -47,7 +47,7 @@
 
 `level` 은 바꾸지 않는다. `exercised` 가 있다고 `indeterminate` 가 `computed` 가 되지 않는다(쓴 것은 「이번에 됐다」이지 「구조상 늘 된다」가 아니다).
 
-**어디에 두나.** `effective_access.json` 은 게시와 검증이 다시 계산해 바이트로 견주는 저장소다(같은 함수 하나가 만든다). 사용은 로그에 따라 달라지므로 그 파일에 넣지 않는다. 엔진은 판정 결과 옆 표(`activityUsage.effective_access`, EA 행 `id` → `{exercised | unused_in}`)로 낸다. 행과는 `id` 로 잇는다.
+**어디에 두나.** (참고: 구형 EA 산출물 파일은 #223에서 제거됨.) 사용은 로그에 따라 달라지므로 정규화 산출물에 넣지 않는다. 엔진은 판정 결과 옆 표(`activityUsage`)로 낸다.
 
 ## 접근 격차
 

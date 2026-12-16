@@ -49,7 +49,6 @@ npm run normalize -- --raw collected --run <완료된-수집-run-ID> --out datas
 | `manifest.json` | IM 실행기, 모델 버전·위치, source run, 생성 시각 |
 | `objects.json`, `relations.json` | Profile 식별자와 타입으로 만든 기본 그래프 |
 | `links.json`, `observations.json`, `evidence_links.json` | 공통 처리기가 만든 동일인 연결과 관측 근거 |
-| `effective_access.json` | 공통 그래프, 증거 로더로 계산하고 lint한 EA. Loader가 읽는 정확한 이름. EA 를 만드는 함수 하나(`scripts/accessRules/production.ts` `datasetEffectiveAccess`)의 결과를 담아 두는 곳이고, 게시(`--from-current`, `--dataset` 게시 전 견주기)와 검증(`engine:verify`)은 같은 함수로 다시 계산해 견준다 |
 | `coverage.json` | 지정한 run의 호출 완결성. 실패·누락을 권한 부재로 확정하지 않기 위한 입력 |
 | `lineage_events.json` | OpenLineage 스키마 검사를 통과한 계보와 원본 데이터셋 해시 |
 | `runner-report.json`, `verify.json` | 추출 건수, 미해결, 미사용 페이지, 출력 검사 결과. `identity_link_pairs` 는 사람, 자동화 링크 안 계정 쌍을 링크마다 EA 가 잇는 방법으로 나눈 수이고, `blocked` 는 약한 간선 둘 이상이라 잇지 않은 쌍이다(10-29 결정 C2 의 다시 볼 조건, 0 이 아니면 다시 본다). 세다가 실패하면 `status: error` 만 남고 정규화는 멈추지 않는다. 명령줄 출력의 `link_pairs_blocked` 도 같은 수 |

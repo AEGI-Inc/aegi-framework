@@ -118,7 +118,7 @@ npm run collect:merge -- --runs <run1>,<run2> --out-run <새 ID>   # 호출마�
 
 ## 게시 전 EA 검사
 
-`scripts/loader/engine.ts computeSnapshot` 이 데이터셋의 `effective_access.json` 행마다 끝점 객체, via 관계(끝점과 어휘까지), via 링크 간선이 같은 데이터셋에 있는지 본다(`danglingEffectiveAccess`). 없으면 게시와 `d1:verify` 가 멈춘다. 다른 시점 자료를 섞은 데이터셋을 막는다(인계본 README 의 measured_v2 사례). 규칙 형식 검사(`lintEffectiveAccess`)는 정규화가 한다. 게시에서 다시 하면 규칙이 바뀐 뒤 옛 데이터셋을 `--from-current` 로 다시 게시할 수 없다.
+(참고: 구형 EA 산출물 파일의 끝점 대조 `danglingEffectiveAccess`는 #223에서 EA 사전 전개 제거와 함께 제거되었다.)
 
 ## 확인한 것
 
