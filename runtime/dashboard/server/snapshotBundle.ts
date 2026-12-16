@@ -14,6 +14,7 @@
 import type { D1Like } from './exceptions'
 import { currentSnapshotId, d1Query } from './snapshotGraph'
 import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
+import { unpackJsonText, type PackedJson } from '../../engine/scripts/loader/jsonBlob.ts'
 
 /** 번들 형식 판. 번들 조립이 내는 모양을 바꾸면 하나 올린다(캐시 열쇠에 들어간다). 3: derived.access_v2(계정 묶음만, 줄은 서버 API) */
 const BUNDLE_FORMAT = 3
@@ -66,13 +67,13 @@ async function writeEdge(snapshotId: string, text: string): Promise<void> {
 }
 
 async function details(db: D1Like, table: string, snapshotId: string): Promise<string> {
-  const rows = await db.prepare(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`).bind(snapshotId).all<{ detail: string }>()
+  const rows = await db.prepare(`SELECT detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord`).bind(snapshotId).all<{ detail: PackedJson }>()
   // 출처 기록을 따로 둔 스냅샷(#133)은 객체에 되살려 붙여 원래 객체와 같게 낸다. 옛 스냅샷은 행을 그대로 쓴다
   if (table === 'snap_objects' && await hasObjectSourcesTable(d1Query(db), snapshotId)) {
-    const objects = await attachObjectSources(d1Query(db), snapshotId, rows.results.map(r => JSON.parse(r.detail)), true)
+    const objects = await attachObjectSources(d1Query(db), snapshotId, rows.results.map(r => JSON.parse(unpackJsonText(r.detail))), true)
     return `[${objects.map(o => JSON.stringify(o)).join(',')}]`
   }
-  return `[${rows.results.map(r => r.detail).join(',')}]`
+  return `[${rows.results.map(r => unpackJsonText(r.detail)).join(',')}]`
 }
 
 /** 판정 결과 표를 읽지 못하면(표가 없는 옛 DB) null. 그러면 번들에 derived 를 싣지 않고 화면은 위협 없이 보인다 */

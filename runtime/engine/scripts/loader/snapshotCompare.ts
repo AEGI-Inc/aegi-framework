@@ -9,9 +9,10 @@ import { isDeepStrictEqual } from 'util'
 import { firstJsonChar, iterEffectiveAccess, OPTIONAL_FILES, readJsonArrayItems, readJsonFile, REQUIRED_FILES } from './engine.ts'
 import { assertLineageFresh, assertObjectsNotEmpty, assertRequiredFiles } from './kv.ts'
 import { ATTACH_BY_KEY_MAX, attachObjectSources, BUNDLE_TABLES, DETAIL_PAGE_ROWS, hasObjectSourcesTable, ordPages, snapshotDocumentReader, type SnapshotTable } from './snapshot.ts'
+import { unpackJson, type PackedJson } from './jsonBlob.ts'
 import type { SqlExecutor } from './sql.ts'
 
-type DetailRow = { ord: number; detail: string }
+type DetailRow = { ord: number; detail: PackedJson }
 
 /** 배열 파일 하나를 견준다. 다른 곳을 짧게 돌려주고 같으면 null */
 async function compareArrayFile(exec: SqlExecutor, snapshotId: string, name: string, file: string, table: SnapshotTable, hasSources: boolean): Promise<string | null> {
@@ -22,7 +23,7 @@ async function compareArrayFile(exec: SqlExecutor, snapshotId: string, name: str
     const pageRows = name === 'objects' ? Math.min(DETAIL_PAGE_ROWS, ATTACH_BY_KEY_MAX) : DETAIL_PAGE_ROWS
     let index = 0
     for await (const page of ordPages<DetailRow>(exec, table, snapshotId, 'detail', pageRows)) {
-      let stored: unknown[] = page.map(r => JSON.parse(r.detail))
+      let stored: unknown[] = page.map(r => unpackJson(r.detail))
       if (name === 'objects' && hasSources) stored = await attachObjectSources(exec.query, snapshotId, stored as Record<string, any>[], true)
       for (const item of stored) {
         const next = items.next()
@@ -48,7 +49,7 @@ async function compareEffectiveAccess(exec: SqlExecutor, snapshotId: string, fil
   }
   const rows = (async function* () {
     if (!inTable) return
-    for await (const page of ordPages<DetailRow>(exec, 'snap_effective_access', snapshotId, 'detail', DETAIL_PAGE_ROWS)) for (const r of page) yield JSON.parse(r.detail)
+    for await (const page of ordPages<DetailRow>(exec, 'snap_effective_access', snapshotId, 'detail', DETAIL_PAGE_ROWS)) for (const r of page) yield unpackJson(r.detail)
   })()
   const items = iterEffectiveAccess(file)
   try {

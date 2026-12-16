@@ -17,6 +17,7 @@
 import type { D1Like } from './exceptions'
 import { currentSnapshotId, d1Query, linkIdsOf, pinnedSnapshotIdOf, rowsById } from './snapshotGraph'
 import { attachObjectSources } from '../../engine/scripts/loader/snapshot.ts'
+import { unpackJson, type PackedJson } from '../../engine/scripts/loader/jsonBlob.ts'
 import { parseToolRequest, runServerTool, searchObjectKeys, type SplunkToolReader } from './graphTools'
 
 type Json = (status: number, body: Record<string, unknown>) => Response
@@ -75,7 +76,7 @@ export async function handleGraphRequest(
       objects: await objectsOf(db, objs.results),
       relations: rels.results.map(r => JSON.parse(r.detail)),
       findings: finds.results.map(r => JSON.parse(r.detail)),
-      effectiveAccess: ea.results.map(r => JSON.parse(r.detail)),
+      effectiveAccess: ea.results.map(r => unpackJson(r.detail as PackedJson)),
       serverTime: new Date().toISOString(),
     })
   }
@@ -137,9 +138,9 @@ export async function handleGraphRequest(
     try {
       const { results } = await db.prepare(
         "SELECT detail FROM snap_blast_radius WHERE snapshot_id = ? ORDER BY ord"
-      ).bind(await currentSnapshotId(db)).all<Row>()
+      ).bind(await currentSnapshotId(db)).all<{ detail: PackedJson }>()
       return json(200, {
-        items: results.map(r => JSON.parse(r.detail)),
+        items: results.map(r => unpackJson(r.detail)),
         total: results.length,
       })
     } catch {

@@ -6,6 +6,7 @@ import type { D1Like } from './exceptions'
 import { resolveDoc } from './snapshotBundle'
 import { currentSnapshotId, d1Query, inChunks, rowsById } from './snapshotGraph'
 import { attachObjectSources, hasObjectSourcesTable } from '../../engine/scripts/loader/snapshot.ts'
+import { unpackJson, type PackedJson } from '../../engine/scripts/loader/jsonBlob.ts'
 import type { FixtureObject } from '../src/model/object'
 import { isNameKeyRole, type FixtureRelation } from '../src/model/relation'
 import type { IdentityLink } from '../src/model/link'
@@ -320,10 +321,10 @@ export async function viewPart(db: D1Like, url: URL): Promise<{ status: number; 
   const query = after === null
     ? db.prepare(`SELECT ord, detail FROM ${table} WHERE snapshot_id = ? ORDER BY ord LIMIT ? OFFSET ?`).bind(currentId, limit, offset)
     : db.prepare(`SELECT ord, detail FROM ${table} WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`).bind(currentId, after, limit)
-  const rows = await query.all<{ ord: number; detail: string }>()
+  const rows = await query.all<{ ord: number; detail: PackedJson }>()
 
   const items = rows.results.map(r => {
-    const parsed = JSON.parse(r.detail)
+    const parsed = unpackJson(r.detail)
     if (name === 'objects') return projectSkeletonObject(parsed as FixtureObject)
     if (name === 'relations') return projectSkeletonRelation(parsed as FixtureRelation)
     if (name === 'links') return projectSkeletonLink(parsed as IdentityLink)
@@ -369,9 +370,10 @@ export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: numbe
   }
 
   const rows = (await db.prepare(
-    `SELECT ord, subject_key, target_key, level, paths_json, json_extract(detail, '$.source.rule') AS rule
+    // 규칙은 게시 때 rule 칸에 적는다(graph 0017). 그 전에 게시한 행만 detail 을 받아 풀어 읽는다
+    `SELECT ord, subject_key, target_key, level, paths_json, rule, CASE WHEN rule IS NULL THEN detail END AS detail
      FROM snap_effective_access WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`,
-  ).bind(currentId, after, limit).all<{ ord: number; subject_key: string; target_key: string; level: string | null; paths_json: string | null; rule: string | null }>()).results
+  ).bind(currentId, after, limit).all<{ ord: number; subject_key: string; target_key: string; level: string | null; paths_json: PackedJson | null; rule: string | null; detail: PackedJson | null }>()).results
 
   const keys: string[] = [], levels: string[] = [], rules: string[] = []
   const keyNo = new Map<string, number>(), levelNo = new Map<string, number>(), ruleNo = new Map<string, number>()
@@ -384,7 +386,11 @@ export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: numbe
   for (const r of rows) {
     if (r.level === 'denied') continue
     let via: unknown[] = []
-    try { const parsed = JSON.parse(r.paths_json ?? '[]'); if (Array.isArray(parsed)) via = parsed } catch { /* 깨진 경로는 거쳐 가는 객체가 없는 것으로 본다 */ }
+    let rule = r.rule ?? ''
+    try { const parsed = r.paths_json ? unpackJson(r.paths_json) : null; if (Array.isArray(parsed)) via = parsed } catch { /* 깨진 경로는 거쳐 가는 객체가 없는 것으로 본다 */ }
+    if (r.rule === null && r.detail) {
+      try { const parsed = unpackJson<{ source?: { rule?: unknown } }>(r.detail); if (typeof parsed?.source?.rule === 'string') rule = parsed.source.rule } catch { /* 깨진 detail 은 빈 규칙으로 본다 */ }
+    }
     const mids: string[] = []
     const add = (key: unknown) => { if (typeof key === 'string' && key !== r.subject_key && key !== r.target_key && !mids.includes(key)) mids.push(key) }
     for (const v of via as Array<Record<string, unknown>>) {
@@ -394,7 +400,7 @@ export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: numbe
     out.source.push(numberOf(keys, keyNo, r.subject_key))
     out.target.push(numberOf(keys, keyNo, r.target_key))
     out.level.push(numberOf(levels, levelNo, String(r.level ?? '')))
-    out.rule.push(numberOf(rules, ruleNo, String(r.rule ?? '')))
+    out.rule.push(numberOf(rules, ruleNo, rule))
     for (const key of mids) out.mid.push(numberOf(keys, keyNo, key))
     out.mid_count.push(mids.length)
   }
@@ -424,11 +430,11 @@ export async function viewEaRows(db: D1Like, body: unknown): Promise<{ status: n
   const unique = [...new Set(ords as number[])]
   const found = await inChunks(unique.map(String), async chunk => (await db.prepare(
     `SELECT ord, detail FROM snap_effective_access WHERE snapshot_id = ? AND ord IN (${chunk.map(() => 'CAST(? AS INTEGER)').join(', ')})`,
-  ).bind(currentId, ...chunk).all<{ ord: number; detail: string }>()).results)
+  ).bind(currentId, ...chunk).all<{ ord: number; detail: PackedJson }>()).results)
   found.sort((a, b) => a.ord - b.ord)
   const text = checkResponseSize('view/ea-rows', JSON.stringify({
     snapshot_id: currentId,
-    rows: found.map(r => ({ ord: r.ord, row: JSON.parse(r.detail) })),
+    rows: found.map(r => ({ ord: r.ord, row: unpackJson(r.detail) })),
   }))
   return { status: 200, body: text }
 }
@@ -491,7 +497,7 @@ export async function viewBlastDetail(db: D1Like, url: URL): Promise<{ status: n
   if (!key) return { status: 400, body: JSON.stringify({ error: 'missing_key' }) }
 
   const rows = await rowsById(db, snapshotId, 'snap_blast_radius', [key])
-  const blast = rows[0] ? JSON.parse(rows[0].detail) : null
+  const blast = rows[0] ? unpackJson(rows[0].detail as PackedJson) : null
   const text = checkResponseSize('view/blast', JSON.stringify({ snapshot_id: snapshotId, blast }))
   return { status: 200, body: text }
 }

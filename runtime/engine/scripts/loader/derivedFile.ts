@@ -9,6 +9,7 @@ import fs from 'fs'
 import path from 'path'
 import { computeSnapshot, type ComputedSnapshot } from './engine.ts'
 import { snapshotIdOf, snapshotRows } from './snapshot.ts'
+import { unpackJson, type PackedJson } from './jsonBlob.ts'
 import { accessV2File } from '../../src/detection/threat/accessV2.ts'
 
 /** 서버 derivedText 와 같은 칸, 같은 차례 */
@@ -16,7 +17,7 @@ export function derivedOf(c: ComputedSnapshot): Record<string, unknown> {
   const rows = snapshotRows(c)
   const details = (t: 'snap_findings' | 'snap_blast_radius') => {
     const i = rows[t].columns.indexOf('detail')
-    return rows[t].rows.map(r => JSON.parse(String(r[i])))
+    return rows[t].rows.map(r => unpackJson(r[i] as PackedJson))
   }
   return {
     snapshot_id: snapshotIdOf(c.files.manifest.created_at as string | undefined, c.datasetSha256, c.engineSha256, c.inputsSha256),

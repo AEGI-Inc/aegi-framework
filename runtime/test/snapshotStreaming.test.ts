@@ -14,6 +14,7 @@ import { computeSnapshot, iterEffectiveAccess, readJsonFile, streamEffectiveAcce
 import { bundleFromFiles, sameBundle } from '../engine/scripts/loader/kv.ts'
 import { ACCESS_V2_TABLES, bundleFromSnapshot, loadSnapshot, ordPages, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
 import { snapshotDiffersFromFiles } from '../engine/scripts/loader/snapshotCompare.ts'
+import { packJson, unpackJson, type PackedJson } from '../engine/scripts/loader/jsonBlob.ts'
 import { rowBytes, type SqlExecutor } from '../engine/scripts/loader/sql.ts'
 
 const GROUP_ROWS = 5_000
@@ -143,8 +144,8 @@ test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행
     await check('정상', false)
 
     /** 칸 하나를 바꾸고 판정을 본 뒤 되돌린다 */
-    const change = async (label: string, table: string, column: string, where: string, next: (orig: string) => string) => {
-      const [{ v }] = await local.exec.query<{ v: string }>(`SELECT ${column} AS v FROM ${table} WHERE snapshot_id = ? AND ${where}`, [id])
+    const change = async (label: string, table: string, column: string, where: string, next: (orig: PackedJson) => PackedJson) => {
+      const [{ v }] = await local.exec.query<{ v: PackedJson }>(`SELECT ${column} AS v FROM ${table} WHERE snapshot_id = ? AND ${where}`, [id])
       await local.exec.query(`UPDATE ${table} SET ${column} = ? WHERE snapshot_id = ? AND ${where}`, [next(v), id])
       const differs = await check(label, true)
       await local.exec.query(`UPDATE ${table} SET ${column} = ? WHERE snapshot_id = ? AND ${where}`, [v, id])
@@ -161,7 +162,10 @@ test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행
       await check(`${label}(되돌림)`, false)
       return differs!
     }
-    const tamper = (detail: string) => JSON.stringify({ ...JSON.parse(detail), x_tamper: 1 })
+    const tamper = (detail: PackedJson): PackedJson => {
+      const next = { ...unpackJson<Record<string, unknown>>(detail), x_tamper: 1 }
+      return detail instanceof Uint8Array ? packJson(next) : JSON.stringify(next)
+    }
 
     assert.match(await change('관계 detail', 'snap_relations', 'detail', 'ord = 5', tamper), /^relations: 5번째/)
     assert.match(await change('객체 detail', 'snap_objects', 'detail', 'ord = 2', tamper), /^objects: 2번째/)
@@ -172,7 +176,7 @@ test('snapshotDiffersFromFiles: 정상이면 null, 관계·출처 기록·EA 행
     assert.match(await remove('EA 행 삭제(마지막)', 'snap_effective_access', 'ord = (SELECT MAX(ord) FROM snap_effective_access WHERE snapshot_id = ?)'.replace('?', `'${id}'`)), /^effective_access 행: /)
     assert.match(await change('문서 manifest', 'snap_documents', 'detail', "id = 'manifest'", tamper), /^manifest: /)
     assert.match(await change('EA 머리', 'snap_documents', 'detail', "id = 'effective_access'", tamper), /effective_access: 행을 뺀 머리/)
-    assert.match(await change('파일 목록 문서', 'snap_documents', 'detail', "id = '_files'", orig => JSON.stringify(JSON.parse(orig).filter((n: string) => n !== 'links'))), /^파일 목록이 다르다/)
+    assert.match(await change('파일 목록 문서', 'snap_documents', 'detail', "id = '_files'", orig => JSON.stringify(unpackJson<string[]>(orig).filter((n: string) => n !== 'links'))), /^파일 목록이 다르다/)
     assert.match(await remove('원소 삭제(마지막 증거 연결)', 'snap_evidence_links', 'ord = (SELECT MAX(ord) FROM snap_evidence_links)'), /^evidence_links: /)
 
     // 파일 쪽이 바뀌어도 잡는다: 관찰 파일에 원소 하나 더하기
