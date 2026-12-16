@@ -73,8 +73,26 @@ class Buckets<T> {
   }
 }
 
+/** 기억해 둔 답에 든 계정 수의 합 상한(#228). 답 하나가 접근 가능한 계정 전원을 담아, 대상마다 모두 쥐면 대상 수 × 계정 수로 는다 */
+export const CAN_MEMO_HITS = 300_000
+/** 계정이 없는 답도 자리를 차지하므로 답마다 더하는 무게 */
+const MEMO_ENTRY_WEIGHT = 10
+const memoWeight = (r: SetResult) => r.hits.size + MEMO_ENTRY_WEIGHT
+
 export class QueryContext {
+  /** 최근에 쓴 답. 넣은 차례가 오래된 순이고, 다시 쓴 답은 맨 뒤로 옮긴다 */
   private canMemo = new Map<string, SetResult>()
+  private canMemoHits = 0
+
+  private remember(key: string, result: SetResult): void {
+    this.canMemo.set(key, result)
+    this.canMemoHits += memoWeight(result)
+    for (const [k, r] of this.canMemo) {
+      if (this.canMemoHits <= CAN_MEMO_HITS || k === key) break
+      this.canMemo.delete(k)
+      this.canMemoHits -= memoWeight(r)
+    }
+  }
 
   /**
    * @param excluded 끊어 볼 간선
@@ -100,7 +118,11 @@ export class QueryContext {
   can(need: Need, x: string, asType?: string): SetResult {
     const key = `${needKey(need)}|${x}|${asType ?? ''}`
     const memo = this.canMemo.get(key)
-    if (memo) return memo
+    if (memo) {
+      this.canMemo.delete(key)
+      this.canMemo.set(key, memo)
+      return memo
+    }
     const ix = this.ix
     const t = asType ?? ix.type(x)
     // 테넌트 권한이 이 대상까지 내려오나: 권한 출처 종류와 대상 객체 종류(내용, 설정, 계정)로 정한다 (directAccess.ts tenantLimit, providers.yaml tenant_scope)
@@ -171,7 +193,7 @@ export class QueryContext {
       const now = this.config().can(need, x, asType)
       for (const k of [...result.hits.keys()]) if (before.hits.has(k) && !now.hits.has(k)) result.hits.delete(k)
     }
-    this.canMemo.set(key, result)
+    this.remember(key, result)
     return result
   }
 

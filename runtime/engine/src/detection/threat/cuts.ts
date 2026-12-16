@@ -230,6 +230,8 @@ const toHop = (e: JudgeEdge): ThreatHop => ({ kind: e.kind, from: e.from, to: e.
 
 export interface CutOptions {
   verify?: boolean
+  /** verify 를 끈 이유. 주면 조치 지점을 계산할 위협마다 cutsSkipped 로 남긴다(조치 지점이 없는 것과 가린다) */
+  skipped?: 'off' | 'scale'
   /** 앞선 전체 판정의 접속자 권한 자동화 호출자. 없으면 여기서 한 번 판정한다 */
   callers?: Map<string, Set<string>>
   /** 관리자 신뢰(JudgeResult.trusted). 계정이 신뢰받는 대상에 대한 그 계정의 소속, 권한은 줄이라고 하지 않는다 */
@@ -246,7 +248,10 @@ export interface CutOptions {
 
 export function addCuts(g: JudgeGraph, threats: ThreatV2[], opts: CutOptions = {}): void {
   if (!opts.verify) {
-    for (const t of threats) t.cuts = []
+    for (const t of threats) {
+      t.cuts = []
+      if (opts.skipped && t.primaryType !== '추적성 상실') t.cutsSkipped = opts.skipped
+    }
     return
   }
   const scope = opts.scope ?? 'threat'

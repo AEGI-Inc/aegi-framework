@@ -18,6 +18,7 @@ import { headcountText } from '../findings/headcount'
 import { providerName } from '../findings/providers'
 import { objectKeyOf, threatKeyName } from '../findings/threatV2'
 import { cutActionName, cutTitle } from '../findings/cutActions'
+import { cutsSkippedText } from '../playground/cutLines'
 import { emptyKgResult, finishKgExecution, type KgContext, type KgExecution } from './kgTools'
 import { parseToolArgs, type KgCall, type KgFact } from './chatProtocol'
 import { NOT_RECHECKED, STRUCTURE_LABEL } from './remediationShape'
@@ -189,6 +190,7 @@ export function threatRemediation(context: KgContext, call: KgCall, index: numbe
   const guarded = facts.filter(f => f.data?.role === 'candidate' && f.data.automation).length
   const result = emptyKgResult([
     `위협 ${id} 조치 근거. 엔진 조치 후보 ${candidates}개 중 업무 자동화에 걸린 후보 ${guarded}개, 업무 자동화 ${automations.size}개, 경로 단계 ${hops.length}개, 진입 간선 ${Math.min(entries.length, LEAD_LIMIT)}개.`,
+    finding.threatCutsSkipped ? `${cutsSkippedText(finding.threatCutsSkipped)}. 후보 0개는 조치할 곳이 없다는 뜻이 아닙니다.` : '',
     '차단 인원은 엔진이 그 간선을 지운 그래프로 위협을 다시 판정한 값입니다. 재판정 값이 없는 후보와 후보 밖 조치의 인원은 모릅니다.',
     entries.length > LEAD_LIMIT ? `진입 간선 ${entries.length - LEAD_LIMIT}개는 상한 때문에 빼고 보냈습니다.` : '',
   ].filter(Boolean).join('\n'))

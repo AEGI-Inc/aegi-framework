@@ -13,11 +13,14 @@ import {
   AUTO_SKIP_VERIFY_CUTS_OBJECTS,
   AUTO_SKIP_VERIFY_CUTS_RELATIONS,
   computeSnapshot,
+  readDatasetFiles,
   resolveVerifyCuts,
 } from '../engine/scripts/loader/engine.ts'
 import { ACCESS_V2_TABLES, loadSnapshot, SNAPSHOT_TABLES } from '../engine/scripts/loader/snapshot.ts'
 import { snapshotDiffersFromFiles } from '../engine/scripts/loader/snapshotCompare.ts'
-import { addRuleScopes } from '../engine/src/detection/threat/fromIndex.ts'
+import { buildEvidenceStore, buildGraphStoreV2 } from '../engine/src/data/datasetStore.ts'
+import { runAccessEngine } from '../engine/src/detection/v2/engine/index.ts'
+import { addRuleScopes, judgeGraphFromIndex } from '../engine/src/detection/threat/fromIndex.ts'
 import type { JudgeGraph } from '../engine/src/detection/threat/judge.ts'
 
 v8.setFlagsFromString('--expose-gc')
@@ -29,6 +32,8 @@ test('resolveVerifyCuts: 환경변수 우선, 미설정 시 대규모 데이터�
   assert.deepEqual(resolveVerifyCuts(undefined, { objects: 100, relations: 200 }), { enabled: true })
   const bigObj = resolveVerifyCuts(undefined, { objects: AUTO_SKIP_VERIFY_CUTS_OBJECTS, relations: 10 })
   assert.equal(bigObj.enabled, false)
+  assert.equal(bigObj.skipped, 'scale')
+  assert.equal(resolveVerifyCuts(undefined, { objects: 346_017, relations: 1_324_153 }).enabled, true, '끝까지 게시해 본 1배 규모는 계산한다')
   assert.match(bigObj.reason ?? '', /AEGI_VERIFY_CUTS=1/)
   const bigRel = resolveVerifyCuts(undefined, { objects: 10, relations: AUTO_SKIP_VERIFY_CUTS_RELATIONS })
   assert.equal(bigRel.enabled, false)
@@ -59,7 +64,11 @@ test('computeSnapshot + publishDataset: AEGI_VERIFY_CUTS=0 이면 verifyCuts 를
   try {
     await migrate(local)
     const snap = computeSnapshot(SAMPLE_DATASET, { verdicts: 'integration', verifyCuts: 'auto', log: line => lines.push(line) })
-    for (const t of snap.threatsV2) assert.deepEqual(t.cuts, [])
+    for (const t of snap.threatsV2) {
+      assert.deepEqual(t.cuts, [])
+      assert.equal(t.cutsSkipped, t.primaryType === '추적성 상실' ? undefined : 'off', '조치 지점이 없는 것과 계산하지 않은 것을 가린다')
+    }
+    assert.ok(snap.threatsV2.some(t => t.cutsSkipped === 'off'))
     assert.match(lines.join('\n'), /addCuts 건너뜀/)
     const pubLogs: string[] = []
     await publishDataset(local.exec, SAMPLE_DATASET, { log: line => pubLogs.push(line) })
@@ -145,6 +154,30 @@ test('addRuleScopes: editScope/callerScope 클로저가 EdgeIndex(ix) 전체를 
   assert.equal(typeof g.edges[0].editScope, 'function')
   assert.equal(typeof g.edges[0].callerScope, 'function')
   assert.equal(Boolean(ixRef!.deref()), false, 'EdgeIndex 가 클로저에 잡혀 수거되지 않음')
+})
+
+test('judgeGraphFromIndex: 판정 그래프가 간선 색인, 그래프, 원본 관계를 붙잡지 않는다', async () => {
+  const refs: Record<string, WeakRef<object>> = {}
+  const g = (() => {
+    const files = readDatasetFiles(SAMPLE_DATASET)
+    // 범위가 수집된 Jira 자동화 규칙을 하나 넣어 범위 함수(editScope, callerScope)도 달리게 한다
+    const rule = { fixture_key: 'syn:rule', canonical: { provider: 'atlassian', object_type: 'AutomationRule', interfaces: ['Automation', 'Principal'], identifiers: {}, references: {}, properties: { scope_project_ids: ['10006'], components: [{ type: 'jira.issue.outgoing.webhook' }] } } }
+    const graph = buildGraphStoreV2([...files.objects, rule as never], files.relations, files.links)
+    const access = runAccessEngine({ graph, evidence: buildEvidenceStore(files.observations, files.evidence_links), coverage: files.coverage })
+    refs.ix = new WeakRef(access.engine.ix)
+    refs.graph = new WeakRef(graph)
+    refs.relation = new WeakRef(files.relations[0])
+    const out = judgeGraphFromIndex(access.engine.ix)
+    out.edges.push({ kind: '실행 신원', from: 'syn:rule', to: Object.keys(out.nodes)[0] })
+    addRuleScopes(access.engine.ix, out)
+    return out
+  })()
+  await new Promise(r => setImmediate(r))
+  await new Promise(r => setImmediate(r))
+  gc()
+  assert.ok(g.direct)
+  assert.ok(g.edges.some(e => typeof e.editScope === 'function'))
+  assert.deepEqual(Object.entries(refs).filter(([, r]) => r.deref()).map(([k]) => k), [], '회수되지 않은 것')
 })
 
 test('import --raw: 정규화와 판정·게시를 서로 다른 자식 프로세스로 실행하고 단계별 메모리 로그를 남긴다', () => {

@@ -26,6 +26,7 @@ import { addCuts } from '../../src/detection/threat/cuts.ts'
 import { applyApprovals, type ApprovalRow } from '../../src/detection/threat/approvals.ts'
 import { judge, type JudgeGraph, type JudgeResult } from '../../src/detection/threat/judge.ts'
 import { gapSummary } from '../../src/detection/threat/threatGap.ts'
+import { createValueSharer } from './shareValues.ts'
 import type { AccessV2Rows } from '../../src/detection/threat/accessV2.ts'
 import { composeDisplayText } from '../displayText/compose.ts'
 import { CACHE_FILE, loadCanonical, readCache } from '../displayText/files.ts'
@@ -367,6 +368,16 @@ export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes =
   }
 }
 
+/** 같은 값을 한 벌만 두고 읽는 파일. 큰 환경에서 힙의 대부분을 차지한다(#228) */
+const SHARED_FILES = new Set(['objects', 'relations'])
+
+function readSharedArray(file: string, chunkBytes: number): unknown[] {
+  const share = createValueSharer()
+  const out: unknown[] = []
+  for (const item of readJsonArrayItems(file, chunkBytes)) out.push(share(item))
+  return out
+}
+
 export interface ReadDatasetOptions {
   /** 읽지 않을 파일 이름(확장자 뺀 것). 값은 undefined 로 두니 호출자가 따로 채운다 */
   skip?: readonly string[]
@@ -380,7 +391,7 @@ export function readDatasetFiles(dir: string, chunkBytes = 1 << 20, opts: ReadDa
     const file = path.join(dir, `${f}.json`)
     // 건너뛴 파일도 키 자리는 잡아 둔다(_files 의 키 순서가 같아야 한다). 값은 호출자가 채운다
     if (opts.skip?.includes(f)) { if (fs.existsSync(file)) out[f] = undefined; continue }
-    if (fs.existsSync(file)) out[f] = readJsonFile(file, chunkBytes)
+    if (fs.existsSync(file)) out[f] = SHARED_FILES.has(f) && firstJsonChar(file) === '[' ? readSharedArray(file, chunkBytes) : readJsonFile(file, chunkBytes)
   }
   const files = out as unknown as DatasetFiles
   if (!Array.isArray(files.objects) || !files.objects.length) throw new Error('objects.json 이 비어 있다')
@@ -455,23 +466,23 @@ export function engineSha256(root = ENGINE_ROOT): string {
   return sha
 }
 
-/** verifyCuts: 'auto' 에서 기본으로 조치 지점 재판정을 건너뛰는 데이터셋 규모 문턱 */
-export const AUTO_SKIP_VERIFY_CUTS_OBJECTS = 200_000
-export const AUTO_SKIP_VERIFY_CUTS_RELATIONS = 500_000
+/** verifyCuts: 'auto' 에서 기본으로 조치 지점 계산을 건너뛰는 데이터셋 규모 문턱. 끝까지 게시해 본 합성 1배(객체 34.6만, 관계 132만)는 계산한다 */
+export const AUTO_SKIP_VERIFY_CUTS_OBJECTS = 500_000
+export const AUTO_SKIP_VERIFY_CUTS_RELATIONS = 2_000_000
 
 /**
- * 게시 경로의 조치 지점 재판정(verifyCuts) 실행 여부를 정한다.
+ * 게시 경로의 조치 지점 계산(verifyCuts) 실행 여부를 정한다. 건너뛰면 위협에 조치 지점이 없고 이유(skipped)를 단다.
  * AEGI_VERIFY_CUTS(0/1, false/true, off/on, no/yes)가 있으면 그것을 따르고,
- * 없으면 대규모 데이터셋(객체 20만 또는 관계 50만 이상)에서 기본 비활성화한다.
+ * 없으면 대규모 데이터셋(객체 50만 또는 관계 200만 이상)에서 기본 비활성화한다.
  */
 export function resolveVerifyCuts(
   envValue: string | undefined,
   counts: { objects: number; relations: number },
-): { enabled: boolean; reason?: string } {
+): { enabled: boolean; reason?: string; skipped?: 'off' | 'scale' } {
   const raw = envValue?.trim().toLowerCase()
   if (raw) {
     if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') {
-      return { enabled: false, reason: `AEGI_VERIFY_CUTS=${envValue!.trim()}` }
+      return { enabled: false, reason: `AEGI_VERIFY_CUTS=${envValue!.trim()}`, skipped: 'off' }
     }
     if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') {
       return { enabled: true }
@@ -480,6 +491,7 @@ export function resolveVerifyCuts(
   if (counts.objects >= AUTO_SKIP_VERIFY_CUTS_OBJECTS || counts.relations >= AUTO_SKIP_VERIFY_CUTS_RELATIONS) {
     return {
       enabled: false,
+      skipped: 'scale',
       reason: `대규모 데이터셋(객체 ${counts.objects.toLocaleString()}, 관계 ${counts.relations.toLocaleString()}); 켜려면 AEGI_VERIFY_CUTS=1`,
     }
   }
@@ -634,12 +646,12 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
 
   const cutsDecision = opts.verifyCuts === 'auto'
     ? resolveVerifyCuts(process.env.AEGI_VERIFY_CUTS, { objects: objectCount, relations: relationCount })
-    : { enabled: !!opts.verifyCuts }
+    : { enabled: !!opts.verifyCuts, reason: undefined, skipped: undefined }
   if (!cutsDecision.enabled && cutsDecision.reason) {
     mark('addCuts 건너뜀', cutsDecision.reason)
   }
   // 조치 지점마다 그 간선을 지운 그래프로 다시 판정해 위협이 닫히는지 확인한다
-  addCuts(judgeGraph, threatsV2, { verify: cutsDecision.enabled, callers, trusted, leftover })
+  addCuts(judgeGraph, threatsV2, { verify: cutsDecision.enabled, skipped: cutsDecision.skipped, callers, trusted, leftover })
   if (cutsDecision.enabled) mark('addCuts', `위협 ${threatsV2.length}`)
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined

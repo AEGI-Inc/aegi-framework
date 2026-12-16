@@ -38,8 +38,8 @@ export interface ThreatV2 {
   headcount?: ThreatHeadcountV2
   /** 조치 후보(엔진 cuts.ts). 형식은 model/findingV2.ts ThreatCutV2 */
   cuts?: ThreatCutV2[]
-  /** 시간·다시 판정 횟수 상한으로 조치 지점 검증을 건너뛴 이유 */
-  cutsSkipped?: 'budget'
+  /** 조치 지점을 계산하지 않은 이유(엔진 계약 cutsSkipped) */
+  cutsSkipped?: 'budget' | 'scale' | 'off'
   /** Access Gap 벤(엔진 threatGap.ts). 비인가 접근, 권한 상승, 데이터 반출 위협에만 */
   accessGap?: ThreatAccessGapV2
   /**
