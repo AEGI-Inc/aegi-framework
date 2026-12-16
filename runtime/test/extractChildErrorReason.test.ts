@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CollectionCancelledError, extractChildErrorReason, normalizeAndPublish } from '../src/pipeline.ts'
+import { CollectionCancelledError, createStderrCollector, extractChildErrorReason, normalizeAndPublish } from '../src/pipeline.ts'
 
 test('extractChildErrorReason: V8 OOM stderr 에서 네이티브 스택 대신 FATAL ERROR 를 뽑는다', () => {
   const oomLines = [
@@ -118,4 +118,17 @@ test('normalizeAndPublish: 실행 중 AbortSignal 로 취소하면 서버 예외
   } finally {
     clearTimeout(timer)
   }
+})
+
+test('createStderrCollector: FATAL ERROR 뒤에 80줄 넘게 스택이 붙어도 FATAL ERROR 를 잃지 않는다', () => {
+  const collector = createStderrCollector(80)
+  collector.push('FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory')
+  collector.push('----- Native stack trace -----')
+  for (let i = 1; i <= 100; i++) {
+    collector.push(` ${i}: 00007FF6C7669416 frame_${i}`)
+  }
+  assert.equal(
+    collector.reason(134, null),
+    'FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory',
+  )
 })

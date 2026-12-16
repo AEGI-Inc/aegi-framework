@@ -1676,6 +1676,27 @@ export function extractChildErrorReason(lines: readonly string[], code: number |
   return `정규화·게시가 실패했습니다 (종료 코드 ${code})`
 }
 
+export function createStderrCollector(limit = STDERR_TAIL_LIMIT): {
+  push: (line: string) => void
+  reason: (code: number | null, exitSignal?: NodeJS.Signals | null) => string
+} {
+  const lines: string[] = []
+  let lastFatal = ''
+  return {
+    push(line: string) {
+      const trimmed = line.trim()
+      if (!trimmed) return
+      if (/^FATAL ERROR:\s*.+/.test(trimmed)) lastFatal = trimmed
+      lines.push(trimmed)
+      if (lines.length > limit) lines.shift()
+    },
+    reason(code: number | null, exitSignal?: NodeJS.Signals | null) {
+      if (lastFatal) return lastFatal
+      return extractChildErrorReason(lines, code, exitSignal)
+    },
+  }
+}
+
 /**
  * 정규화·판정·게시를 별도 자식 프로세스에서 실행해 HTTP 서버 이벤트 루프를 막지 않는다.
  * 중지 신호가 오면 정규화 단계에서는 자식 프로세스를 끊고, 게시 단계는 서버(409 publishing)에서 막는다.
@@ -1697,7 +1718,7 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
     })
     let cancelled = false
     let result: PublishResult | null = null
-    const stderrLines: string[] = []
+    const stderr = createStderrCollector()
     const onAbort = () => {
       cancelled = true
       try { child.kill() } catch { /* pass */ }
@@ -1714,11 +1735,7 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
     })
     const rlErr = readline.createInterface({ input: child.stderr, crlfDelay: Infinity })
     rlErr.on('line', line => {
-      const trimmed = line.trim()
-      if (trimmed) {
-        stderrLines.push(trimmed)
-        if (stderrLines.length > STDERR_TAIL_LIMIT) stderrLines.shift()
-      }
+      stderr.push(line)
       log(line)
     })
 
@@ -1733,7 +1750,7 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
         return
       }
       if (code !== 0 || !result) {
-        reject(new Error(extractChildErrorReason(stderrLines, code, exitSignal)))
+        reject(new Error(stderr.reason(code, exitSignal)))
         return
       }
       resolve(result)
