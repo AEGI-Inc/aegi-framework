@@ -81,3 +81,45 @@ def dur(s):
         return int(float(txt))
     except ValueError:
         return None
+
+
+def _is_complete_inline_perms(f):
+    p = f.get("permissions")
+    if not isinstance(p, list):
+        return False
+    pids = f.get("permissionIds")
+    if isinstance(pids, list) and len(p) < len(pids):
+        return False
+    return True
+
+
+def load_drive_files_and_perms(gw_dir):
+    """GW-07 원본에서 파일과 권한 목록을 읽는다.
+    inline permissions 가 여러 사용자 쪽에 걸쳐 있으면 완전한 목록(permissionIds 없음 또는 길이 일치)을 우선하고,
+    모두 잘려 있으면 더 긴 목록을 택한다. 별도 permissions.list 쪽이 있으면 항상 우선한다.
+    """
+    files = {}
+    perms = {}
+    inline_rank = {}
+    separate = set()
+    for path in sorted(glob.glob(os.path.join(gw_dir, "GW-07-*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            e = json.load(fh)
+        pl = e["payload"] or {}
+        for f in pl.get("files", []):
+            fid = f["id"]
+            files[fid] = f
+            p = f.get("permissions")
+            if isinstance(p, list) and fid not in separate:
+                rank = (_is_complete_inline_perms(f), len(p))
+                if fid not in inline_rank or rank > inline_rank[fid]:
+                    perms[fid] = p
+                    inline_rank[fid] = rank
+        if "permissions" in pl:
+            fid = e["request_params"]["file"]
+            if fid in separate:
+                perms[fid] = perms[fid] + list(pl["permissions"])
+            else:
+                perms[fid] = list(pl["permissions"])
+                separate.add(fid)
+    return files, perms
