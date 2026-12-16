@@ -95,7 +95,8 @@ export function personAccessRows(
         if (rel.relationType !== 'has_role_on') continue
         const target = rel.targetKey
         if (accounts.has(target) || target === groupKey) continue
-        const role = rel.roleName ?? (rel.roleKey ? objectName(graph, rel.roleKey) : '')
+        const rawRole = rel.roleName ?? (rel.roleKey ? objectName(graph, rel.roleKey) : '')
+        const role = /^\d+$/.test(rawRole.trim()) ? '' : rawRole
         const dedupeKey = `${accountKey}\0${groupKey}\0${target}\0${role}`
         if (seenGroupGrant.has(dedupeKey)) continue
         seenGroupGrant.add(dedupeKey)

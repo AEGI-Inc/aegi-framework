@@ -151,7 +151,7 @@ test('personAccessRows: 그룹 경유(직접 권한과 다른 역할·1Password 
       { relationType: 'has_role_on', sourceKey: groupKey, targetKey: groupRepo, roleName: 'write', properties: { basis: 'collected' } },
     ]],
     [opGroupKey, [
-      { relationType: 'has_role_on', sourceKey: opGroupKey, targetKey: opVault, roleName: 'allow_viewing', properties: { basis: 'collected' } },
+      { relationType: 'has_role_on', sourceKey: opGroupKey, targetKey: opVault, roleName: '15730672', properties: { basis: 'collected' } },
     ]],
   ])
   const graph = {
@@ -200,9 +200,9 @@ test('personAccessRows: 그룹 경유(직접 권한과 다른 역할·1Password 
     assert.ok(directRepoRows.some(r => r.via === 'eng 그룹' && r.grant === 'maintain 역할' && r.basis === '계산한 접근'))
     assert.ok(directRepoRows.some(r => r.via === 'deploy-bot 경유' && r.grant === '관리 획득' && r.basis === '계산한 접근'))
 
-    // 2. 그룹 경유 리소스와 access_v2 에 없는 1Password Vault 모두 복구된다
+    // 2. 그룹 경유 리소스와 access_v2 에 없는 1Password Vault(숫자 비트마스크 역할 → '역할 보유') 모두 복구된다
     assert.ok(rows.some(r => r.resourceKey === groupRepo && r.via === 'eng 그룹' && r.grant === 'write 역할'))
-    assert.ok(rows.some(r => r.resourceKey === opVault && r.via === 'OP-Group-12 그룹' && r.grant === 'allow_viewing 역할'))
+    assert.ok(rows.some(r => r.resourceKey === opVault && r.via === 'OP-Group-12 그룹' && r.grant === '역할 보유'))
 
     // 3. direct + derived 가 함께 있으나 gained 가 없는 전개 행과 share:true 전용 행은 제외된다
     assert.equal(rows.some(r => r.resourceKey === spreadFactor), false)
