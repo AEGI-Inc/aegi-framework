@@ -161,7 +161,12 @@ test('게시: 접근 표 v2 는 snap_access_* 표와 문서 access_v2(계정 묶
   const { accessV2TableRows } = await import('../loader/snapshot.ts')
   assert.deepEqual([...accessV2TableRows(base, 'snap_access_holders')], [['grp', 'doc', 1, 0, 1, 0]])
   assert.deepEqual([...accessV2TableRows(base, 'snap_access_members')], [['alice', 0, 'alice', 'grp']])
-  assert.deepEqual([...accessV2TableRows(base, 'snap_access_exceptions')], [['alice', 'doc', '{"derived":[1,0]}']])
+  // 예외 줄의 detail 은 압축 BLOB 으로 싣는다(#209). 풀면 판정 값과 같다
+  const exceptions = [...accessV2TableRows(base, 'snap_access_exceptions')]
+  assert.deepEqual(exceptions.map(r => r.slice(0, 2)), [['alice', 'doc']])
+  assert.ok(exceptions[0][2] instanceof Uint8Array, 'detail 은 압축 BLOB')
+  const { unpackJson } = await import('../loader/jsonBlob.ts')
+  assert.deepEqual(unpackJson(exceptions[0][2] as Uint8Array), { derived: [1, 0] })
   const { derivedOf } = await import('../loader/derivedFile.ts')
   assert.deepEqual(derivedOf(base).access_v2, {
     version: 2, holders: { grp: { doc: [[1, 0], [1, 0]] } }, members: { alice: [['alice', 'grp']] }, exceptions: { alice: { doc: { derived: [1, 0] } } }, accounts: { alice: ['alice', 'alice2'] },

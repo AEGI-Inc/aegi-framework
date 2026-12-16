@@ -64,11 +64,12 @@ test('computeSnapshot: EA 행을 흘려 읽어도 snap_effective_access, 사용 
     const fileRows = (readJsonFile(path.join(dir, 'effective_access.json')) as { rows: EffectiveAccessRow[] }).rows
     assert.equal(fileRows.length, 4)
 
-    // 1) snap_effective_access 행이 파일 행으로 옛 방식대로 만든 것과 같다(paths_json·detail 은 압축 BLOB)
-    const want = fileRows.map((r: any, i) => [r.id, i, r.references.source, r.references.target, r.level, JSON.stringify(r.via), JSON.stringify(r)])
+    // 1) snap_effective_access 행이 파일 행으로 옛 방식대로 만든 것과 같다(detail 은 압축 BLOB, paths_json 은 평문, rule 칸)
+    const want = fileRows.map((r: any, i) => [r.id, i, r.references.source, r.references.target, r.level, JSON.stringify(r.via), JSON.stringify(r), r.source?.rule ?? null])
     const actual = snapshotRows(c).snap_effective_access.rows.map(r => {
-      assert.ok(r[5] instanceof Uint8Array && r[6] instanceof Uint8Array, 'paths_json·detail 은 압축 BLOB 이어야 한다')
-      return [r[0], r[1], r[2], r[3], r[4], unpackJsonText(r[5] as PackedJson), unpackJsonText(r[6] as PackedJson)]
+      assert.ok(typeof r[5] === 'string', 'paths_json 은 평문이어야 한다(색인이 행마다 읽는다)')
+      assert.ok(r[6] instanceof Uint8Array, 'detail 은 압축 BLOB 이어야 한다')
+      return [r[0], r[1], r[2], r[3], r[4], r[5], unpackJsonText(r[6] as PackedJson), r[7]]
     })
     assert.deepEqual(actual, want)
 

@@ -21,6 +21,9 @@ import {
 import { runKgConversation } from '../dashboard/src/assistant/chatClient.ts'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../dashboard/src/data/datasetStore.ts'
 import type { EaLevel, EaRuleId, EffectiveAccessFile, EffectiveAccessRow } from '../dashboard/src/detection/v2/effectiveAccess/types.ts'
+import { snapshotTable } from '../engine/scripts/loader/snapshot.ts'
+import { packJson } from '../engine/scripts/loader/jsonBlob.ts'
+import type { ComputedSnapshot } from '../engine/scripts/loader/engine.ts'
 
 const NOW = Date.parse('2026-12-07T00:00:00Z')
 const SECRET = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64')
@@ -338,9 +341,41 @@ test('4. view/ea-index 와 view/ea-rows: 인증, 409, 400, 출처 검사, 행 �
 
   // 두 쿼리 모두 (snapshot_id, ord) 색인을 탄다
   const plan = (sql: string, ...params: unknown[]) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params as never[]) as Array<{ detail: string }>).map(r => r.detail).join('\n')
-  assert.match(plan(`SELECT ord, subject_key, target_key, level, paths_json, json_extract(detail, '$.source.rule') AS rule
+  assert.match(plan(`SELECT ord, subject_key, target_key, level, paths_json, rule, CASE WHEN rule IS NULL THEN detail END AS detail
      FROM snap_effective_access WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`, SNAPSHOT_ID, -1, 20000), /idx_snap_effective_access_page/)
   assert.match(plan('SELECT ord, detail FROM snap_effective_access WHERE snapshot_id = ? AND ord IN (CAST(? AS INTEGER), CAST(? AS INTEGER))', SNAPSHOT_ID, '1', '2'), /idx_snap_effective_access_page/)
+})
+
+test('4-1. 게시 행(압축 detail, rule 칸)과 옛 행(평문, rule 칸 없음)의 색인이 같고, 게시 행의 규칙은 rule 칸에서 읽는다 (#209)', async () => {
+  const rows = syntheticRows(21, 40, 10, { from: 5, length: 3 })
+  const cookie = await loginCookie()
+  const indexOf = async (env: MeasuredEnv) => {
+    const res = await handleMeasured(get(cookie, `snapshot=${SNAPSHOT_ID}&after=-1`), env, { now: NOW })
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+
+  // 옛 행: 평문, rule 칸이 비어 있어 detail 에서 규칙을 읽는다
+  const plain = publish(rows)
+  // 게시 행: 엔진 게시(loader/snapshot.ts snapshotTable)가 만드는 행 그대로
+  const packed = fakeD1()
+  loadSnapshot(packed.db, EMPTY_DATASET)
+  const table = snapshotTable({ files: { effective_access: { rows } } } as unknown as ComputedSnapshot, 'snap_effective_access')
+  const insert = packed.db.prepare(`INSERT INTO snap_effective_access (snapshot_id, ${table.columns.join(', ')}) VALUES (?, ${table.columns.map(() => '?').join(', ')})`)
+  for (const values of table.rows()) insert.run(SNAPSHOT_ID, ...values as never[])
+  const stored = packed.db.prepare('SELECT paths_json, detail, rule FROM snap_effective_access WHERE snapshot_id = ? ORDER BY ord').all(SNAPSHOT_ID) as Array<{ paths_json: unknown; detail: unknown; rule: string | null }>
+  assert.ok(stored.every(r => r.detail instanceof Uint8Array), 'detail 은 압축 BLOB')
+  assert.ok(stored.every(r => typeof r.paths_json === 'string'), 'paths_json 은 평문')
+  assert.deepEqual(stored.map(r => r.rule), rows.map(r => r.source.rule))
+
+  const expected = await indexOf(plain.env)
+  assert.deepEqual(await indexOf(makeEnv(packed.d1)), expected)
+
+  // rule 칸이 있으면 규칙은 그 칸에서 읽는다: detail 의 규칙을 바꾸거나 detail 을 깨뜨려도 색인이 같다
+  packed.db.prepare('UPDATE snap_effective_access SET detail = ? WHERE snapshot_id = ?').run(packJson({ source: { rule: 'R-OTHER' } }), SNAPSHOT_ID)
+  assert.deepEqual(await indexOf(makeEnv(packed.d1)), expected)
+  packed.db.prepare('UPDATE snap_effective_access SET detail = ? WHERE snapshot_id = ?').run(new Uint8Array([1, 2, 3]), SNAPSHOT_ID)
+  assert.deepEqual(await indexOf(makeEnv(packed.d1)), expected)
 })
 
 // ---------------------------------------------------------------------------

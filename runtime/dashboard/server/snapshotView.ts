@@ -370,9 +370,10 @@ export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: numbe
   }
 
   const rows = (await db.prepare(
-    `SELECT ord, subject_key, target_key, level, paths_json, detail
+    // 규칙은 게시 때 rule 칸에 적는다(graph 0017). 그 전에 게시한 행만 detail 을 받아 풀어 읽는다
+    `SELECT ord, subject_key, target_key, level, paths_json, rule, CASE WHEN rule IS NULL THEN detail END AS detail
      FROM snap_effective_access WHERE snapshot_id = ? AND ord > ? ORDER BY ord LIMIT ?`,
-  ).bind(currentId, after, limit).all<{ ord: number; subject_key: string; target_key: string; level: string | null; paths_json: PackedJson | null; detail: PackedJson | null }>()).results
+  ).bind(currentId, after, limit).all<{ ord: number; subject_key: string; target_key: string; level: string | null; paths_json: PackedJson | null; rule: string | null; detail: PackedJson | null }>()).results
 
   const keys: string[] = [], levels: string[] = [], rules: string[] = []
   const keyNo = new Map<string, number>(), levelNo = new Map<string, number>(), ruleNo = new Map<string, number>()
@@ -385,9 +386,11 @@ export async function viewEaIndex(db: D1Like, url: URL): Promise<{ status: numbe
   for (const r of rows) {
     if (r.level === 'denied') continue
     let via: unknown[] = []
-    let rule = ''
+    let rule = r.rule ?? ''
     try { const parsed = r.paths_json ? unpackJson(r.paths_json) : null; if (Array.isArray(parsed)) via = parsed } catch { /* 깨진 경로는 거쳐 가는 객체가 없는 것으로 본다 */ }
-    try { const parsed = r.detail ? unpackJson<{ source?: { rule?: unknown } }>(r.detail) : null; if (typeof parsed?.source?.rule === 'string') rule = parsed.source.rule } catch { /* 깨진 detail 은 빈 규칙으로 본다 */ }
+    if (r.rule === null && r.detail) {
+      try { const parsed = unpackJson<{ source?: { rule?: unknown } }>(r.detail); if (typeof parsed?.source?.rule === 'string') rule = parsed.source.rule } catch { /* 깨진 detail 은 빈 규칙으로 본다 */ }
+    }
     const mids: string[] = []
     const add = (key: unknown) => { if (typeof key === 'string' && key !== r.subject_key && key !== r.target_key && !mids.includes(key)) mids.push(key) }
     for (const v of via as Array<Record<string, unknown>>) {
