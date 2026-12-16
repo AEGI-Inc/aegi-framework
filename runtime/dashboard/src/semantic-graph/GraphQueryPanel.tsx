@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Plus, Route, Trash2, X } from 'lucide-react'
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import { ALLOWED_RELATION_TYPES } from '../model/relation'
@@ -12,7 +12,8 @@ import ProviderLogo from '../ProviderLogo'
 import { providerLogoId } from '../findings/providers'
 import { linkLevelCopy } from './edgeExplain'
 import { groupByPerson, type PersonGroup } from './personGroups'
-import { personAccessRows } from './personAccess'
+import { settleAccess } from '../data/accessTableStore'
+import { personAccessRows, type PersonAccessRow } from './personAccess'
 import PersonAccessDialog from './PersonAccessDialog'
 
 export interface QueryOutput { objectKeys: string[]; relationKeys: string[]; linkIds: string[]; path?: InvestigationPath; isNameSearch?: boolean }
@@ -29,6 +30,18 @@ interface PathStart { keys: string[]; name: string }
 export default function GraphQueryPanel({ graph, onQuery, onReset, onFocusScope, onSelectObject, focused, showHeading = true }: Props) {
   /* 「접근 가능 리소스 표」로 연 사람 */
   const [accessPerson, setAccessPerson] = useState<PersonGroup | null>(null)
+  const [accessRows, setAccessRows] = useState<PersonAccessRow[]>([])
+  useEffect(() => {
+    if (!accessPerson || !('outgoingRelationsByObject' in graph)) { setAccessRows([]); return }
+    const keys = accessPerson.accounts.map(account => account.key)
+    let alive = true
+    setAccessRows(personAccessRows(graph as GraphStoreV2, keys))
+    void settleAccess(() => personAccessRows(graph as GraphStoreV2, keys)).then(
+      next => { if (alive) setAccessRows(next) },
+      () => undefined,
+    )
+    return () => { alive = false }
+  }, [accessPerson, graph])
   const [quickName, setQuickName] = useState('')
   const [resultFilter, setResultFilter] = useState('')
   const [objects, setObjects] = useState<ObjectCondition[]>([{ alias: 'A' }])
@@ -184,7 +197,7 @@ export default function GraphQueryPanel({ graph, onQuery, onReset, onFocusScope,
     {accessPerson && 'outgoingRelationsByObject' in graph && (
       <PersonAccessDialog
         name={accessPerson.name}
-        rows={personAccessRows(graph as GraphStoreV2, accessPerson.accounts.map(account => account.key))}
+        rows={accessRows}
         onClose={() => setAccessPerson(null)}
       />
     )}

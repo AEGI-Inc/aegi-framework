@@ -17,6 +17,10 @@ import { assertLineageFresh } from '../engine/scripts/loader/kv.ts'
 import { loadSnapshot, pruneSnapshots } from '../engine/scripts/loader/snapshot.ts'
 import { migrate, openDb } from '../src/db.ts'
 import { SAMPLE_DIR } from '../src/paths.ts'
+import { setAccessTable, settleAccess } from '../dashboard/src/data/accessTableStore.ts'
+import { personAccessRows } from '../dashboard/src/semantic-graph/personAccess.ts'
+import type { GraphStoreV2 } from '../dashboard/src/model/graph.ts'
+import type { AccessV2File } from '../engine/src/detection/threat/accessV2.ts'
 
 const SAMPLE_DATASET = path.join(SAMPLE_DIR, 'dataset')
 
@@ -99,5 +103,81 @@ test('computeSnapshot: effective_access.json 없이 blast: [] 로 위협 판정�
   } finally {
     local.close()
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('personAccessRows: 직접 관계에 더해 access_v2 그룹 경유·파생 접근 리소스를 중복 없이 포함한다', async () => {
+  const mkObj = (key: string, provider: string, objectType: string, name: string) => ({
+    object_key: key,
+    canonical: { provider, object_type: objectType, interfaces: [], properties: { name } },
+    fixture_meta: { display_name: name },
+  })
+  const userKey = 'github:user:alice'
+  const groupKey = 'github:group:eng'
+  const directRepo = 'github:repo:direct-app'
+  const groupRepo = 'github:repo:eng-core'
+  const derivedRepo = 'github:repo:prod-deploy'
+  const botKey = 'slack:app:deploy-bot'
+
+  const objectsByKey = new Map<string, any>([
+    [userKey, mkObj(userKey, 'github', 'user', 'Alice')],
+    [groupKey, mkObj(groupKey, 'github', 'group', 'eng')],
+    [directRepo, mkObj(directRepo, 'github', 'repository', 'direct-app')],
+    [groupRepo, mkObj(groupRepo, 'github', 'repository', 'eng-core')],
+    [derivedRepo, mkObj(derivedRepo, 'github', 'repository', 'prod-deploy')],
+    [botKey, mkObj(botKey, 'slack', 'app', 'deploy-bot')],
+  ])
+  const outgoingRelationsByObject = new Map<string, any[]>([
+    [userKey, [
+      { relationType: 'member_of', sourceKey: userKey, targetKey: groupKey, properties: { basis: 'collected' } },
+      { relationType: 'has_role_on', sourceKey: userKey, targetKey: directRepo, roleName: 'admin', properties: { basis: 'collected' } },
+    ]],
+    [groupKey, [
+      { relationType: 'has_role_on', sourceKey: groupKey, targetKey: groupRepo, roleName: 'write', properties: { basis: 'collected' } },
+    ]],
+  ])
+  const graph = {
+    objectsByKey,
+    outgoingRelationsByObject,
+    incomingRelationsByObject: new Map(),
+  } as unknown as GraphStoreV2
+
+  const accessV2: AccessV2File = {
+    version: 2,
+    holders: {
+      [userKey]: { [directRepo]: [[1, 3], [1, 3]] },
+      [groupKey]: { [groupRepo]: [[1, 2], [1, 2]] },
+    },
+    members: {
+      [userKey]: [[userKey, userKey], [userKey, groupKey]],
+    },
+    exceptions: {
+      [userKey]: {
+        [derivedRepo]: { derived: [1, 2], derivedSure: [1, 2], points: { ws: botKey } },
+      },
+    },
+  }
+
+  try {
+    setAccessTable(accessV2, 'snap-test')
+    const rows = await settleAccess(() => personAccessRows(graph, [userKey]))
+    const byKey = new Map(rows.map(r => [r.resourceKey, r]))
+
+    // 직접 권한은 중복 없이 '직접' / '수집한 관계' 로 1건만
+    assert.equal(rows.filter(r => r.resourceKey === directRepo).length, 1)
+    assert.equal(byKey.get(directRepo)?.via, '직접')
+    assert.equal(byKey.get(directRepo)?.basis, '수집한 관계')
+
+    // 그룹 경유 리소스는 access_v2 로 복구되며 그룹명과 역할이 붙는다
+    assert.equal(byKey.get(groupRepo)?.via, 'eng 그룹')
+    assert.equal(byKey.get(groupRepo)?.grant, 'write 역할')
+    assert.equal(byKey.get(groupRepo)?.basis, '계산한 접근')
+
+    // 파생 접근 리소스는 경유 앱 이름과 수준이 붙는다
+    assert.equal(byKey.get(derivedRepo)?.via, 'deploy-bot 경유')
+    assert.equal(byKey.get(derivedRepo)?.grant, '쓰기 권한')
+    assert.equal(byKey.get(derivedRepo)?.basis, '계산한 접근')
+  } finally {
+    setAccessTable(null)
   }
 })

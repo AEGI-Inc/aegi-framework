@@ -1,6 +1,6 @@
-# 자격증명 피해범위 계산 v1
+# 자격증명 피해범위 계산 v1 (제거됨, #223)
 
-자격증명 하나가 새면 공격자가 어디까지 닿는지 그래프에서 계산한다. 구현은 `src/detection/v2/blastRadius.ts`다.
+> **보관 문서**: #223에서 구형 자격증명 피해범위 계산과 관련 구현(blastRadius)은 제거되었다. 아래 내용은 제거 이전 설계 기록이다.
 
 저장소 안내: aegi-schema 는 `aegi-schema-deprecated` 로 보관됐고 지금 스키마는 aegi-knowledge `schema/` 에 있다. 본문의 옛 저장소 이름은 당시 기준이다.
 
