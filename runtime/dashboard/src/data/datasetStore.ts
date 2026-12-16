@@ -1,18 +1,15 @@
 import type { CoverageFile } from '../detection/v2/engine/types'
-import type { FixtureObject, Provider } from '../model/object'
+import type { FixtureObject } from '../model/object'
 import type { FixtureRelation, ResolvedRelation } from '../model/relation'
-import type { BlastRadius } from '../detection/v2/blastRadius'
 import { isNameKeyRole } from '../model/relation'
 import type { IdentityLink } from '../model/link'
 import type { EvidenceObservation, FindingEvidenceLink, EvidenceStore } from '../model/evidence'
 import type { FindingV2 } from '../model/findingV2'
 import type { GraphStoreV2 } from '../model/graph'
 import { pickFindings } from '../findings/threatV2'
-import type { EffectiveAccessFile } from '../detection/v2/effectiveAccess/types'
 import { isUnusedPlatformDefault, showPlatformDefaults, withoutUnusedPlatformDefaults } from '../model/platformDefaults'
 import { setDisplayText } from './displayTextStore'
 import { setAccessTable } from './accessTableStore'
-import { setEffectiveAccess } from './effectiveAccessCore'
 import { kstMonthDayTime } from '../utils/time'
 import { readableObservationTitle } from '../findings/observationKind'
 import { registerLatestCollected } from '../model/collectionFreshness'
@@ -34,8 +31,6 @@ export interface AegiIncEnvironmentData {
   links: IdentityLink[]
   observations: EvidenceObservation[]
   evidenceLinks: FindingEvidenceLink[]
-  /** 계산된 접근 결론 (관계와 다른 저장소). 데이터셋에 파일이 없으면 undefined — 그 자리에서 계산해 채우지 않는다 */
-  effectiveAccess?: EffectiveAccessFile
   /** 수집 완결성 (범용 정규화) */
   coverage?: CoverageFile
   graph: GraphStoreV2
@@ -51,8 +46,6 @@ export interface AegiIncEnvironmentData {
 export interface DerivedResults {
   snapshotId: string
   findings: FindingV2[]
-  /** 자격증명별 두 가정의 피해 범위. listCredentials 순서 */
-  blast: Array<{ key: string; provider: Provider; token: BlastRadius; account: BlastRadius }>
   aggregates: Record<string, unknown>
 }
 
@@ -207,8 +200,6 @@ export interface RawDataset {
   links: unknown
   observations: unknown
   evidence_links: unknown
-  /** 선택. 없으면 Effective Access 기록이 없는 데이터셋이다 */
-  effective_access?: unknown
   /** 선택. 수집 완결성 — 범용 판정이 「없음」과 「모름」을 가른다 */
   coverage?: unknown
   /** 과거 번들의 호환 필드. Config Findings는 별도 이력 API를 읽고 이 필드는 사용하지 않는다. */
@@ -240,11 +231,10 @@ export function registerDatasetOverride(raw: RawDataset): void {
 function readDerived(raw: unknown, graph: GraphStoreV2, evidenceStore: EvidenceStore): DerivedResults | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const d = raw as Record<string, unknown>
-  if (typeof d.snapshot_id !== 'string' || !Array.isArray(d.findings) || !Array.isArray(d.blast_radius)) return undefined
+  if (typeof d.snapshot_id !== 'string' || !Array.isArray(d.findings)) return undefined
   return {
     snapshotId: d.snapshot_id,
     findings: pickFindings(d.findings as unknown[], graph, evidenceStore),
-    blast: d.blast_radius as DerivedResults['blast'],
     aggregates: (d.aggregates && typeof d.aggregates === 'object' ? d.aggregates : {}) as Record<string, unknown>,
   }
 }
@@ -262,10 +252,6 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
     .map(obs => obs.title ? { ...obs, title: readableObservationTitle(obs.title) } : obs)
   const evidenceLinks = src.evidence_links as unknown as FindingEvidenceLink[]
   const coverage = src.coverage as CoverageFile | undefined
-  // 덮어쓴 데이터셋이면 그 데이터셋의 파일만 쓴다 — 합성 결론을 실측 그래프에 붙이지 않는다
-  const effectiveAccess = src.effective_access as EffectiveAccessFile | undefined
-  // 화면은 행 전체 대신 이 저장소의 색인으로 EA 를 읽는다. 나눠 받는 데이터는 행이 없고 remote 만 있다
-  setEffectiveAccess(effectiveAccess)
 
   const derivedRaw = src.derived && typeof src.derived === 'object' ? (src.derived as Record<string, unknown>) : undefined
   setDisplayText(derivedRaw?.display_text ?? src.display_text)
@@ -281,7 +267,6 @@ export function loadAegiIncData(): AegiIncEnvironmentData {
     links,
     observations,
     evidenceLinks,
-    effectiveAccess,
     coverage,
     graph,
     evidenceStore,

@@ -14,7 +14,6 @@ const TARGET_DIRS = [
   'engine/scripts/collect',
   'engine/scripts/loader',
   'engine/scripts/standards',
-  'engine/scripts/accessRules',
   'engine/scripts/lineage',
   'engine/scripts/threat',
   'engine/scripts/compliance',

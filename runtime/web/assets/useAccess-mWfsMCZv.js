@@ -1,0 +1,1 @@
+import{L as e,O as t,P as n,b as r}from"./index-B76ZCnCh.js";var i=e(n(),1);function a(e,n){let[a,o]=(0,i.useState)(0),s=(0,i.useMemo)(e,[...n,a]);return(0,i.useEffect)(()=>{let n=!0,i=r();return t(e).then(()=>{n&&r()!==i&&o(e=>e+1)}).catch(e=>console.warn(`접근 표를 받지 못했습니다`,e)),()=>{n=!1}},n),s}export{a as t};

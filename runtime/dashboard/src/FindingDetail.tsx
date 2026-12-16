@@ -25,8 +25,6 @@ import { expiryText } from './exceptions/format'
 import { REASON_LABELS, SCOPE_LABELS, type ThreatException } from './model/exception'
 import { HINT_LABELS, MATCH_LEVEL_LABELS, type FalsePositiveHint } from './exceptions/falsePositiveHints'
 import { formatKst } from './utils/time'
-import EffectiveAccessPanel, { EffectiveAccessDetail } from './findings/EffectiveAccessPanel'
-import type { EffectiveAccessFile } from './detection/v2/effectiveAccess/types'
 import { observationKindLabel } from './findings/observationKind'
 import { findingSpread } from './findings/threatSpread'
 import { pathGroupLabel } from './findings/threatPathGroup'
@@ -39,8 +37,6 @@ export interface FindingDetailProps {
   finding: FindingV2
   graph: GraphStoreV2
   evidenceStore: EvidenceStore
-  /** 계산된 접근 결론 (관계와 다른 저장소). 데이터셋에 파일이 없으면 undefined */
-  effectiveAccess?: EffectiveAccessFile
   /** 뒤로 가기가 돌아갈 화면. 목록에서 열렸는지 그래프에서 열렸는지에 따라 다르다. */
   onBack: () => void
   /** 맨 위 경로의 묶음 이름을 눌렀을 때. Threat 목록에서 이 위협의 묶음을 펼친다(2026-12-07) */
@@ -77,7 +73,6 @@ export default function FindingDetail({
   finding,
   graph,
   evidenceStore,
-  effectiveAccess,
   onBack,
   onOpenGroup,
   backLabel,
@@ -133,22 +128,6 @@ export default function FindingDetail({
    * 보는 건 "무슨 일이 있었나"이므로 관측 경로를 기본으로 둔다.
    */
   const [pathView, setPathView] = useState<'observed' | 'possible'>('observed')
-  /** 열어 둔 Effective Access 상세 (주소 `&ea=<id>` 로도 연다) */
-  const [eaDetailId, setEaDetailIdState] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null
-    const match = window.location.hash.match(/[?&]ea=([^&]+)/i)
-    return match ? decodeURIComponent(match[1]) : null
-  })
-  const setEaDetailId = (id: string | null) => {
-    setEaDetailIdState(id)
-    if (typeof window !== 'undefined') {
-      // hashchange 를 일으키지 않게 replaceState 로 주소만 맞춘다 (뒤로 가기 · 공유용)
-      const base = window.location.hash.replace(/[?&]ea=[^&]*/i, '')
-      const hash = id ? `${base}${base.includes('?') ? '&' : '?'}ea=${encodeURIComponent(id)}` : base
-      window.history.replaceState(window.history.state, '', hash || '#threat')
-      window.scrollTo?.({ top: 0 })
-    }
-  }
 
   useEffect(() => {
     clearSelection()
@@ -291,21 +270,6 @@ export default function FindingDetail({
       return
     }
     setRecheck({ state: 'failed', error: res.error || '수집 요청에 실패했습니다.' })
-  }
-
-  if (eaDetailId) {
-    const detail = (
-      <EffectiveAccessDetail
-        finding={finding}
-        graph={graph}
-        effectiveAccess={effectiveAccess}
-        rowId={eaDetailId}
-        onSelectRow={setEaDetailId}
-        onBack={() => setEaDetailId(null)}
-      />
-    )
-    // 결론을 못 찾으면(다른 데이터셋의 주소 등) Finding 상세로 돌아간다
-    if (effectiveAccess?.rows.some(row => row.id === eaDetailId && row.x_asked_by.rule_id === finding.ruleId)) return detail
   }
 
   // Threat 목록 묶음 이름. 묶음 키가 없는 위협은 묶음 이름이 위협 제목이라 적지 않는다
@@ -629,14 +593,11 @@ export default function FindingDetail({
         <ThreatAccessGapPanel finding={finding} graph={graph} embedded />
       ) : null}
 
-      {/* 무엇이 왜 일어났나(Effective Access, 증적). 전체 폭을 쓴다 */}
+      {/* 증적. 전체 폭을 쓴다 */}
       <div className="finding-detail-grid is-single">
         <div className="fd-left-column">
           {/* Detailed Narrative Sections */}
           <section className="fd-narrative-panel">
-            {/* Effective Access — 룰이 물은 접근 질문의 결론. 요약만 두고 누르면 상세 화면. 결론이 없으면 그리지 않는다 */}
-            <EffectiveAccessPanel finding={finding} graph={graph} effectiveAccess={effectiveAccess} onOpenDetail={setEaDetailId} />
-
             {/* 증적. 예전 「증적 요약」의 건수는 머리에 두고, 같은 종류 기록은 한 묶음으로 모아 공통 값은 한 번만 쓴다 */}
             <EvidenceSection observations={observations} />
           </section>

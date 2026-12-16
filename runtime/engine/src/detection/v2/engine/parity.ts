@@ -5,11 +5,22 @@
  * - engine_weaker: EA 는 확정인데 엔진은 추정 → 엔진이 모르는 사실이 있다 (사유를 보고 수집·overrides 로 푼다)
  * - engine_stronger: 엔진이 더 단단하다 → 사람이 보고 맞는지 판단한다 (보고만)
  */
-import type { EffectiveAccessFile, EffectiveAccessRow } from '../effectiveAccess/types'
 import { RANK } from './accessModel'
 import type { AccessEngine, PointAnswer } from './index'
 import { relationRoleCapability } from './relationEffects'
 import type { Verdict, WitnessLevel } from './types'
+
+interface EffectiveAccessRow {
+  id: string
+  level: WitnessLevel
+  references: { source: string; target: string }
+  via: Array<{ kind: string; ref: string; relation_type?: string }>
+  source: { rule: string }
+}
+
+interface EffectiveAccessFile {
+  rows: EffectiveAccessRow[]
+}
 
 export interface EaParity {
   rowId: string

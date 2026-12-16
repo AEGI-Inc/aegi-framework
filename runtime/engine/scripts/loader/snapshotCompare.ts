@@ -6,7 +6,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
-import { firstJsonChar, iterEffectiveAccess, OPTIONAL_FILES, readJsonArrayItems, readJsonFile, REQUIRED_FILES } from './engine.ts'
+import { firstJsonChar, OPTIONAL_FILES, readJsonArrayItems, readJsonFile, REQUIRED_FILES } from './engine.ts'
 import { assertLineageFresh, assertObjectsNotEmpty, assertRequiredFiles } from './kv.ts'
 import { ATTACH_BY_KEY_MAX, attachObjectSources, BUNDLE_TABLES, DETAIL_PAGE_ROWS, hasObjectSourcesTable, ordPages, snapshotDocumentReader, type SnapshotTable } from './snapshot.ts'
 import type { SqlExecutor } from './sql.ts'
@@ -34,36 +34,6 @@ async function compareArrayFile(exec: SqlExecutor, snapshotId: string, name: str
     return items.next().done ? null : `${name}: 파일 원소가 스냅샷(${index}개)보다 많다`
   } finally {
     items.return(undefined)
-  }
-}
-
-/** effective_access: 머리와 행을 따로 견준다. 행은 양쪽 다 하나씩 읽는다 */
-async function compareEffectiveAccess(exec: SqlExecutor, snapshotId: string, file: string, doc: string | undefined): Promise<string | null> {
-  const stored = doc !== undefined ? JSON.parse(doc) : undefined
-  const isObject = !!stored && typeof stored === 'object' && !Array.isArray(stored)
-  const inTable = isObject && !!stored.rows && typeof stored.rows === 'object' && !Array.isArray(stored.rows) && stored.rows.$rows_table === 'snap_effective_access'
-  // 행이 표가 아니라 문서에 들어 있는 옛 스냅샷은 통째로 견준다
-  if (!inTable && (!isObject || (Array.isArray(stored.rows) && stored.rows.length > 0))) {
-    return isDeepStrictEqual(readJsonFile(file), stored) ? null : 'effective_access: 문서가 다르다'
-  }
-  const rows = (async function* () {
-    if (!inTable) return
-    for await (const page of ordPages<DetailRow>(exec, 'snap_effective_access', snapshotId, 'detail', DETAIL_PAGE_ROWS)) for (const r of page) yield JSON.parse(r.detail)
-  })()
-  const items = iterEffectiveAccess(file)
-  try {
-    let index = 0
-    let step = items.next()
-    for await (const row of rows) {
-      if (step.done) return `effective_access 행: 파일이 ${index}행뿐이라 스냅샷보다 적다`
-      if (!isDeepStrictEqual(row, step.value)) return `effective_access 행: ${index}번째가 다르다`
-      index++
-      step = items.next()
-    }
-    if (!step.done) return `effective_access 행: 파일이 스냅샷(${index}행)보다 많다`
-    return isDeepStrictEqual(step.value, inTable ? { ...stored, rows: [] } : stored) ? null : 'effective_access: 행을 뺀 머리가 다르다'
-  } finally {
-    items.return(undefined as never)
   }
 }
 
@@ -98,7 +68,6 @@ export async function snapshotDiffersFromFiles(exec: SqlExecutor, snapshotId: st
     const table = BUNDLE_TABLES[name]
     let differs: string | null
     if (table) differs = await compareArrayFile(exec, snapshotId, name, fileOf(name), table, hasSources)
-    else if (name === 'effective_access') differs = await compareEffectiveAccess(exec, snapshotId, fileOf(name), unpackDoc(name))
     else {
       const text = unpackDoc(name)
       const stored = text !== undefined ? JSON.parse(text) : undefined

@@ -1,12 +1,10 @@
-import type { CredentialBlast } from '../blast-radius/useBlastRadii'
-import { blastPathTo, type BlastHop } from '../detection/v2/blastRadius'
 import type { FindingV2 } from '../model/findingV2'
 import { EVERYONE } from '../detection/v2/engine'
 import { effectDetails, finalScore } from '../scenario-builder/pathRisk'
 import { hopMethod, isExternal, type LinkMethod } from '../scenario-builder/saasLinks'
 import type { PathStep, ScenarioGraph } from '../scenario-builder/scenarioGraph'
-import { pathKey, type LeakPath, type UsePath } from './playgroundSearch'
-import { cardFromLeak, cardFromUse, type Card } from './scenarioCard'
+import { pathKey, type UsePath } from './playgroundSearch'
+import { cardFromUse, type Card } from './scenarioCard'
 import { sameSaas } from './saasAlias'
 import { ANY, type AssetKind, type ScenarioDef, type ViaStep } from './scenarioDef'
 
@@ -97,16 +95,11 @@ export function stepMethod(sg: ScenarioGraph, s: PathStep): LinkMethod {
   return h ? hopMethod(sg, h) : 'other'
 }
 
-export const LEAK_METHOD: Partial<Record<BlastHop['kind'], LinkMethod>> = {
-  sso: 'sso', acts_as: 'oauth_app', owner_app: 'oauth_app', runs_as: 'automation', delegated_write: 'automation', automation_link: 'automation', holder: 'credential',
-}
-
 /** 실행 옵션. 대조 시험처럼 자산 종류로 못 고르는 목표나 경로 조건을 직접 줄 때 */
 export interface RunOptions { isTarget?: (k: string) => boolean; pathFilter?: (keys: string[]) => boolean }
 
-export function runScenario(sg: ScenarioGraph, credentials: CredentialBlast[], findings: FindingV2[], def: ScenarioDef, opts: RunOptions = {}): RunResult {
+export function runScenario(sg: ScenarioGraph, findings: FindingV2[], def: ScenarioDef, opts: RunOptions = {}): RunResult {
   const isTarget = opts.isTarget ?? assetMatcher(sg, def.target.asset, def.target.saas)
-  if (def.start.kind === 'token' || def.start.kind === 'account') return runLeak(sg, credentials, def, isTarget, opts)
 
   const starts = startsOf(sg, def)
   const budget = { states: 0 }
@@ -135,36 +128,5 @@ export function runScenario(sg: ScenarioGraph, credentials: CredentialBlast[], f
       { label: '그중 원래 권한 밖 도달', count: threats },
     ],
     truncated: uniq.length > MAX_CARDS || budget.states > MAX_STATES,
-  }
-}
-
-function runLeak(sg: ScenarioGraph, credentials: CredentialBlast[], def: ScenarioDef, isTarget: (k: string) => boolean, opts: RunOptions = {}): RunResult {
-  const mode = def.start.kind === 'token' ? 'token' : 'account'
-  const creds = credentials.filter(c => def.start.saas === ANY || c.provider === def.start.saas)
-  const levelOk = (l?: string) => def.result === 'any' || (def.result === 'read' ? !!l && l !== 'use' : l === 'write' || l === 'admin')
-  let routes = 0
-  const paths: LeakPath[] = []
-  for (const c of creds) {
-    const radius = c[mode]
-    for (const n of radius.nodes) {
-      if (n.key === c.key || !isTarget(n.key)) continue
-      const hops = blastPathTo(radius, n.key)
-      if (!hops.length) continue
-      routes++
-      const seq = hops.slice(0, -1).map(h => ({ method: LEAK_METHOD[h.kind] ?? 'other' as LinkMethod, saas: sg.provider(h.to) }))
-      if (!viaMatches(def.via, seq) || !levelOk(n.level)) continue
-      if (opts.pathFilter && !opts.pathFilter([c.key, ...hops.map(h => h.to)])) continue
-      paths.push({ key: pathKey([c.key, ...hops.map(h => h.to)]), credential: c.key, mode, hops, level: n.level, certainty: hops.every(h => h.certainty === 'confirmed') ? 'confirmed' : 'inferred' })
-    }
-  }
-  return {
-    cards: paths.slice(0, MAX_CARDS).map(p => cardFromLeak(sg, p)),
-    funnel: [
-      { label: '유출 가정 자격증명', count: creds.length },
-      { label: '목표까지 닿는 범위', count: routes },
-      { label: '그중 경유, 결과 조건에 맞는 것', count: paths.length },
-      { label: '그중 원래 권한 밖 도달', count: paths.length },
-    ],
-    truncated: paths.length > MAX_CARDS,
   }
 }

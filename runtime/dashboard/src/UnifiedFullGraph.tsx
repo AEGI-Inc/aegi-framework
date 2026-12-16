@@ -24,7 +24,6 @@ import {
 } from './semantic-graph/relationLens'
 import { EDGE_COLORS } from './semantic-graph/edgeColors'
 import { explainEdge, relationLabel } from './semantic-graph/edgeExplain'
-import { eaInsideCount, eaOverlayPairs, eaScopeKeys, loadEaRows, useEaIndex, type EaPair } from './data/effectiveAccessStore'
 import GraphQueryPanel from './semantic-graph/GraphQueryPanel'
 import {
   calculateInvestigationScope,
@@ -48,8 +47,7 @@ import { ecosystemEdgeGeometry, ecosystemEdgeKind } from './semantic-graph/Ecosy
 import GraphSummaryCard, { GraphProviderHub } from './semantic-graph/GraphSummaryCard'
 import { circleRadius, HUB_RADIUS, isCircleLevel, LABEL_FLOOR, layoutCircleLevel, providerLinks, type CircleLayout } from './semantic-graph/circleLevels'
 import HoverTooltip from './semantic-graph/HoverTooltip'
-import { NodeHoverTooltip, EaHoverTooltip } from './semantic-graph/HoverDescriptions'
-import { accessCurve } from './semantic-graph/hoverDetails'
+import { NodeHoverTooltip } from './semantic-graph/HoverDescriptions'
 import { objectGlyph } from './semantic-graph/nodeGlyphs'
 import { leafSlotWidth, objectCircleFrames, OBJECT_CIRCLE_R, OBJECT_CIRCLE_LABEL, OBJECT_CIRCLE_LABEL_GAP, RING_LEGEND_H, RING_TITLE, SAAS_LEGEND_H, type CircleFrame } from './semantic-graph/objectCircles'
 import { GRAPH_FONT_FAMILY, measureLabel, fitLabel, fitLabelMiddle } from './semantic-graph/labelFit'
@@ -98,7 +96,7 @@ export interface UnifiedFullGraphProps {
   initialProviderFilter?: 'all' | Provider
   /** 주소(#graph?level=)로 연 표시 수준. 조사 대상이 있으면 개별 객체 단계가 앞선다 */
   initialLevel?: SemanticLevel
-  /** 다른 화면(Access Gaps, Credentials)에서 넘긴 사슬. 선택 경로로 강조한 채 연다 */
+  /** 다른 화면(Access Gaps)에서 넘긴 사슬. 선택 경로로 강조한 채 연다 */
   initialPath?: InvestigationPath
   /** 위협 상세에서 들어왔다. 위협의 객체만 보이는 범위로 열고, 배율이 60%보다 작으면 고른 객체를 가운데 두고 60%로 연다 */
   initialEvidenceOnly?: boolean
@@ -114,8 +112,6 @@ export interface UnifiedFullGraphProps {
   onOpenExplorer?: (fixtureKey: string) => void
   /** 상세 패널(개별 항목)의 「관련 이벤트 n건」. 객체 키를 넘긴다 */
   onOpenEvents?: (fixtureKey: string) => void
-  /** 자격증명 상세 패널의 「피해범위 상세」 */
-  onOpenBlastRadius?: (credentialKey: string) => void
 }
 
 type Point = { x: number; y: number }
@@ -209,14 +205,10 @@ const DOT_LABEL_HEIGHT = 26
 const DOT_LABEL_MAX_WIDTH = 300
 const DOT_LABEL_PAD_X = 8
 
-/* 멀리서 본(점 모드) 칸 이름표 · '현재 위치' 줄 · Effective Access 선에 쓰는 모양 */
+/* 멀리서 본(점 모드) 칸 이름표 · '현재 위치' 줄에 쓰는 모양 */
 type ViewLocation = { provider?: string; providers: string[]; trail: Array<{ id: string; label: string; kind?: string }> }
-/* Effective Access 선 하나. 행은 들지 않고 행 번호(positions)만 든다. 판정 보류가 하나라도 있으면 settled 가 아니다(점선) */
-type EaEdge = EaPair & { settled: boolean }
-type EaOverlay = { edges: EaEdge[]; drawnRows: number; sameNode: number; hidden: number }
 /* 선의 두 끝 (UnifiedFullGraph 의 edgeEnds) */
 type EdgeEnds = (src: SemanticNode, tgt: SemanticNode) => [Point, Point]
-type EaGeometry = (src: SemanticNode, tgt: SemanticNode) => ReturnType<typeof accessCurve>
 
 /* 관계선 하나의, 커서와 상관없는 상태. 선 그리기 · 관계선 메뉴의 수 · 범례의 수 · 선 설명이 같은 값을 쓴다 */
 type EdgeFlags = {
@@ -242,8 +234,8 @@ function edgeNotDrawn(flags: EdgeFlags): boolean {
   return flags.framed && !flags.isSelected && !flags.hasAnyFinding && !flags.onPath && !flags.onQuery
 }
 
-/* 관계선 메뉴의 칸: 전체, 보기 묶음 셋, 조사 프리셋, Effective Access, 동일인 연결 */
-type LensMenuKey = 'all' | RelationLensGroup | 'ea' | 'identity'
+/* 관계선 메뉴의 칸: 전체, 보기 묶음 셋, 조사 프리셋, 동일인 연결 */
+type LensMenuKey = 'all' | RelationLensGroup | 'identity'
 
 /* 관계선 메뉴의 묶음 한 칸에 적는 수. 지금 화면(표시 수준 · 조사 범위)에 있는 관계만 센다 */
 type LensCount = { total: number; framed: number; types: Map<string, number> }
@@ -270,18 +262,6 @@ function lensBreakdown(count: LensCount): string {
     .join(', ')
 }
 
-const EA_LEGEND_HINT = '같은 그룹 안의 Effective Access 결과는 고리로 표시. 실제 두 항목 사이의 연결은 더 자세한 보기 단위에서 확인'
-
-/* Effective Access 범례 글. 결론 수와 선 수가 다르면 왜 다른지 적는다 —
-   여러 결론을 한 선으로 묶음 · 두 끝이 한 칸 안 · 끝 칸이 지금 안 보임(SaaS 필터 등). */
-function eaLegendText(overlay: EaOverlay): string {
-  const notes: string[] = []
-  if (overlay.drawnRows > overlay.edges.length) notes.push(`${overlay.drawnRows}건을 선 ${overlay.edges.length}개로`)
-  if (overlay.sameNode) notes.push(`같은 항목 안 ${overlay.sameNode}건`)
-  if (overlay.hidden) notes.push(`화면 밖 ${overlay.hidden}건`)
-  return notes.length ? `Effective Access (${notes.join(', ')})` : 'Effective Access'
-}
-
 export default function UnifiedFullGraph({
   currentGraph,
   eventEvidence, onOpenEvent, onAskEvent, onClearEvents,
@@ -302,7 +282,6 @@ export default function UnifiedFullGraph({
   collection,
   onOpenExplorer,
   onOpenEvents,
-  onOpenBlastRadius,
   evidenceMode = false,
   identityEdges,
   inspectorFindings,
@@ -332,7 +311,7 @@ export default function UnifiedFullGraph({
     ? initialSelectedFindingIds.filter(id => findings.some(finding => finding.id === id))
     : (restored.findingIds ?? []).filter(id => findings.some(finding => finding.id === id)))
   const [showFindingEvidence, setShowFindingEvidence] = useState(true)
-  // 탐지 결과 줄을 눌러 상세 탭에 요약을 띄운 위협. 칸, 선, Effective Access 결과를 고르면 그쪽 상세로 바뀐다
+  // 탐지 결과 줄을 눌러 상세 탭에 요약을 띄운 위협. 칸, 선을 고르면 그쪽 상세로 바뀐다
   const [focusedFindingId, setFocusedFindingId] = useState<string | null>(null)
   const focusedFinding = focusedFindingId ? findings.find(f => f.id === focusedFindingId) ?? null : null
 
@@ -380,11 +359,6 @@ export default function UnifiedFullGraph({
     else next.add(lens)
     return next
   })
-  const [showEffectiveAccess, setShowEffectiveAccess] = useState<boolean>(restored.showEffectiveAccess ?? false)
-  // Effective Access 는 행 전체가 아니라 색인으로 센다. 나눠 받는 데이터는 그래프를 열면 색인을 받기 시작하고, 다 받기 전에는 index 가 null 이다
-  const { index: eaIndex, loading: eaLoading, error: eaError, progress: eaProgress } = useEaIndex(true)
-  const eaCount = eaIndex?.count ?? 0
-  const eaCountText = eaLoading ? '불러오는 중' : eaError ? '불러오지 못했습니다' : ''
   // Explorer 의 한 연결(initialExtraLinks)로 열면 그 연결의 객체만 보이게 동일인 계정을 끌어오지 않는다. 도구 막대에서 다시 켤 수 있다
   const [includeIdentityLinks, setIncludeIdentityLinks] = useState(initialExtraLinks?.length ? false : restored.includeLinks ?? true)
   // 위협에서 들어오면 기준 객체의 이웃을 더하지 않는다(위협의 객체만). 고른 객체는 아래 선택으로 남는다
@@ -503,7 +477,6 @@ export default function UnifiedFullGraph({
     queryPath: ReturnType<typeof findInvestigationPath>
     selectedFindingIds: string[]
     relationLenses: ReadonlySet<RelationLensGroup>
-    showEffectiveAccess: boolean
     includeIdentityLinks: boolean
     selectedProviders: ReadonlySet<GraphProvider>
     pathMaxHops: number
@@ -517,27 +490,23 @@ export default function UnifiedFullGraph({
   const [selectedSemanticNodeId, setSelectedSemanticNodeId] = useState<string | null>(initialFocusObjectKey && currentGraph.objectsByKey.has(initialFocusObjectKey) ? initialFocusObjectKey : hasEntryContext ? null : restored.selectedNode ?? null)
   const [selectedObjectKey, setSelectedObjectKey] = useState<string | null>(hasEntryContext ? (initialFocusObjectKey ?? null) : (restored.selectedObject ?? null))
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(hasEntryContext ? null : restored.selectedEdge ?? null)
-  // 고른 Effective Access 결론 (EA 선을 누르거나 상세 패널의 보안 요약에서 고름). 표시 수준과 상관없는 행 번호 묶음이다(색인의 자리)
-  const [selectedEaPositions, setSelectedEaPositions] = useState<ArrayLike<number> | null>(null)
-  // 커서를 올린 칸 · Effective Access 선. 상태가 아니라 작은 저장소에 둔다 — 바뀔 때 그래프 전체를 다시 그리지 않게 (hoverStore.ts).
-  // 커서를 받는 곳('현재 위치' 줄 · 커서 이름표 · EA 선 · 관계선 강조)만 다시 그린다
+  // 커서를 올린 칸 · 관계선. 상태가 아니라 작은 저장소에 둔다 — 바뀔 때 그래프 전체를 다시 그리지 않게 (hoverStore.ts).
+  // 커서를 받는 곳('현재 위치' 줄 · 커서 이름표 · 관계선 강조)만 다시 그린다
   const [hoverStore] = useState(createHoverStore)
-  const [eaHoverStore] = useState(createHoverStore)
   // 커서를 올린 관계선. 그 선을 진하게 하고 화살표와 한 줄 설명(EdgeTooltip)을 띄운다
   const [edgeHoverStore] = useState(createHoverStore)
   useEffect(() => {
-    const stores = [hoverStore, edgeHoverStore, eaHoverStore]
+    const stores = [hoverStore, edgeHoverStore]
     const unsubscribe = stores.map(store => store.subscribe(() => {
       if (store.get()) stores.filter(other => other !== store).forEach(other => other.set(null))
     }))
     return () => unsubscribe.forEach(stop => stop())
-  }, [hoverStore, edgeHoverStore, eaHoverStore])
+  }, [hoverStore, edgeHoverStore])
   // 표시 수준을 바꾸면 커서 아래 칸이 사라져 mouseleave 가 오지 않는다. 남은 커서 자리를 지운다
   useEffect(() => {
     hoverStore.set(null)
-    eaHoverStore.set(null)
     edgeHoverStore.set(null)
-  }, [semanticLevel, selectedProviders, showEffectiveAccess, hoverStore, eaHoverStore, edgeHoverStore])
+  }, [semanticLevel, selectedProviders, hoverStore, edgeHoverStore])
 
   // Camera state
   const [zoom, setZoom] = useState<number>(hasEntryContext ? 1 : restored.camera?.zoom ?? 1)
@@ -642,7 +611,7 @@ export default function UnifiedFullGraph({
     writeGraphSession({ level: semanticLevel, focus: focusObjectKey, target: targetObjectKey,
       expanded: expandedObjectKeys, queryObjects: queryObjectKeys,
       queryRelations: queryRelationKeys, queryLinks: queryLinkIds,
-      queryExecuted, queryPath, findingIds: selectedFindingIds, lenses: [...relationLenses], showEffectiveAccess,
+      queryExecuted, queryPath, findingIds: selectedFindingIds, lenses: [...relationLenses],
       includeLinks: includeIdentityLinks, provider: providerFilter, providers: [...selectedProviders],
       pathHops: pathMaxHops, pathDirected, showAll: showAllObjects,
       selectedNode: selectedSemanticNodeId, selectedObject: selectedObjectKey, selectedEdge: selectedEdgeId,
@@ -669,7 +638,7 @@ export default function UnifiedFullGraph({
     }
   }, [semanticLevel, focusObjectKey, targetObjectKey, expandedObjectKeys,
     queryObjectKeys, queryRelationKeys, queryLinkIds, queryExecuted, queryPath, selectedFindingIds,
-    relationLenses, showEffectiveAccess, includeIdentityLinks, providerFilter, selectedProviders, pathMaxHops,
+    relationLenses, includeIdentityLinks, providerFilter, selectedProviders, pathMaxHops,
     pathDirected, showAllObjects, selectedSemanticNodeId, selectedObjectKey, selectedEdgeId, zoom, pan, evidenceMode])
 
   const structuralPath = useMemo(() => focusObjectKey && targetObjectKey ? findInvestigationPath(currentGraph, focusObjectKey, targetObjectKey, { maxHops: pathMaxHops, directed: pathDirected, includeIdentityLinks }) : null, [currentGraph, focusObjectKey, targetObjectKey, pathMaxHops, pathDirected, includeIdentityLinks])
@@ -691,17 +660,9 @@ export default function UnifiedFullGraph({
     selectedObjectKey: selectedObjectKey && currentGraph.objectsByKey.has(selectedObjectKey) ? selectedObjectKey : undefined,
   }), [currentGraph, findings, selectedFindingIds, focusObjectKey, targetObjectKey, expandedObjectKeys, queryObjectKeys, activePath, includeIdentityLinks, selectedProviders, relationLenses, selectedObjectKey])
 
-  const baseScopedObjects = scopeResult.visible
+  const scopedObjects = scopeResult.visible
   const remainingCandidateCount = scopeResult.remainingCandidateCount
   const excludedEvidenceCount = scopeResult.excludedEvidenceCount
-
-  // Effective Access 선을 켜면 조사 모드에서는 현재 조사와 관련된 결론(양 끝점 중 하나 이상이 포함된 것)의 끝점을 포함한다
-  const scopedObjects = useMemo<ReadonlySet<string>>(() => {
-    if (!showEffectiveAccess || !eaIndex?.count) return baseScopedObjects
-    const next = new Set(baseScopedObjects)
-    for (const key of eaScopeKeys(eaIndex, baseScopedObjects, key => currentGraph.objectsByKey.has(key), showAllObjects)) next.add(key)
-    return next
-  }, [baseScopedObjects, showEffectiveAccess, eaIndex, currentGraph, showAllObjects])
 
   const containment = useMemo(() => buildContainment(currentGraph), [currentGraph])
 
@@ -895,10 +856,6 @@ export default function UnifiedFullGraph({
     return { groups, total: currentGraph.relationsByKey?.size ?? 0 }
   }, [currentGraph])
   const identityOnScreen = useMemo(() => new Set(projected.edges.flatMap(edge => edge.resolutionIds)).size, [projected.edges])
-  const eaOnScreen = useMemo(() => {
-    const keys = new Set(projected.nodes.flatMap(node => node.memberObjectKeys))
-    return eaIndex ? eaInsideCount(eaIndex, keys) : 0
-  }, [projected.nodes, eaIndex])
   const lensCount = (shown: number, total: number) => (
     <em className="gx-lens-count" title={`이 화면 ${shown}개, 전체 ${total}개`}>{shown}<small> / {total}</small></em>
   )
@@ -946,19 +903,6 @@ export default function UnifiedFullGraph({
           '같은 자동화와 Group Push 그룹 복제 포함, SaaS 사이를 잇는 유일한 저장 관계',
           `동일인 연결 ${totalCount}건, 확인 ${confirmed}건, 추정 ${inferred}건`,
         ],
-      }
-    }
-    if (key === 'ea') {
-      // 색인을 받기 전에는 건수 0 으로 보이지 않게 「불러오는 중」(받는 중이면 받은 비율)을 적는다
-      if (!eaIndex) {
-        const percent = eaProgress.total > 0 ? ` ${Math.min(100, Math.round(eaProgress.loaded / eaProgress.total * 100))}%` : ''
-        return { title: 'Effective Access', lines: [eaError ? 'Effective Access 결과를 불러오지 못했습니다' : `Effective Access 결과를 불러오는 중${percent}`] }
-      }
-      return {
-        title: `Effective Access ${eaCount}`,
-        lines: eaCount
-          ? [`계산된 Effective Access 결과 ${eaCount}건`, '저장된 관계가 아닌 여러 단계를 이어 계산한 결과라 파란 선으로 따로 표시. 점선은 미확정']
-          : ['이 데이터셋에 Effective Access 결과 없음'],
       }
     }
     const count = lensCounts.groups[key]
@@ -1022,17 +966,12 @@ export default function UnifiedFullGraph({
       : Math.min(dx ? size.hw / Math.abs(dx) : Infinity, dy ? size.hh / Math.abs(dy) : Infinity)
     return t >= 1 ? { x: from.x, y: from.y } : { x: from.x + dx * t, y: from.y + dy * t }
   }
-  /* 두 칸을 잇는 선의 두 끝(칸 테두리). 두 칸이 겹쳐 끊은 끝이 뒤집히면 가운데끼리 잇는다.
-     관계선과 Effective Access 선(EaHitLayer · EaLines)이 같이 쓴다. */
+  /* 두 칸을 잇는 선의 두 끝(칸 테두리). 두 칸이 겹쳐 끊은 끝이 뒤집히면 가운데끼리 잇는다. */
   const edgeEnds: EdgeEnds = (src, tgt) => {
     const a = clipToNode(src, tgt)
     const b = clipToNode(tgt, src)
     if ((b.x - a.x) * (tgt.x - src.x) + (b.y - a.y) * (tgt.y - src.y) <= 0) return [{ x: src.x, y: src.y }, { x: tgt.x, y: tgt.y }]
     return [a, b]
-  }
-  const eaGeometry: EaGeometry = (src, tgt) => {
-    const [a, b] = edgeEnds(src, tgt)
-    return accessCurve(a, b, zoom, src.id === tgt.id ? nodeHalfSize(src) : undefined)
   }
 
   /* 선택한 칸과 직접 연결된 이웃 노드 (1-hop 연결 끝점) */
@@ -1050,23 +989,21 @@ export default function UnifiedFullGraph({
   const edgeFocusOf = (hoveredNodeId: string | null): ReadonlySet<string> => new Set([hoveredNodeId, selectedSemanticNodeId]
     .filter((id): id is string => Boolean(id)))
 
-  const inspectorOpen = !assistantOpen && Boolean(selectedSemanticNodeId || selectedEdgeId || selectedEaPositions?.length || focusedFinding)
+  const inspectorOpen = !assistantOpen && Boolean(selectedSemanticNodeId || selectedEdgeId || focusedFinding)
   const inspectorFloating = inspectorOpen && evidenceMode
   const inspectorRightInset = inspectorFloating && viewportSize.width >= 720 ? FIT_INSET_INSPECTOR : 0
   const inspectorBottomInset = inspectorFloating && viewportSize.width < 720 ? viewportSize.height * 0.48 + FIT_INSET_EDGE : 0
-  const hasSelection = Boolean(selectedSemanticNodeId || selectedEdgeId || selectedEaPositions?.length || focusedFinding)
+  const hasSelection = Boolean(selectedSemanticNodeId || selectedEdgeId || focusedFinding)
   // 선택을 풀면 상세 탭 자리에 탐지 결과를 보인다
   useEffect(() => { if (!hasSelection && sideTab === 'detail') setSideTab('findings') }, [hasSelection, sideTab])
-  // 칸, 선, Effective Access 결과를 새로 고르면 상세 탭을 연다. 지난 조사에서 되살린 선택은 닫아 둔 패널을 열지 않는다
-  // 고른 Effective Access 는 행 번호 묶음이 커질 수 있어 이어 붙이지 않고 수와 처음, 끝 번호로 같은 선택인지 가른다
-  const eaSelectionKey = selectedEaPositions ? `${selectedEaPositions.length}:${selectedEaPositions[0]}:${selectedEaPositions[selectedEaPositions.length - 1]}` : ''
-  const restoredSelection = useRef<string | null>(hasEntryContext ? null : `${selectedSemanticNodeId}|${selectedEdgeId}|${eaSelectionKey}`)
+  // 칸, 선을 새로 고르면 상세 탭을 연다. 지난 조사에서 되살린 선택은 닫아 둔 패널을 열지 않는다
+  const restoredSelection = useRef<string | null>(hasEntryContext ? null : `${selectedSemanticNodeId}|${selectedEdgeId}`)
   useEffect(() => {
-    const now = `${selectedSemanticNodeId}|${selectedEdgeId}|${eaSelectionKey}`
+    const now = `${selectedSemanticNodeId}|${selectedEdgeId}`
     if (now === restoredSelection.current) return
     restoredSelection.current = null
-    if (selectedSemanticNodeId || selectedEdgeId || selectedEaPositions?.length) { setFocusedFindingId(null); setSideTab('detail'); setSideOpen(true) }
-  }, [selectedSemanticNodeId, selectedEdgeId, selectedEaPositions, eaSelectionKey])
+    if (selectedSemanticNodeId || selectedEdgeId) { setFocusedFindingId(null); setSideTab('detail'); setSideOpen(true) }
+  }, [selectedSemanticNodeId, selectedEdgeId])
 
   /* 상세 단계의 SaaS 묶음 테두리.
      L3·L4에는 칸에 SaaS 표시가 없다(전에는 왼쪽 색 띠 하나였다).
@@ -1126,7 +1063,7 @@ export default function UnifiedFullGraph({
     if (!viewportSize.width || !viewportSize.height) return null
     const insets = {
       // 도구 막대 아래. SaaS 묶음이 있으면 윗줄 묶음 위로 늘어나는 이름표 자리(화면 약 36px)를 더 비운다.
-      top: evidenceMode ? 36 : Math.max(122, toolbarBottom + FIT_BELOW_TOOLBAR + (showEffectiveAccess ? 40 : 0)) + (clusterFrames.length ? 36 : 0),
+      top: evidenceMode ? 36 : Math.max(122, toolbarBottom + FIT_BELOW_TOOLBAR) + (clusterFrames.length ? 36 : 0),
       right: !evidenceMode && inspectorRightInset ? inspectorRightInset : FIT_INSET_EDGE,
       bottom: Math.max(FIT_INSET_BOTTOM, inspectorBottomInset),
       left: FIT_INSET_EDGE,
@@ -1143,7 +1080,7 @@ export default function UnifiedFullGraph({
     const cy = insets.top + (viewportSize.height - insets.top - insets.bottom) / 2
     const wx = (cx - fit.pan.x) / fit.zoom, wy = (cy - fit.pan.y) / fit.zoom
     return { zoom, pan: { x: cx - wx * zoom, y: cy - wy * zoom } }
-  }, [viewportSize, projected.nodes, inspectorRightInset, inspectorBottomInset, clusterFrames, circleFrames, evidenceMode, toolbarBottom, showEffectiveAccess, semanticLevel])
+  }, [viewportSize, projected.nodes, inspectorRightInset, inspectorBottomInset, clusterFrames, circleFrames, evidenceMode, toolbarBottom, semanticLevel])
 
   const fitToView = useCallback((animated = true) => {
     revealNodeRef.current = null
@@ -1171,14 +1108,13 @@ export default function UnifiedFullGraph({
     queryPath,
     selectedFindingIds,
     relationLenses,
-    showEffectiveAccess,
     includeIdentityLinks,
     selectedProviders,
     pathMaxHops,
     pathDirected,
     showAllObjects,
     camera: { zoom: zoomRef.current, pan: { ...panRef.current } },
-  }), [semanticLevel, focusObjectKey, targetObjectKey, selectedSemanticNodeId, selectedObjectKey, selectedEdgeId, expandedObjectKeys, queryObjectKeys, queryRelationKeys, queryLinkIds, queryExecuted, queryPath, selectedFindingIds, relationLenses, showEffectiveAccess, includeIdentityLinks, selectedProviders, pathMaxHops, pathDirected, showAllObjects])
+  }), [semanticLevel, focusObjectKey, targetObjectKey, selectedSemanticNodeId, selectedObjectKey, selectedEdgeId, expandedObjectKeys, queryObjectKeys, queryRelationKeys, queryLinkIds, queryExecuted, queryPath, selectedFindingIds, relationLenses, includeIdentityLinks, selectedProviders, pathMaxHops, pathDirected, showAllObjects])
 
   const pushHistory = useCallback((item?: InvestigationHistoryItem) => {
     entryZoomFloor.current = 0
@@ -1203,7 +1139,6 @@ export default function UnifiedFullGraph({
     setQueryPath(item.queryPath)
     setSelectedFindingIds(item.selectedFindingIds)
     setRelationLenses(item.relationLenses)
-    setShowEffectiveAccess(item.showEffectiveAccess)
     setIncludeIdentityLinks(item.includeIdentityLinks)
     setSelectedProviders(item.selectedProviders)
     setShowAllObjects(item.showAllObjects)
@@ -1602,30 +1537,6 @@ export default function UnifiedFullGraph({
     return map
   }, [projected.nodes, transitionNodeState])
 
-  // Effective Access 줄 → 지금 보이는 칸 사이의 선. 같은 칸 쌍의 줄은 하나로 묶는다.
-  // 같은 요약 칸 안의 결론은 고리로 남긴다. 화면 밖 항목의 결론만 제외하고 범례에서 센다.
-  const eaOverlay = useMemo<EaOverlay>(() => {
-    if (!showEffectiveAccess || !eaIndex?.count) return { edges: [], drawnRows: 0, sameNode: 0, hidden: 0 }
-    // 163만 행을 묶으므로 행마다 문자열을 만들지 않는다(eaOverlayPairs). 하나라도 판정 보류면 점선
-    const { pairs, drawn, sameNode, hidden } = eaOverlayPairs(eaIndex, projected.nodes)
-    return { edges: pairs.map(pair => ({ ...pair, settled: pair.pending === 0 })), drawnRows: drawn, sameNode, hidden }
-  }, [showEffectiveAccess, eaIndex, projected.nodes])
-  // 고른 행이 든 선. 선 하나가 행 수만 건을 묶을 수 있어 선택은 번호 묶음으로 두고, 선택이 바뀔 때 한 번만 가린다
-  const selectedEaPairIds = useMemo<ReadonlySet<string>>(() => {
-    const ids = new Set<string>()
-    if (!selectedEaPositions?.length) return ids
-    const chosen = new Set<number>()
-    for (let i = 0; i < selectedEaPositions.length; i++) chosen.add(selectedEaPositions[i])
-    for (const edge of eaOverlay.edges) {
-      for (const position of edge.positions) if (chosen.has(position)) { ids.add(edge.id); break }
-    }
-    return ids
-  }, [selectedEaPositions, eaOverlay])
-  // 관계선과 같은 한도로 그린다. 고른 선과 고른 칸에 닿는 선은 모두 남는다
-  const drawnEaEdges = useMemo(() => limitDrawnEdges(eaOverlay.edges, edge => [edge.sourceNodeId, edge.targetNodeId], edge =>
-    selectedEaPairIds.has(edge.id) || edge.sourceNodeId === selectedSemanticNodeId || edge.targetNodeId === selectedSemanticNodeId ? 0 : 2),
-  [eaOverlay, selectedEaPairIds, selectedSemanticNodeId])
-
   const membershipHubIds = useMemo(() => {
     // 포함 테두리가 있으면 멀리서 이름표를 다는 칸은 테두리의 주인이다. 이름표는 화면에서
     // 늘 같은 크기(약 104x22px)라, 큰 테두리부터 달고 이미 단 이름표와 겹치면 건너뛴다.
@@ -1737,7 +1648,6 @@ export default function UnifiedFullGraph({
     setSelectedSemanticNodeId(node.id)
     setSelectedObjectKey(node.memberObjectKeys[0] ?? node.id)
     setSelectedEdgeId(null)
-    setSelectedEaPositions(null)
     showDetail()
   }
 
@@ -1759,7 +1669,6 @@ export default function UnifiedFullGraph({
     setSemanticLevel('object')
     setSelectedObjectKey(key)
     setSelectedEdgeId(null)
-    setSelectedEaPositions(null)
     setInvestigationOpen(false)
     showDetail()
     const node = projected.nodes.find(item => item.memberObjectKeys.includes(key) && item.level === 'object')
@@ -1784,39 +1693,19 @@ export default function UnifiedFullGraph({
     return object ? objectDisplayName(object) : key
   }
 
-  /* Effective Access 결론을 상세 패널에 연다. 선이 꺼져 있으면 켠다 */
-  const openEffectiveAccess = (positions: ArrayLike<number>) => {
-    if (!positions.length) return
-    setShowEffectiveAccess(true)
-    setSelectedEaPositions(positions)
-    setSelectedSemanticNodeId(null)
-    setSelectedEdgeId(null)
-    showDetail()
-  }
-  useEffect(() => { if (selectedEdgeId || selectedEaPositions?.length) setSelectionNotice('') }, [selectedEdgeId, selectedEaPositions])
+  useEffect(() => { if (selectedEdgeId) setSelectionNotice('') }, [selectedEdgeId])
 
-  const askGraphSelection = async () => {
+  const askGraphSelection = () => {
     if (!assistantBridge) return
     const keys = selectedNode?.memberObjectKeys ?? []
     if (keys.length > SELECTION_LIMIT) { setSelectionNotice(`객체 ${keys.length}개 포함, 보기 단위를 바꿔 ${SELECTION_LIMIT}개 이하로 축소 필요`); return }
-    // AI 에는 앞 SELECTION_LIMIT 건의 행 id 를 넘긴다. id 는 행 내용에 있으므로 내용을 받은 뒤에 넘긴다(AI 도구가 같은 캐시에서 읽는다)
-    let eaRowIds: string[] = []
-    if (selectedEaPositions?.length) {
-      try {
-        const first = Array.from({ length: Math.min(SELECTION_LIMIT, selectedEaPositions.length) }, (_, i) => selectedEaPositions[i])
-        eaRowIds = (await loadEaRows(first)).map(row => row.id)
-      } catch {
-        setSelectionNotice('Effective Access 내용을 불러오지 못했습니다')
-        return
-      }
-    }
     const selection: AssistantSelection = { ...emptySelection(), objectKeys: keys,
       relationKeys: (selectedEdge?.relationKeys ?? []).slice(0, SELECTION_LIMIT),
-      linkIds: (selectedEdge?.resolutionIds ?? []).slice(0, SELECTION_LIMIT), eaRowIds,
+      linkIds: (selectedEdge?.resolutionIds ?? []).slice(0, SELECTION_LIMIT),
     }
     const hasSelection = Object.values(selection).some(keys => keys.length > 0)
     if (!hasSelection) { assistantBridge.ask(); return }
-    assistantBridge.ask(selection, selection.eaRowIds.length ? '선택한 Effective Access 결과의 근거와 한계, 점검할 조치를 설명해줘.' : '선택한 객체와 연결의 구조, 권한상 위험과 확인할 사항을 설명해줘.')
+    assistantBridge.ask(selection, '선택한 객체와 연결의 구조, 권한상 위험과 확인할 사항을 설명해줘.')
   }
 
   const focusOnObject = (key: string) => {
@@ -1852,7 +1741,6 @@ export default function UnifiedFullGraph({
     setSelectedSemanticNodeId(null)
     setSelectedObjectKey(null)
     setSelectedEdgeId(null)
-    setSelectedEaPositions(null)
     // 전체 객체만 보도록 오른쪽 패널(탐지 결과, 상세)과 검색 패널을 접는다
     setSideOpen(false)
     setInvestigationOpen(false)
@@ -1902,11 +1790,11 @@ export default function UnifiedFullGraph({
     window.setTimeout(() => setSelectionNotice(''), 3200)
   }
 
-  /* 선택한 칸, 선, Effective Access 결과의 상세. 근거 그래프에서는 캔버스 위에 뜨고, 그 밖에서는 오른쪽 패널의 상세 탭이다 */
+  /* 선택한 칸, 선의 상세. 근거 그래프에서는 캔버스 위에 뜨고, 그 밖에서는 오른쪽 패널의 상세 탭이다 */
   /* 보기 단위를 바꿔 고른 칸이 화면에 없으면 상세 탭을 감추고 탐지 결과를 둔다 */
-  const detailReady = inspectorOpen && Boolean(selectedNode || selectedEdge || selectedEaPositions?.length
-    || (focusedFinding && !(selectedSemanticNodeId || selectedEdgeId || selectedEaPositions?.length)))
-  const inspectorPanel = !inspectorOpen ? null : focusedFinding && !(selectedSemanticNodeId || selectedEdgeId || selectedEaPositions?.length) ? (
+  const detailReady = inspectorOpen && Boolean(selectedNode || selectedEdge
+    || (focusedFinding && !(selectedSemanticNodeId || selectedEdgeId)))
+  const inspectorPanel = !inspectorOpen ? null : focusedFinding && !(selectedSemanticNodeId || selectedEdgeId) ? (
       <FindingSummary finding={focusedFinding} onClose={() => setFocusedFindingId(null)} onOpenThreat={onOpenThreat} />
   ) : (
       <SemanticInspector
@@ -1922,16 +1810,12 @@ export default function UnifiedFullGraph({
         onOpenEvent={onOpenEvent} onAskEvent={onAskEvent}
         selectedNode={selectedNode}
         selectedEdge={selectedEdge}
-        selectedEaPositions={selectedEaPositions}
         visibleEdges={projected.edges}
         nodesById={nodesById}
         onSelectEdge={edgeId => {
           setSelectedEdgeId(edgeId)
           setSelectedSemanticNodeId(null)
-          setSelectedEaPositions(null)
         }}
-        onOpenEa={openEffectiveAccess}
-        onOpenBlastRadius={onOpenBlastRadius}
         sourceNode={selectedEdge ? nodesById.get(selectedEdge.sourceSemanticNodeId) ?? null : null}
         targetNode={selectedEdge ? nodesById.get(selectedEdge.targetSemanticNodeId) ?? null : null}
         activeGraph={currentGraph}
@@ -1940,7 +1824,6 @@ export default function UnifiedFullGraph({
           revealNodeRef.current = null
           setSelectedSemanticNodeId(null)
           setSelectedEdgeId(null)
-          setSelectedEaPositions(null)
         }}
         v2Findings={inspectorFindings ?? findings}
         onOpenThreat={findingId => onOpenThreat?.(findingId)}
@@ -1950,7 +1833,6 @@ export default function UnifiedFullGraph({
           setFocusObjectKey(key)
           setSelectedSemanticNodeId(key)
           setSelectedEdgeId(null)
-          setSelectedEaPositions(null)
           setShowAllObjects(false)
         }}
         onOpenExplorer={onOpenExplorer}
@@ -2089,7 +1971,7 @@ export default function UnifiedFullGraph({
           </div>
         )}
       {!evidenceMode && (assistantBridge ? !assistantBridge.isOpen : assistantContext && !assistantOpen) && <AiLauncher graph
-        selected={!!(selectedNode || selectedEdge || selectedEaPositions?.length)}
+        selected={!!(selectedNode || selectedEdge)}
         onClick={assistantBridge ? askGraphSelection : () => { setAssistantOpen(true); setSideOpen(false); setInvestigationOpen(false) }} />}
       {!evidenceMode && <div ref={toolbarRef} className="gx-graph-toolbar" aria-label="Graph controls">
         <div className="gx-control-menu gx-slider-menu">
@@ -2170,7 +2052,7 @@ export default function UnifiedFullGraph({
         <div className="gx-control-menu gx-relation-menu" ref={relationMenuRef}>
           <button type="button" className={relationMenuOpen ? 'active' : ''} aria-expanded={relationMenuOpen}
             onClick={() => { setRelationMenuOpen(value => !value); setSaasFilterMenuOpen(false) }}>
-            <span>관계선</span><b>{relationLensSummary(relationLenses)}{!includeIdentityLinks ? ', 동일인 제외' : ''}{showEffectiveAccess && eaCount ? ' + EA' : ''}</b><ChevronDown size={13} aria-hidden="true" />
+            <span>관계선</span><b>{relationLensSummary(relationLenses)}{!includeIdentityLinks ? ', 동일인 제외' : ''}</b><ChevronDown size={13} aria-hidden="true" />
           </button>
           {/* 칸마다 체크박스, 이름, 이 화면의 관계 수만 한 줄로 둔다. 뜻, 종류별 수, 테두리로 대신한 수는
               커서를 올리거나 키보드로 옮겨 가면 메뉴 오른쪽 설명 칸(lensDetail)에 뜬다. 전에는 칸마다 서너 줄이라 메뉴가 길었다 */}
@@ -2213,11 +2095,6 @@ export default function UnifiedFullGraph({
                 onChange={e => setRelationLenses(new Set<RelationLensGroup>(e.target.checked ? ['flow'] : RELATION_VIEW_GROUPS))} />
               <span><i className="gx-lens-swatch relation" aria-hidden="true" />{RELATION_LENS_LABELS.flow}만</span>
               {lensCount(lensCounts.groups.flow.total, lensTotals.groups.flow)}
-            </label>
-            <label className={`gx-lens-option gx-lens-ea ${eaCount ? '' : 'is-disabled'}`} {...lensHoverProps('ea')}>
-              <input type="checkbox" checked={showEffectiveAccess && eaCount > 0} disabled={!eaCount} onChange={e => setShowEffectiveAccess(e.target.checked)} />
-              <span><i className="gx-lens-swatch ea" aria-hidden="true" />Effective Access</span>
-              {eaIndex ? lensCount(eaOnScreen, eaCount) : <em className="gx-lens-count" role="status">{eaCountText}</em>}
             </label>
             {lensHover && (() => {
               const detail = lensDetail(lensHover.key)
@@ -2339,7 +2216,6 @@ export default function UnifiedFullGraph({
             legendCounts.relation > 0 && <span key="relation"><i className="relation" /> 관계</span>,
             legendCounts.identity > 0 && <span key="identity"><i className="identity" /> 동일인 연결</span>,
             legendCounts.policy > 0 && <span key="policy"><i className="policy" /> 역할 부여</span>,
-            showEffectiveAccess && eaCount > 0 && <span key="ea" title={EA_LEGEND_HINT}><i className="ea" /> {eaLegendText(eaOverlay)}</span>,
             nestFrames.length > 0 && zoom >= DOT_ZOOM && <span key="nest"><i className="nest" /> 테두리: 포함, 소속</span>,
           ].filter(Boolean)
           const highlights = [
@@ -2353,7 +2229,7 @@ export default function UnifiedFullGraph({
             <div
               ref={legendRef}
               className={`gx-visual-legend${legendBelowLocation ? ' below-location' : legendBelowToolbar ? ' below-toolbar' : ''}`}
-              style={evidenceMode ? undefined : { right: legendRight, ...(showEffectiveAccess ? { top: toolbarBottom + 12, bottom: 'auto', maxWidth: 'min(560px, calc(100% - 200px))' } : {}) }}
+              style={evidenceMode ? undefined : { right: legendRight }}
               aria-label="그래프 범례"
             >
               {kinds.length > 0 && <div className="gx-legend-row"><b>선</b>{kinds}</div>}
@@ -2377,12 +2253,11 @@ export default function UnifiedFullGraph({
             <button type="button" onClick={() => { setSelectedSemanticNodeId(null); setSelectedEdgeId(null) }}>선택 해제</button>
           </div>
         )}
-        {((fullViewPaged && fullViewPaged.paged) || drawnEdges.length < drawableEdges.length || drawnEaEdges.length < eaOverlay.edges.length) && (
+        {((fullViewPaged && fullViewPaged.paged) || drawnEdges.length < drawableEdges.length) && (
           <div className="gx-scope-hint" role="status" style={!evidenceMode && showAllObjects && semanticLevel === 'object' && selectedNode && selectedNode.memberObjectKeys[0] ? { bottom: 68 } : undefined}>
             <span>
               {fullViewPaged?.paged && <>{semanticLevel === 'scope' ? '그룹' : '객체'} {fullViewPaged.totalNodes}개 중 {fullViewPaged.startIndex + 1}–{fullViewPaged.endIndex}번째 {fullViewPaged.nodes.length}개만 그렸습니다. 검색이나 SaaS 선택으로 좁히거나 다음 묶음을 보세요</>}
               {drawnEdges.length < drawableEdges.length && <small> 선은 {drawableEdges.length}개 중 {drawnEdges.length}개만 그렸습니다. 칸을 누르면 그 칸의 선은 모두 보입니다</small>}
-              {drawnEaEdges.length < eaOverlay.edges.length && <small> Effective Access 선은 {eaOverlay.edges.length}개 중 {drawnEaEdges.length}개만 그렸습니다</small>}
             </span>
             {fullViewPaged?.paged && <><button
               type="button"
@@ -2460,16 +2335,13 @@ export default function UnifiedFullGraph({
             </g>
           ))}
 
-          {/* Effective Access 선의 커서 자리. 관계선보다 먼저(아래에) 깔아, 겹친 자리에서는 관계선이 누름을 받는다 */}
-          {showEffectiveAccess && <EaHitLayer edges={drawnEaEdges} nodesById={nodesById} zoom={zoom} hoverStore={eaHoverStore} geometry={eaGeometry} onSelect={ea => openEffectiveAccess(ea.positions)} />}
-
           {/* Render Edges */}
           {/* 평소 선은 옅고 가늘게, 커서를 올린 칸 · 고른 칸 · 고른 선 · 커서를 올린 선에 닿은 선만 진하게 그린다.
               전에는 Finding 에 닿는 선이 모두 진한 빨강 + 번짐이라(보이는 선 55개 중 49개) 강조가
               기본 색이 되어 무엇도 강조되지 않았다. Finding 을 고르면 전처럼 그 Finding 선만 진하다.
               진하게 그리는 선에는 끝 쪽에 화살표를 달아 방향(관계의 시작 → 끝)을 보인다. 모든 선에 달면 화면이 어지럽다.
               커서 칸 · 커서 선은 HoverSlot 이 받아 관계선만 다시 그린다(칸은 다시 그리지 않는다). */}
-          <HoverSlot store={hoverStore} edgeStore={edgeHoverStore} eaStore={eaHoverStore}>{(hoveredNodeId, hoveredEdgeId, hoveredEaId) => {
+          <HoverSlot store={hoverStore} edgeStore={edgeHoverStore}>{(hoveredNodeId, hoveredEdgeId) => {
           const edgeFocusIds = edgeFocusOf(hoveredNodeId)
           const screenScale = 1 / Math.max(zoom, CAMERA_MIN_ZOOM)
           const pairMap = new Map<string, SemanticEdge[]>()
@@ -2498,7 +2370,7 @@ export default function UnifiedFullGraph({
             // 이 선이 지금 보는 칸에 닿는가(L1은 선이 적어 늘 진하게 둔다)
             const touchesFocus = edgeFocusIds.has(edge.sourceSemanticNodeId) || edgeFocusIds.has(edge.targetSemanticNodeId)
             const pointed = isHovered || touchesFocus
-            const inspecting = Boolean(hoveredEdgeId || hoveredNodeId || hoveredEaId)
+            const inspecting = Boolean(hoveredEdgeId || hoveredNodeId)
             const focused = evidenceMode || (semanticLevel === 'ecosystem' && !inspecting) || isSelected || pointed
             // 고른 Finding 이 없을 때, 보는 칸이 있으면 나머지 선은 더 물러난다
             const faded = !focused && selectedFindingIds.length === 0
@@ -2564,7 +2436,6 @@ export default function UnifiedFullGraph({
               e.stopPropagation()
               setSelectedEdgeId(edge.id)
               setSelectedSemanticNodeId(null)
-              setSelectedEaPositions(null)
             }
 
             const inferredIdentity = evidenceMode && isResolution && !['resolved', 'disclosed_relation'].includes(edge.identityLevel ?? '')
@@ -2597,7 +2468,7 @@ export default function UnifiedFullGraph({
                   className={`graph-edge-group l1-edge-group ${isSelected ? 'selected' : ''}${isHovered ? ' is-hovered' : ''}`}
                   data-edge-id={edge.id} role="button" tabIndex={-1} aria-label={`${src.label} 연결 ${tgt.label}`}
                   onFocus={() => edgeHoverStore.set(edge.id)} onBlur={() => edgeHoverStore.clear(edge.id)}
-                  onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedEdgeId(edge.id); setSelectedSemanticNodeId(null); setSelectedEaPositions(null) } }}
+                  onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedEdgeId(edge.id); setSelectedSemanticNodeId(null) } }}
                   onClick={select}
                   onMouseEnter={() => edgeHoverStore.set(edge.id)}
                   onMouseLeave={() => edgeHoverStore.clear(edge.id)}
@@ -2738,11 +2609,6 @@ export default function UnifiedFullGraph({
             )
           })
           }}</HoverSlot>
-
-          {/* Effective Access — 저장된 관계가 아니라 계산한 결론이라 파란 빛 · 깜빡임으로 따로 그린다 (EA 규격: 저장 관계와 섞지 않는다).
-              선은 관계선 위에 그리지만 누름은 받지 않는다. 커서는 관계선 아래에 깐 EaHitLayer 가 받는다.
-              다른 선과 같이 칸 테두리에서 끊는다(edgeEnds) */}
-          {showEffectiveAccess && <EaLines edges={drawnEaEdges} nodesById={nodesById} zoom={zoom} hoverStore={eaHoverStore} nodeStore={hoverStore} edgeStore={edgeHoverStore} geometry={eaGeometry} selectedPairIds={selectedEaPairIds} />}
 
           {/* 조직, 그룹 단계: SaaS 가운데 원과 그 SaaS 조직이나 그룹으로 가는 가는 선. 칸보다 먼저 그려 뒤에 깔린다 */}
           {projected.hubs.length > 0 && <g className="fg-provider-hubs" style={{ opacity: transitionProgress }}>
@@ -2982,10 +2848,8 @@ export default function UnifiedFullGraph({
           membershipHubIds={membershipHubIds}
           nodesById={nodesById}
         />
-        <NodeHoverTooltip store={hoverStore} canvasRef={canvasRef} graph={currentGraph} eaIndex={eaIndex} eaError={eaError}
+        <NodeHoverTooltip store={hoverStore} canvasRef={canvasRef} graph={currentGraph}
           nodesById={nodesById} zoom={zoom} pan={pan} width={viewportSize.width - inspectorRightInset} height={viewportSize.height - inspectorBottomInset} />
-        {showEffectiveAccess && <EaHoverTooltip store={eaHoverStore} canvasRef={canvasRef} graph={currentGraph} edges={eaOverlay.edges} geometry={eaGeometry}
-          nodesById={nodesById} zoom={zoom} pan={pan} width={viewportSize.width - inspectorRightInset} height={viewportSize.height - inspectorBottomInset} />}
         <EdgeTooltip
           store={edgeHoverStore}
           canvasRef={canvasRef}
@@ -3039,7 +2903,6 @@ export default function UnifiedFullGraph({
           setSelectedFindingIds([findingId])
           setSelectedSemanticNodeId(null)
           setSelectedEdgeId(null)
-          setSelectedEaPositions(null)
           setFocusedFindingId(findingId)
           setSideTab('detail')
           setSideOpen(true)
@@ -3056,16 +2919,14 @@ export default function UnifiedFullGraph({
 }
 
 /* 커서 칸 · 커서 선을 받아 children(관계선)만 다시 그린다. 그래프 본체는 커서가 움직여도 다시 그리지 않는다 */
-function HoverSlot({ store, edgeStore, eaStore, children }: {
+function HoverSlot({ store, edgeStore, children }: {
   store: HoverStore
   edgeStore: HoverStore
-  eaStore: HoverStore
-  children: (hoveredId: string | null, hoveredEdgeId: string | null, hoveredEaId: string | null) => ReactNode
+  children: (hoveredId: string | null, hoveredEdgeId: string | null) => ReactNode
 }) {
   const hoveredId = useHovered(store)
   const hoveredEdgeId = useHovered(edgeStore)
-  const hoveredEaId = useHovered(eaStore)
-  return <>{children(hoveredId, hoveredEdgeId, hoveredEaId)}</>
+  return <>{children(hoveredId, hoveredEdgeId)}</>
 }
 
 /* 관계선에 커서를 올리면 뜨는 한 줄 설명. 전에는 선이 무슨 관계인지 눌러야만 알 수 있었다.
@@ -3319,48 +3180,4 @@ function DotLabels({ hoverStore, selectedId, priorityIds, height, topInset, rese
       ))}
     </div>
   )
-}
-
-/* Effective Access 선의 커서 자리 (투명한 굵은 선 + 툴팁). 관계선보다 아래에 깐다 —
-   위에 두면 끝점이 같은 관계선(묶인 SaaS·그룹 사이 선)을 덮어 그 선을 누를 수 없었다. */
-function EaHitLayer({ edges, nodesById, zoom, hoverStore, geometry, onSelect }: {
-  edges: EaEdge[]; nodesById: ReadonlyMap<string, SemanticNode>; zoom: number
-  hoverStore: HoverStore; geometry: EaGeometry; onSelect: (edge: EaEdge) => void
-}) {
-  return <g className="gx-ea-hits">{edges.map(ea => {
-    const source = nodesById.get(ea.sourceNodeId), target = nodesById.get(ea.targetNodeId)
-    if (!source || !target) return null
-    const curve = geometry(source, target)
-    return <g key={ea.id} className="gx-ea-hit" data-ea-id={ea.id} role="button" tabIndex={0}
-      aria-label={'Effective Access 결과 ' + source.label + ' → ' + target.label + ', ' + ea.positions.length + '건'}
-      onFocus={() => hoverStore.set(ea.id)} onBlur={() => hoverStore.clear(ea.id)}
-      onMouseEnter={() => hoverStore.set(ea.id)} onMouseLeave={() => hoverStore.clear(ea.id)}
-      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(ea) } }}
-      onClick={event => { event.stopPropagation(); onSelect(ea) }}>
-      <path d={curve.d} fill="none" stroke="transparent" strokeWidth={14 / Math.max(zoom, CAMERA_MIN_ZOOM)} />
-    </g>
-  })}</g>
-}
-
-function EaLines({ edges, nodesById, zoom, hoverStore, nodeStore, edgeStore, geometry, selectedPairIds }: {
-  edges: EaEdge[]; selectedPairIds: ReadonlySet<string>; nodesById: ReadonlyMap<string, SemanticNode>; zoom: number
-  hoverStore: HoverStore; nodeStore: HoverStore; edgeStore: HoverStore; geometry: EaGeometry
-}) {
-  const hovered = useHovered(hoverStore), node = useHovered(nodeStore)
-  const relation = useHovered(edgeStore)
-  const scale = 1 / Math.max(zoom, CAMERA_MIN_ZOOM)
-  return <g className="gx-ea-lines">{edges.map(ea => {
-    const source = nodesById.get(ea.sourceNodeId), target = nodesById.get(ea.targetNodeId)
-    if (!source || !target) return null
-    const curve = geometry(source, target)
-    const active = hovered === ea.id || node === ea.sourceNodeId || node === ea.targetNodeId || selectedPairIds.has(ea.id)
-    const width = active ? 3.2 * scale : Math.max(2.2, 1.6 * scale)
-    const arrow = active ? arrowHead(curve.tangent, curve.end, 10 * scale) : null
-    return <g key={ea.id} data-ea-id={ea.id} style={{ opacity: !active && (hovered || node || relation) ? 0.2 : 1 }} className={'gx-ea-edge ' + (ea.settled ? 'is-settled' : 'is-pending') + (active ? ' is-hover' : '')}>
-      {active && <path className="gx-ea-separator" d={curve.d} fill="none" stroke="var(--color-surface)" strokeWidth={width + 4 * scale} />}
-      <path className="gx-ea-halo" d={curve.d} fill="none" strokeWidth={width * 3.2} />
-      <path className="gx-ea-core" d={curve.d} fill="none" strokeWidth={width} strokeDasharray={ea.settled ? undefined : (width * 3) + ' ' + (width * 2)} />
-      {arrow && <polygon className="gx-ea-arrow" points={arrow.points} fill="var(--color-select)" />}
-    </g>
-  })}</g>
 }

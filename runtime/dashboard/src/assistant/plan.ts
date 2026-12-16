@@ -10,7 +10,6 @@ export type AssistantPlan =
   | { intent: 'finding_explain'; findingId?: string }
   | { intent: 'access_analyze'; entity: EntitySelector; target?: EntitySelector; minimum?: 'read' | 'write' | 'admin'; mode?: 'direct' | 'derived' | 'all' }
   | { intent: 'path_lookup'; entity: EntitySelector; target: EntitySelector; maxHops?: number; directed?: boolean; relationTypes?: string[]; identity?: 'all' | 'person' | 'none' }
-  | { intent: 'credential_risk'; entity?: EntitySelector; provider?: AssistantProvider }
   | { intent: 'conversation'; answer?: string }
   | { intent: 'unsupported' }
 
@@ -39,8 +38,6 @@ export function parseAssistantPlan(value: unknown): AssistantPlan | null {
   if (!record(value)) return null
   if (value.intent === 'conversation' && only(value, ['intent', 'answer']) &&
     (value.answer === undefined || (typeof value.answer === 'string' && !!value.answer.trim() && value.answer.length <= CONVERSATION_ANSWER_LIMIT))) return value as AssistantPlan
-  if (value.intent === 'credential_risk' && only(value, ['intent', 'entity', 'provider']) &&
-    (value.entity === undefined || selector(value.entity)) && oneOf(value.provider, PROVIDERS)) return value as AssistantPlan
   if (value.intent === 'unsupported' && only(value, ['intent'])) return { intent: 'unsupported' }
   if (value.intent === 'finding_explain' && only(value, ['intent', 'findingId']) &&
     (value.findingId === undefined || (typeof value.findingId === 'string' && /^FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})$/.test(value.findingId)))) return value as AssistantPlan
@@ -72,12 +69,8 @@ export const emptyConversation = (): AssistantConversation => ({ history: [], fo
 
 /** Local-only interpretation for UI verification, never used in production. */
 export function localFixturePlan(question: string, context = emptyConversation()): AssistantPlan {
-  if (/^(안녕(?:하세요)?|하이|hello|hi)[!?.\s]*$/i.test(question.trim())) return { intent: 'conversation', answer: '안녕하세요. 계정과 권한, 연결 경로, 탐지와 자격증명 위험을 함께 확인할 수 있습니다.' }
+  if (/^(안녕(?:하세요)?|하이|hello|hi)[!?.\s]*$/i.test(question.trim())) return { intent: 'conversation', answer: '안녕하세요. 계정과 권한, 연결 경로, 탐지를 함께 확인할 수 있습니다.' }
   if (/^1\s*\+\s*1\s*(?:이|은)?\s*(?:뭐야|얼마야|=|\?)?[?\s]*$/.test(question.trim())) return { intent: 'conversation', answer: '1 + 1은 2입니다.' }
-  if (/크리덴셜|자격증명|credential|토큰|token/i.test(question) && /위험|탈취|유출|영향|점검|우선|취약|분석/.test(question)) {
-    return { intent: 'credential_risk', ...(/그 (?:토큰|자격증명|크리덴셜)/.test(question) && context.focus.source ? { entity: { reference: 'source' as const } } : {}),
-      ...(/github/i.test(question) ? { provider: 'github' as const } : /okta/i.test(question) ? { provider: 'okta' as const } : /slack/i.test(question) ? { provider: 'slack' as const } : /google|gws/i.test(question) ? { provider: 'gws' as const } : {}) }
-  }
   const findingId = question.match(/FND-(?:[A-Z]{3}-[0-9A-F]{8}|[A-Z]-\d{3})/i)?.[0]?.toUpperCase()
   if ((findingId || context.focus.finding) && /왜|이유|설명|탐지/.test(question)) return { intent: 'finding_explain', ...(findingId ? { findingId } : {}) }
   if (/탐지|Finding|왜|이유/i.test(question)) return { intent: 'unsupported' }

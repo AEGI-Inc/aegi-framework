@@ -77,7 +77,7 @@ import {
 } from './boardFacts'
 import { threatFromFinding, threatFromConfigItem, scopeFor } from './threatCards'
 import { expandNeighbors, neighborScope } from './graphNeighbors'
-import { objectLabel } from '../blast-radius/blastLabels'
+import { objectLabel } from '../utils/objectPhrase'
 import { loadTimelineEvents } from '../timeline/loadTimeline'
 import {
   MAX_SCOPE_OBJECTS,

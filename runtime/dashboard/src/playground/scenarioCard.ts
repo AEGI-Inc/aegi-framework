@@ -1,18 +1,14 @@
-import type { BlastMode } from '../detection/v2/blastRadius'
 import type { FindingV2 } from '../model/findingV2'
 import { cutOutcome, cutSentences } from './cutLines'
 import type { GraphStoreV2 } from '../model/graph'
 import { fingerprintOf } from '../exceptions/applyExceptions'
 import type { ScenarioGraph } from '../scenario-builder/scenarioGraph'
-import type { LeakPath, UsePath } from './playgroundSearch'
+import type { UsePath } from './playgroundSearch'
 import { isExternal } from '../scenario-builder/saasLinks'
-import { leakRows, tacticOf, useRows, type RowId, type TacticId } from './insiderMatrix'
-import { leakHopTechnique, leakRecord, leakTechniques, stepRecords, stepTechniques, useTechniques } from './attackMap'
+import { tacticOf, useRows, type RowId, type TacticId } from './insiderMatrix'
+import { stepRecords, stepTechniques, useTechniques } from './attackMap'
 
-/** 시나리오 실행 결과의 경로 한 개를 카드로. 판정은 엔진 기준(pathRisk, 피해 범위)을 읽기만 한다 */
-
-export const LEAK_LABEL: Record<BlastMode, string> = { token: '토큰 유출', account: '소유 계정 탈취' }
-const LEVEL_LABEL: Record<string, string> = { admin: '관리', write: '쓰기', read: '읽기', use: '사용' }
+/** 시나리오 실행 결과의 경로 한 개를 카드로. 판정은 엔진 기준(pathRisk)을 읽기만 한다 */
 
 /** rows: 이 단계의 AEGI 경유 종류(엔진 파생 단계 묶음) */
 export interface StepView { key: string; techniques: string[]; records: string[]; rows: RowId[] }
@@ -32,7 +28,6 @@ export interface Card {
   steps: StepView[]
   /** 같은 연동 지점을 판정한 엔진 위협. 조치 지점은 여기서, 처리 상태는 위협 목록의 같은 지문에서 읽는다 */
   finding?: { id: string; fingerprint: string; title: string; types: string[]; cuts: CutLine[] }
-  credential?: { key: string; mode: BlastMode }
   /** 위협 유형(엔진 판정 유형 + 회사 밖 목적지) */
   tactics: TacticId[]
 }
@@ -73,27 +68,5 @@ export function cardFromUse(sg: ScenarioGraph, findings: FindingV2[], p: UsePath
     steps: p.steps.map((s, i) => ({ key: s.key, techniques: stepTechniques(sg, s), records: stepRecords(s), rows: rows[i] ?? [] })),
     finding,
     tactics: [...tactics],
-  }
-}
-
-export function cardFromLeak(sg: ScenarioGraph, p: LeakPath): Card {
-  const target = p.hops[p.hops.length - 1].to
-  const level = p.level ? `${LEVEL_LABEL[p.level]} 권한` : '도달'
-  return {
-    key: p.key,
-    nodes: [p.credential, ...p.hops.map(h => h.to)],
-    techniques: leakTechniques(p),
-    threat: true,
-    grade: p.certainty === 'confirmed' ? '확인' : '추정',
-    title: `${LEAK_LABEL[p.mode]}: ${sg.name(target)} ${level}`,
-    assumption: `${sg.name(p.credential)} ${LEAK_LABEL[p.mode]}`,
-    impact: `${sg.name(target)} ${level} 획득`,
-    people: [],
-    steps: [
-      { key: p.credential, techniques: [p.mode === 'token' ? 'T1528' : 'T1078.004'], records: ['토큰 인증 기록'], rows: [] },
-      ...p.hops.map((h, i) => ({ key: h.to, techniques: [leakHopTechnique(h)].filter((x): x is string => !!x), records: [leakRecord(h)], rows: leakRows(p)[i + 1] ?? [] })),
-    ],
-    credential: { key: p.credential, mode: p.mode },
-    tactics: isExternal(sg, target) ? ['unauthorized_access', 'data_exfiltration'] : ['unauthorized_access'],
   }
 }

@@ -1,7 +1,7 @@
 import React from 'react'
 import { Filter, Waypoints } from 'lucide-react'
 import type { GraphStoreV2 } from '../model/graph'
-import { objectLabel } from '../blast-radius/blastLabels'
+import { objectLabel } from '../utils/objectPhrase'
 import { UNMATCHED_LABEL, matchedOnText, pinFor, relationMatchText, slotLabel, type EntityRef, type Pin, type TimedEvent } from './timelineAnalysis'
 
 /**

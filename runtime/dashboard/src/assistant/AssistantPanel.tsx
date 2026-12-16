@@ -25,13 +25,10 @@ import { HISTORY_LIMIT, QUESTION_LIMIT, type AssistantFocus, type AssistantPlan 
 import { ChatFailure, runKgConversation } from './chatClient'
 import { ASSISTANT_ERRORS } from './errors'
 import type { AssistantResult } from './types'
-import type { EffectiveAccessRow } from '../detection/v2/effectiveAccess/types'
 import { ASSET_ACCESS_QUESTION, DASHBOARD_GUIDES, emptySelection, hasGuide, type AssistantNavigation, type AssistantSeed, type AssistantSelection, type WorkspaceContext } from './workspace'
 import { IMAGE_LIMIT, prepareAssistantImage, type AssistantImage } from './images'
 import { getConversation, openConversation, setActiveTurnId, startNewConversation, updateTurns, useConversations, type ConversationTurn } from './conversationStore'
 import { showPlatformDefaults } from '../model/platformDefaults'
-import { publishedBlastFor } from '../blast-radius/useBlastRadii'
-import { isSummaryBlast, useBlastRadius } from '../data/detail'
 import { useAccess } from '../data/useAccess'
 import './assistant.css'
 
@@ -41,8 +38,6 @@ export interface AssistantContext {
   collection?: CollectionContext
   investigation?: InvestigationContext
   evidenceStore: EvidenceStore
-  /** EA 행. 나눠 받는 데이터는 캐시가 App 렌더와 따로 바뀌어, 묻는 순간에 읽도록 함수로 받는다 */
-  effectiveAccess?: readonly EffectiveAccessRow[] | (() => readonly EffectiveAccessRow[] | undefined)
   /** Explicitly opened Finding detail may include an excepted Finding. Lists use visibleFindings. */
   currentFinding?: FindingV2
   currentFindingState?: string
@@ -153,7 +148,6 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   const [selectedKey, setSelectedKey] = useState<string>()
   const [targetKey, setTargetKey] = useState<string>()
   const [pathIndex, setPathIndex] = useState(0)
-  const [credentialKey, setCredentialKey] = useState<string>()
   const { current: conversation, archived } = useConversations()
   const turns = conversation.turns, setTurns = updateTurns
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -224,27 +218,19 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
   const scopedFindings = useMemo(() => context.currentFinding
     ? [...findings.filter(f => f.id !== context.currentFinding!.id), context.currentFinding]
     : findings, [findings, context.currentFinding])
-  const candidates = useMemo(() => plan?.intent === 'credential_risk' && plan.entity ? selectorCandidates(graph, plan.entity, activeFocus)
-    : plan ? assistantCandidates(graph, plan, activeFocus) : { keys: [], truncated: false }, [graph, plan, activeFocus])
+  const candidates = useMemo(() => plan ? assistantCandidates(graph, plan, activeFocus) : { keys: [], truncated: false }, [graph, plan, activeFocus])
   const targetCandidates = useMemo(() => plan && 'target' in plan && plan.target ? selectorCandidates(graph, plan.target, activeFocus) : { keys: [], truncated: false }, [graph, plan, activeFocus])
   const sourceChoice = !!plan && 'entity' in plan && (!selectedKey || !candidates.keys.includes(selectedKey)) && (candidates.keys.length > 1 || candidates.truncated)
   const targetChoice = !!plan && 'target' in plan && plan.target && (!targetKey || !targetCandidates.keys.includes(targetKey)) && (targetCandidates.keys.length > 1 || targetCandidates.truncated)
   const needsChoice = sourceChoice || targetChoice
   // 접근 표 줄(권한 분석)은 서버에서 받아야 할 수 있다. useAccess 가 받은 뒤 다시 계산한다
-  const summaryResult = useAccess(() => {
+  const result = useAccess(() => {
     if (chatResult) {
       if (pathPlan && pathIndex > 0) return { ...chatResult, graph: runAssistantQuery(graph, context.evidenceStore, scopedFindings, pathPlan, undefined, { focus: activeFocus, pathIndex }).graph }
       return chatResult
     }
-    return plan && !needsChoice ? runAssistantQuery(graph, context.evidenceStore, scopedFindings, plan, selectedKey, { focus: activeFocus, targetKey, pathIndex, credentialKey }) : null
-  }, [chatResult, pathPlan, graph, context.evidenceStore, scopedFindings, plan, selectedKey, targetKey, pathIndex, credentialKey, activeFocus, needsChoice])
-  const blastKey = !chatResult && plan?.intent === 'credential_risk' ? summaryResult?.credentialKey : undefined
-  const publishedBlast = blastKey ? publishedBlastFor(graph, blastKey) : undefined
-  const { blast } = useBlastRadius(blastKey, publishedBlast)
-  const result = useMemo(() => {
-    if (!plan || plan.intent !== 'credential_risk' || !blast || !isSummaryBlast(publishedBlast) || isSummaryBlast(blast)) return summaryResult
-    return runAssistantQuery(graph, context.evidenceStore, scopedFindings, plan, selectedKey, { focus: activeFocus, credentialKey, credentialBlast: blast.account })
-  }, [plan, blast, publishedBlast, summaryResult, graph, context.evidenceStore, scopedFindings, selectedKey, activeFocus, credentialKey])
+    return plan && !needsChoice ? runAssistantQuery(graph, context.evidenceStore, scopedFindings, plan, selectedKey, { focus: activeFocus, targetKey, pathIndex }) : null
+  }, [chatResult, pathPlan, graph, context.evidenceStore, scopedFindings, plan, selectedKey, targetKey, pathIndex, activeFocus, needsChoice])
   useEffect(() => {
     if (!result || !activeTurn) return
     if (result.focus && requestFocusRevision.current === focusRevision.current) {
@@ -253,7 +239,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
       if (result.focus.sourceKey && result.focus.sourceKey !== focus.current.sourceKey && !result.focus.targetKey) delete next.targetKey
       focus.current = next
     }
-    setTurns(previous => previous.map(turn => turn.id === activeTurn ? { ...turn, answer: result.answer, focus: result.focus, credentialKey: result.credentialKey, result } : turn))
+    setTurns(previous => previous.map(turn => turn.id === activeTurn ? { ...turn, answer: result.answer, focus: result.focus, result } : turn))
   }, [result, activeTurn])
   const pages = useMemo(() => result ? evidenceGraphPages(graph, result.graph) : [], [graph, result])
   const page = Math.min(graphPage, Math.max(pages.length - 1, 0))
@@ -313,12 +299,12 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     // 위협 상세 AI 조치 칸도 같은 대화에 질문을 더한다. 번호가 겹치지 않게 저장된 대화의 마지막 번호 다음을 쓴다
     const id = turnId.current = Math.max(turnId.current, getConversation().turns.map(t => t.id).reduce((m, v) => Math.max(m, v), -Infinity)) + 1
     setActiveTurn(id); setActiveFocus(snapshot)
-    setBusy(true); setCopyNotice(undefined); setPlan(null); setChatResult(null); setPathPlan(undefined); setToolProgress([]); setCitedId(''); setCitedFromGraph(false); setSelectedKey(undefined); setTargetKey(undefined); setCredentialKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
+    setBusy(true); setCopyNotice(undefined); setPlan(null); setChatResult(null); setPathPlan(undefined); setToolProgress([]); setCitedId(''); setCitedFromGraph(false); setSelectedKey(undefined); setTargetKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
     setQuestion(''); saveDraft(''); setImages([]); setAttachmentError('')
     setTurns(previous => [...previous, { id, question: text, plan: { intent: 'conversation' } as AssistantPlan, contextFocus: snapshot, images: submittedImages, workspace }].slice(-20))
     const timer = setTimeout(() => controller.abort(), 150_000)
     try {
-      const reply = await runKgConversation(text, history, { collection: context.collection, investigation: context.investigation, graph, evidence: context.evidenceStore, findings: scopedFindings, eaRows: typeof context.effectiveAccess === 'function' ? context.effectiveAccess() : context.effectiveAccess, focus: snapshot, workspace, exceptionCounts: context.exceptionCounts, hiddenDefaults: context.hiddenDefaults }, controller.signal,
+      const reply = await runKgConversation(text, history, { collection: context.collection, investigation: context.investigation, graph, evidence: context.evidenceStore, findings: scopedFindings, focus: snapshot, workspace, exceptionCounts: context.exceptionCounts, hiddenDefaults: context.hiddenDefaults }, controller.signal,
         { images: submittedImages, onToolProgress: progress => {
           if (request.current === controller && !controller.signal.aborted) setToolProgress(previous => {
             const found = previous.some(tool => tool.id === progress.id)
@@ -357,7 +343,7 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     focus.current = { findingId: context.currentFinding?.id }
     ++focusRevision.current
     setActiveFocus(focus.current); setActiveTurnState(0); setPlan(null); setChatResult(null); setPathPlan(undefined); setCopyNotice(undefined); setBusy(false)
-    setSelectedKey(undefined); setTargetKey(undefined); setCredentialKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
+    setSelectedKey(undefined); setTargetKey(undefined); setPathIndex(0); setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
     setSelection(emptySelection()); setImages([]); setAttachmentError(''); ++attachmentGeneration.current; setImageBusy(false); setHistoryOpen(false)
   }
   // 새 대화를 열 때만 지금 대화를 이전 대화로 넘긴다. 닫기, 화면 이동, 새로고침은 대화를 그대로 둔다
@@ -379,7 +365,6 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
     setActiveTurn(turn.id); setActiveFocus(turn.focus ?? turn.contextFocus); setPlan(turn.plan)
     setChatResult(turn.fixture ? null : turn.result ?? null); setPathPlan(turn.pathPlan); setFixture(!!turn.fixture)
     setSelectedKey(turn.focus?.sourceKey); setTargetKey(turn.focus?.targetKey); setPathIndex(0)
-    setCredentialKey(turn.credentialKey)
     setGraphPage(0); setEvidencePage(0); setExpandedGraph(false)
     setSelection(turn.workspace?.selection ?? emptySelection())
   }
@@ -433,7 +418,6 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
       ...((context.workspace?.board?.pinnedObjects?.length ?? 0) > 0 ? [{ label: '조사 대상의 최근 7일 행동', text: '조사 대상 객체가 최근 7일 동안 한 행동을 원본 이벤트 목록으로 찾아줘.' }] : []),
       { label: '다음 조회 범위 제안', text: '보드 상태를 근거로 아직 조회하지 않은 다음 조회 범위를 세 개까지 제안해줘. 각 제안에 이유를 붙여줘.' },
     ],
-    Credentials: [{ label: '피해범위가 가장 큰 자격증명', text: '피해범위가 가장 큰 자격증명이 뭐야? 토큰 유출과 소유 계정 탈취를 나눠서 알려줘.' }],
     Adapters: [{ label: 'SaaS별 수집 현황', text: 'SaaS별 수집 현황과 수집하지 못한 범위를 알려줘.' }],
   }
   const launcherHidden = useAiLauncherHidden()
@@ -546,10 +530,6 @@ export default function AssistantPanel({ graph, findings, context, onClose, onOp
           onOpen={key => context.onNavigate?.({ page: 'EventBoard', eventKey: key, label: '이벤트 상세 열기' })} />
       </section>}
       {result.focus?.findingId === context.currentFinding?.id && context.currentFindingState && <section><p>현재 상태: {context.currentFindingState}</p></section>}
-      {!!result.credentials?.length && <section><h3>자격증명 선택</h3><div className="assistant-paths">{result.credentials.map(item =>
-        <button type="button" key={item.key} aria-pressed={result.credentialKey === item.key} disabled={busy} onClick={() => { if (chatResult) void submit(`자격증명 ${item.key}의 토큰 유출과 소유 계정 탈취 피해범위를 비교하고 근거 경로를 보여줘`); else { setCredentialKey(item.key); setGraphPage(0); setEvidencePage(0) } }}>
-          {item.label}<span>{item.summary}</span>
-        </button>)}</div></section>}
       {!!result.paths && result.paths.length > 1 && <section><h3>경로 선택</h3><div className="assistant-paths">{result.paths.map((path, index) =>
         <button type="button" key={index} aria-pressed={pathIndex === index} onClick={() => { setPathIndex(index); setGraphPage(0); setEvidencePage(0) }}>
           경로 {index + 1}, {path.steps.length}홉: {path.objects.map(key => objectLabel(graph, key)).join(' → ')}

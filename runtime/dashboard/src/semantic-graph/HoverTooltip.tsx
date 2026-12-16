@@ -5,7 +5,7 @@ import type { CurvePoint, HoverDetails } from './hoverDetails'
 /** 화면 배율과 무관한 공통 설명 상자. 포인터와 키보드 초점 모두 지원한다. */
 export default function HoverTooltip({ store, canvasRef, tip, anchor, width, height, kind }: {
   store: HoverStore; canvasRef: { current: HTMLDivElement | null }; tip: HoverDetails | null
-  anchor?: CurvePoint; width: number; height: number; kind: 'node' | 'edge' | 'effective-access'
+  anchor?: CurvePoint; width: number; height: number; kind: 'node' | 'edge'
 }) {
   const hovered = useHovered(store)
   const [pointer, setPointer] = useState<CurvePoint | null>(null)

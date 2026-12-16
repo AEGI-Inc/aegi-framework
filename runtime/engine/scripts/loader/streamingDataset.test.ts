@@ -8,7 +8,6 @@ import { normalizeIm } from '../collect/shared/imTestDataset'
 // @ts-expect-error json-stream.mjs has no .d.ts
 import { jsonChunks, writeJson } from '../collect/profile-binding/runner/json-stream.mjs'
 import { datasetSha256, readDatasetFiles, readJsonArrayItems } from './engine'
-import { effectiveAccessFileDrift, refreshEffectiveAccess } from './fromCurrent'
 import { bundleFromFiles } from './kv'
 
 function makeSyntheticDatasetDir(ds: Awaited<ReturnType<typeof normalizeIm>>): string {
@@ -85,34 +84,20 @@ test('readJsonArrayItems: 작은 조각 크기(chunkBytes=7)로 한글·이스�
   }
 })
 
-test('readDatasetFiles · datasetSha256 · refreshEffectiveAccess · bundleFromFiles: 작은 조각 크기로 읽어도 기존 결과와 같다', async () => {
+test('readDatasetFiles · datasetSha256 · bundleFromFiles: 작은 조각 크기로 읽어도 기존 결과와 같다', async () => {
   const ds = await normalizeIm()
   const dir = makeSyntheticDatasetDir(ds)
   try {
-    // 1) effective_access 생성 (writeJson 기반, 바이트 동일 확인)
-    const r1 = refreshEffectiveAccess(dir)
-    assert.equal(r1.before, null)
-    assert.equal(r1.changed, true)
-    const eaFile = path.join(dir, 'effective_access.json')
-    const eaRaw = fs.readFileSync(eaFile, 'utf8')
-    const eaParsed = JSON.parse(eaRaw)
-    assert.equal(eaRaw, JSON.stringify(eaParsed, null, 1) + '\n')
-
-    // 2) 변경 없을 때 changed === false, drift === null
-    const r2 = refreshEffectiveAccess(dir)
-    assert.equal(r2.changed, false)
-    assert.equal(effectiveAccessFileDrift(eaParsed, eaParsed), null)
-
-    // 3) readDatasetFiles(dir, 11) 로 작은 조각 경계에서 읽어도 JSON.parse(readFileSync) 와 같다
+    // 1) readDatasetFiles(dir, 11) 로 작은 조각 경계에서 읽어도 JSON.parse(readFileSync) 와 같다
     const streamed = (readDatasetFiles as (d: string, chunkBytes?: number) => ReturnType<typeof readDatasetFiles>)(dir, 11)
-    for (const name of ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links', 'effective_access'] as const) {
+    for (const name of ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const) {
       const expected = JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), 'utf8'))
       assert.deepEqual(streamed[name], expected, `${name}.json 결과가 달라졌다`)
     }
 
-    // 4) datasetSha256(dir, 7) 이 전체 readFileSync 해시와 같다
+    // 2) datasetSha256(dir, 7) 이 전체 readFileSync 해시와 같다
     const refHash = crypto.createHash('sha256')
-    for (const name of ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links', 'effective_access']) {
+    for (const name of ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links']) {
       const f = path.join(dir, `${name}.json`)
       if (fs.existsSync(f)) {
         refHash.update(`${name}\n`)
@@ -122,11 +107,10 @@ test('readDatasetFiles · datasetSha256 · refreshEffectiveAccess · bundleFromF
     const streamedHash = (datasetSha256 as (d: string, chunkBytes?: number) => string)(dir, 7)
     assert.equal(streamedHash, refHash.digest('hex'))
 
-    // 5) bundleFromFiles 가 같은 번들을 돌려준다
+    // 3) bundleFromFiles 가 같은 번들을 돌려준다
     const publishedAt = '2026-12-07T00:00:00.000Z'
     const bundle = bundleFromFiles(dir, publishedAt)
     assert.deepEqual(bundle.objects, streamed.objects)
-    assert.deepEqual(bundle.effective_access, streamed.effective_access)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

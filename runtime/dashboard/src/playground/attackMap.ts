@@ -1,6 +1,5 @@
-import type { BlastHop } from '../detection/v2/blastRadius'
 import type { ScenarioGraph } from '../scenario-builder/scenarioGraph'
-import type { LeakPath, UsePath } from './playgroundSearch'
+import type { UsePath } from './playgroundSearch'
 
 /**
  * 길의 단계를 MITRE ATT&CK SaaS 매트릭스(attack.mitre.org/matrices/enterprise/cloud/saas, v20) 기법에 붙인다.
@@ -36,26 +35,4 @@ const RECORD_BY_KIND: Record<string, string> = { T: '자동화 실행 기록', A
 export function stepRecords(step: UsePath['steps'][number]): string[] {
   if (!step.via) return ['로그인, 호출 기록']
   return [...new Set(step.via.hops.flatMap(h => h.kinds.map(k => RECORD_BY_KIND[k]).filter(Boolean)))]
-}
-
-const LEAK_RECORD: Partial<Record<BlastHop['kind'], string>> = {
-  holder: '토큰 인증 기록', owner_app: '앱 인증 기록', acts_as: '봇 활동 기록', delivers_to: '웹훅 전송 기록',
-  member_of: '구성원 권한 사용 기록', role: '역할 권한 사용 기록', runs_as: '자동화 실행 기록', sso: 'SSO 로그인 기록',
-  takeover: '계정 설정 변경 기록', effective_access: '접근 기록', delegated_write: '위임 쓰기 기록',
-}
-export const leakRecord = (h: BlastHop): string => LEAK_RECORD[h.kind] ?? '접근 기록'
-export const leakHopTechnique = (h: BlastHop): string | undefined => LEAK_HOP[h.kind]
-
-const LEAK_HOP: Partial<Record<BlastHop['kind'], string>> = {
-  acts_as: 'T1550.001',
-  delivers_to: 'T1567.004',
-  takeover: 'T1098',
-  runs_as: 'T1671',
-}
-
-/** 「무엇이 새면」 길의 기법 */
-export function leakTechniques(p: LeakPath): string[] {
-  const out = new Set<string>([p.mode === 'token' ? 'T1528' : 'T1078.004'])
-  for (const h of p.hops) { const t = LEAK_HOP[h.kind]; if (t) out.add(t) }
-  return [...out]
 }

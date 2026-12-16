@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { GraphStoreV2 } from '../model/graph'
-import { objectLabel } from '../blast-radius/blastLabels'
+import { objectLabel } from '../utils/objectPhrase'
 import { useStandardResults } from '../config-findings/standardResultsStore'
 import { STATUS_LABEL } from '../config-findings/standardItem'
 import { CHECK_STATUS_LABEL, criteriaFor, describeBasis, describeCombine, describeCondition, describeReplaced, describeSource, evaluateCheck, loadCriteria, removeCriterion, saveCriterion, subscribeCriteria } from './customCriteria'

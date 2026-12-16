@@ -19,8 +19,6 @@ export interface GraphSession {
   lens?: RelationLens
   /** 체크한 관계선 묶음 */
   lenses: RelationLensGroup[]
-  /** Effective Access 선 겹쳐 보기 */
-  showEffectiveAccess: boolean
   includeLinks: boolean
   provider: 'all' | Provider
   providers?: Array<Provider>

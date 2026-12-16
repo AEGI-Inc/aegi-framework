@@ -1,12 +1,10 @@
-import type { CredentialBlast } from '../blast-radius/useBlastRadii'
-import { blastPathTo, type BlastHop, type BlastLevel, type BlastMode } from '../detection/v2/blastRadius'
 import { effectDetails, finalScore, type EffectDetail } from '../scenario-builder/pathRisk'
 import type { PathStep, ScenarioGraph } from '../scenario-builder/scenarioGraph'
 
 /**
  * 시나리오 놀이터 (PoC). 출발과 대상을 고르면 그 회사 그래프에서 길을 찾는다.
- * 판정은 새로 만들지 않는다. 「누가 쓰면」은 경로 만들기와 같은 판정(pathRisk effectDetails, finalScore)을,
- * 「무엇이 새면」은 Credentials 피해 범위(blastPathTo)를 그대로 쓴다. 여기서 새로 하는 것은 길 탐색뿐이다.
+ * 판정은 새로 만들지 않는다. 경로 만들기와 같은 판정(pathRisk effectDetails, finalScore)을
+ * 그대로 쓴다. 여기서 새로 하는 것은 길 탐색뿐이다.
  */
 
 export type Result = 'any' | 'write' | 'read'
@@ -83,30 +81,4 @@ export function reachableFrom(sg: ScenarioGraph, entry: string, maxHops = 5): st
   }
   out.delete(entry)
   return [...out]
-}
-
-export interface LeakPath {
-  key: string
-  credential: string
-  mode: BlastMode
-  hops: BlastHop[]
-  level?: BlastLevel
-  certainty: 'confirmed' | 'inferred'
-}
-
-/** 자격증명이 새면 대상까지 가는 길. 피해 범위가 이미 찾은 길을 읽기만 한다 */
-export function findLeakPath(blast: CredentialBlast, mode: BlastMode, target: string): LeakPath | null {
-  const radius = mode === 'token' ? blast.token : blast.account
-  const node = radius.nodes.find(n => n.key === target)
-  if (!node || node.key === blast.key) return null
-  const hops = blastPathTo(radius, target)
-  if (!hops.length) return null
-  return {
-    key: pathKey([blast.key, ...hops.map(h => h.to)]),
-    credential: blast.key,
-    mode,
-    hops,
-    level: node.level,
-    certainty: hops.every(h => h.certainty === 'confirmed') ? 'confirmed' : 'inferred',
-  }
 }

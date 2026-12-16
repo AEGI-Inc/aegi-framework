@@ -14,7 +14,6 @@ import { linkLevelCopy } from './edgeExplain'
 import { groupByPerson, type PersonGroup } from './personGroups'
 import { personAccessRows } from './personAccess'
 import PersonAccessDialog from './PersonAccessDialog'
-import { eaFromSources, useEaIndex, useEaRows } from '../data/effectiveAccessStore'
 
 export interface QueryOutput { objectKeys: string[]; relationKeys: string[]; linkIds: string[]; path?: InvestigationPath; isNameSearch?: boolean }
 interface Props { graph: GraphStore | GraphStoreV2; onQuery: (result: QueryOutput) => void; onReset: () => void; onFocusScope: () => void; onSelectObject?: (key: string) => void; focused: boolean; showHeading?: boolean }
@@ -30,11 +29,6 @@ interface PathStart { keys: string[]; name: string }
 export default function GraphQueryPanel({ graph, onQuery, onReset, onFocusScope, onSelectObject, focused, showHeading = true }: Props) {
   /* 「접근 가능 리소스 표」로 연 사람 */
   const [accessPerson, setAccessPerson] = useState<PersonGroup | null>(null)
-  /* 그 사람 계정이 출발인 Effective Access 행을 색인으로 찾아 모두 받은 뒤에 표를 만든다. 행 전체가 있는 데이터는 바로 열린다 */
-  const { index: eaIndex, error: eaIndexError } = useEaIndex(accessPerson !== null)
-  const accessPositions = useMemo(() => accessPerson && eaIndex ? eaFromSources(eaIndex, accessPerson.accounts.map(account => account.key)) : null, [accessPerson, eaIndex])
-  const accessEa = useEaRows(accessPositions)
-  const accessReady = accessPerson !== null && accessPositions !== null && !accessEa.loading && !accessEa.error
   const [quickName, setQuickName] = useState('')
   const [resultFilter, setResultFilter] = useState('')
   const [objects, setObjects] = useState<ObjectCondition[]>([{ alias: 'A' }])
@@ -187,14 +181,10 @@ export default function GraphQueryPanel({ graph, onQuery, onReset, onFocusScope,
       </button>{pathStartButton([key], objectDisplayName(object))}</li>)}</ul>}
       {!resultObjects.length && <p>맞는 결과 없음</p>}
     </div>}
-    {accessPerson && !accessReady && <p className="gq-result-message" role="status">
-      {eaIndexError || accessEa.error ? `${accessPerson.name} 접근 가능 리소스를 불러오지 못했습니다` : `${accessPerson.name} 접근 가능 리소스를 불러오는 중입니다`}
-      {' '}<button type="button" onClick={() => setAccessPerson(null)}>닫기</button>
-    </p>}
-    {accessReady && accessPerson && 'outgoingRelationsByObject' in graph && (
+    {accessPerson && 'outgoingRelationsByObject' in graph && (
       <PersonAccessDialog
         name={accessPerson.name}
-        rows={personAccessRows(graph as GraphStoreV2, accessPerson.accounts.map(account => account.key), accessEa.rows)}
+        rows={personAccessRows(graph as GraphStoreV2, accessPerson.accounts.map(account => account.key))}
         onClose={() => setAccessPerson(null)}
       />
     )}

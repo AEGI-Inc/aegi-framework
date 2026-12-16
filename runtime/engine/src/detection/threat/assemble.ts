@@ -9,7 +9,6 @@ import { addTo } from '../../utils/multimap'
 import { THREAT_TYPES, THREAT_TYPE_ORDER } from '../../ontology/generated'
 import { gainedOf, gapOf, headcountOf, mergeGaps } from './threatGap'
 import type { AccessLevel, HopRef, ThreatHop, ThreatSubject, ThreatType, ThreatV2 } from './contract'
-import type { BlastRadius } from '../v2/blastRadius'
 
 /** 키 구분자. 객체 키에 「|」가 들어 있어 쓰지 않는 제어 문자를 쓴다 */
 const SEP = ''
@@ -288,16 +287,6 @@ function uniqueEntries(list: readonly Entry[]): Entry[] {
 function gainsWrite(t: JudgedThreat): { newW: boolean; newA: boolean } {
   const a = t.access
   return { newW: a ? a.base[1] < 2 && a.derived[1] >= 2 : t.level !== 'read', newA: a ? a.base[1] < 3 && a.derived[1] >= 3 : t.level === 'admin' }
-}
-
-/**
- * 자격증명 피해 범위(blastRadius, 토큰 권한만 가정)의 손실 범위. 조직 단위 권한에 닿거나 SaaS 둘 이상으로 퍼지면 전부,
- * 권한(읽기, 쓰기, 관리)을 얻는 객체가 여럿이면 넓게, 그 밖은 조금
- */
-export function blastExtent(b: BlastRadius): Extent {
-  if (b.crossProvider || b.providers.length >= 2 || b.nodes.some(n => n.tenantWide)) return 'all'
-  const reached = b.nodes.filter(n => n.via !== null && (n.level === 'read' || n.level === 'write' || n.level === 'admin'))
-  return reached.length >= 2 ? 'wide' : 'some'
 }
 
 /** 위협의 사실값. 들어오는 길은 판정 줄 모두에서, 손실 범위는 가장 넓은 것. 대상이 자격증명이면 피해 범위(credentialExtent)와 견줘 넓은 쪽 */

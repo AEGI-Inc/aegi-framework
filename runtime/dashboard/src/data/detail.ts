@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FixtureObject } from '../model/object'
 import type { EvidenceObservation, FindingEvidenceLink } from '../model/evidence'
-import type { CredentialBlast } from '../blast-radius/useBlastRadii'
 
 export interface ObjectDetailEntry {
   object: FixtureObject
@@ -10,11 +9,9 @@ export interface ObjectDetailEntry {
 }
 
 const MAX_OBJECT_CACHE = 500
-const MAX_BLAST_CACHE = 50
 
 let currentSnapshot = ''
 const objectCache = new Map<string, ObjectDetailEntry>()
-const blastCache = new Map<string, CredentialBlast>()
 
 export function setDetailSnapshot(snapshotId: string): void {
   if (snapshotId === currentSnapshot) return
@@ -43,7 +40,6 @@ function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
 export function clearDetailCache(): void {
   currentSnapshot = ''
   objectCache.clear()
-  blastCache.clear()
 }
 
 export function isSkeletonObject(obj: FixtureObject | undefined): boolean {
@@ -134,68 +130,4 @@ export function useObjectDetail(
   }, [key, needsFetch, stateKey])
 
   return { detail: state.key === stateKey ? state.detail : undefined, loading: state.key === stateKey ? state.loading : needsFetch, error: state.key === stateKey ? state.error : false }
-}
-
-export function isSummaryBlast(c: CredentialBlast | undefined): boolean {
-  return !!c && c.token.nodeCount !== undefined
-}
-
-export async function fetchBlastRadius(
-  credentialKey: string,
-  request: typeof fetch = (...args) => fetch(...args),
-): Promise<CredentialBlast | null> {
-  const snapshot = currentSnapshot
-  const hit = lruGet(blastCache, credentialKey)
-  if (hit) return hit
-  const params = new URLSearchParams({ key: credentialKey })
-  if (snapshot) params.set('snapshot', snapshot)
-  const res = await request(`/api/measured/view/blast?${params}`, { credentials: 'same-origin', cache: 'no-store' })
-  if (!res.ok) throw new Error(`blast detail failed: ${res.status}`)
-  const body = await res.json() as { snapshot_id?: string; blast?: CredentialBlast | null }
-  if (currentSnapshot !== snapshot || (snapshot && body.snapshot_id !== snapshot)) throw new Error('snapshot_changed')
-  if (body.blast) lruSet(blastCache, credentialKey, body.blast, MAX_BLAST_CACHE)
-  return body.blast ?? null
-}
-
-export function useBlastRadius(
-  credentialKey: string | undefined,
-  fallback?: CredentialBlast,
-): { blast: CredentialBlast | undefined; loading: boolean; error: boolean } {
-  const needsFetch = !!credentialKey && isSummaryBlast(fallback)
-  const cached = credentialKey ? lruGet(blastCache, credentialKey) : undefined
-  const stateKey = credentialKey && `${currentSnapshot}\0${credentialKey}`
-  const [state, setState] = useState<{ key?: string; blast?: CredentialBlast; loading: boolean; error: boolean }>({
-    key: stateKey,
-    blast: cached ?? fallback,
-    loading: needsFetch && !cached,
-    error: false,
-  })
-
-  useEffect(() => {
-    if (!credentialKey || !needsFetch) {
-      setState({ key: stateKey, blast: fallback, loading: false, error: false })
-      return
-    }
-    const hit = lruGet(blastCache, credentialKey)
-    if (hit) {
-      setState({ key: stateKey, blast: hit, loading: false, error: false })
-      return
-    }
-    let cancelled = false
-    setState({ key: stateKey, blast: fallback, loading: true, error: false })
-    fetchBlastRadius(credentialKey)
-      .then(blast => {
-        if (!cancelled) setState({ key: stateKey, blast: blast ?? fallback, loading: false, error: false })
-      })
-      .catch(() => {
-        if (!cancelled) setState({ key: stateKey, blast: fallback, loading: false, error: true })
-      })
-    return () => { cancelled = true }
-  }, [credentialKey, needsFetch, fallback, stateKey])
-
-  return {
-    blast: state.key === stateKey ? (state.blast ?? fallback) : fallback,
-    loading: state.key === stateKey ? state.loading : needsFetch,
-    error: state.key === stateKey ? state.error : false,
-  }
 }

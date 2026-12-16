@@ -3,7 +3,7 @@
  * 읽을 스냅샷 id(graph_head current, 고정 스냅샷이 있으면 그것. snapshotGraph.ts currentSnapshotId)로 snap_* 표와 snap_documents 에서 원본 번들을 조합한다.
  *
  * Workers 무료 플랜(요청당 CPU 10ms) 때문에 행마다 JSON 을 풀지 않는다. 저장된 JSON 문자열을 그대로 이어 붙인다.
- * `derived` 에는 적재 때 엔진이 계산한 판정 결과(위협, 자격증명 피해 범위, 화면 집계), 화면 설명 문구(display_text), 접근 표 v2 의 계정 묶음(access_v2)을 싣는다.
+ * `derived` 에는 적재 때 엔진이 계산한 판정 결과(위협, 화면 집계), 화면 설명 문구(display_text), 접근 표 v2 의 계정 묶음(access_v2)을 싣는다.
  * 위협마다 Access Gap 벤은 위협 detail 의 accessGap 에 있다. 옛 다리 단위 snap_access_gaps 는 읽지 않는다.
  * 화면은 이것을 읽고 브라우저에서 다시 판정하지 않는다.
  *
@@ -20,7 +20,7 @@ const BUNDLE_FORMAT = 3
 
 export const REQUIRED_FILES = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links'] as const
 /** 옛 스냅샷의 _files 에 남은 finding_rules, expected_findings, scenario_bindings 는 읽지 않는다(합성 데이터셋 전용이던 파일) */
-export const OPTIONAL_FILES = ['effective_access', 'coverage', 'lineage_events', 'standard_results'] as const
+export const OPTIONAL_FILES = ['coverage', 'lineage_events', 'standard_results'] as const
 
 const TABLE_FOR_FILE: Record<string, string> = {
   objects: 'snap_objects',
@@ -31,7 +31,7 @@ const TABLE_FOR_FILE: Record<string, string> = {
 }
 
 /** 스냅샷의 판정 결과 표. 번들의 derived 아래 같은 이름으로 싣는다 */
-const DERIVED_TABLES = { findings: 'snap_findings', blast_radius: 'snap_blast_radius' } as const
+const DERIVED_TABLES = { findings: 'snap_findings' } as const
 
 /** Cache API 키. 밖으로 나가지 않는 내부 주소다 */
 // 번들 형식 판(BUNDLE_FORMAT)을 열쇠에 넣어, 조립 코드를 바꿔 배포하면 옛 edge 캐시를 쓰지 않는다
@@ -129,16 +129,7 @@ async function buildBundleText(db: D1Like, snapshotId: string, publishedAt: stri
     Promise.all(names.map(async name => {
       const table = TABLE_FOR_FILE[name]
       if (table) return details(db, table, snapshotId)
-      let docText = await resolveDoc(docs, name)
-      if (name === 'effective_access' && docText) {
-        const needle = '"rows":{"$rows_table":"snap_effective_access"}'
-        if (docText.includes(needle)) {
-          const eaRows = await details(db, 'snap_effective_access', snapshotId)
-          // 함수로 바꿔 넣어야 행 값의 $& 같은 글자를 치환 패턴으로 읽지 않는다
-          docText = docText.replace(needle, () => `"rows":${eaRows}`)
-        }
-      }
-      return docText
+      return await resolveDoc(docs, name)
     })),
     Promise.all([resolveDoc(docs, 'display_text'), resolveDoc(docs, 'access_v2')]).then(([dt, av]) => derivedText(db, snapshotId, dt, av)),
   ])

@@ -1,8 +1,6 @@
-import type { CredentialBlast } from '../blast-radius/useBlastRadii'
-import { blastPathTo } from '../detection/v2/blastRadius'
 import { hopMethod, type LinkMethod } from '../scenario-builder/saasLinks'
 import type { ScenarioGraph } from '../scenario-builder/scenarioGraph'
-import { LEAK_METHOD, assetMatcher, pathsTo, startsOf, stepMethod } from './scenarioRun'
+import { assetMatcher, pathsTo, startsOf, stepMethod } from './scenarioRun'
 import { ANY, newScenario, type StartKind } from './scenarioDef'
 import type { Slots, Who } from './slots'
 
@@ -23,23 +21,10 @@ const startKind = (who: Who, means?: Slots['means']): StartKind =>
   who === 'outsider' ? (means === 'own' ? 'account' : 'token') : who === 'guest' ? 'person' : who
 
 /** 누가(종류, SaaS)에서 이어지는 길 전부 */
-export function poolOf(sg: ScenarioGraph, credentials: CredentialBlast[], who: Who, whoSaas: string, means?: Slots['means']): Pool {
+export function poolOf(sg: ScenarioGraph, who: Who, whoSaas: string, means?: Slots['means']): Pool {
   const kind = startKind(who, means)
   const recs: Rec[] = []
-  if (kind === 'token' || kind === 'account') {
-    const creds = credentials.filter(c => whoSaas === ANY || c.provider === whoSaas)
-    for (const c of creds) {
-      const radius = c[kind]
-      for (const n of radius.nodes) {
-        if (n.key === c.key) continue
-        const hops = blastPathTo(radius, n.key)
-        if (!hops.length) continue
-        recs.push({ start: c.key, keys: [c.key, ...hops.map(h => h.to)], mids: hops.slice(0, -1).map(h => ({ key: h.to, method: LEAK_METHOD[h.kind] ?? 'other', saas: sg.provider(h.to) })), target: n.key })
-        if (recs.length > MAX_RECS) return { starts: creds.map(c => c.key), recs, truncated: true }
-      }
-    }
-    return { starts: creds.map(c => c.key), recs, truncated: false }
-  }
+  if (kind === 'token' || kind === 'account') return { starts: [], recs: [], truncated: false }
   const starts = startsOf(sg, { ...newScenario(), start: { kind, saas: whoSaas } })
   const budget = { states: 0 }
   for (const entry of starts) {
@@ -99,9 +84,9 @@ export function groupsOf(sg: ScenarioGraph, pool: Pool, s: Slots): Group[] {
   return [...m.values()].map(g => ({ mid: g.mid, starts: [...g.starts], targets: [...g.targets], sample: g.sample })).sort((a, b) => b.starts.length - a.starts.length || b.targets.length - a.targets.length)
 }
 
-/** 누가(종류, SaaS)의 출발 수. 외부인은 유출 가정 자격증명 수 */
-export function startCount(sg: ScenarioGraph, credentials: CredentialBlast[], who: Who, whoSaas: string): number {
-  if (who === 'outsider') return credentials.filter(c => whoSaas === ANY || c.provider === whoSaas).length
+/** 누가(종류, SaaS)의 출발 수 */
+export function startCount(sg: ScenarioGraph, who: Who, whoSaas: string): number {
+  if (who === 'outsider') return 0
   return startsOf(sg, { ...newScenario(), start: { kind: startKind(who), saas: whoSaas } }).length
 }
 

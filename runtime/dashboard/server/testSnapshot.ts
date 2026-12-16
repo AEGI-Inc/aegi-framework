@@ -1,20 +1,18 @@
 /**
- * 시험용 D1 스냅샷. node:sqlite 메모리 DB 에 aegi-adapter-engine migrations/graph/0003_snapshot_store.sql 과 같은 표를 만들고
+ * 시험용 D1 스냅샷. node:sqlite 메모리 DB 에 스냅샷 표를 만들고
  * 커밋된 데이터셋을 adapter-engine scripts/loader/snapshot.ts 와 같은 열로 넣는다.
- * 판정 결과(피해 범위)는 엔진(scripts/loader/engine.ts)과 같은 함수로 계산해 넣는다. 위협은 넣지 않아 위협 Access Gap 벤 집계는 0 이다.
+ * 위협은 넣지 않아 위협 Access Gap 벤 집계는 0 이다.
  * 옛 다리 단위 snap_access_gaps 표는 만들지 않는다(운영 D1 은 엔진 migrations/graph/0009_drop_snap_access_gaps.sql 로 지움).
  */
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { D1Like, D1Statement } from './exceptions'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../src/data/datasetStore'
-import { computeBlastRadius, listCredentials } from '../src/detection/v2/blastRadius'
 import type { FixtureObject } from '../src/model/object'
 import type { FixtureRelation } from '../src/model/relation'
 import type { IdentityLink } from '../src/model/link'
 import type { EvidenceObservation, FindingEvidenceLink } from '../src/model/evidence'
-import type { EffectiveAccessFile } from '../src/detection/v2/effectiveAccess/types'
 
 const DDL = `
 CREATE TABLE graph_snapshots (id TEXT PRIMARY KEY, dataset_sha256 TEXT NOT NULL, dataset_created_at TEXT, dataset_name TEXT, status TEXT NOT NULL,
@@ -29,10 +27,6 @@ CREATE TABLE snap_observations (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord
 CREATE TABLE snap_evidence_links (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, from_key TEXT, to_key TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_findings (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, rule_id TEXT NOT NULL, category TEXT NOT NULL,
   status TEXT NOT NULL, target_keys TEXT NOT NULL, path_json TEXT, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
-CREATE TABLE snap_effective_access (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, subject_key TEXT NOT NULL, target_key TEXT NOT NULL, level TEXT,
-  paths_json TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
-CREATE TABLE snap_blast_radius (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, provider TEXT NOT NULL, token_level TEXT, account_level TEXT,
-  detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_aggregates (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_documents (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
 CREATE TABLE snap_observation_keys (snapshot_id TEXT NOT NULL, id TEXT NOT NULL, ord INTEGER NOT NULL, object_key TEXT NOT NULL, observation_id TEXT NOT NULL, PRIMARY KEY (snapshot_id, id));
@@ -74,7 +68,6 @@ export interface Dataset {
   links: IdentityLink[]
   observations: EvidenceObservation[]
   evidenceLinks: FindingEvidenceLink[]
-  effectiveAccess?: EffectiveAccessFile
   manifest: unknown
 }
 
@@ -84,7 +77,7 @@ export function readDataset(name: string): Dataset {
   const read = (file: string) => JSON.parse(readFileSync(join(dir, `${file}.json`), 'utf8'))
   return {
     objects: read('objects'), relations: read('relations'), links: read('links'), observations: read('observations'), evidenceLinks: read('evidence_links'),
-    effectiveAccess: existsSync(join(dir, 'effective_access.json')) ? read('effective_access') : undefined, manifest: read('manifest'),
+    manifest: read('manifest'),
   }
 }
 
@@ -92,16 +85,10 @@ export const SNAPSHOT_ID = '20261021T000000Z-test0001'
 /** 위협이 없을 때 엔진이 내는 위협 Access Gap 벤 집계(aegi-adapter-engine threatGap.ts gapSummary) */
 export const EMPTY_GAP_SUMMARY = { people: 0, peopleConfirmed: 0, peopleUnconfirmed: 0, threats: 0 }
 
-/** 데이터셋을 current 스냅샷으로 넣는다. 반환값은 엔진과 같이 계산한 판정 결과 */
+/** 데이터셋을 current 스냅샷으로 넣는다. */
 export function loadSnapshot(db: DatabaseSync, ds: Dataset, snapshotId = SNAPSHOT_ID) {
   const graph = buildGraphStoreV2(ds.objects, ds.relations, ds.links)
   const evidence = buildEvidenceStore(ds.observations, ds.evidenceLinks)
-  const eaRows = ds.effectiveAccess?.rows.filter(r => r.level !== 'denied')
-  const blast = listCredentials(graph).map(obj => ({
-    key: obj.fixture_key, provider: obj.canonical.provider,
-    token: computeBlastRadius(obj.fixture_key, 'token', { graph, eaRows }),
-    account: computeBlastRadius(obj.fixture_key, 'account', { graph, eaRows }),
-  }))
   const insert = (table: string, columns: string[], rows: unknown[][]) => {
     const s = db.prepare(`INSERT INTO ${table} (snapshot_id, ${columns.join(', ')}) VALUES (?, ${columns.map(() => '?').join(', ')})`)
     for (const row of rows) s.run(snapshotId, ...(row as never[]))
@@ -116,13 +103,11 @@ export function loadSnapshot(db: DatabaseSync, ds: Dataset, snapshotId = SNAPSHO
   // 실제 로더(engine/scripts/loader/snapshot.ts 의 endpointKey)처럼 문자열 끝점과 { id } 끝점의 키를 채운다
   const endpointKey = (v: unknown) => { const k = v !== null && typeof v === 'object' ? (v as { id?: unknown }).id : v; return k === undefined || k === null ? null : String(k) }
   insert('snap_evidence_links', ['id', 'ord', 'from_key', 'to_key', 'detail'], ds.evidenceLinks.map((l, i) => [l.id, i, endpointKey(l.from), endpointKey(l.to), JSON.stringify(l)]))
-  insert('snap_blast_radius', ['id', 'ord', 'provider', 'token_level', 'account_level', 'detail'], blast.map((b, i) =>
-    [b.key, i, b.provider, b.token.highest?.level ?? null, b.account.highest?.level ?? null, JSON.stringify(b)]))
   insert('snap_aggregates', ['id', 'ord', 'kind', 'detail'], [['threat_access_gap', 0, 'summary', JSON.stringify(EMPTY_GAP_SUMMARY)]])
   const files = ['manifest', 'objects', 'relations', 'links', 'observations', 'evidence_links']
   insert('snap_documents', ['id', 'ord', 'detail'], [['manifest', 0, JSON.stringify(ds.manifest)], ['_files', 1, JSON.stringify(files)]])
   db.prepare("INSERT INTO graph_snapshots (id, dataset_sha256, dataset_name, status, counts, created_at, loaded_at) VALUES (?, 'sha', 'test', 'ready', ?, '2026-10-21T00:00:00Z', '2026-10-21T00:01:00Z')")
     .run(snapshotId, JSON.stringify({ objects: ds.objects.length, relations: ds.relations.length }))
   db.prepare("INSERT INTO graph_head (name, snapshot_id, updated_at) VALUES ('current', ?, '2026-10-21T00:01:00Z')").run(snapshotId)
-  return { graph, evidence, blast }
+  return { graph, evidence }
 }

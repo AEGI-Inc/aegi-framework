@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { StandardResults } from '../config-findings/standardResultsStore'
 import type { GraphStoreV2 } from '../model/graph'
-import { objectLabel } from '../blast-radius/blastLabels'
+import { objectLabel } from '../utils/objectPhrase'
 import { Legend, type Match, AutoResultDonut, ResultBar, ScopeCoverageDonut, countOf, unique } from './complianceOverviewShared'
 import { type ControlState, DEDICATED, STATE_LABEL, controlState, requirementMatches, requirementState } from './controlStatus'
 import type { Control, Framework, FrameworkId, Requirement } from './frameworkModel'

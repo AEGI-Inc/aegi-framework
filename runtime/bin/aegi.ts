@@ -227,7 +227,7 @@ async function main() {
     if (command === 'collect') {
       console.log('수집과 게시')
       const r = await collectAndPublish(local, env, log, { only: option('--only'), resume: !args.includes('--no-resume') })
-      console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}, 피해 범위 ${r.blast}`)
+      console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}`)
       if (r.failedProviders?.length) {
         console.log(`경고: 일부 SaaS 게시 실패 — ${r.failedProviders.map(f => `${f.provider}(${f.stage}): ${f.reason}`).join(', ')}`)
       }
@@ -239,7 +239,7 @@ async function main() {
       if (!raw) throw new Error('aegi import --raw <수집 폴더> [--run <run id>]')
       console.log('수집 원본 가져오기')
       const r = await importCollection(local, path.resolve(raw), option('--run'), log)
-      console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}, 피해 범위 ${r.blast}`)
+      console.log(`완료: 위협 ${r.findings}, 권한 차집합 ${r.accessGaps}`)
       if (args.includes('--serve')) { await serve(local, env); serving = true }
       return
     }

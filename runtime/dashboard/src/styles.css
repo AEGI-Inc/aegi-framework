@@ -6,13 +6,11 @@
 @import "./styles/features/threatObjectCard.css";
 @import "./styles/features/findingNavigator.css";
 @import "./styles/features/semanticInspector.css";
-@import "./styles/features/effectiveAccess.css";
 @import "./styles/features/home.css";
 @import "./styles/features/explorer.css";
 @import "./styles/features/integrations.css";
 @import "./styles/features/manual.css";
 @import "./styles/features/accessGap.css";
-@import "./styles/features/blastRadius.css";
 @import "./styles/features/threatAnalysis.css";
 @import "./styles/features/exceptions.css";
 @import "./styles/features/credentials.css";

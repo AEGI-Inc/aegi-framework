@@ -7,18 +7,12 @@ import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { SemanticNode, SemanticEdge, SemanticLevel } from './types'
 import { SEMANTIC_LEVEL_LABELS } from './types'
 import type { FindingV2 } from '../model/findingV2'
-import { ArrowRight, Box, Building2, ChevronDown, ChevronRight, Compass, FolderDown, History, KeyRound, Link2, Plug, Share2, Shield, ShieldCheck, User, Webhook, Workflow, X, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Box, Building2, ChevronDown, ChevronRight, Compass, FolderDown, History, KeyRound, Link2, Plug, Share2, Shield, ShieldCheck, User, Webhook, Workflow, X, type LucideIcon } from 'lucide-react'
 import { useRelatedEventCount } from '../timeline/relatedEvents'
 import EdgeInspector from './EdgeInspector'
 import { tenantObjectKey } from './hierarchy'
-import EaInspector from './EaInspector'
-import { EaBrief, EaLoadNote } from '../findings/EaPath'
-import { EA_RULE_LABEL, explainEaRow } from '../findings/eaExplain'
-import { EA_WHERE, eaBetween, eaGroups, loadedEaRows, useEaIndex, useEaRows, type EaTouch } from '../data/effectiveAccessStore'
 import NodeStandardFindings from '../config-findings/NodeStandardFindings'
-import EaCard, { EaGroupRows } from './EaCard'
 import AiAskButton from '../assistant/AiAskButton'
-import BlastSummary from '../blast-radius/BlastSummary'
 import { relationLabel } from './edgeExplain'
 import { shownKind, typeNoun } from '../utils/objectPhrase'
 import { formatKst, utcTitle } from '../utils/time'
@@ -28,9 +22,8 @@ import OpenInSaasButton from '../links/OpenInSaasButton'
 import { COLLECTION_STATE_LABEL, daysAgoText, type ProviderCollection } from '../model/collectionFreshness'
 import {
   INTERFACE_COPY, providerProfile, SCOPE_KIND_LABEL,
-  connectionsOf, describeObject, outsideLinks, providerLabel, securityFor,
+  connectionsOf, describeObject, outsideLinks, providerLabel,
   type ConnectionItem,
-  type SecuritySummary,
 } from './nodeInsight'
 
 export interface SemanticInspectorProps {
@@ -43,8 +36,6 @@ export interface SemanticInspectorProps {
   evidenceOnly?: boolean
   selectedNode: SemanticNode | null
   selectedEdge: SemanticEdge | null
-  /** 고른 Effective Access 결론의 행 번호 (EA 선을 누르거나 상세 패널에서 고름). 내용은 보이는 건만 받는다 */
-  selectedEaPositions?: ArrayLike<number> | null
   /** 선택한 엣지의 양 끝 노드 (이름·소속 객체를 보여 주려고) */
   sourceNode?: SemanticNode | null
   targetNode?: SemanticNode | null
@@ -62,9 +53,6 @@ export interface SemanticInspectorProps {
   onOpenExplorer?: (fixtureKey: string) => void
   /** 개별 객체에서 「관련 이벤트 n건」: 그 객체의 최근 7일 조회를 추가한 Event Board 를 연다 */
   onOpenEvents?: (fixtureKey: string) => void
-  onOpenEa?: (positions: ArrayLike<number>) => void
-  /** 자격증명을 골랐을 때 「피해범위 상세」 — Credentials 상세로 간다 */
-  onOpenBlastRadius?: (credentialKey: string) => void
   onDrillDownLevel?: (node: SemanticNode) => void
   onExpandNeighbors?: (objectKey: string) => void
   /** 그 객체에 펼칠 연결이 있는지. 없으면 「연결된 항목 펼치기」를 끈다 */
@@ -113,96 +101,6 @@ function itemsByType(items: ConnectionItem[], limit: number): Array<{ label: str
   return out
 }
 
-/** 개별 객체에서 이 항목이 결론의 어디에 있나 */
-const EA_WHERE_LABEL: Record<typeof EA_WHERE[number], string> = { source: '출발', target: '도착', via: '경유' }
-/** 개별 객체의 Effective Access 는 처음 이만큼만 그리고 「더 보기」로 이만큼씩 늘린다 */
-const EA_PAGE = 50
-
-/**
- * 개별 객체의 Effective Access. 보안 요약의 한 줄 목록이 아니라 선 상세와 같은 카드(판정, 질문, 경로 그림)를
- * 그대로 보인다. 카드마다 그래프에 그 선을 켜고 선 상세를 여는 단추가 있다. 50건씩만 그리고 받는다.
- */
-function EaObjectSection({ touch, error, activeGraph, v2Findings, onOpenThreat, onFocusObject, onOpenEa }: {
-  touch: EaTouch | null
-  /** 색인을 받지 못했다 */
-  error: boolean
-  activeGraph: GraphStore | GraphStoreV2
-  v2Findings: FindingV2[]
-  onOpenThreat?: (findingId: string) => void
-  onFocusObject?: (objectKey: string) => void
-  onOpenEa?: (positions: ArrayLike<number>) => void
-}) {
-  const [shown, setShown] = useState(EA_PAGE)
-  const [openId, setOpenId] = useState<string | null>(null)
-  const total = touch?.positions.length ?? 0
-  const starts = useMemo(() => Array.from({ length: Math.ceil(Math.min(shown, total) / EA_PAGE) }, (_, page) => page * EA_PAGE), [shown, total])
-  // 색인을 받기 전에는 건수 0 으로 보이지 않게 구역만 두고 「불러오는 중」을 적는다
-  if (!touch) return <Block title="Effective Access 결과" className="szi-ea-sec"><p className="szi-more-note" role="status">{error ? '불러오지 못했습니다' : '불러오는 중'}</p></Block>
-  if (!total) return null
-  return (
-    <Block title="Effective Access 결과" aside={<span className="szi-block-count">{total}건</span>} className="szi-ea-sec">
-      {/* 처음에는 판정, 종류, 출발 → 도착 한 줄씩만 보이고, 누른 줄만 질문과 경로 그림 카드가 펼쳐진다 */}
-      {starts.map(start => (
-        <EaObjectPage key={start} touch={touch} first={start} activeGraph={activeGraph} v2Findings={v2Findings}
-          openId={openId} onOpen={setOpenId} onOpenThreat={onOpenThreat} onFocusObject={onFocusObject} onOpenEa={onOpenEa} />
-      ))}
-      {total > shown && (
-        <button type="button" className="sz-edge-more" onClick={() => setShown(count => count + EA_PAGE)}>{Math.min(EA_PAGE, total - shown)}건 더 보기</button>
-      )}
-    </Block>
-  )
-}
-
-/** 개별 객체 Effective Access 목록의 한 쪽(50건) */
-function EaObjectPage({ touch, first, activeGraph, v2Findings, openId, onOpen, onOpenThreat, onFocusObject, onOpenEa }: {
-  touch: EaTouch
-  first: number
-  activeGraph: GraphStore | GraphStoreV2
-  v2Findings: FindingV2[]
-  openId: string | null
-  onOpen: (id: string | null) => void
-  onOpenThreat?: (findingId: string) => void
-  onFocusObject?: (objectKey: string) => void
-  onOpenEa?: (positions: ArrayLike<number>) => void
-}) {
-  const slice = useMemo(() => Array.from(touch.positions.subarray(first, first + EA_PAGE)), [touch, first])
-  const { rows, loading, error } = useEaRows(slice)
-  const cards = useMemo(() => rows.map((row, i) => ({ position: slice[i], where: touch.where[first + i], x: explainEaRow(activeGraph, row) })), [rows, slice, touch, first, activeGraph])
-  return (
-    <>
-      {cards.map(({ position, where, x }, i) => {
-        const open = openId === x.row.id
-        return (
-          <div key={x.row.id} className={`szi-ea-item ${open ? 'is-open' : ''}`}>
-            <button type="button" className="szi-sec-row is-ea" aria-expanded={open} onClick={() => onOpen(open ? null : x.row.id)}>
-              <Zap size={13} strokeWidth={2} aria-hidden="true" />
-              <span className="szi-ea-row">
-                <span className="ea-card-top">
-                  <em className={`ea-level ${x.row.level}`}>{x.levelLabel}</em>
-                  <span>{EA_RULE_LABEL[x.row.source.rule]}</span>
-                  <span className="szi-ea-where">{EA_WHERE_LABEL[EA_WHERE[where]]}</span>
-                </span>
-                <EaBrief chain={x.chain} sources={[x.source.name]} paths={1} />
-              </span>
-              <ChevronDown size={13} aria-hidden="true" className="szi-ea-chevron" />
-            </button>
-            {open && (
-              <EaCard x={x} label={`Effective Access ${first + i + 1}`}
-                finding={v2Findings.find(f => f.ruleId === x.row.x_asked_by.rule_id)} onOpenThreat={onOpenThreat} onFocusObject={onFocusObject}
-                footer={onOpenEa && (
-                  <button type="button" className="szi-ea-show" onClick={() => onOpenEa([position])}>
-                    <Zap size={13} strokeWidth={2} aria-hidden="true" /> 그래프에서 이 선 보기
-                  </button>
-                )} />
-            )}
-          </div>
-        )
-      })}
-      <EaLoadNote loading={loading} error={error} />
-    </>
-  )
-}
-
 /* 구성 유형마다 그림. 위험에 가까운 유형부터 늘어놓는다(자격증명, 연동, 자동화가 먼저) */
 const IFACE_ORDER = ['Credential', 'Integration', 'Automation', 'Endpoint', 'Policy', 'Principal', 'Resource', 'Assignment', 'Tenant']
 const IFACE_ICON: Record<string, LucideIcon> = {
@@ -229,22 +127,17 @@ export function Block({ title, aside, children, className = '', id }: { title: R
 }
 
 /**
- * 보안 요약 구역. 칸을 고르면 먼저 궁금한 것(위협, Effective Access, 다른 SaaS 연결)을 수로 맨 위에 둔다.
+ * 보안 요약 구역. 칸을 고르면 먼저 궁금한 것(위협, 다른 SaaS 연결)을 수로 맨 위에 둔다.
  * 0은 「없음」이 아니라 이 데이터에서 찾은 수다.
  */
-function SecurityBlock({ summary, activeGraph, findings, single, outside, collection, onOpenEa, onShowFindings }: {
-  summary: SecuritySummary
-  activeGraph: GraphStore | GraphStoreV2
+function SecurityBlock({ findings, outside, collection, onShowFindings }: {
   /** SaaS 요약에서만. Adapters 카드와 같은 마지막 수집, 수집 상태 */
   collection?: ProviderCollection
   findings: FindingV2[]
-  single: boolean
   /** 묶음 칸의 밖으로 나가는 연결 수. 개별 객체는 없음 */
   outside?: { label: string; count: number }
-  onOpenEa?: (positions: ArrayLike<number>) => void
   onShowFindings: () => void
 }) {
-  const { error: eaError } = useEaIndex(false)
   return (
     <Block title="보안 요약" className="szi-security">
       {collection && (
@@ -255,7 +148,7 @@ function SecurityBlock({ summary, activeGraph, findings, single, outside, collec
           <b className={`collect-badge is-${collection.state}`}>{COLLECTION_STATE_LABEL[collection.state]}</b>
         </p>
       )}
-      <dl className={`szi-stat-grid ${outside ? 'is-three' : ''}`}>
+      <dl className="szi-stat-grid">
         <div className={findings.length ? 'is-alert' : ''}>
           <dt>위협</dt>
           <dd>
@@ -266,12 +159,6 @@ function SecurityBlock({ summary, activeGraph, findings, single, outside, collec
             ) : <span className="is-zero"><b>0</b>건</span>}
           </dd>
         </div>
-        <div>
-          <dt>Effective Access</dt>
-          {/* 색인을 받기 전에는 0건이 아니라 「불러오는 중」 */}
-          {summary.ea ? <dd className={summary.ea.positions.length ? '' : 'is-zero'}><b>{summary.ea.positions.length}</b>건</dd>
-            : <dd className="is-zero" role="status">{eaError ? '불러오지 못했습니다' : '불러오는 중'}</dd>}
-        </div>
         {outside && (
           <div>
             <dt>{outside.label}</dt>
@@ -279,32 +166,7 @@ function SecurityBlock({ summary, activeGraph, findings, single, outside, collec
           </div>
         )}
       </dl>
-      <SecurityCard summary={summary} activeGraph={activeGraph} single={single} onOpenEa={onOpenEa} />
     </Block>
-  )
-}
-
-/** 보안 요약의 행 목록(Effective Access). 수는 위 칸에 있어 행만 둔다. 묶음마다 첫 행만 받는다 */
-function SecurityCard({ summary, activeGraph, single, onOpenEa }: {
-  summary: SecuritySummary
-  activeGraph: GraphStore | GraphStoreV2
-  single: boolean
-  onOpenEa?: (positions: ArrayLike<number>) => void
-}) {
-  const { index } = useEaIndex(false)
-  const touch = single ? null : summary.ea
-  const groups = useMemo(() => index && touch?.positions.length ? eaGroups(index, touch.positions) : [], [index, touch])
-  const shown = useMemo(() => groups.slice(0, 4), [groups])
-  if (!shown.length) return null
-  return (
-    <div className="szi-sec">
-      <div className="szi-sec-group">
-        <div className="szi-sec-label">Effective Access 결과</div>
-        {/* 같은 판정, 같은 대상은 한 칸으로 묶고, 경로는 출발 → 도착과 거쳐 가는 곳만 적는다 */}
-        <EaGroupRows graph={activeGraph} groups={shown} onOpen={onOpenEa} title="그래프에 Effective Access 선을 켜고 상세 보기" />
-        {groups.length > 4 && <div className="szi-more-note">외 {groups.slice(4).reduce((n, group) => n + group.positions.length, 0)}건</div>}
-      </div>
-    </div>
   )
 }
 
@@ -359,9 +221,9 @@ function Tabs({ active, onChange, labels }: { active: InspectorTab; onChange: (t
 
 export default function SemanticInspector(props: SemanticInspectorProps) {
   const {
-    selectedNode, selectedEdge, selectedEaPositions, sourceNode, targetNode, activeGraph, currentLevel, onClose,
+    selectedNode, selectedEdge, sourceNode, targetNode, activeGraph, currentLevel, onClose,
     v2Findings = [], visibleEdges = [], nodesById, onSelectEdge,
-    onOpenThreat, onDrillToEvidence, onOpenEa, belowToolbar = false,
+    onOpenThreat, onDrillToEvidence, belowToolbar = false,
   } = props
   const nodeId = selectedNode?.id
   const [activeTab, setActiveTab] = useState<InspectorTab>(() => readInspectorTab(nodeId))
@@ -382,16 +244,6 @@ export default function SemanticInspector(props: SemanticInspectorProps) {
     () => v2Findings.filter(f => memberKeys.some(k => f.involvedObjectKeys.includes(k))),
     [v2Findings, memberKeys],
   )
-  const { index: eaIndex } = useEaIndex(false)
-  const security = useMemo(
-    () => securityFor(activeGraph, memberKeys, { eaIndex }),
-    [activeGraph, memberKeys, eaIndex],
-  )
-  // 고른 선의 두 칸 사이 Effective Access(어느 방향이든). 관계선과 겹쳐 그 선을 누를 수 없을 때 선 상세에서 연다
-  const overlappingEa = useMemo(
-    () => selectedEdge && eaIndex ? eaBetween(eaIndex, sourceNode?.memberObjectKeys ?? [], targetNode?.memberObjectKeys ?? []) : undefined,
-    [selectedEdge, eaIndex, sourceNode, targetNode],
-  )
 
   const stopPanelEvent = (event: React.SyntheticEvent) => event.stopPropagation()
   const closePanel = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -399,15 +251,7 @@ export default function SemanticInspector(props: SemanticInspectorProps) {
     onClose()
   }
 
-  // 1. Effective Access 선
-  if (selectedEaPositions && selectedEaPositions.length) {
-    return (
-      <EaInspector key={`${selectedEaPositions.length}:${selectedEaPositions[0]}`} positions={selectedEaPositions} activeGraph={activeGraph} findings={v2Findings} onClose={closePanel} onStop={stopPanelEvent}
-        onOpenThreat={onOpenThreat} onFocusObject={onDrillToEvidence} belowToolbar={belowToolbar} onAskSelection={props.onAskSelection} />
-    )
-  }
-
-  // 2. 관계선 — 왜 두 칸이 이어져 있나
+  // 관계선 — 왜 두 칸이 이어져 있나
   if (selectedEdge) {
     return (
       <EdgeInspector
@@ -422,8 +266,6 @@ export default function SemanticInspector(props: SemanticInspectorProps) {
         onStop={stopPanelEvent}
         onOpenThreat={onOpenThreat}
         onFocusObject={onDrillToEvidence}
-        overlappingEa={overlappingEa}
-        onOpenEa={onOpenEa}
         belowToolbar={belowToolbar}
         onAskSelection={props.onAskSelection}
       />
@@ -454,9 +296,9 @@ export default function SemanticInspector(props: SemanticInspectorProps) {
       </section>}
       {isObject
         ? <ObjectBody key={node.id} {...props} node={node} activeTab={activeTab} setActiveTab={setActiveTab} findings={involvedFindings}
-            security={security} onShowFindings={showFindings} />
+            onShowFindings={showFindings} />
         : <GroupBody key={node.id} {...props} node={node} activeTab={activeTab} setActiveTab={setActiveTab} findings={involvedFindings}
-            security={security} onShowFindings={showFindings} visibleEdges={visibleEdges} nodesById={nodesById} onSelectEdge={onSelectEdge} />}
+            onShowFindings={showFindings} visibleEdges={visibleEdges} nodesById={nodesById} onSelectEdge={onSelectEdge} />}
     </div>
   )
 }
@@ -466,7 +308,6 @@ interface BodyProps extends SemanticInspectorProps {
   activeTab: InspectorTab
   setActiveTab: (tab: InspectorTab) => void
   findings: FindingV2[]
-  security: SecuritySummary
   onShowFindings: () => void
 }
 
@@ -474,8 +315,7 @@ interface BodyProps extends SemanticInspectorProps {
 // L4 개별 객체
 // ---------------------------------------------------------------------------
 
-function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, security, onShowFindings, v2Findings = [], onOpenThreat, onDrillToEvidence, onOpenExplorer, onOpenEvents, onExpandNeighbors, hasNeighbors, remainingCandidateCount, onOpenEa, onOpenBlastRadius, onPathEnd, pathEnds, evidenceOnly = false }: BodyProps) {
-  const { error: eaError } = useEaIndex(false)
+function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, onShowFindings, v2Findings = [], onOpenThreat, onDrillToEvidence, onOpenExplorer, onOpenEvents, onExpandNeighbors, hasNeighbors, onPathEnd, pathEnds, evidenceOnly = false }: BodyProps) {
   const baseRawObj = node.rawObject ?? activeGraph.objectsByKey.get(node.id)
   const key = baseRawObj?.fixture_key ?? node.id
   const { detail: objDetail, loading: objDetailLoading, error: objDetailError } = useObjectDetail(key, baseRawObj)
@@ -526,15 +366,8 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
               )}
             </Block>
           )}
-          {!evidenceOnly && rawObj?.canonical.interfaces.includes('Credential') && 'linksById' in activeGraph && activeGraph.linksById && (
-            <Block title="탈취 시 피해범위" className="szi-blast">
-              <BlastSummary credentialKey={key} graph={activeGraph as GraphStoreV2} eaRows={loadedEaRows()} onOpen={onOpenBlastRadius} />
-            </Block>
-          )}
-          {!evidenceOnly && <SecurityBlock summary={security} activeGraph={activeGraph} findings={findings} single onOpenEa={onOpenEa} onShowFindings={onShowFindings} />}
+          {!evidenceOnly && <SecurityBlock findings={findings} onShowFindings={onShowFindings} />}
           {!evidenceOnly && <NodeStandardFindings nodeKey={key} Block={Block} />}
-          {!evidenceOnly && <EaObjectSection touch={security.ea} error={eaError} activeGraph={activeGraph} v2Findings={v2Findings}
-            onOpenThreat={onOpenThreat} onFocusObject={onDrillToEvidence} onOpenEa={onOpenEa} />}
           {/* 조사 도구: 모양이 같은 단추 한 벌. 경로 시작과 도착은 붙인 두 칸 */}
           <div className="szi-actions">
             {onExpandNeighbors && (
@@ -655,7 +488,7 @@ function ObjectBody({ node, activeTab, setActiveTab, activeGraph, findings, secu
 const COMPOSE_PREVIEW = 8
 const ifaceRank = (iface: string) => { const i = IFACE_ORDER.indexOf(iface); return i < 0 ? IFACE_ORDER.length : i }
 
-function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, security, collection, onShowFindings, visibleEdges = [], nodesById, onSelectEdge, onOpenThreat, onDrillToEvidence, onOpenEa, onDrillDownLevel }: BodyProps) {
+function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, collection, onShowFindings, visibleEdges = [], nodesById, onSelectEdge, onOpenThreat, onDrillToEvidence, onDrillDownLevel }: BodyProps) {
   const keys = node.memberObjectKeys
   const reach = useMemo(() => outsideLinks(activeGraph, keys), [activeGraph, keys])
   const edges = useMemo(() => visibleEdges
@@ -720,10 +553,10 @@ function GroupBody({ node, activeTab, setActiveTab, activeGraph, findings, secur
             {node.level === 'tenant' && tenantObj && <p className="szi-block-text">{describeObject(activeGraph, tenantObj.fixture_key)?.summary}</p>}
             {anchor && <p className="szi-block-text">{anchor.summary}</p>}
           </Block>
-          <SecurityBlock summary={security} activeGraph={activeGraph} findings={findings} single={false}
+          <SecurityBlock findings={findings}
             outside={{ label: node.level === 'ecosystem' ? '다른 SaaS 연결' : '외부 연결', count: reach.outsideRelations + reach.identityLinks }}
             collection={node.level === 'ecosystem' ? collection?.get(node.provider) : undefined}
-            onOpenEa={onOpenEa} onShowFindings={onShowFindings} />
+            onShowFindings={onShowFindings} />
           {/* 그래프를 한 단계 더 펼치는 것이 다음 동작이라 보안 요약 바로 아래에 둔다 */}
           {onDrillDownLevel && (
             <div className="szi-actions">

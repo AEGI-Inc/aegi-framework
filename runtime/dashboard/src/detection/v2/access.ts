@@ -4,7 +4,7 @@ import * as onto from '../../ontology/generated'
 
 export type AccessLevel = 'read' | 'write' | 'admin'
 
-export interface EffectiveAccessQuery {
+export interface AccessQuery {
   principalKey: string
   resourceKey: string
   minimum?: AccessLevel
@@ -73,7 +73,7 @@ export function roleCheck(rel: ResolvedRelation, minimum: AccessLevel | undefine
  * 주체가 자원에 최소 권한 이상을 갖는 경로를 찾는다.
  * 직접 부여 → 한 단계 그룹(팀) 멤버십을 거친 부여 → 자원 안의 권한 배정(Assignment) 순으로 본다.
  */
-export function findAccessPath(query: EffectiveAccessQuery, graph: GraphStoreV2): AccessPath {
+export function findAccessPath(query: AccessQuery, graph: GraphStoreV2): AccessPath {
   const { principalKey, resourceKey, minimum } = query
   const outgoing = graph.outgoingRelationsByObject.get(principalKey) ?? []
 

@@ -10,18 +10,15 @@ import { StringDecoder } from 'string_decoder'
 import { fileURLToPath } from 'url'
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore.ts'
 import { runAccessEngine } from '../../src/detection/v2/engine/index.ts'
-import { attachEdgeUsage, collectLogUsage, eaExerciseOf, type ActivityLike, type DerivedQuery, type EaExercise, type LogUsage, type RelationProvenance, type RelationUsage, type Window } from '../../src/detection/v2/engine/usage.ts'
-import { computeBlastRadius, delegatedWrites, listCredentials, type BlastRadius } from '../../src/detection/v2/blastRadius.ts'
-import { linkViaExists } from '../../src/detection/v2/effectiveAccess/common.ts'
+import { attachEdgeUsage, collectLogUsage, type ActivityLike, type DerivedQuery, type LogUsage, type RelationProvenance, type RelationUsage, type Window } from '../../src/detection/v2/engine/usage.ts'
 import { apartPairs } from '../../src/events/eventLinks.ts'
-import type { EffectiveAccessFile, EffectiveAccessRow } from '../../src/detection/v2/effectiveAccess/types.ts'
 import type { CoverageFile } from '../../src/detection/v2/engine/types.ts'
 import type { DisplayTextDocument } from '../../src/model/displayText.ts'
 import type { EvidenceObservation, FindingEvidenceLink } from '../../src/model/evidence.ts'
 import type { IdentityLink } from '../../src/model/link.ts'
 import type { FixtureObject } from '../../src/model/object.ts'
 import type { FixtureRelation } from '../../src/model/relation.ts'
-import { assemble, blastExtent, hopEdges, mergeLeftover, usedKey } from '../../src/detection/threat/assemble.ts'
+import { assemble, hopEdges, mergeLeftover, usedKey } from '../../src/detection/threat/assemble.ts'
 import type { ThreatV2 } from '../../src/detection/threat/contract.ts'
 import { judgeGraphFromIndex } from '../../src/detection/threat/fromIndex.ts'
 import { inactiveAccounts, isIdpAccountInactive, isLeftReason, outsideAccounts, type HrLeaver } from '../../src/detection/threat/boundary.ts'
@@ -44,9 +41,9 @@ export function auditLogged(coverage: CoverageFile | undefined): Set<string> {
   return out
 }
 
-export const OPTIONAL_FILES = ['effective_access', 'coverage', 'lineage_events', 'standard_results', 'hr_records'] as const
+export const OPTIONAL_FILES = ['coverage', 'lineage_events', 'standard_results', 'hr_records'] as const
 /** 표가 아닌 한 덩어리로 두는 파일 */
-export const DOCUMENT_FILES = ['manifest', 'coverage', 'lineage_events', 'effective_access', 'standard_results', 'hr_records'] as const
+export const DOCUMENT_FILES = ['manifest', 'coverage', 'lineage_events', 'standard_results', 'hr_records'] as const
 
 export interface DatasetFiles {
   manifest: Record<string, any>
@@ -55,20 +52,12 @@ export interface DatasetFiles {
   links: IdentityLink[]
   observations: EvidenceObservation[]
   evidence_links: FindingEvidenceLink[]
-  effective_access?: EffectiveAccessFile
   coverage?: CoverageFile
   lineage_events?: Record<string, any>
   /** 기준별 설정 판정(scripts/standards). Config Findings 화면이 읽는다 */
   standard_results?: Record<string, any>
   /** 인사 자료(scripts/collect/shared/hr.ts). 퇴사 판정(boundary.ts)이 읽는다. 대시보드 번들 목록에는 없어 화면으로 나가지 않는다 */
   hr_records?: HrLeaver[]
-}
-
-export interface CredentialBlast {
-  key: string
-  provider: string
-  token: BlastRadius
-  account: BlastRadius
 }
 
 export interface Aggregate {
@@ -85,19 +74,11 @@ export interface ComputedSnapshot {
   engineSha256: string
   /** 판정 입력(대시보드 승인 목록)의 지문. 승인 행이 없으면 없음. 승인을 바꾸면 같은 데이터셋, 같은 코드라도 새 스냅샷이 된다 */
   inputsSha256?: string
-  /**
-   * 데이터셋 파일 내용. computeSnapshot 은 effective_access 의 행을 싣지 않는다(rows: [], 머리 칸만).
-   * 행은 effectiveAccessRows 로 파일을 다시 흘려 읽는다
-   */
+  /** 데이터셋 파일 내용 */
   files: DatasetFiles
-  /**
-   * 파일에서 EA 행을 하나씩 흘려 읽는 반복자를 만든다. 있으면 files.effective_access.rows 대신 이것을 쓴다(snapshotTable).
-   * 게시가 끝날 때까지 데이터셋 폴더의 파일을 다시 연다. 그 사이 폴더를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋난다
-   */
-  effectiveAccessRows?: () => Iterable<EffectiveAccessRow>
   /** 위협 판정 V2 결과. snap_findings 에는 이것만 싣는다(0008 migration 의 네 열 포함) */
   threatsV2: ThreatV2[]
-  blast: CredentialBlast[]
+  blast: unknown[]
   aggregates: Aggregate[]
   /** 화면 설명 문구(display-text/ 정본 + AI 생성 캐시). 스냅샷 문서 display_text 로 싣는다 */
   displayText: DisplayTextDocument
@@ -108,7 +89,7 @@ export interface ComputedSnapshot {
   accessV2?: AccessV2Rows
   /**
    * 사건 기록(activities.json)으로 본 「실제로 쓰였나」(aegi-knowledge specs/Activity_Usage_v1.md). 사건이 없으면 없다.
-   * 판정(위협, EA level)과 게시 내용(D1 적재 칸)은 바꾸지 않는다. EA 행 id 로 잇는 옆 표다
+   * 판정(위협)과 게시 내용(D1 적재 칸)은 바꾸지 않는다
    */
   activityUsage?: ActivityUsageReport
   /** 위 표를 만든 사건별 판정(점수판 gt:logs, gt:board 가 읽는다). 게시하지 않는다 */
@@ -120,7 +101,6 @@ export interface ActivityUsageReport {
   windows: Record<string, Window>
   edges: { with_usage: number; observed_with_usage: number }
   relations: Record<string, { usage?: RelationUsage; provenance?: RelationProvenance }>
-  effective_access: Record<string, EaExercise>
 }
 
 /**
@@ -380,29 +360,8 @@ export function updateHashFromFile(hash: crypto.Hash, file: string, chunkBytes =
   }
 }
 
-/**
- * effective_access.json 의 행을 하나씩 yield 한다. 끝나면 행을 뺀 머리(rows: [], 키 순서는 파일과 같다)를 return 한다.
- * 객체가 아니면(옛 모양) 통째로 읽어 행을 하나씩 내보낸다
- */
-export function* iterEffectiveAccess(file: string, chunkBytes = 1 << 20): Generator<EffectiveAccessRow, EffectiveAccessFile> {
-  if (firstJsonChar(file) !== '{') {
-    const whole = readJsonFile(file, chunkBytes) as EffectiveAccessFile
-    for (const row of whole.rows ?? []) yield row
-    return { ...whole, rows: [] }
-  }
-  return (yield* walkJsonObject(file, chunkBytes, 'rows') as Generator<EffectiveAccessRow, Record<string, unknown>>) as unknown as EffectiveAccessFile
-}
-
-/**
- * effective_access.json 을 한 번 흘려 읽는다. 행은 하나씩 onRow 로 넘기고 모으지 않는다.
- * 돌려주는 값은 행을 뺀 머리(rows: [], 키 순서는 파일과 같다). 객체가 아니면(옛 모양) 통째로 읽어 행을 하나씩 넘긴다
- */
-export function streamEffectiveAccess(file: string, onRow: (row: EffectiveAccessRow) => void, chunkBytes = 1 << 20): EffectiveAccessFile {
-  return drainGenerator(iterEffectiveAccess(file, chunkBytes), onRow)
-}
-
 export interface ReadDatasetOptions {
-  /** 읽지 않을 파일 이름(확장자 뺀 것). 값은 undefined 로 두니 호출자가 따로 흘려 읽어 채운다(computeSnapshot 의 effective_access) */
+  /** 읽지 않을 파일 이름(확장자 뺀 것). 값은 undefined 로 두니 호출자가 따로 채운다 */
   skip?: readonly string[]
 }
 
@@ -437,12 +396,11 @@ const ENGINE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 let engineShaCache: string | undefined
 
 /**
- * EA 를 만드는 코드와 규칙 파일. runs_as_inherits 는 규칙 파일(ontology/)을 읽는 실행기가 계산하고,
- * --from-current 는 EA 를 다시 계산한다(fromCurrent.ts refreshEffectiveAccess). 규칙만 바뀌어도 새 스냅샷이 되도록 지문에 넣는다
+ * 판정 관련 보조 코드와 규칙 파일. 규칙이나 판정 입력이 바뀌면 새 스냅샷이 되도록 지문에 넣는다
  */
 export const EA_CODE_FILES = [
-  'scripts/accessRules/production.ts', 'scripts/accessRules/executor.ts', 'scripts/collect/shared/match.ts', 'scripts/loader/fromCurrent.ts',
-  'ontology/access_rules.yaml', 'ontology/relation_semantics.yaml',
+  'scripts/collect/shared/match.ts', 'scripts/loader/fromCurrent.ts',
+  'ontology/relation_semantics.yaml',
 ] as const
 
 /**
@@ -490,34 +448,6 @@ export function engineSha256(root = ENGINE_ROOT): string {
   return sha
 }
 
-/** EA 행의 끝점 객체, via 관계(끝점과 어휘까지), via 링크 간선이 이 그래프에 없으면 그 문제를 돌려준다 */
-export function danglingEffectiveAccess(file: EffectiveAccessFile, graph: ReturnType<typeof buildGraphStoreV2>): string[] {
-  const out: string[] = []
-  for (const row of file.rows) danglingOfRow(row, graph, out)
-  return out
-}
-
-/** EA 행 하나의 끊긴 참조를 out 에 더한다(행을 흘려 읽으면서 검사할 때 쓴다) */
-function danglingOfRow(row: EffectiveAccessRow, graph: ReturnType<typeof buildGraphStoreV2>, out: string[]): void {
-  for (const end of [row.references.source, row.references.target]) if (!graph.objectsByKey.has(end)) out.push(`${row.id}: 없는 객체 ${end}`)
-  row.via.forEach((v, i) => {
-    if (v.kind === 'relation') {
-      const rel = graph.relationsByKey.get(v.ref)
-      if (!rel) out.push(`${row.id}: via[${i}] 관계 ${v.ref} 가 없다`)
-      else if (rel.sourceKey !== v.source || rel.targetKey !== v.target || rel.relationType !== v.relation_type) out.push(`${row.id}: via[${i}] 가 관계 ${v.ref} 와 끝점, 어휘가 다르다`)
-    } else if (v.kind === 'link' && !linkViaExists(v, graph)) out.push(`${row.id}: via[${i}] 링크 간선 ${v.ref} 가 없다`)
-  })
-}
-
-/**
- * 피해 범위가 읽는 칸만 남긴 EA 행(blastRadius 의 EA 홉: id, level, references, via 의 kind·ref·relation_type·level).
- * 행 전체(effect_query, cut, undecomposed, source ...)는 들고 있지 않는다. 키 문자열은 intern 으로 한 벌만 둔다
- */
-function compactEaRow(r: EffectiveAccessRow, s: (x: string) => string): EffectiveAccessRow {
-  const via = r.via.map(v => v.kind === 'link' ? { kind: v.kind, ref: s(v.ref), level: v.level } : v.kind === 'relation' ? { kind: v.kind, ref: s(v.ref), relation_type: v.relation_type } : v)
-  return { id: r.id, level: r.level, references: { source: s(r.references.source), target: s(r.references.target) }, via } as unknown as EffectiveAccessRow
-}
-
 export interface SnapshotOptions {
   /** 대시보드 승인 목록(D1 destination_approvals, 취소 안 한 행). 게시 때 publish.ts 가 읽어 넘긴다 */
   approvals?: ApprovalRow[]
@@ -536,38 +466,10 @@ export function approvalsSha256(rows: ApprovalRow[]): string {
   return crypto.createHash('sha256').update(lines.join(',')).digest('hex')
 }
 
-/**
- * EA 파일을 한 행씩 다시 읽는 함수. 결과(ComputedSnapshot)에 담겨 게시가 끝날 때까지 산다.
- * computeSnapshot 안에서 만들면 V8 이 그 함수 문맥(그래프, 접근 엔진, 판정 그래프)을 같이 쥐므로 경로만 쥐게 밖에서 만든다
- */
-function effectiveAccessReader(eaFile: string): () => Iterable<EffectiveAccessRow> {
-  return () => iterEffectiveAccess(eaFile)
-}
-
 export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): ComputedSnapshot {
-  // effective_access 는 행이 가장 커서(큰 환경에서 GB) 통째로 파싱해 들고 있지 않고 아래에서 한 번 흘려 읽는다
-  const files = readDatasetFiles(dir, undefined, { skip: ['effective_access'] })
+  const files = readDatasetFiles(dir)
   const graph = buildGraphStoreV2(files.objects, files.relations, files.links)
   const evidence = buildEvidenceStore(files.observations, files.evidence_links)
-  // 게시 전 검사: EA 행이 가리키는 관계, 연결, 객체가 같은 데이터셋에 있어야 한다.
-  // 규칙 형식 검사(lintEffectiveAccess)는 EA 를 만드는 함수 하나(scripts/accessRules/production.ts datasetEffectiveAccess)가 한다.
-  // 여기서 다시 하면 형식이 바뀐 뒤 옛 EA 가 든 데이터셋을 --dataset 으로 게시할 수 없다
-  // 같은 한 번의 읽기에서 피해 범위가 읽는 칸만 남긴 행(denied 뺌)을 모은다
-  const eaFile = path.join(dir, 'effective_access.json')
-  const hasEa = fs.existsSync(eaFile)
-  // 게시가 끝날 때까지 이 파일을 다시 연다. 그 사이 같은 폴더에 EA 를 다시 쓰면(fromCurrent) 판정과 게시 행이 어긋나니 쓰지 않는다
-  const eaIter = effectiveAccessReader(eaFile)
-  let eaRows: EffectiveAccessRow[] = []
-  if (hasEa) {
-    const problems: string[] = []
-    const interned = new Map<string, string>()
-    const intern = (x: string) => { const had = interned.get(x); if (had !== undefined) return had; interned.set(x, x); return x }
-    files.effective_access = streamEffectiveAccess(eaFile, row => {
-      danglingOfRow(row, graph, problems)
-      if (row.level !== 'denied') eaRows.push(compactEaRow(row, intern))
-    })
-    if (problems.length) throw new Error(`effective_access 검사 실패 ${problems.length}건: ${problems.slice(0, 5).join('; ')}`)
-  }
 
   const displayText = composeDisplayText(files.objects, loadCanonical(), readCache())
   // 범용 접근 엔진의 간선 색인(access.engine.ix)을 위협 판정과 사건 기록 대조가 같이 쓴다
@@ -585,21 +487,6 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   if (opts.approvals?.length) applyApprovals(judgeGraph, opts.approvals, graph)
   // 침입 탐지: 감사 로그를 수집한 SaaS(수집 범위에 그 호출이 있고 비지 않음)
   judgeGraph.logged = auditLogged(files.coverage)
-  // 판정 결과는 Access Gap 원천(holders, reach)과 사건 기록 대조의 파생 접근을 물을 때 쓰려고 파생 표를 붙잡는다.
-  // 접근 표 v2 의 조각(보유 주체 표, 소속 줄, 예외 줄)은 판정 직후 판정 상태에서 떼어 내므로 판정 결과(judged)는 놓아 준다. 보유 주체 줄은 그 표에서 게시할 때 그때그때 만든다. 조치 지점 확인의 다시 판정과 겹치지 않게 한다. 사건 기록 대조는 간선 사용(e.usage)만 남기고,
-  // 조치 지점, 피해 범위는 e.usage 를 읽지 않는다. 위협은 사건 기록 대조의 판정(연동으로만 설명된 확실한 사건)으로 「발생」만 정한다
-  // 피해 범위의 위임 쓰기는 판정 그래프(앱의 다른 SaaS 실행 신원)에서 읽는다
-  const delegated = delegatedWrites(judgeGraph)
-  const blast = listCredentials(graph).map(obj => ({
-    key: obj.fixture_key,
-    provider: obj.canonical.provider,
-    token: computeBlastRadius(obj.fixture_key, 'token', { graph, eaRows, delegated }),
-    account: computeBlastRadius(obj.fixture_key, 'account', { graph, eaRows, delegated }),
-  }))
-  // 압축 행은 피해 범위에서만 쓴다. 판정 전에 놓아 힙을 비운다
-  eaRows = []
-  // 대상이 자격증명인 위협의 심각도 범위는 그 자격증명 피해 범위(토큰 권한만 가정, 명세 「심각도」)
-  const credentialExtent = new Map(blast.map(b => [b.key, blastExtent(b.token)]))
   const { threatsV2, callers, trusted, usage, accessV2 } = (() => {
     const judged = judge(judgeGraph)
     // 사건 기록은 한 건씩 흘려 읽어 한 번 돈다. 0 건이면 대조하지 않는다(사건 기록이 없는 것과 같다)
@@ -608,7 +495,7 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
     const usage = first.done
       ? undefined
       : collectLogUsage(access.engine, (function* () { yield first.value; yield* acts })(), { selfKeys: new Set([...selfKeysFromEnv(), ...(opts.selfKeys ?? [])]), selfIds: opts.selfIds, derived: derivedQuery(judged, judgeGraph, access.engine.ix.edges), verdicts: opts.verdicts })
-    const threatsV2 = mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, credentialExtent, leftover), leftover, judged)
+    const threatsV2 = mergeLeftover(judgeGraph, assemble(judgeGraph, judged.threats, judged.trace, usage ? occurredOf(usage, judged) : undefined, judged, undefined, leftover), leftover, judged)
     // 제외 행과 대상별 보유 주체 역색인은 Access Gap 벤을 만든 뒤 쓰지 않는다
     judged.releaseGapRows()
     return {
@@ -622,21 +509,16 @@ export function computeSnapshot(dir: string, opts: SnapshotOptions = {}): Comput
   addCuts(judgeGraph, threatsV2, { verify: !!opts.verifyCuts, callers, trusted, leftover })
 
   const inputsSha256 = opts.approvals?.length ? approvalsSha256(opts.approvals) : undefined
-  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, ...(hasEa ? { effectiveAccessRows: eaIter } : {}), threatsV2, blast, aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
+  const out: ComputedSnapshot = { datasetDir: dir, datasetSha256: datasetSha256(dir), engineSha256: engineSha256(), ...(inputsSha256 ? { inputsSha256 } : {}), files, threatsV2, blast: [], aggregates: aggregatesOf(files, threatsV2.map(t => ({ category: t.primaryType })), threatsV2), displayText, accessV2 }
   // 사건 기록은 판정이 다 끝난 뒤 별도 단계로 붙인다. 사건이 0 건이면 아무것도 하지 않는다(결과가 지금과 같다)
   if (usage) {
     const withUsage = attachEdgeUsage(access.engine.ix.edges.values(), usage)
-    const providerOf = (k: string) => graph.objectsByKey.get(k)?.canonical.provider
     out.logUsage = usage
-    const eaUsage: Record<string, EaExercise> = {}
-    if (hasEa) for (const r of eaIter()) { const x = eaExerciseOf(r, usage, providerOf); if (x) eaUsage[r.id] = x }
     out.activityUsage = {
       activities: usage.activities,
       windows: usage.windows,
       edges: { with_usage: withUsage, observed_with_usage: [...access.engine.ix.edges.values()].filter(e => e.usage && e.observed).length },
       relations: Object.fromEntries([...usage.relations].sort(([a], [b]) => a.localeCompare(b))),
-      // 압축 행에는 denied 가 없어 파일을 다시 흘려 읽는다(id 와 끝점만 쓴다)
-      effective_access: eaUsage,
     }
   }
   return out

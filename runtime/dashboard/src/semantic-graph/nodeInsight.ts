@@ -1,7 +1,6 @@
 import type { GraphStore, GraphStoreV2 } from '../model/graph'
 import type { FixtureObject } from '../model/object'
 import type { FindingV2 } from '../model/findingV2'
-import { eaTouching, type EaIndex, type EaTouch } from '../data/effectiveAccessStore'
 import { linkLevelCopy, objectRef, type ObjectRef } from './edgeExplain'
 import { BASIS_PROPERTIES } from './projectEdges'
 import { providerName } from '../findings/providers'
@@ -13,10 +12,10 @@ import { providerText, typeText } from '../data/displayTextStore'
  * Cross-SaaS Graph 상세 패널에 쓰는 "이게 뭔가 · 보안상 무슨 뜻인가" 풀이.
  *
  * 수집한 값(식별자 · 카탈로그 ID)을 늘어놓는 대신
- * - SaaS 요약(L1): 그 SaaS 가 회사에서 맡는 역할, 규모, Effective Access 가 걸린 곳
+ * - SaaS 요약(L1): 그 SaaS 가 회사에서 맡는 역할, 규모
  * - 조직 · 그룹(L2 · L3): 무엇이 들어 있고 무엇과 이어지는가
- * - 개별 항목(L4): 자연어 설명, 이 항목에 걸린 Effective Access, 연결된 항목
- * 을 만든다. 모든 문장은 저장된 객체 · 관계 · Link 와 계산 결과(effective_access)에서만 나온다.
+ * - 개별 항목(L4): 자연어 설명, 연결된 항목
+ * 을 만든다. 모든 문장은 저장된 객체 · 관계 · Link 에서만 나온다.
  */
 
 type Graph = GraphStore | GraphStoreV2
@@ -322,24 +321,4 @@ export function outsideLinks(graph: Graph, keys: readonly string[]): { identityL
     else if (a || b) outside += 1
   }
   return { identityLinks: links.size, outsideRelations: outside, internalRelations: internal }
-}
-
-// ---------------------------------------------------------------------------
-// 보안 요약: Effective Access
-// ---------------------------------------------------------------------------
-
-export interface SecuritySummary {
-  /**
-   * 이 칸에 닿는 Effective Access(출발, 도착, 거쳐 가는 곳 어디든)의 행 번호와 자리. 색인을 아직 못 받았으면 null —
-   * 건수 0 으로 보이지 않게 부르는 쪽이 「불러오는 중」을 적는다. 행 내용은 보이는 몇 건만 받아 쓴다(useEaRows)
-   */
-  ea: EaTouch | null
-}
-
-export function securityFor(
-  graph: Graph,
-  keys: readonly string[],
-  opts: { eaIndex?: EaIndex | null },
-): SecuritySummary {
-  return { ea: opts.eaIndex ? eaTouching(opts.eaIndex, keys, { via: true }) : null }
 }
