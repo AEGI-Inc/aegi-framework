@@ -532,10 +532,11 @@ test('8. importCollection: exclude 로 지정한 provider 호출을 빼고 게�
 })
 
 /** 두 SaaS(okta, slack)를 수집하는 시험 실행. 수집기는 가짜이고, 게시 성공 여부는 fails 가 정한다 */
-async function runTwoProviders(tag: string, onFailEnv: Record<string, string>, fails: (calls: string[], logCalls: Set<string>) => boolean) {
+async function runTwoProviders(tag: string, onFailEnv: Record<string, string>, fails: (calls: string[], logCalls: Set<string>, slackSources: string[]) => boolean, seed?: (collectedDir: string, dataDir: string) => void) {
   const { collectAndPublish } = await import('../src/pipeline.ts')
   const { DATA_DIR, COLLECTED_DIR } = await import('../src/paths.ts')
   resetCollectedState(DATA_DIR, COLLECTED_DIR)
+  seed?.(COLLECTED_DIR, DATA_DIR)
   const env: Record<string, string> = {
     OKTA_ORG_URL: 'https://example.test',
     OKTA_COLLECTOR_CLIENT_ID: 'fake-okta-client-id',
@@ -570,7 +571,10 @@ async function runTwoProviders(tag: string, onFailEnv: Record<string, string>, f
       },
       normalizeAndPublish: async (_local, rawDir, runId) => {
         const calls: string[] = JSON.parse(fs.readFileSync(path.join(rawDir, 'runs', `${runId}.json`), 'utf8')).calls.map((c: any) => `${c.provider}:${c.call_id}`)
-        if (fails(calls, logCalls)) throw OOM_ERROR()
+        // 이번 실행에서 받은 Slack 원본이 들어 있는지(지난 수집분은 source: 'old')
+        const slackDir = path.join(rawDir, 'raw', runId, 'slack')
+        const slackSources: string[] = fs.existsSync(slackDir) ? fs.readdirSync(slackDir).map(f => JSON.parse(fs.readFileSync(path.join(slackDir, f), 'utf8')).source ?? 'new') : []
+        if (fails(calls, logCalls, slackSources)) throw OOM_ERROR()
         published.push(calls)
         return { snapshotId: `snap-${runId}`, reused: false, findings: 1, accessGaps: 0, blast: 0 }
       },
@@ -589,6 +593,15 @@ test('9. stop 을 slack 에만 주면 먼저 게시된 okta 스냅샷은 남고,
   assert.match(r.error!.message, /^slack 게시 실패로 중단합니다/)
   assert.match(r.error!.message, /이번 실행에서 먼저 게시한 결과\(1단계 okta\)는 그대로 남습니다/)
   assert.ok(r.logs.some(l => l.includes('이번 실행에서 먼저 게시한 결과(1단계 okta)는 그대로 남습니다')))
+})
+
+test('9-2. 지난 Slack 수집분이 함께 게시됐으면 이번에 게시한 것과 나눠 적는다', async () => {
+  const r = await runTwoProviders('t92', { AEGI_PUBLISH_ON_FAIL_SLACK: 'stop' }, (_calls, _logCalls, slackSources) => slackSources.includes('new'), (collectedDir, dataDir) => {
+    seedOlderRun(collectedDir, 'run-old-slack-92', 'slack', 'SL-01')
+    fs.writeFileSync(path.join(dataDir, 'publish-failures.json'), JSON.stringify({ version: 1, failures: [], published: [{ run_id: 'run-old-slack-92', provider: 'slack' }] }))
+  })
+  assert.ok(r.published.at(-1)!.includes('slack:SL-01'), '지난 Slack 이 함께 게시되어야 시험이 된다')
+  assert.match(r.error!.message, /이번 실행에서 먼저 게시한 결과\(1단계 okta, 지난 수집분 slack\)는 그대로 남습니다/)
 })
 
 test('9-1. 먼저 게시한 것이 없으면 stop 오류에 그 문구가 없다', async () => {

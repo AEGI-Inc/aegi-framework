@@ -635,7 +635,9 @@ export async function collectAndPublish(
     const prevSnapId = lastPublishedSnapId
     lastPublishedSnapId = res.snapshotId
     lastResult = res
-    lastPublishedLabel = `${stageLabel} ${[...new Set(publishedCandidates.map(c => c.provider))].join(', ')}`
+    const collectedNow = new Set(sessionRuns.flatMap(r => r.calls.map(c => c.provider)))
+    const fromOlder = [...new Set(publishedCandidates.map(c => c.provider))].filter(p => !collectedNow.has(p))
+    lastPublishedLabel = `${stageLabel} ${[...collectedNow, ...(fromOlder.length ? [`지난 수집분 ${fromOlder.join(' ')}`] : [])].join(', ')}`
     log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
     const nowPublished = publishedCandidates.filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
     if (nowPublished.length) {
