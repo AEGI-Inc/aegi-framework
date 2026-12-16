@@ -106,24 +106,32 @@ test('computeSnapshot: effective_access.json 없이 blast: [] 로 위협 판정�
   }
 })
 
-test('personAccessRows: 직접 관계에 더해 access_v2 그룹 경유·파생 접근 리소스를 중복 없이 포함한다', async () => {
+test('personAccessRows: 그룹 경유(1Password Vault 포함)와 파생 접근만 포함하고 access_v2 전개 행은 제외한다', async () => {
   const mkObj = (key: string, provider: string, objectType: string, name: string) => ({
     object_key: key,
     canonical: { provider, object_type: objectType, interfaces: [], properties: { name } },
     fixture_meta: { display_name: name },
   })
   const userKey = 'github:user:alice'
+  const opUserKey = '1password:user:alice'
   const groupKey = 'github:group:eng'
+  const opGroupKey = '1password:group:OP-Group-12'
   const directRepo = 'github:repo:direct-app'
   const groupRepo = 'github:repo:eng-core'
+  const opVault = '1password:vault:prod-secrets'
+  const spreadFactor = 'okta:user_factor:f1'
   const derivedRepo = 'github:repo:prod-deploy'
   const botKey = 'slack:app:deploy-bot'
 
   const objectsByKey = new Map<string, any>([
     [userKey, mkObj(userKey, 'github', 'user', 'Alice')],
+    [opUserKey, mkObj(opUserKey, '1password', 'user', 'Alice OP')],
     [groupKey, mkObj(groupKey, 'github', 'group', 'eng')],
+    [opGroupKey, mkObj(opGroupKey, '1password', 'group', 'OP-Group-12')],
     [directRepo, mkObj(directRepo, 'github', 'repository', 'direct-app')],
     [groupRepo, mkObj(groupRepo, 'github', 'repository', 'eng-core')],
+    [opVault, mkObj(opVault, '1password', 'vault', 'Prod Secrets')],
+    [spreadFactor, mkObj(spreadFactor, 'okta', 'user_factor', 'Factor 1')],
     [derivedRepo, mkObj(derivedRepo, 'github', 'repository', 'prod-deploy')],
     [botKey, mkObj(botKey, 'slack', 'app', 'deploy-bot')],
   ])
@@ -132,8 +140,14 @@ test('personAccessRows: 직접 관계에 더해 access_v2 그룹 경유·파생 
       { relationType: 'member_of', sourceKey: userKey, targetKey: groupKey, properties: { basis: 'collected' } },
       { relationType: 'has_role_on', sourceKey: userKey, targetKey: directRepo, roleName: 'admin', properties: { basis: 'collected' } },
     ]],
+    [opUserKey, [
+      { relationType: 'member_of', sourceKey: opUserKey, targetKey: opGroupKey, properties: { basis: 'collected' } },
+    ]],
     [groupKey, [
       { relationType: 'has_role_on', sourceKey: groupKey, targetKey: groupRepo, roleName: 'write', properties: { basis: 'collected' } },
+    ]],
+    [opGroupKey, [
+      { relationType: 'has_role_on', sourceKey: opGroupKey, targetKey: opVault, roleName: 'allow_viewing', properties: { basis: 'collected' } },
     ]],
   ])
   const graph = {
@@ -145,7 +159,11 @@ test('personAccessRows: 직접 관계에 더해 access_v2 그룹 경유·파생 
   const accessV2: AccessV2File = {
     version: 2,
     holders: {
-      [userKey]: { [directRepo]: [[1, 3], [1, 3]] },
+      // 테넌트·컨테이너 전개 행(spreadFactor)이 access_v2 direct 에 있더라도 표에 섞이면 안 된다
+      [userKey]: {
+        [directRepo]: [[1, 3], [1, 3]],
+        [spreadFactor]: [[1, 2], [1, 2]],
+      },
       [groupKey]: { [groupRepo]: [[1, 2], [1, 2]] },
     },
     members: {
@@ -156,24 +174,36 @@ test('personAccessRows: 직접 관계에 더해 access_v2 그룹 경유·파생 
         [derivedRepo]: { derived: [1, 2], derivedSure: [1, 2], points: { ws: botKey } },
       },
     },
+    accounts: {
+      [userKey]: [userKey, opUserKey],
+    },
   }
 
   try {
     setAccessTable(accessV2, 'snap-test')
-    const rows = await settleAccess(() => personAccessRows(graph, [userKey]))
+    const rows = await settleAccess(() => personAccessRows(graph, [userKey, opUserKey]))
     const byKey = new Map(rows.map(r => [r.resourceKey, r]))
 
-    // 직접 권한은 중복 없이 '직접' / '수집한 관계' 로 1건만
+    // 1. 직접 권한은 중복 없이 '직접' / '수집한 관계' 로 1건만
     assert.equal(rows.filter(r => r.resourceKey === directRepo).length, 1)
     assert.equal(byKey.get(directRepo)?.via, '직접')
     assert.equal(byKey.get(directRepo)?.basis, '수집한 관계')
 
-    // 그룹 경유 리소스는 access_v2 로 복구되며 그룹명과 역할이 붙는다
+    // 2. 그룹 경유 리소스는 그래프에서 직접 복구된다
     assert.equal(byKey.get(groupRepo)?.via, 'eng 그룹')
     assert.equal(byKey.get(groupRepo)?.grant, 'write 역할')
     assert.equal(byKey.get(groupRepo)?.basis, '계산한 접근')
 
-    // 파생 접근 리소스는 경유 앱 이름과 수준이 붙는다
+    // 3. access_v2 에 없던 1Password Vault 그룹 부여도 누락 없이 복구된다
+    assert.equal(byKey.get(opVault)?.via, 'OP-Group-12 그룹')
+    assert.equal(byKey.get(opVault)?.grant, 'allow_viewing 역할')
+    assert.equal(byKey.get(opVault)?.basis, '계산한 접근')
+
+    // 4. access_v2 direct 의 테넌트·컨테이너 전개 행은 절대 섞이지 않는다
+    assert.equal(byKey.has(spreadFactor), false)
+    assert.equal(rows.some(r => r.via === '그룹·상속'), false)
+
+    // 5. 파생 접근 리소스는 경유 앱 이름과 수준이 붙는다
     assert.equal(byKey.get(derivedRepo)?.via, 'deploy-bot 경유')
     assert.equal(byKey.get(derivedRepo)?.grant, '쓰기 권한')
     assert.equal(byKey.get(derivedRepo)?.basis, '계산한 접근')

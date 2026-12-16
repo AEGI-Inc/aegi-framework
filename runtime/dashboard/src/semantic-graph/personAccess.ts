@@ -39,7 +39,7 @@ const INCOMING: Record<string, () => string> = {
   shared_with: () => '공유 대상',
 }
 
-/** 이 계정들의 수집한 권한 관계와 access_v2(그룹 경유·파생 접근)를 리소스별로 모은다. */
+/** 이 계정들의 직접 권한 관계, 그룹 경유 권한(member_of → has_role_on), 파생 접근(access_v2 derived)을 리소스별로 모은다. */
 export function personAccessRows(
   graph: GraphStoreV2,
   accountKeys: string[],
@@ -68,7 +68,7 @@ export function personAccessRows(
 
   for (const accountKey of accountKeys) {
     for (const relation of graph.outgoingRelationsByObject.get(accountKey) ?? []) {
-      if (relation.relationType === 'member_of') {
+      if (relation.relationType === 'member_of' && !accounts.has(relation.targetKey)) {
         const list = groupKeysByAccount.get(accountKey) ?? []
         list.push(relation.targetKey)
         groupKeysByAccount.set(accountKey, list)
@@ -87,7 +87,27 @@ export function personAccessRows(
     }
   }
 
-  // access_v2(person)에서 직접 관계에 없는 그룹 경유·파생 접근 리소스를 보완한다
+  // 그룹 경유 권한: 계정 --member_of--> 그룹 --has_role_on--> 리소스
+  // access_v2 의 direct 는 테넌트·컨테이너 하위 객체까지 펼치므로 쓰지 않고, 그래프의 2-hop 그룹 부여만 직접 읽는다.
+  const groupResources = new Set<string>()
+  const seenGroupGrant = new Set<string>()
+  for (const [accountKey, groupKeys] of groupKeysByAccount) {
+    for (const groupKey of groupKeys) {
+      for (const rel of graph.outgoingRelationsByObject.get(groupKey) ?? []) {
+        if (rel.relationType !== 'has_role_on') continue
+        const target = rel.targetKey
+        if (accounts.has(target) || target === groupKey || directResources.has(target)) continue
+        const role = rel.roleName ?? (rel.roleKey ? objectName(graph, rel.roleKey) : '')
+        const dedupeKey = `${accountKey}\0${groupKey}\0${target}\0${role}`
+        if (seenGroupGrant.has(dedupeKey)) continue
+        seenGroupGrant.add(dedupeKey)
+        groupResources.add(target)
+        add(accountKey, target, role ? `${role} 역할` : '역할 보유', `${objectName(graph, groupKey)} 그룹`, '계산한 접근')
+      }
+    }
+  }
+
+  // access_v2(person)에서는 연동·자동화를 통한 파생 접근(derived)만 보완한다 (테넌트·그릇 전개 direct 는 제외)
   const accessEntries: Array<{ target: string; row: AccessTableRow }> = []
   if (extraAccessRows) {
     for (const entry of extraAccessRows) accessEntries.push(entry)
@@ -97,40 +117,16 @@ export function personAccessRows(
       for (const entry of rowsOfPerson(person)) accessEntries.push(entry)
     }
   }
-  const seenAccess = new Set<string>()
+  const seenDerived = new Set<string>()
   for (const { target, row } of accessEntries) {
-    if (accounts.has(target) || directResources.has(target) || seenAccess.has(target)) continue
-    seenAccess.add(target)
-    const directLvl = levelName(row.direct)
+    if (accounts.has(target) || directResources.has(target) || groupResources.has(target) || seenDerived.has(target)) continue
     const derivedLvl = levelName(row.derived)
-    if (!directLvl && !derivedLvl) continue
-
-    // 계정이 속한 그룹 중 이 대상에 직접 권한을 가진 그룹을 찾는다
-    let matchedAccount = accountKeys.find(k => graph.objectsByKey.get(k)?.canonical.provider === graph.objectsByKey.get(target)?.canonical.provider) ?? accountKeys[0] ?? ''
-    let viaGroup: { groupKey: string; role: string } | undefined
-    if (directLvl) {
-      outer: for (const [acct, groups] of groupKeysByAccount) {
-        for (const groupKey of groups) {
-          for (const rel of graph.outgoingRelationsByObject.get(groupKey) ?? []) {
-            if (rel.relationType === 'has_role_on' && rel.targetKey === target) {
-              matchedAccount = acct
-              viaGroup = { groupKey, role: rel.roleName ?? (rel.roleKey ? objectName(graph, rel.roleKey) : '') }
-              break outer
-            }
-          }
-        }
-      }
-    }
-
-    if (directLvl) {
-      const grantText = viaGroup?.role ? `${viaGroup.role} 역할` : `${directLvl} 권한`
-      const viaText = viaGroup ? `${objectName(graph, viaGroup.groupKey)} 그룹` : '그룹·상속'
-      add(matchedAccount, target, grantText, viaText, '계산한 접근')
-    } else if (derivedLvl) {
-      const pointKey = row.points?.ws ?? row.points?.w ?? row.points?.rs ?? row.points?.r
-      const viaText = pointKey ? `${objectName(graph, pointKey)} 경유` : '파생 접근'
-      add(matchedAccount, target, `${derivedLvl} 권한`, viaText, '계산한 접근')
-    }
+    if (!derivedLvl) continue
+    seenDerived.add(target)
+    const matchedAccount = accountKeys.find(k => graph.objectsByKey.get(k)?.canonical.provider === graph.objectsByKey.get(target)?.canonical.provider) ?? accountKeys[0] ?? ''
+    const pointKey = row.points?.ws ?? row.points?.w ?? row.points?.rs ?? row.points?.r
+    const viaText = pointKey ? `${objectName(graph, pointKey)} 경유` : '파생 접근'
+    add(matchedAccount, target, `${derivedLvl} 권한`, viaText, '계산한 접근')
   }
 
   return rows.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || a.resource.localeCompare(b.resource) || a.grant.localeCompare(b.grant))
