@@ -1,6 +1,6 @@
 import type { GraphStoreV2 } from '../model/graph'
 import type { Provider } from '../model/object'
-import { levelName, personOf, rowsOfPerson, type AccessTableRow } from '../data/accessTableStore'
+import { personOf, rowsOfPerson, type AccessLevel, type AccessTableRow } from '../data/accessTableStore'
 import { providerName } from '../findings/providers'
 import { objectName, typeNoun } from '../utils/objectPhrase'
 import { toCsv } from '../utils/csv'
@@ -39,7 +39,9 @@ const INCOMING: Record<string, () => string> = {
   shared_with: () => '공유 대상',
 }
 
-/** 이 계정들의 직접 권한 관계, 그룹 경유 권한(member_of → has_role_on), 파생 접근(access_v2 derived)을 리소스별로 모은다. */
+const GAINED_ORDER: readonly AccessLevel[] = ['관리', '쓰기', '읽기']
+
+/** 이 계정들의 직접 권한 관계, 그룹 경유 권한(member_of → has_role_on), 파생 신규 권한(access_v2 gained)을 리소스별로 모은다. */
 export function personAccessRows(
   graph: GraphStoreV2,
   accountKeys: string[],
@@ -47,7 +49,6 @@ export function personAccessRows(
 ): PersonAccessRow[] {
   const accounts = new Set(accountKeys)
   const rows: PersonAccessRow[] = []
-  const directResources = new Set<string>()
   const groupKeysByAccount = new Map<string, string[]>()
   const add = (accountKey: string, resourceKey: string, grant: string, via: string, basis: string) => {
     const resource = graph.objectsByKey.get(resourceKey)
@@ -76,38 +77,35 @@ export function personAccessRows(
       const grant = OUTGOING[relation.relationType]
       if (!grant || accounts.has(relation.targetKey)) continue
       const role = relation.roleName ?? (relation.roleKey ? objectName(graph, relation.roleKey) : '')
-      directResources.add(relation.targetKey)
       add(accountKey, relation.targetKey, grant(role), '직접', basisOf(relation.properties.basis))
     }
     for (const relation of graph.incomingRelationsByObject.get(accountKey) ?? []) {
       const grant = INCOMING[relation.relationType]
       if (!grant || accounts.has(relation.sourceKey)) continue
-      directResources.add(relation.sourceKey)
       add(accountKey, relation.sourceKey, grant(), '직접', basisOf(relation.properties.basis))
     }
   }
 
   // 그룹 경유 권한: 계정 --member_of--> 그룹 --has_role_on--> 리소스
-  // access_v2 의 direct 는 테넌트·컨테이너 하위 객체까지 펼치므로 쓰지 않고, 그래프의 2-hop 그룹 부여만 직접 읽는다.
-  const groupResources = new Set<string>()
+  // 직접 권한이 있는 리소스라도 그룹으로 다른 역할을 받을 수 있으므로 같은 (계정, 그룹, 대상, 역할)만 합친다.
   const seenGroupGrant = new Set<string>()
   for (const [accountKey, groupKeys] of groupKeysByAccount) {
     for (const groupKey of groupKeys) {
       for (const rel of graph.outgoingRelationsByObject.get(groupKey) ?? []) {
         if (rel.relationType !== 'has_role_on') continue
         const target = rel.targetKey
-        if (accounts.has(target) || target === groupKey || directResources.has(target)) continue
+        if (accounts.has(target) || target === groupKey) continue
         const role = rel.roleName ?? (rel.roleKey ? objectName(graph, rel.roleKey) : '')
         const dedupeKey = `${accountKey}\0${groupKey}\0${target}\0${role}`
         if (seenGroupGrant.has(dedupeKey)) continue
         seenGroupGrant.add(dedupeKey)
-        groupResources.add(target)
         add(accountKey, target, role ? `${role} 역할` : '역할 보유', `${objectName(graph, groupKey)} 그룹`, '계산한 접근')
       }
     }
   }
 
-  // access_v2(person)에서는 연동·자동화를 통한 파생 접근(derived)만 보완한다 (테넌트·그릇 전개 direct 는 제외)
+  // access_v2(person)에서는 직접 권한보다 새로 높아진 파생 접근(gained)만 보완한다.
+  // derived 는 직접 권한과 겹칠 수 있어 쓰지 않으며, 조직 밖 직접 공유(share: true)도 직접 줄과 겹치므로 제외한다.
   const accessEntries: Array<{ target: string; row: AccessTableRow }> = []
   if (extraAccessRows) {
     for (const entry of extraAccessRows) accessEntries.push(entry)
@@ -117,16 +115,21 @@ export function personAccessRows(
       for (const entry of rowsOfPerson(person)) accessEntries.push(entry)
     }
   }
-  const seenDerived = new Set<string>()
+  const seenGained = new Set<string>()
   for (const { target, row } of accessEntries) {
-    if (accounts.has(target) || directResources.has(target) || groupResources.has(target) || seenDerived.has(target)) continue
-    const derivedLvl = levelName(row.derived)
-    if (!derivedLvl) continue
-    seenDerived.add(target)
+    if (accounts.has(target) || seenGained.has(target) || !row.gained) continue
+    const topLevel = GAINED_ORDER.find(lv => {
+      const g = row.gained?.[lv]
+      return g && !g.share
+    })
+    if (!topLevel) continue
+    seenGained.add(target)
     const matchedAccount = accountKeys.find(k => graph.objectsByKey.get(k)?.canonical.provider === graph.objectsByKey.get(target)?.canonical.provider) ?? accountKeys[0] ?? ''
-    const pointKey = row.points?.ws ?? row.points?.w ?? row.points?.rs ?? row.points?.r
+    const pointKey = topLevel === '읽기'
+      ? (row.points?.rs ?? row.points?.r ?? row.points?.ws ?? row.points?.w)
+      : (row.points?.ws ?? row.points?.w ?? row.points?.rs ?? row.points?.r)
     const viaText = pointKey ? `${objectName(graph, pointKey)} 경유` : '파생 접근'
-    add(matchedAccount, target, `${derivedLvl} 권한`, viaText, '계산한 접근')
+    add(matchedAccount, target, `${topLevel} 획득`, viaText, '계산한 접근')
   }
 
   return rows.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || a.resource.localeCompare(b.resource) || a.grant.localeCompare(b.grant))
