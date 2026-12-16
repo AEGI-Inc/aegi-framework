@@ -818,15 +818,20 @@ const DETAIL_IN_ERROR = new Set(['membership_enforced_consistent', 'relation_pai
 runnerReport.verification_warnings = verification.warnings ?? []
 for (const w of runnerReport.verification_warnings) console.warn(`verify warning: ${w.name} ${JSON.stringify(w.detail ?? '')}`)
 if (verification.status !== 'passed') throw new Error('IM Profile validation failed: ' + verification.checks.filter(c => !c.ok).map(c => (DETAIL_IN_ERROR.has(c.name) ? `${c.name} ${JSON.stringify(c.detail)}` : c.name)).join(', '))
-const { buildProducts, writeProducts, identityLinkPairs, cutActionsShadow } = await tsImport('./products.ts', import.meta.url)
+const { buildProductsStreaming, writeProducts, identityLinkPairs } = await tsImport('./products.ts', import.meta.url)
 memlog('verify')
-const products = buildProducts(files, cohortData.raw)
+objects.clear()
+relations.clear()
+if (!options.check) fs.mkdirSync(OUT, { recursive: true })
+const { products, cut_actions_shadow } = buildProductsStreaming(files, cohortData.raw, {
+  eaOutFile: options.check ? null : path.join(OUT, 'effective_access.json'),
+})
 memlog('products')
 // 동일인 링크 쌍: 약한 간선 둘 이상이라 EA 가 잇지 않은 쌍 수(C2 다시 볼 조건, 0 이 아니면 다시 본다)
 runnerReport.identity_link_pairs = identityLinkPairs(files)
 if (runnerReport.identity_link_pairs.status === 'error') console.warn('identity link pair count failed: ' + runnerReport.identity_link_pairs.error)
 // 조치 동사 그림자(4층): 사전의 닫은 동사를 끊는 곳에 붙여 본 수. 운영 EA 와 위협 문장은 그대로다
-runnerReport.cut_actions_shadow = cutActionsShadow(files, products)
+runnerReport.cut_actions_shadow = cut_actions_shadow
 if (runnerReport.cut_actions_shadow.status === 'error') console.warn('cut actions shadow failed: ' + runnerReport.cut_actions_shadow.error)
 // 사건 기록(Activity): 로그 사건을 사건 사전으로 한 모양으로. 보관만 한다(files 와 products 밖이라 판정에 들지 않는다)
 const { buildActivities } = await tsImport('../../shared/activities.ts', import.meta.url)

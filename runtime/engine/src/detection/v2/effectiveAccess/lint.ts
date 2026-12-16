@@ -10,7 +10,7 @@ import { EA_RULES, type EffectiveAccessFile, type EffectiveAccessRow } from './t
 
 const LEVELS = new Set(['computed', 'computed_cross', 'indeterminate', 'denied'])
 
-function lintRow(row: EffectiveAccessRow, graph: GraphStoreV2): string[] {
+export function lintRow(row: EffectiveAccessRow, graph: GraphStoreV2): string[] {
   const errors: string[] = []
   const err = (msg: string) => errors.push(`${row.id} (${row.source.rule}): ${msg}`)
   if (!LEVELS.has(row.level)) err(`level ${row.level} 은 네 값 중 하나가 아니다`)

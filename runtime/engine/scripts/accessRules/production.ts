@@ -37,14 +37,15 @@
 import { buildEvidenceStore, buildGraphStoreV2 } from '../../src/data/datasetStore'
 import { eaCutNote, type EaCutHop } from '../../src/detection/cutActions'
 import type { GraphStoreV2 } from '../../src/model/graph'
-import { computeEffectiveAccess, lintEffectiveAccess, type ComputeInput } from '../../src/detection/v2/effectiveAccess'
+import { computeEffectiveAccess, EA_VIEW_VERSION, ruleInputs, type ComputeInput } from '../../src/detection/v2/effectiveAccess'
+import { lintRow } from '../../src/detection/v2/effectiveAccess/lint'
 import type { RuleRows } from '../../src/detection/v2/effectiveAccess/compute'
 import { nameOf, type RowContext } from '../../src/detection/v2/effectiveAccess/common'
 import { LEAD_HOLDER_EVIDENCE, schemeCutNote } from '../../src/detection/v2/effectiveAccess/rules/dynamicHolder'
 import { groupGrantNote, groupSize, memberLeaveNote } from '../../src/detection/v2/effectiveAccess/rules/memberGrant'
 import type { EffectiveAccessFile, EffectiveAccessRow } from '../../src/detection/v2/effectiveAccess/types'
 import { EA_RULES, type EaRuleId } from '../../src/detection/v2/effectiveAccess/types'
-import { loadRules, loadSemantics, ONTOLOGY, runAccessRules, type AccessRule, type RunResult } from './executor'
+import { loadRules, loadSemantics, ONTOLOGY, runAccessRules, streamAccessRules, type AccessRule, type RunResult } from './executor'
 import { EdgeIndex } from '../../src/detection/v2/engine/edges'
 import { ReachCore } from '../../src/detection/v2/engine/reach'
 import type { EvidenceObservation, EvidenceStore, FindingEvidenceLink } from '../../src/model/evidence'
@@ -140,24 +141,61 @@ function runsAsNote(row: EffectiveAccessRow, graph: GraphStoreV2) {
   }
 }
 
-/** x_member_grant: via 0 은 그룹 소속(주체 → 그룹), via 1 은 그룹의 부여. 그룹 인원(x_scope.count)도 손코드처럼 센다. 규칙의 홉 차례가 바뀌어 자리가 어긋나면 멈춘다 */
-function withMemberGrantScope(row: EffectiveAccessRow, graph: GraphStoreV2): EffectiveAccessRow {
-  const membership = relationAt(row, 0, graph)
-  const grant = relationAt(row, 1, graph)
-  if (membership?.relationType !== 'member_of' || membership.sourceKey !== row.references.source || grant?.relationType !== 'has_role_on' || grant.sourceKey !== membership.targetKey) {
-    throw new Error('x_member_grant 행의 via 0, 1 이 그룹 소속과 그 그룹의 부여가 아니다')
+/**
+ * x_member_grant: via 0 은 그룹 소속(주체 → 그룹), via 1 은 그룹의 부여. 그룹 인원(x_scope.count)도 손코드처럼 센다. 규칙의 홉 차례가 바뀌어 자리가 어긋나면 멈춘다.
+ * 실행마다 groupSize, groupGrantNote, memberLeaveNote 를 캐시해 O(1) 로 붙이고 문구 문자열을 나눠 쓴다.
+ */
+function createRowFinisher(graph: GraphStoreV2): (row: EffectiveAccessRow) => EffectiveAccessRow {
+  const groupSizeCache = new Map<string, number>()
+  const groupGrantNoteCache = new Map<string, string>()
+  const memberLeaveNoteCache = new Map<string, string>()
+
+  const cachedGroupSize = (group: string): number => {
+    let size = groupSizeCache.get(group)
+    if (size === undefined) groupSizeCache.set(group, size = groupSize(group, graph))
+    return size
   }
-  const group = membership.targetKey
-  return {
-    ...row,
-    cut: row.cut.map(c => {
-      if (group && c.via === 0 && c.x_scope.affects === 'source_only') return { ...c, x_scope: { affects: c.x_scope.affects, note: memberLeaveNote(row.references.source, group, graph) } }
-      if (group && c.via === 1 && c.x_scope.affects === 'group') {
-        const size = groupSize(group, graph)
-        return { ...c, x_scope: { affects: c.x_scope.affects, count: size, note: groupGrantNote(group, size, graph) } }
-      }
-      throw new Error(`x_member_grant 회수 지점 via ${c.via} ${c.x_scope.affects} 의 설명이 없다`)
-    }),
+  const cachedGroupGrantNote = (group: string, size: number): string => {
+    let note = groupGrantNoteCache.get(group)
+    if (note === undefined) groupGrantNoteCache.set(group, note = groupGrantNote(group, size, graph))
+    return note
+  }
+  const cachedMemberLeaveNote = (principal: string, group: string): string => {
+    const key = `${principal}\0${group}`
+    let note = memberLeaveNoteCache.get(key)
+    if (note === undefined) memberLeaveNoteCache.set(key, note = memberLeaveNote(principal, group, graph))
+    return note
+  }
+
+  const withMemberGrantScope = (row: EffectiveAccessRow): EffectiveAccessRow => {
+    const membership = relationAt(row, 0, graph)
+    const grant = relationAt(row, 1, graph)
+    if (membership?.relationType !== 'member_of' || membership.sourceKey !== row.references.source || grant?.relationType !== 'has_role_on' || grant.sourceKey !== membership.targetKey) {
+      throw new Error('x_member_grant 행의 via 0, 1 이 그룹 소속과 그 그룹의 부여가 아니다')
+    }
+    const group = membership.targetKey
+    return {
+      ...row,
+      cut: row.cut.map(c => {
+        if (group && c.via === 0 && c.x_scope.affects === 'source_only') return { ...c, x_scope: { affects: c.x_scope.affects, note: cachedMemberLeaveNote(row.references.source, group) } }
+        if (group && c.via === 1 && c.x_scope.affects === 'group') {
+          const size = cachedGroupSize(group)
+          return { ...c, x_scope: { affects: c.x_scope.affects, count: size, note: cachedGroupGrantNote(group, size) } }
+        }
+        throw new Error(`x_member_grant 회수 지점 via ${c.via} ${c.x_scope.affects} 의 설명이 없다`)
+      }),
+    }
+  }
+
+  return (row: EffectiveAccessRow): EffectiveAccessRow => {
+    switch (row.source.rule) {
+      case 'runs_as_inherits': return withNotes(row, runsAsNote(row, graph))
+      case 'x_member_grant': return withMemberGrantScope(row)
+      case 'x_acts_as_inherits': return withNotes(row, actsForNote(row, graph, 'x_acts_as_inherits'))
+      case 'x_token_inherits': return withNotes(row, actsForNote(row, graph, 'x_token_inherits'))
+      case 'x_token_scoped': return withNotes(row, actsForNote(row, graph, 'x_token_scoped'))
+      case 'x_dynamic_holder': return withLeadEvidence(withNotes(row, holderNote(row, graph)))
+    }
   }
 }
 
@@ -199,14 +237,8 @@ export function productionEffectiveAccess(input: ComputeInput, ontology = ONTOLO
     return byRule.get(rule) ?? []
   }
   // 행 마무리(회수 지점 설명 등)는 규칙마다 코드에 있다. 사전에서 production 이 아닌 규칙은 행이 없다
-  const finish: RuleRows = {
-    runs_as_inherits: ctx => rowsOf(ctx, 'runs_as_inherits').map(r => withNotes(r, runsAsNote(r, graph))),
-    x_member_grant: ctx => rowsOf(ctx, 'x_member_grant').map(r => withMemberGrantScope(r, graph)),
-    x_acts_as_inherits: ctx => rowsOf(ctx, 'x_acts_as_inherits').map(r => withNotes(r, actsForNote(r, graph, 'x_acts_as_inherits'))),
-    x_token_inherits: ctx => rowsOf(ctx, 'x_token_inherits').map(r => withNotes(r, actsForNote(r, graph, 'x_token_inherits'))),
-    x_token_scoped: ctx => rowsOf(ctx, 'x_token_scoped').map(r => withNotes(r, actsForNote(r, graph, 'x_token_scoped'))),
-    x_dynamic_holder: ctx => rowsOf(ctx, 'x_dynamic_holder').map(r => withLeadEvidence(withNotes(r, holderNote(r, graph)))),
-  }
+  const finishRow = createRowFinisher(graph)
+  const finish: RuleRows = Object.fromEntries(EA_RULES.map(id => [id, (ctx: RowContext) => rowsOf(ctx, id).map(finishRow)])) as unknown as RuleRows
   const fromRules = Object.fromEntries(EA_RULES.map(id => [id, on.has(id) ? finish[id] : () => []])) as unknown as RuleRows
   return computeEffectiveAccess({ ...input, fromRules })
 }
@@ -225,14 +257,64 @@ export interface EffectiveAccessDataset {
 }
 
 /**
+ * 데이터셋 하나의 운영 EA 를 행을 쌓지 않고 흘려 만든다.
+ * EA_RULES 차례로 규칙을 돌리고, 행마다 마무리와 lintRow 검사를 한 뒤 onRow 로 넘긴다.
+ */
+export function streamDatasetEffectiveAccess(
+  files: EffectiveAccessDataset,
+  onRow: (row: EffectiveAccessRow) => void,
+  options: {
+    ontology?: string
+    graph?: GraphStoreV2
+    evidenceStore?: EvidenceStore
+    index?: EdgeIndex
+    onHeader?: (header: EffectiveAccessFile) => void
+  } = {},
+): { header: EffectiveAccessFile; rowCount: number } {
+  const ontology = options.ontology ?? ONTOLOGY
+  const rules = productionRules(loadRules(ontology))
+  const ruleById = new Map(rules.map(r => [r.id, r]))
+  const orderedRules = EA_RULES.map(id => ruleById.get(id)).filter((r): r is AccessRule => !!r)
+  const semantics = loadSemantics(ontology)
+  const graph = options.graph ?? buildGraphStoreV2(files.objects, files.relations, files.links)
+  const evidenceStore = options.evidenceStore ?? buildEvidenceStore(files.observations, files.evidence_links)
+  const core = new ReachCore(options.index ?? new EdgeIndex(graph, evidenceStore), semantics as never)
+  const computedAt = String(files.manifest.created_at)
+  const viewVersions = [...graph.linksById.values()].map(l => l.source?.view_version).filter((v): v is number => typeof v === 'number')
+  const ctx: RowContext = { computedAt, inputsViewVersion: viewVersions.length ? viewVersions.reduce((m, v) => (v > m ? v : m), -Infinity) : 1 }
+  const header: EffectiveAccessFile = {
+    format: 'aegi-effective-access/v1',
+    schema: 'Effective_Access_Schema_v1',
+    view_version: EA_VIEW_VERSION,
+    inputs_view_version: ctx.inputsViewVersion,
+    computed_at: computedAt,
+    x_rule_inputs: ruleInputs(graph),
+    rows: [],
+  }
+  options.onHeader?.(header)
+  const finishRow = createRowFinisher(graph)
+  const errors: string[] = []
+  let problemCount = 0
+  const result = streamAccessRules(graph, { rules: orderedRules, semantics, ctx, core }, rawRow => {
+    const row = finishRow(rawRow)
+    const rowErrors = lintRow(row, graph)
+    if (rowErrors.length) {
+      problemCount += rowErrors.length
+      for (const err of rowErrors) if (errors.length < 5) errors.push(err)
+    }
+    onRow(row)
+  })
+  if (result.skipped.length) throw new Error(`실행기가 운영 규칙을 읽지 못했다: ${result.skipped.map(s => `${s.rule} (${s.why})`).join(', ')}`)
+  if (problemCount > 0) throw new Error(`effective_access 형식 검사 실패 ${problemCount}건: ${errors.join('; ')}`)
+  return { header, rowCount: result.rowCount }
+}
+
+/**
  * 데이터셋 하나의 운영 EA. EA 를 만드는 함수는 이것 하나다(머리말 「EA 계산 시점 하나」). 형식 검사에 걸리면 던진다. ontology 는 시험용.
  * graph, evidenceStore, index 는 같은 파일로 이미 만든 것을 받아 다시 만들지 않을 때만 준다(정규화가 계보와 나눠 쓴다)
  */
 export function datasetEffectiveAccess(files: EffectiveAccessDataset, options: { ontology?: string; graph?: GraphStoreV2; evidenceStore?: EvidenceStore; index?: EdgeIndex } = {}): EffectiveAccessFile {
-  const graph = options.graph ?? buildGraphStoreV2(files.objects, files.relations, files.links)
-  const evidenceStore = options.evidenceStore ?? buildEvidenceStore(files.observations, files.evidence_links)
-  const ea = productionEffectiveAccess({ graph, evidenceStore, computedAt: String(files.manifest.created_at) }, options.ontology, options.index)
-  const problems = lintEffectiveAccess(ea, graph)
-  if (problems.length) throw new Error(`effective_access 형식 검사 실패 ${problems.length}건: ${problems.slice(0, 5).join('; ')}`)
-  return ea
+  const rows: EffectiveAccessRow[] = []
+  const { header } = streamDatasetEffectiveAccess(files, row => rows.push(row), options)
+  return { ...header, rows }
 }
