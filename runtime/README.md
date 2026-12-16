@@ -168,6 +168,9 @@ Windows PowerShell 에서는 `npm run aegi -- collect --only okta` 처럼 `--` �
   - `collected/`: 수집 원본
   - `datasets/`: 정규화 결과
 - 분석(정규화·판정) 자식 프로세스의 최대 힙(MB)은 `AEGI_MAX_HEAP_MB`로 지정한다. 비우면 Node.js가 확인한 메모리 한도의 60%(최소 2048MB, 고정 상한 없음)를 쓴다. 컨테이너 한도를 Node.js가 확인하지 못하면 `AEGI_MAX_HEAP_MB`를 직접 지정한다.
+- 한 SaaS의 게시가 실패했을 때 대응은 `AEGI_PUBLISH_ON_FAIL`로 고른다. `keep-previous`(기본)는 지난 게시 결과로 대신하고 그 게시도 실패하면 해당 SaaS를 빼고 다시 게시한다. `exclude`는 이번·이전 결과를 바로 빼고 나머지만 게시한다. `stop`은 더 게시하지 않고 직전 스냅샷을 유지한 채 오류로 끝낸다.
+- 실패 대응 우선순위는 `aegi collect --on-fail <값>` → `AEGI_PUBLISH_ON_FAIL_<PROVIDER>` → `AEGI_PUBLISH_ON_FAIL` → `keep-previous` 순이다.
+- `aegi import --raw <수집 폴더> [--run <id>] --exclude <provider,...>`로 특정 SaaS를 이번·이전 실행 모두에서 빼고 게시할 수 있다.
 - Slack Web API가 사내 게이트웨이를 거쳐야 하면 `.env`에 `AEGI_SLACK_API_BASE`(예: `https://<사내 게이트웨이>/api`, 기본 `https://slack.com/api`)를 지정한다(셸 환경변수에 설정한 값이 있으면 `.env`보다 먼저 쓰인다). 수집, 연결 확인, OAuth, `doctor` 점검의 토큰 확인이 모두 이 주소를 쓴다.
 
 **접속과 보안**

@@ -415,6 +415,54 @@ function parseTimeLimitValue(
   return { minutes: floored, source }
 }
 
+export type PublishOnFailPolicy = 'keep-previous' | 'exclude' | 'stop'
+
+const VALID_PUBLISH_ON_FAIL = new Set<PublishOnFailPolicy>(['keep-previous', 'exclude', 'stop'])
+
+function parsePublishOnFail(raw: string): PublishOnFailPolicy | undefined {
+  const normalized = raw.trim().toLowerCase()
+  return VALID_PUBLISH_ON_FAIL.has(normalized as PublishOnFailPolicy) ? (normalized as PublishOnFailPolicy) : undefined
+}
+
+/**
+ * 한 SaaS 의 게시가 실패했을 때의 대응 정책을 결정한다.
+ * 우선순위: CLI `--on-fail` → `AEGI_PUBLISH_ON_FAIL_<PROVIDER>` → `AEGI_PUBLISH_ON_FAIL` → 기본값(`keep-previous`).
+ */
+export function resolvePublishOnFail(
+  env: Record<string, string | undefined>,
+  provider: string,
+  cliValue?: string,
+  warn?: Log,
+): PublishOnFailPolicy {
+  if (cliValue !== undefined) {
+    const parsed = parsePublishOnFail(cliValue)
+    if (!parsed) {
+      throw new Error(`모르는 --on-fail 값 "${cliValue}". keep-previous, exclude, stop 중 하나를 씁니다`)
+    }
+    return parsed
+  }
+
+  const providerKey = `AEGI_PUBLISH_ON_FAIL_${provider.toUpperCase()}`
+  const rawProvider = process.env[providerKey] ?? env[providerKey]
+  if (rawProvider !== undefined && rawProvider.trim() !== '') {
+    const parsed = parsePublishOnFail(rawProvider)
+    if (parsed) return parsed
+    warn?.(`경고: ${providerKey} 값 "${rawProvider.trim()}" 을 모릅니다. keep-previous 를 씁니다`)
+    return 'keep-previous'
+  }
+
+  const globalKey = 'AEGI_PUBLISH_ON_FAIL'
+  const rawGlobal = process.env[globalKey] ?? env[globalKey]
+  if (rawGlobal !== undefined && rawGlobal.trim() !== '') {
+    const parsed = parsePublishOnFail(rawGlobal)
+    if (parsed) return parsed
+    warn?.(`경고: ${globalKey} 값 "${rawGlobal.trim()}" 을 모릅니다. keep-previous 를 씁니다`)
+    return 'keep-previous'
+  }
+
+  return 'keep-previous'
+}
+
 /**
  * SaaS 한 단계 수집의 시간 상한(분)과 출처를 결정한다.
  * 우선순위: AEGI_COLLECT_TIME_LIMIT_MINUTES_<PROVIDER> → AEGI_COLLECT_TIME_LIMIT_MINUTES → 기본값(120분).
@@ -442,8 +490,11 @@ export async function collectAndPublish(
   local: LocalDb,
   env: Record<string, string>,
   log: Log,
-  opts: { only?: string; resume?: boolean; signal?: AbortSignal; stopController?: CollectStopController; hooks?: CollectPublishHooks } = {},
+  opts: { only?: string; resume?: boolean; onFail?: string; signal?: AbortSignal; stopController?: CollectStopController; hooks?: CollectPublishHooks } = {},
 ): Promise<CollectPublishResult> {
+  if (opts.onFail !== undefined) {
+    resolvePublishOnFail(env, '', opts.onFail)
+  }
   const effectiveSignal = opts.stopController?.signal ?? opts.signal
   if (effectiveSignal?.aborted) throw new CollectionCancelledError()
 
@@ -754,6 +805,20 @@ export async function collectAndPublish(
   }
 
   const errorMessage = (err: unknown): string => err instanceof Error ? err.message : String(err)
+  const warnedOnFailKeys = new Set<string>()
+  const policyOf = (provider: string): PublishOnFailPolicy =>
+    resolvePublishOnFail(effectiveEnv, provider, opts.onFail, msg => {
+      const key = msg.match(/경고:\s+(\S+)/)?.[1] ?? msg
+      if (warnedOnFailKeys.has(key)) return
+      warnedOnFailKeys.add(key)
+      log(msg)
+    })
+
+  const stopSession = (providerLabel: string, msg: string): never => {
+    log(`오류: ${providerLabel} 정규화·게시 실패 (${msg}) — 게시 실패 중단 정책(stop)에 따라 더 게시하지 않고 끝냅니다`)
+    log(`수집 원본은 ${COLLECTED_DIR} 에 남아 있어 문제를 고친 뒤 \`aegi import --raw ${COLLECTED_DIR}\` 로 다시 게시할 수 있습니다`)
+    throw new Error(`${providerLabel} 게시 실패로 중단합니다 (${msg}). 수집 원본은 ${COLLECTED_DIR} 에 남아 있어 \`aegi import --raw ${COLLECTED_DIR}\` 로 다시 게시할 수 있습니다`)
+  }
 
   /** 이번 게시에 들어간 적이 있는 SaaS(이번 단계, 이번 세션, 함께 합친 이전 실행) */
   const publishParticipants = (items: Array<{ provider: string }>): Set<string> => new Set([
@@ -783,6 +848,10 @@ export async function collectAndPublish(
 
   /** 이번 단계 실행이 게시에 실패한 SaaS 를 기록하고 뺀다. 2단계에서 1단계 설정이 이미 게시된 SaaS 는 그 설정을 두고 로그만 뺀다 */
   const failItem = (stageLabel: '1단계' | '2단계', item: { provider: string; run: RunRecord }, msg: string): void => {
+    const policy = policyOf(item.provider)
+    if (policy === 'stop') {
+      stopSession(item.provider, msg)
+    }
     if (stageLabel === '2단계' && completedConfigProviders.has(item.provider)) {
       log(`경고: ${item.provider} 로그 정규화·게시 실패 (${msg}) — 1단계 설정 게시 결과는 유지하고 다음 SaaS 를 계속 진행합니다`)
       failedLogPublishProviders.set(item.provider, msg)
@@ -790,6 +859,9 @@ export async function collectAndPublish(
       if (idx >= 0) sessionRuns.splice(idx, 1)
       for (const c of item.run.calls) failedLogCalls.add(`${c.provider}:${c.call_id}`)
     } else {
+      if (policy === 'exclude') {
+        fullyExcludedProviders.add(item.provider)
+      }
       const suffix = hasPublishedRun(item.provider)
         ? `${item.provider} 는 이번 수집을 게시하지 못해 지난 게시 결과를 그대로 씁니다`
         : `이 SaaS 를 빼고 다음 SaaS 를 계속 진행합니다 (이전 실행의 ${item.provider} 데이터도 이번 스냅샷 병합에서 제외됩니다)`
@@ -803,6 +875,13 @@ export async function collectAndPublish(
    * 함께 합쳤던 그 SaaS 의 이전 실행과 게시된 적 없는 이전 후보 실행을 다음 게시에도 합치지 않도록 기록한다
    */
   const excludeCauseProvider = (provider: string, msg: string, pendingRunIds?: ReadonlySet<string>): void => {
+    const policy = policyOf(provider)
+    if (policy === 'stop') {
+      stopSession(provider, msg)
+    }
+    if (policy === 'exclude') {
+      fullyExcludedProviders.add(provider)
+    }
     const all = readRuns()
     const sessionIds = new Set(sessionRuns.map(r => r.run_id))
     const recordedIds = new Set<string>()
@@ -841,55 +920,64 @@ export async function collectAndPublish(
     msg: string,
     pendingRunIds?: ReadonlySet<string>,
   ): Promise<boolean> => {
-    if (!isValidationFailure(msg)) return false
-    const causes = causeProvidersOf(msg, [{ provider }])
-    if (causes.length) {
-      for (const c of causes.filter(c => c !== provider)) excludeCauseProvider(c, msg, pendingRunIds)
-      if (causes.includes(provider)) {
-        rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
-        return false
+    const isValidation = isValidationFailure(msg)
+    let hasOlderUnpublished = false
+    if (isValidation) {
+      const causes = causeProvidersOf(msg, [{ provider }])
+      if (causes.length) {
+        for (const c of causes.filter(c => c !== provider)) excludeCauseProvider(c, msg, pendingRunIds)
+        if (causes.includes(provider)) {
+          rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
+          return false
+        }
+        try {
+          await publishSession(stageLabel, provider, pendingRunIds)
+          return true
+        } catch (retryErr) {
+          if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+          return retryWithoutOlder(stageLabel, provider, run, errorMessage(retryErr), pendingRunIds)
+        }
       }
-      try {
-        await publishSession(stageLabel, provider, pendingRunIds)
-        return true
-      } catch (retryErr) {
-        if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-        return retryWithoutOlder(stageLabel, provider, run, errorMessage(retryErr), pendingRunIds)
+      // 게시에 성공한 적이 있는 이전 실행은 1차 원인 후보가 아니다
+      const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
+      hasOlderUnpublished = older.length > 0
+      if (older.length) {
+        // 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
+        const all = readRuns()
+        const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
+          .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
+          .filter(k => !blockedRunCalls.has(k))
+        for (const k of keys) blockedRunCalls.add(k)
+        try {
+          log(`${provider} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
+          await publishSession(stageLabel, provider, pendingRunIds)
+          // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
+          const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
+          if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
+          return true
+        } catch (retryErr) {
+          if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+          for (const k of keys) blockedRunCalls.delete(k)
+        }
       }
     }
-    // 게시에 성공한 적이 있는 이전 실행은 1차 원인 후보가 아니다
-    const older = lastMergedOlder.filter(o => !publishedRuns.has(publishedRunKey(o.runId, o.provider)))
-    if (older.length) {
-      // 되면 원인은 이전 실행이고, 안 되면 어느 쪽인지 알 수 없어 기록하지 않는다
-      const all = readRuns()
-      const keys = older.flatMap(o => (all.find(r => r.run_id === o.runId)?.calls ?? [])
-        .filter(c => c.provider === o.provider).map(c => failedRunCallKey(o.runId, o.provider, c.call_id)))
-        .filter(k => !blockedRunCalls.has(k))
-      for (const k of keys) blockedRunCalls.add(k)
-      try {
-        log(`${provider} 게시가 검증에서 막혀, 함께 합친 이전 실행(${older.map(o => `${o.provider}(${o.runId})`).join(', ')})을 빼고 다시 게시합니다`)
-        await publishSession(stageLabel, provider, pendingRunIds)
-        // 이전 실행이 하나일 때만 원인이 분명하므로 저장한다. 여럿이면 이번 세션에서만 뺀다
-        const olderRun = older.length === 1 ? all.find(r => r.run_id === older[0]!.runId) : undefined
-        if (olderRun) rememberFailure(olderRun, older[0]!.provider, 'older', msg)
-        return true
-      } catch (retryErr) {
-        if (retryErr instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
-        for (const k of keys) blockedRunCalls.delete(k)
-      }
-    }
-    // 이미 실패한 SaaS(P)의 게시된 옛 실행이 함께 병합되어 검증 오류를 냈을 수 있다(detail 이 없거나 이미 P 를 가리키는 경우).
+    // 이미 실패한 SaaS(P)의 게시된 옛 실행이 함께 병합되어 실패를 냈을 수 있다.
     // Q 를 실패로 기록하기 전에 P 를 통째로 빼고 한 번 더 게시해 본다
     const failedPublishedCauses = [...new Set([
-      ...validationFailureProviders(msg).filter(p => p !== provider && failedPublishProviders.has(p) && !fullyExcludedProviders.has(p)),
+      ...(isValidation ? validationFailureProviders(msg) : []).filter(p => p !== provider && failedPublishProviders.has(p) && !fullyExcludedProviders.has(p)),
       ...lastMergedOlder.map(o => o.provider).filter(p => p !== provider && failedPublishProviders.has(p) && !fullyExcludedProviders.has(p)),
     ])]
     if (failedPublishedCauses.length) {
+      if (!isValidation) {
+        log(`경고: ${failedPublishedCauses.join(', ')} 의 지난 게시 결과로도 게시하지 못해 ${failedPublishedCauses.join(', ')} 를 빼고 다시 게시합니다 (${msg})`)
+      }
       for (const p of failedPublishedCauses) fullyExcludedProviders.add(p)
       try {
         await publishSession(stageLabel, provider, pendingRunIds)
-        for (const p of failedPublishedCauses) {
-          log(`경고: ${p} 의 지난 게시 결과도 이번 검증에 걸려 이번 스냅샷에서 뺍니다 (이전 결과도 이번 스냅샷에서 빠집니다)`)
+        if (isValidation) {
+          for (const p of failedPublishedCauses) {
+            log(`경고: ${p} 의 지난 게시 결과도 이번 검증에 걸려 이번 스냅샷에서 뺍니다 (이전 결과도 이번 스냅샷에서 빠집니다)`)
+          }
         }
         return true
       } catch (retryErr) {
@@ -897,7 +985,7 @@ export async function collectAndPublish(
         for (const p of failedPublishedCauses) fullyExcludedProviders.delete(p)
       }
     }
-    if (!older.length) {
+    if (isValidation && !hasOlderUnpublished) {
       rememberFailure(run, provider, stageLabel === '2단계' ? 'log' : 'config', msg)
     }
     return false
@@ -972,6 +1060,11 @@ export async function collectAndPublish(
       return true
     } catch (err) {
       if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+      if (keptPublished.length > 0) {
+        log(`경고: ${keptPublished.join(', ')} 의 지난 게시 결과로도 게시하지 못해 ${keptPublished.join(', ')} 를 빼고 다시 게시합니다 (${errorMessage(err)})`)
+        for (const p of keptPublished) fullyExcludedProviders.add(p)
+        return await publishRemainingOlder(stageLabel, olderCandidates, failedMsg, pendingRunIds)
+      }
       log(`경고: 이전 수집 SaaS(${targetLabel})만의 게시도 실패했습니다 (${errorMessage(err)})`)
       return false
     }
@@ -995,6 +1088,9 @@ export async function collectAndPublish(
     }
 
     let olderBeforeFail = [...lastMergedOlder]
+    if (remaining.every(i => policyOf(i.provider) === 'stop')) {
+      stopSession(labelOf(remaining), msg)
+    }
 
     // 오류 문구가 원인 SaaS 를 가리키면 그 SaaS 만 빼고 한 번 더 일괄 게시한다(SaaS 수만큼 정규화를 되풀이하지 않는다).
     // 한 번 뺀 SaaS 는 다시 원인으로 잡히지 않으므로 되풀이는 SaaS 수를 넘지 않는다
@@ -1025,6 +1121,9 @@ export async function collectAndPublish(
 
     if (remaining.length === 1) {
       const onlyItem = remaining[0]!
+      if (policyOf(onlyItem.provider) === 'stop') {
+        stopSession(onlyItem.provider, msg)
+      }
       if (await retryWithoutOlder(stageLabel, onlyItem.provider, onlyItem.run, msg)) return
       failItem(stageLabel, onlyItem, msg)
       await publishRemainingOlder(stageLabel, olderBeforeFail, msg)
@@ -1055,6 +1154,9 @@ export async function collectAndPublish(
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
         const itemMsg = errorMessage(err)
         lastItemMsg = itemMsg
+        if (policyOf(item.provider) === 'stop') {
+          stopSession(item.provider, itemMsg)
+        }
         if (!olderBeforeFail.length && lastMergedOlder.length) olderBeforeFail = [...lastMergedOlder]
         if (await retryWithoutOlder(stageLabel, item.provider, item.run, itemMsg, pendingRunIds)) {
           markProviderPublished(item.provider)
@@ -1592,18 +1694,70 @@ export function mergeLatestRuns(
  * 이미 있는 수집 폴더(runs/, raw/ 가 든 폴더)의 한 실행을 정규화해 올린다. 수집 폴더는 읽기만 한다.
  * 다른 PC 에서 수집해 온 원본으로 시연할 때 쓴다.
  */
-export async function importCollection(local: LocalDb, rawDir: string, runId: string | undefined, log: Log): Promise<PublishResult> {
+export async function importCollection(
+  local: LocalDb,
+  rawDir: string,
+  runId: string | undefined,
+  log: Log,
+  opts: { exclude?: string[] | string; normalizeAndPublish?: typeof normalizeAndPublish } = {},
+): Promise<PublishResult> {
+  const normPub = opts.normalizeAndPublish ?? normalizeAndPublish
   const runs = readRuns(path.join(rawDir, 'runs'))
   const run = runId ? runs.find(r => r.run_id === runId) : runs.filter(r => Boolean(r.finished_at)).at(-1)
   if (!run) throw new Error(`${rawDir} 에 수집 실행${runId ? ` ${runId}` : ''} 이 없다 (runs/*.json)`)
-  if (!runId) {
+
+  const rawExclude = opts.exclude === undefined
+    ? []
+    : (Array.isArray(opts.exclude) ? opts.exclude : opts.exclude.split(','))
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean)
+  const excludeSet = new Set(rawExclude)
+  if (excludeSet.size > 0) {
+    const knownProviders = new Set(runs.flatMap(r => r.calls.map(c => c.provider)))
+    const unknown = [...excludeSet].filter(p => !knownProviders.has(p))
+    if (unknown.length > 0) {
+      throw new Error(`모르는 provider: ${unknown.join(', ')} (${rawDir} 의 실행에 있는 provider: ${[...knownProviders].sort().join(', ') || '없음'})`)
+    }
+  }
+
+  let targetRoot = rawDir
+  let targetRunId = run.run_id
+  if (excludeSet.size > 0) {
+    const filteredRun: RunRecord = { ...run, calls: run.calls.filter(c => !excludeSet.has(c.provider)) }
+    const sessionMerged = mergeSessionRuns(rawDir, [filteredRun], path.join(DATA_DIR, 'merged-import-session'))
+    const merged = !runId
+      ? mergeLatestRuns(rawDir, sessionMerged.run, path.join(DATA_DIR, 'merged-import'), sessionMerged.root, { excludeProviders: excludeSet })
+      : null
+    if (merged) {
+      log(`이전 수집 호출을 함께 가져옴: ${merged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
+      targetRoot = merged.root
+      targetRunId = merged.runId
+    } else {
+      if (filteredRun.calls.length === 0) {
+        throw new Error(`제외(${[...excludeSet].join(', ')}) 후 게시할 호출이 없습니다`)
+      }
+      targetRoot = sessionMerged.root
+      targetRunId = sessionMerged.runId
+    }
+  } else if (!runId) {
     const merged = mergeLatestRuns(rawDir, run, path.join(DATA_DIR, 'merged-import'), rawDir)
     if (merged) {
       log(`이전 수집 호출을 함께 가져옴: ${merged.added.map(a => `${a.provider}(${a.runId})`).join(', ')}`)
-      return normalizeAndPublish(local, merged.root, merged.runId, log, 1)
+      targetRoot = merged.root
+      targetRunId = merged.runId
     }
   }
-  return normalizeAndPublish(local, rawDir, run.run_id, log, 1)
+
+  try {
+    return await normPub(local, targetRoot, targetRunId, log, 1)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    const causes = validationFailureProviders(msg)
+    const example = causes[0] ?? '<SaaS>'
+    const hint = `특정 SaaS 를 빼고 다시 게시하려면 aegi import --raw ${rawDir} --exclude ${example}`
+    log(hint)
+    throw new Error(`${msg}\n${hint}`)
+  }
 }
 
 /**
