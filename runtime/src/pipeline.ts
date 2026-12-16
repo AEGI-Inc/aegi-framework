@@ -572,6 +572,38 @@ export async function collectAndPublish(
   let lastPublishedSnapId: string | null = null
   let lastResult: PublishResult | null = null
 
+  const finishPublish = async (
+    stageLabel: string,
+    providerLabel: string,
+    publishedRunId: string,
+    res: PublishResult,
+    publishedCandidates: Array<{ run_id: string; provider: string }>,
+  ): Promise<void> => {
+    const prevSnapId = lastPublishedSnapId
+    lastPublishedSnapId = res.snapshotId
+    lastResult = res
+    log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
+    const nowPublished = publishedCandidates.filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
+    if (nowPublished.length) {
+      for (const r of nowPublished) publishedRuns.add(publishedRunKey(r.run_id, r.provider))
+      try {
+        recordPublishedRuns(nowPublished, fingerprint)
+      } catch (err) {
+        log(`경고: 게시 성공 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
+      }
+    }
+    try {
+      if (prevSnapId && prevSnapId !== res.snapshotId) {
+        await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
+      }
+      await pruneSnaps(local.exec)
+      await cleanupDatasetDirs(local, publishedRunId, log)
+      await maybeVacuumDb(local, log, statfsFn)
+    } catch (err) {
+      log(`경고: 스냅샷 정리 실패 (${err instanceof Error ? err.message : String(err)}) — 게시 결과(${res.snapshotId})는 유지됩니다`)
+    }
+  }
+
   const publishSession = async (stageLabel: string, providerLabel: string, pendingRunIds?: ReadonlySet<string>): Promise<void> => {
     checkDiskSpace(DATA_DIR, log, statfsFn, 0)
     const isFullCoverage = !opts.only && failedPublishProviders.size === 0 && targetProviders.every(p => completedConfigProviders.has(p))
@@ -607,32 +639,10 @@ export async function collectAndPublish(
       publishedRunId = sessionMerged.runId
       res = await normPub(local, sessionMerged.root, sessionMerged.runId, log, 2, effectiveSignal, true)
     }
-    const prevSnapId = lastPublishedSnapId
-    lastPublishedSnapId = res.snapshotId
-    lastResult = res
-    log(`${stageLabel} ${providerLabel} 게시 완료 (${res.snapshotId})`)
-    const nowPublished = [
+    await finishPublish(stageLabel, providerLabel, publishedRunId, res, [
       ...sessionRuns.flatMap(r => [...new Set(r.calls.map(c => c.provider))].map(provider => ({ run_id: r.run_id, provider }))),
       ...lastMergedOlder.map(o => ({ run_id: o.runId, provider: o.provider })),
-    ].filter(r => !publishedRuns.has(publishedRunKey(r.run_id, r.provider)))
-    if (nowPublished.length) {
-      for (const r of nowPublished) publishedRuns.add(publishedRunKey(r.run_id, r.provider))
-      try {
-        recordPublishedRuns(nowPublished, fingerprint)
-      } catch (err) {
-        log(`경고: 게시 성공 기록을 저장하지 못했습니다 (${err instanceof Error ? err.message : String(err)})`)
-      }
-    }
-    try {
-      if (prevSnapId && prevSnapId !== res.snapshotId) {
-        await delSnap(local, prevSnapId, preHead?.snapshot_id ?? null)
-      }
-      await pruneSnaps(local.exec)
-      await cleanupDatasetDirs(local, publishedRunId, log)
-      await maybeVacuumDb(local, log, statfsFn)
-    } catch (err) {
-      log(`경고: 스냅샷 정리 실패 (${err instanceof Error ? err.message : String(err)}) — 게시 결과(${res.snapshotId})는 유지됩니다`)
-    }
+    ])
   }
 
   const isSoftStopped = () => Boolean(opts.stopController?.softStopped)
@@ -893,6 +903,64 @@ export async function collectAndPublish(
     return false
   }
 
+  const publishRemainingOlder = async (
+    stageLabel: string,
+    olderCandidates: Array<{ provider: string; runId: string }>,
+    failedMsg?: string,
+    pendingRunIds?: ReadonlySet<string>,
+  ): Promise<boolean> => {
+    if (sessionRuns.length > 0 || lastResult) return false
+    const otherCandidates = olderCandidates.filter(o => !failedPublishProviders.has(o.provider) && !fullyExcludedProviders.has(o.provider))
+    if (!otherCandidates.length) return false
+    // 검증 오류이고 함께 합친 이전 SaaS 가 모두 이미 게시된 상태면 불필요한 재게시를 돌리지 않는다
+    if (failedMsg && isValidationFailure(failedMsg) && otherCandidates.every(o => publishedRuns.has(publishedRunKey(o.runId, o.provider)))) {
+      return false
+    }
+    const otherProviders = [...new Set(otherCandidates.map(o => o.provider))]
+    const candidateRunIds = new Set(otherCandidates.map(o => o.runId))
+    const baseRun = [...readRuns()].reverse().find(r => candidateRunIds.has(r.run_id))
+    if (!baseRun) return false
+    const excludeProviders = new Set<string>([...fullyExcludedProviders, ...failedPublishProviders.keys()])
+    const filteredBaseRun: RunRecord = { ...baseRun, calls: baseRun.calls.filter(c => !excludeProviders.has(c.provider)) }
+    if (!filteredBaseRun.calls.length) return false
+    log(`경고: 실패한 SaaS(${[...failedPublishProviders.keys()].join(', ')})를 빼고 이전 수집 SaaS(${otherProviders.join(', ')})만으로 게시를 시도합니다`)
+    try {
+      checkDiskSpace(DATA_DIR, log, statfsFn, 0)
+      const sessionMerged = mergeSessionRuns(
+        COLLECTED_DIR,
+        [filteredBaseRun],
+        path.join(DATA_DIR, 'merged-session'),
+        { only: otherProviders },
+      )
+      const latestMerged = mergeLatestRuns(
+        COLLECTED_DIR,
+        sessionMerged.run,
+        path.join(DATA_DIR, 'merged'),
+        sessionMerged.root,
+        {
+          excludeProviders,
+          excludeCalls: failedLogCalls.size ? failedLogCalls : undefined,
+          excludeRunCalls: blockedRunCalls.size ? blockedRunCalls : undefined,
+          excludeRunIds: pendingRunIds,
+        },
+      )
+      const mergedOlder = latestMerged?.added ?? []
+      lastMergedOlder = mergedOlder
+      const publishedRunId = latestMerged ? latestMerged.runId : sessionMerged.runId
+      const publishRoot = latestMerged ? latestMerged.root : sessionMerged.root
+      const res = await normPub(local, publishRoot, publishedRunId, log, 2, effectiveSignal, true)
+      await finishPublish(stageLabel, otherProviders.join(', '), publishedRunId, res, [
+        ...[...new Set(filteredBaseRun.calls.map(c => c.provider))].map(provider => ({ run_id: baseRun.run_id, provider })),
+        ...mergedOlder.map(o => ({ run_id: o.runId, provider: o.provider })),
+      ])
+      return true
+    } catch (err) {
+      if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
+      log(`경고: 이전 수집 SaaS(${otherProviders.join(', ')})만의 게시도 실패했습니다 (${errorMessage(err)})`)
+      return false
+    }
+  }
+
   const publishStageBatch = async (
     stageLabel: '1단계' | '2단계',
     stageCollected: Array<{ provider: string; run: RunRecord }>,
@@ -910,6 +978,8 @@ export async function collectAndPublish(
       msg = errorMessage(err)
     }
 
+    let olderBeforeFail = [...lastMergedOlder]
+
     // 오류 문구가 원인 SaaS 를 가리키면 그 SaaS 만 빼고 한 번 더 일괄 게시한다(SaaS 수만큼 정규화를 되풀이하지 않는다).
     // 한 번 뺀 SaaS 는 다시 원인으로 잡히지 않으므로 되풀이는 SaaS 수를 넘지 않는다
     for (let causes = causeProvidersOf(msg, remaining); causes.length; causes = causeProvidersOf(msg, remaining)) {
@@ -923,13 +993,17 @@ export async function collectAndPublish(
           excludeCauseProvider(cause, msg)
         }
       }
-      if (!remaining.length) return
+      if (!remaining.length) {
+        await publishRemainingOlder(stageLabel, olderBeforeFail, msg)
+        return
+      }
       try {
         await publishSession(stageLabel, labelOf(remaining))
         return
       } catch (err) {
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
         msg = errorMessage(err)
+        olderBeforeFail = [...lastMergedOlder]
       }
     }
 
@@ -937,6 +1011,7 @@ export async function collectAndPublish(
       const onlyItem = remaining[0]!
       if (await retryWithoutOlder(stageLabel, onlyItem.provider, onlyItem.run, msg)) return
       failItem(stageLabel, onlyItem, msg)
+      await publishRemainingOlder(stageLabel, olderBeforeFail, msg)
       return
     }
     log(`경고: ${stageLabel} 일괄 게시 실패 — SaaS 별로 분리해 실패한 SaaS 를 가립니다 (${msg})`)
@@ -953,6 +1028,7 @@ export async function collectAndPublish(
       }
     }
     const pendingRunIds = new Set(remaining.map(item => item.run.run_id))
+    let lastItemMsg = msg
     for (const item of remaining) {
       pendingRunIds.delete(item.run.run_id)
       sessionRuns.push(item.run)
@@ -962,12 +1038,17 @@ export async function collectAndPublish(
       } catch (err) {
         if (err instanceof CollectionCancelledError || effectiveSignal?.aborted) throw new CollectionCancelledError()
         const itemMsg = errorMessage(err)
+        lastItemMsg = itemMsg
+        if (!olderBeforeFail.length && lastMergedOlder.length) olderBeforeFail = [...lastMergedOlder]
         if (await retryWithoutOlder(stageLabel, item.provider, item.run, itemMsg, pendingRunIds)) {
           markProviderPublished(item.provider)
           continue
         }
         failItem(stageLabel, item, itemMsg)
       }
+    }
+    if (sessionRuns.length === 0 && !lastResult) {
+      await publishRemainingOlder(stageLabel, olderBeforeFail, lastItemMsg)
     }
   }
 
@@ -1545,6 +1626,35 @@ export async function normalizeAndPublishInProcess(local: LocalDb, rawDir: strin
 }
 
 const RESULT_PREFIX = '__AEGI_RESULT__:'
+const STDERR_TAIL_LIMIT = 80
+const NATIVE_FRAME_RE = /^\d+:\s+[0-9A-Fa-f]{8,}\b/
+const JS_FRAME_RE = /^at\s+/
+const V8_GC_RE = /^\[\d+:[0-9A-Fa-f]+\]/
+const V8_SECTION_RE = /^(?:-----\s*Native stack trace\s*-----|<---\s*Last few GCs\s*--->|<---\s*JS stacktrace\s*--->)$/
+
+/**
+ * 자식 프로세스 stderr 줄들에서 사람에게 보여 줄 핵심 실패 사유를 뽑는다.
+ * V8 OOM 등은 맨 끝 줄이 네이티브 스택 프레임이라 뒤에서 그대로 읽으면 원인 문구가 묻힌다.
+ */
+export function extractChildErrorReason(lines: readonly string[], code: number | null, signal?: NodeJS.Signals | null): string {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim()
+    if (/^FATAL ERROR:\s*.+/.test(line)) return line
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim()
+    if (/^\[오류\]\s*.+/.test(line) || /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError):\s*.+/.test(line)) {
+      return line
+    }
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim()
+    if (!line) continue
+    if (NATIVE_FRAME_RE.test(line) || JS_FRAME_RE.test(line) || V8_GC_RE.test(line) || V8_SECTION_RE.test(line)) continue
+    return line
+  }
+  return `정규화·게시가 실패했습니다 (종료 코드 ${code}${signal ? `, 시그널 ${signal}` : ''})`
+}
 
 /**
  * 정규화·판정·게시를 별도 자식 프로세스에서 실행해 HTTP 서버 이벤트 루프를 막지 않는다.
@@ -1567,7 +1677,7 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
     })
     let cancelled = false
     let result: PublishResult | null = null
-    let stderrTail = ''
+    const stderrLines: string[] = []
     const onAbort = () => {
       cancelled = true
       try { child.kill() } catch { /* pass */ }
@@ -1584,7 +1694,11 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
     })
     const rlErr = readline.createInterface({ input: child.stderr, crlfDelay: Infinity })
     rlErr.on('line', line => {
-      stderrTail = line
+      const trimmed = line.trim()
+      if (trimmed) {
+        stderrLines.push(trimmed)
+        if (stderrLines.length > STDERR_TAIL_LIMIT) stderrLines.shift()
+      }
       log(line)
     })
 
@@ -1592,14 +1706,14 @@ export async function normalizeAndPublish(_local: LocalDb, rawDir: string, runId
       signal?.removeEventListener('abort', onAbort)
       reject(cancelled || signal?.aborted ? new CollectionCancelledError() : err)
     })
-    child.on('close', code => {
+    child.on('close', (code, signal) => {
       signal?.removeEventListener('abort', onAbort)
       if (cancelled || signal?.aborted) {
         reject(new CollectionCancelledError())
         return
       }
       if (code !== 0 || !result) {
-        reject(new Error(stderrTail || `정규화·게시가 실패했습니다 (종료 코드 ${code})`))
+        reject(new Error(extractChildErrorReason(stderrLines, code, signal)))
         return
       }
       resolve(result)

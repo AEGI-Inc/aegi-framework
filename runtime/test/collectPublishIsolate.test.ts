@@ -1451,3 +1451,93 @@ test('E: 유일한 게시 실행이 원인으로 막히면 빠집니다 문구, 
   const causeLog2 = logs2.find(l => l.includes('atlassian 가 검증 오류의 원인으로 지목되어')) ?? ''
   assert.match(causeLog2, /지난 게시 결과를 그대로 씁니다/)
 })
+
+test('이슈2: --only atlassian 이 이전 5개 SaaS 와 병합 중 OOM(비검증 오류)으로 실패하면 atlassian 을 빼고 이전 5개 SaaS 만으로 게시한다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+
+  const olderSaaS: Array<[string, string]> = [
+    ['okta', 'OK-01'],
+    ['slack', 'SL-01'],
+    ['github', 'GH-01'],
+    ['gws', 'GW-01'],
+    ['salesforce', 'SF-01'],
+  ]
+  for (const [p, callId] of olderSaaS) {
+    const runId = `run-old-${p}`
+    fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', runId, p), { recursive: true })
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', `${runId}.json`), JSON.stringify({
+      run_id: runId,
+      started_at: '2026-12-10T00:00:00Z',
+      finished_at: '2026-12-10T00:01:00Z',
+      calls: [{ provider: p, call_id: callId, completeness: 'full', page_count: 1 }],
+    }))
+    fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', runId, p, `${callId}-0001.json`), JSON.stringify({ src_run: runId }))
+  }
+  // 이전 5개 SaaS 가 이미 게시된 적이 있는 상황도 포함해 검증한다
+  fs.writeFileSync(path.join(DATA_DIR, 'publish-failures.json'), JSON.stringify({
+    version: 1,
+    failures: [],
+    published: olderSaaS.map(([provider]) => ({ run_id: `run-old-${provider}`, provider })),
+  }))
+
+  const env: Record<string, string> = {
+    ...isolateEnv,
+    ATLASSIAN_SITE_URL: 'https://example.atlassian.net',
+    ATLASSIAN_COLLECTOR_EMAIL: 'bot@example.test',
+    ATLASSIAN_COLLECTOR_API_TOKEN: 'fake-atlassian-token',
+  }
+  const oomMsg = 'FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory'
+  const h = isolateHarness({ atlassian: oomMsg })
+  const logs: string[] = []
+  const result = await collectAndPublish(fakeLocal, env, l => logs.push(l), {
+    only: 'atlassian',
+    hooks: h.hooks(COLLECTED_DIR) as any,
+  })
+
+  assert.ok(result.snapshotId.startsWith('snap-'))
+  assert.deepEqual(result.failedProviders, [{ provider: 'atlassian', stage: 'config', reason: oomMsg }])
+  assert.ok(
+    logs.some(l => l.includes('경고: 실패한 SaaS(atlassian)를 빼고 이전 수집 SaaS(') && l.includes('만으로 게시를 시도합니다')),
+    `격리 재시도 로그가 없다: ${logs.join('\n')}`,
+  )
+  const lastAttempt = h.attempts.at(-1)!
+  assert.equal(lastAttempt.some(s => s.startsWith('atlassian:')), false, '실패한 atlassian 이 마지막 게시에 남았다')
+  for (const [p] of olderSaaS) {
+    assert.ok(lastAttempt.some(s => s.startsWith(`${p}:`)), `이전 SaaS ${p} 가 게시에서 빠졌다`)
+  }
+})
+
+test('이슈2: 여러 --only SaaS 가 모두 실패하고 이전 SaaS 도 실패하면 모든 SaaS 실패 오류를 던진다', async () => {
+  const { collectAndPublish } = await import('../src/pipeline.ts')
+  const { COLLECTED_DIR, DATA_DIR } = await import('../src/paths.ts')
+  fs.rmSync(COLLECTED_DIR, { recursive: true, force: true })
+  fs.rmSync(path.join(DATA_DIR, 'publish-failures.json'), { force: true })
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'runs'), { recursive: true })
+  const fakeLocal = { exec: async () => ({ rows: [] }) } as any
+
+  fs.mkdirSync(path.join(COLLECTED_DIR, 'raw', 'run-old-github', 'github'), { recursive: true })
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'runs', 'run-old-github.json'), JSON.stringify({
+    run_id: 'run-old-github',
+    started_at: '2026-12-10T00:00:00Z',
+    finished_at: '2026-12-10T00:01:00Z',
+    calls: [{ provider: 'github', call_id: 'GH-01', completeness: 'full', page_count: 1 }],
+  }))
+  fs.writeFileSync(path.join(COLLECTED_DIR, 'raw', 'run-old-github', 'github', 'GH-01-0001.json'), JSON.stringify({ src_run: 'run-old-github' }))
+
+  const h = isolateHarness({
+    okta: 'boom-okta',
+    slack: 'boom-slack',
+    github: 'boom-github',
+  })
+  const logs: string[] = []
+  await assert.rejects(
+    () => collectAndPublish(fakeLocal, isolateEnv, l => logs.push(l), { hooks: h.hooks(COLLECTED_DIR) as any }),
+    /모든 SaaS 의 정규화·게시에 실패했습니다/,
+  )
+  assert.ok(logs.some(l => l.includes('경고: 실패한 SaaS(okta, slack)를 빼고 이전 수집 SaaS(github)만으로 게시를 시도합니다')))
+})

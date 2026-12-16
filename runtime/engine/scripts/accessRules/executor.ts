@@ -201,6 +201,8 @@ class Executor {
   private readonly relations: MatchRelation[] = []
   /** 관계 행마다 홉 객체를 하나만 만들어 행끼리 나눠 쓴다(같은 그룹 부여가 멤버 수만큼 행에 든다). 행은 홉을 고치지 않는다 */
   private readonly viaOf = new Map<string, ReturnType<typeof relationVia>>()
+  private readonly relationHopsCache = new Map<string, Array<{ to: string; h: Hop }>>()
+  private readonly gHopsCache = new Map<string, Array<{ to: string; h: Hop }>>()
   private readonly unknowns = new Set<string>()
   /** 조건식 in_table 이 보는 사전 표 (providers.yaml. 관계 갈래 contained_in.gws_project 가 container_bound_automations 를 본다) */
   private readonly tables: Record<string, Array<Record<string, any>>> = {
@@ -249,6 +251,9 @@ class Executor {
    * 객체로 펼쳤으면(relationEffects.ts NARROWING_ENDS) 관계 도착 대신 그 객체들로 간다
    */
   private relationHops(hop: Expr, from: string): Array<{ to: string; h: Hop }> {
+    const cacheKey = `${hop.relation}|${hop.reverse ? 1 : 0}|${hop.from_interface ?? ''}|${hop.to_interface ?? ''}|${from}`
+    const cached = this.relationHopsCache.get(cacheKey)
+    if (cached) return cached
     const out: Array<{ to: string; h: Hop }> = []
     const rels = hop.reverse ? this.graph.incomingRelationsByObject.get(from) ?? [] : this.graph.outgoingRelationsByObject.get(from) ?? []
     for (const rel of rels) {
@@ -265,6 +270,7 @@ class Executor {
       }
       out.push({ to, h: { rel, uncertain: s.uncertain } })
     }
+    this.relationHopsCache.set(cacheKey, out)
     return out
   }
 
@@ -275,9 +281,19 @@ class Executor {
    * 아는 scope 가 덮지 않아도 표에 없는 scope 가 있으면 그 간선을 token_scope_unmapped 사유와 함께 따라간다(놓치는 것보다 넓게 잡는다)
    */
   private gHops(hop: Expr, from: string, objs: Record<string, string>): Array<{ to: string; h: Hop }> {
+    const cacheKey = !hop.scopes_of && !hop.automation_scope
+      ? `${hop.from_interface ?? ''}\0${hop.to_interface ?? ''}\0${hop.relation_to_interface ?? ''}\0${Array.isArray(hop.skip_uncertain) ? hop.skip_uncertain.join('\x01') : ''}\0${Array.isArray(hop.skip_caps_only) ? hop.skip_caps_only.join('\x01') : ''}\0${from}`
+      : undefined
+    if (cacheKey !== undefined) {
+      const cached = this.gHopsCache.get(cacheKey)
+      if (cached) return cached
+    }
     const out: Array<{ to: string; h: Hop }> = []
     const seen = new Set<string>()
-    if (!this.has(from, hop.from_interface)) return out
+    if (!this.has(from, hop.from_interface)) {
+      if (cacheKey !== undefined) this.gHopsCache.set(cacheKey, out)
+      return out
+    }
     const relTo = (rel: ResolvedRelation, iface: string) => this.has(rel.targetKey, iface)
     let reach: ReturnType<typeof scopeReach>
     if (hop.scopes_of) {
@@ -325,6 +341,7 @@ class Executor {
       seen.add(k)
       out.push({ to: s.to, h: { rel: s.relation, uncertain, ...(capability ? { capability } : {}) } })
     }
+    if (cacheKey !== undefined) this.gHopsCache.set(cacheKey, out)
     return out
   }
 
@@ -451,8 +468,7 @@ class Executor {
     return !expr || holds(expr, ctx)
   }
 
-  run(rule: AccessRule, rowCtx: RowContext, q?: AccessQuestion): EffectiveAccessRow[] {
-    const rows: EffectiveAccessRow[] = []
+  *iterRule(rule: AccessRule, rowCtx: RowContext, q?: AccessQuestion): Generator<EffectiveAccessRow> {
     // 질문이 없으면 행마다 같은 질문 표시를 하나만 만들어 나눠 쓴다
     const ownAsked = { rule_id: 'ACCESS_RULES', check_id: rule.id }
     for (const b of this.bind(rule, q)) {
@@ -522,23 +538,30 @@ class Executor {
       })
       const askedBy = q?.askedBy ?? ownAsked
       const capability = Object.values(b.hops).find(h => h.capability)?.capability
-      rows.push(makeRow({ rule: rule.id as never, effect_query: query, source, target, level: uncertain ? 'indeterminate' : cross ? 'computed_cross' : 'computed', via, cut, undecomposed, asked_by: askedBy, holders, capability }, rowCtx))
+      yield makeRow({ rule: rule.id as never, effect_query: query, source, target, level: uncertain ? 'indeterminate' : cross ? 'computed_cross' : 'computed', via, cut, undecomposed, asked_by: askedBy, holders, capability }, rowCtx)
     }
-    return rows
+  }
+
+  run(rule: AccessRule, rowCtx: RowContext, q?: AccessQuestion): EffectiveAccessRow[] {
+    return [...this.iterRule(rule, rowCtx, q)]
   }
 }
 
-/** 규칙 파일의 규칙을 그래프에 돌린다. 일반 규칙은 한 번, 질문 모드 규칙은 그 규칙에 온 질문마다. 같은 동일성 키의 행은 처음 것만 남긴다 */
-export function runAccessRules(graph: GraphStoreV2, opts: { rules?: readonly AccessRule[]; semantics?: Record<string, Semantics>; computedAt?: string; ctx?: RowContext; questions?: AccessQuestion[]; core?: ReachCore } = {}): RunResult {
+/** 규칙 파일의 규칙을 그래프에 돌리며 중복을 뺀 행을 하나씩 콜백으로 넘긴다 */
+export function streamAccessRules(
+  graph: GraphStoreV2,
+  opts: { rules?: readonly AccessRule[]; semantics?: Record<string, Semantics>; computedAt?: string; ctx?: RowContext; questions?: AccessQuestion[]; core?: ReachCore } = {},
+  onRow: (row: EffectiveAccessRow) => void = () => {},
+): Omit<RunResult, 'rows'> & { rowCount: number } {
   const rules = opts.rules ?? loadRules()
   // 닿음 핵심을 주지 않으면 관측 없이 만든다(EA 는 설정 층만 본다). semantics 는 관계 홉이 서는지 볼 효과 표(시험이 사전을 바꿔 넣을 때)
   const ex = new Executor(graph, opts.core ?? new ReachCore(new EdgeIndex(graph, buildEvidenceStore([], [])), opts.semantics as never))
   // 운영 EA 에 넣을 때는 손코드와 같은 행 맥락(계산 시각, 입력 view 판)을 받는다
   const ctx: RowContext = opts.ctx ?? { computedAt: opts.computedAt ?? '1970-01-01T00:00:00Z', inputsViewVersion: 2 }
-  const rows: EffectiveAccessRow[] = []
   const seen = new Set<string>()
   const skipped: RunResult['skipped'] = []
   const unasked: string[] = []
+  let rowCount = 0
   for (const q of opts.questions ?? []) if (!rules.some(r => r.id === q.rule)) throw new Error(`질문의 규칙 ${q.rule} 가 규칙 파일에 없다`)
   for (const rule of rules) {
     const why = unsupported(rule)
@@ -550,12 +573,20 @@ export function runAccessRules(graph: GraphStoreV2, opts: { rules?: readonly Acc
     if (rule.mode === 'question' && !asks.length) unasked.push(rule.id)
     for (const q of asks) if (q) checkQuestion(rule, q)
     for (const q of asks) {
-      for (const row of ex.run(rule, ctx, q)) {
+      for (const row of ex.iterRule(rule, ctx, q)) {
         if (seen.has(row.id)) continue
         seen.add(row.id)
-        rows.push(row)
+        rowCount++
+        onRow(row)
       }
     }
   }
-  return { rows, skipped, unasked, unknowns: ex.report() }
+  return { rowCount, skipped, unasked, unknowns: ex.report() }
+}
+
+/** 규칙 파일의 규칙을 그래프에 돌린다. 일반 규칙은 한 번, 질문 모드 규칙은 그 규칙에 온 질문마다. 같은 동일성 키의 행은 처음 것만 남긴다 */
+export function runAccessRules(graph: GraphStoreV2, opts: { rules?: readonly AccessRule[]; semantics?: Record<string, Semantics>; computedAt?: string; ctx?: RowContext; questions?: AccessQuestion[]; core?: ReachCore } = {}): RunResult {
+  const rows: EffectiveAccessRow[] = []
+  const { skipped, unasked, unknowns } = streamAccessRules(graph, opts, row => rows.push(row))
+  return { rows, skipped, unasked, unknowns }
 }
