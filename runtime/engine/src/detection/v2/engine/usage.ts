@@ -15,6 +15,8 @@ import type { AccessEngine } from './index'
 import { EVERYONE, OBS_PREFIX } from './edges'
 import { needOf } from './semantic/ceiling'
 import type { Edge } from './types'
+import type { GraphStoreV2 } from '../../../model/graph'
+import type { ResolvedRelation } from '../../../model/relation'
 import { delegatedCalls } from './semantic/facts'
 import { addTo } from '../../../utils/multimap'
 
@@ -354,10 +356,8 @@ export function collectLogUsage(engine: AccessEngine, activities: Iterable<Activ
     r.usage = u
     relations.set(key, r)
   }
-  const relIndex = new Map<string, string[]>()
-  for (const [k, r] of graph.relationsByKey) {
-    for (const key of [`${r.relationType}|${r.sourceKey}|${r.targetKey}`, `*|${r.sourceKey}|${r.targetKey}`, `*|${r.targetKey}|${r.sourceKey}`]) relIndex.set(key, [...(relIndex.get(key) ?? []), k])
-  }
+  // 두 끝과 종류로 관계를 찾는다(relationKeysBetween). 관계 전부를 다시 색인하지 않는다
+  const relsOf = (type: string, from: string, to: string) => relationKeysBetween(graph, type, from, to)
   const useVerdict = (v: ActivityVerdict, a: ActivityLike) => {
     const touched = new Set<string>(v.asked)
     const relKeys = new Set<string>()
@@ -380,7 +380,7 @@ export function collectLogUsage(engine: AccessEngine, activities: Iterable<Activ
     // 사전 효과가 exercised 인 관계는 두 끝 관계에 바로 센다
     for (const ef of trusted(a) ? a.effects ?? [] : []) {
       if (ef.kind !== 'exercised' || !ef.relation_type || !ef.refs?.from || !ef.refs?.to) continue
-      for (const k of relIndex.get(`${ef.relation_type}|${ef.refs.from}|${ef.refs.to}`) ?? []) relKeys.add(k)
+      for (const k of relsOf(ef.relation_type, ef.refs.from, ef.refs.to)) relKeys.add(k)
     }
     for (const k of relKeys) useRelation(k, v.at, v.provider)
     if (v.actor) for (const t of touched) {
@@ -429,15 +429,15 @@ export function collectLogUsage(engine: AccessEngine, activities: Iterable<Activ
   for (const [pk, evs] of pairEvents) {
     evs.sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id.localeCompare(y.id))
     const last = evs[evs.length - 1]
-    const same = [...(relIndex.get(pk) ?? []), ...(relIndex.get(`${last.type}|${last.to}|${last.from}`) ?? [])]
-    const other = [...(relIndex.get(`*|${last.from}|${last.to}`) ?? []), ...(relIndex.get(`*|${last.to}|${last.from}`) ?? [])]
+    const same = [...relsOf(last.type, last.from, last.to), ...relsOf(last.type, last.to, last.from)]
+    const other = [...relsOf('*', last.from, last.to), ...relsOf('*', last.to, last.from)]
     grants.push({
       relation_type: last.type, from: last.from, to: last.to, last: last.op, events: evs.length, event_types: [...new Set(evs.map(e => e.et))].sort(),
       transient: last.op === 'remove' && evs.some(e => e.op === 'add'), present: same.length > 0, presentOtherType: !same.length && (other.length > 0 || sharedAssignment(last.from, last.to)),
     })
     if (last.op !== 'add') continue
     const adds = evs.filter(e => e.op === 'add').reverse()
-    for (const k of relIndex.get(pk) ?? []) {
+    for (const k of relsOf(last.type, last.from, last.to)) {
       const r = relations.get(k) ?? {}
       r.provenance = { granted_by: adds[0].actor, granted_at: adds[0].at, evidence: adds.map(e => e.id).slice(0, 10) }
       relations.set(k, r)
@@ -463,6 +463,28 @@ export function collectLogUsage(engine: AccessEngine, activities: Iterable<Activ
     gWithUsage: used.filter(e => e.kind === 'G').length, gObservedWithUsage: used.filter(e => e.kind === 'G' && e.observed).length,
   }
   return { activities: seen, verdicts, edges, relations, windows, grants, exercisedOn, untrustedEffects, holdings: [...held.values()].sort((a, b) => a.account.localeCompare(b.account) || a.tenant.localeCompare(b.tenant)), edgeStats }
+}
+
+/**
+ * 두 객체 사이 관계의 키. type 을 주면 from 에서 to 로 가는 그 종류만, 그래프에 들어간 순서대로(relationsByKey 와 같은 순서) 키는 한 번씩.
+ * type 이 '*' 이면 종류를 가리지 않고 두 방향을 다 낸다(from→to 다음 to→from).
+ * 사건 대조가 관계 전부를 세 갈래 키로 다시 색인하던 것(관계 390만이면 키 1,170만 개)을 바꾼다. 찾는 관계는 사건이 가리킨 것뿐이다.
+ * 객체별 관계 목록 가운데 짧은 쪽(from 의 나가는 목록, to 의 들어오는 목록)을 본다
+ */
+export function relationKeysBetween(graph: Pick<GraphStoreV2, 'relationsByKey' | 'outgoingRelationsByObject' | 'incomingRelationsByObject'>, type: string, from: string, to: string): string[] {
+  const pick = (a: string, b: string): ResolvedRelation[] => {
+    const out = graph.outgoingRelationsByObject.get(a) ?? []
+    const inc = graph.incomingRelationsByObject.get(b) ?? []
+    // 같은 키의 행이 여럿이면 그래프에 남은 행(relationsByKey 의 값)의 두 끝과 종류로 본다
+    return (out.length <= inc.length ? out : inc).filter(row => {
+      const r = graph.relationsByKey.get(row.relationKey) ?? row
+      return r.sourceKey === a && r.targetKey === b && (type === '*' || r.relationType === type)
+    })
+  }
+  const rels = type === '*' && from !== to ? [...pick(from, to), ...pick(to, from)] : pick(from, to)
+  const keys = new Set<string>()
+  for (const r of rels) keys.add(r.relationKey)
+  return [...keys]
 }
 
 /** 설명되지 않은 원인 짐작 (값 없이 종류만). 측정(11-11 logmeasure)과 같은 순서 */
