@@ -5,7 +5,7 @@ service: cloudresourcemanager
 object_type: Project
 interfaces: [Tenant]
 # 근거: Resource Manager v3 Project 스키마(Discovery 문서). 저장된 실제 응답은 없다(명세에만 있음, 우리 환경 미조회).
-# 호출 ID GCP-01 과 request.kind 는 수집기(scripts/collect/providers/gcp.ts)와 맞춘 것이다. 실제 Google API 로는 돌려 보지 않았다.
+# 호출 ID GCP-01(프로젝트 목록)·GCP-08(IAM 명단, 옛 원본은 GCP-01)과 request.kind 는 수집기(scripts/collect/providers/gcp.ts)와 맞춘 것이다. 실제 Google API 로는 돌려 보지 않았다.
 # 조직·폴더는 객체로 만들지 않고 parent 속성으로만 둔다(테넌트 해석이 처음 만나는 Tenant 하나만 잡는다).
 identity:
   primary:
@@ -45,6 +45,10 @@ runtime_rules:
   - id: effective_iam
     kind: relation
     sources:
+      - call: GCP-08
+        request: {kind: effective_iam}
+        items: bindings
+        each: members
       - call: GCP-01
         request: {kind: effective_iam}
         items: bindings

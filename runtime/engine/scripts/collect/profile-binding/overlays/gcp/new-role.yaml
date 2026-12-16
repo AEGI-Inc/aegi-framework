@@ -21,6 +21,9 @@ runtime_rules:
       - call: GCP-02
         request: {kind: roles}
         items: roles
+      - call: GCP-08
+        request: {kind: roles}
+        items: roles
     id_expr: name
     properties:
       title: title

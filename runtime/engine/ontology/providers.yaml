@@ -237,6 +237,7 @@ coverage_calls:
   # GCP(Gemini Enterprise 포함). IAM 명단의 group: · user: 주체는 GWS 그룹 · 사용자와 이어진다(엔진 연결 규칙)
   GCP-01:
   - {family: members, provider: gcp, objectTypes: [project]}
+  GCP-08:
   - {family: grants, provider: gcp, objectTypes: [project]}
   GCP-03:
   - {family: grants, provider: gcp, objectTypes: [engine, agent]}

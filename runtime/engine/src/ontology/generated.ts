@@ -340,10 +340,8 @@ export const COVERAGE_CALLS: Record<string, Array<{ family: CoverageFamily; prov
   'M365-27': [{ family: 'grants', provider: 'microsoft', objectTypes: ['externalconnection'] }],
   'OP-01': [{ family: 'members', provider: 'onepassword', objectTypes: ['account', 'group'] }],
   'OP-02': [{ family: 'grants', provider: 'onepassword', objectTypes: ['vault'] }],
-  'GCP-01': [
-    { family: 'members', provider: 'gcp', objectTypes: ['project'] },
-    { family: 'grants', provider: 'gcp', objectTypes: ['project'] },
-  ],
+  'GCP-01': [{ family: 'members', provider: 'gcp', objectTypes: ['project'] }],
+  'GCP-08': [{ family: 'grants', provider: 'gcp', objectTypes: ['project'] }],
   'GCP-03': [{ family: 'grants', provider: 'gcp', objectTypes: ['engine', 'agent'] }],
 }
 

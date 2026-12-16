@@ -1,5 +1,5 @@
 /**
- * Google Cloud 수집 (GCP-01 ~ GCP-06): Gemini Enterprise(Discovery Engine)와 그 접근을 정하는 신원·권한 객체.
+ * Google Cloud 수집 (GCP-01 ~ GCP-08): Gemini Enterprise(Discovery Engine)와 그 접근을 정하는 신원·권한 객체.
  *
  * 범위는 Gemini Enterprise 객체에서 출발해 닿는 것까지다. Compute·Storage 같은 일반 자원은 받지 않는다.
  * 원본을 읽는 Profile 은 profile-binding/overlays/gcp/ 에 있고, 호출 ID 와 params(kind, parent, resource, project)는 그 Profile 과 맞춘 것이다.
@@ -199,7 +199,7 @@ export function agentDefinitions(body: any): any {
   }) }
 }
 
-interface Project { name: string; projectId: string; parent?: string }
+interface Project { name: string; projectId: string; parent?: string; org?: string | null }
 interface Sub { kind: string; path: string; items: string; drop?: string[]; maxPages?: number; transform?: (body: any) => any; query?: Record<string, string>; /** 기능이 꺼진 저장소·앱은 400 으로 거절한다. 그 400 은 부분 실패로 세지 않고 기록만 남긴다 */ featureGated?: boolean }
 
 /**
@@ -235,6 +235,8 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     projectsDone: false,
     organizations: new Set<string>(),
     roles: new Set<string>(),
+    fetchedRoles: new Set<string>(),
+    gcp02RolesDone: false,
     reasoningEngines: new Set<string>(),
   }
   const rules = (extra: string[] = []) => ({ dropKeys: [...GCP_DROP_KEYS, ...extra] })
@@ -242,6 +244,12 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     return applyFanoutLimit(api, list, GCP_FANOUT_LIMIT ?? envPositiveInt('AEGI_COLLECT_FANOUT_LIMIT'))
   }
   const noteRoles = (bindings: any[] | undefined) => { for (const b of bindings ?? []) if (typeof b?.role === 'string') state.roles.add(b.role) }
+  const fetchMissingRoles = async (api: CallApi) => {
+    for (const role of limited(api, 'roles', [...state.roles].filter(r => !state.fetchedRoles.has(r)).sort())) {
+      await one(api, IAM, role, 'roles', { transform: b => ({ roles: [b] }) })
+      state.fetchedRoles.add(role)
+    }
+  }
 
   /** parent 아래 목록 하나. 403·API 오류는 그 목록만 partial 로 남긴다 */
   const sub = async (api: CallApi, base: string, parent: string, s: Sub): Promise<any[]> =>
@@ -270,8 +278,10 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     provider: 'gcp',
     title,
     credential: 'CRED-GCP-01',
-    // GCP-01 이 쉬는 동안 프로젝트 목록을 쓰지 않는 호출(프로젝트를 설정에 적은 GCP-07)만 먼저 돈다. 나머지는 GCP-01 의 프로젝트·조직·역할을 읽는다
-    ...(id === 'GCP-01' ? { yieldable: true } : id === 'GCP-07' ? {} : { after: ['GCP-01'] }),
+    // GCP-01(프로젝트·조직 목록)이 끝나면 GCP-02~06·08 이 바로 돌 수 있다.
+    // 무거운 프로젝트 IAM 명단(GCP-08)은 yieldable 이라 한 몫을 쓰면 쉬고 다른 호출을 먼저 끝낸 뒤 이어 간다.
+    // GCP-02~06 은 GCP-08 을 기다리지 않고 GCP-01 만 기다린다.
+    ...(id === 'GCP-01' || id === 'GCP-07' ? {} : id === 'GCP-08' ? { after: ['GCP-01'], yieldable: true } : { after: ['GCP-01'] }),
     unavailable: () =>
       missingCredential(creds, 'CRED-GCP-01') ??
       // GCP-07 은 프로젝트를 적었으면 바로, 찾기만 켰으면 GCP-01 이 찾은 프로젝트로 읽는다
@@ -281,20 +291,24 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
     run,
   })
 
-  /** 프로젝트의 조상을 따라 올라가 조직을 찾는다 (폴더는 folders.get 으로 부모를 본다) */
+  /** 프로젝트의 조상을 따라 올라가 조직을 찾는다 (폴더는 folders.get 으로 부모를 보며, 같은 폴더는 한 번만 조회한다) */
+  const folderParents = new Map<string, string | undefined>()
   async function organizationOf(api: CallApi, project: Project): Promise<string | null> {
     let parent = project.parent
     for (let depth = 0; parent && depth < 10; depth++) {
       if (parent.startsWith('organizations/')) return parent
       if (!parent.startsWith('folders/')) return null
-      const folder: any = await one(api, CRM, parent, 'folder')
-      parent = folder?.parent
+      if (!folderParents.has(parent)) {
+        const folder: any = await one(api, CRM, parent, 'folder')
+        folderParents.set(parent, folder?.parent)
+      }
+      parent = folderParents.get(parent)
     }
     return null
   }
 
   return [
-    call('GCP-01', '프로젝트와 IAM 명단', async api => {
+    call('GCP-01', '프로젝트·조직 목록', async api => {
       let ids = g!.projects ?? []
       if (!ids.length) {
         // 설정에 프로젝트를 적지 않고 discoverProjects 를 켰으면, 호출 계정이 볼 수 있는 활성 프로젝트를 찾는다 (projects.search, GET)
@@ -306,27 +320,10 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
         const body: any = await api.get({ url: `${CRM}/projects/${encodeURIComponent(id)}`, auth: auth(), params: { kind: 'project' } })
         if (!body?.name) continue
         const project: Project = { name: body.name, projectId: body.projectId, parent: body.parent }
-        state.projects.push(project)
         const org = await organizationOf(api, project)
+        project.org = org
         if (org) state.organizations.add(org)
-        else api.note(`조직을 찾지 못했다: ${project.name} 의 IAM 명단은 프로젝트 범위로만 받는다`)
-        // 범위가 조직이어야 조직·폴더에서 내려오는 명단까지 온다. 조직이 없으면 프로젝트 범위로 받는다
-        const effectiveAt = (scope: string): Promise<any> => api.optional('effective_iam', () => api.get({
-          // names 는 프로젝트 ID 로 적는다. 프로젝트 번호로 적으면 404 다(2026-11-19 실제 호출로 확인)
-          url: buildUrl(`${ASSET}/${scope}/effectiveIamPolicies:batchGet`, { names: `${CRM_FULL}projects/${project.projectId}` }),
-          auth: auth(),
-          params: { kind: 'effective_iam', project: project.name, scope },
-          transform: b => flattenEffectivePolicies(b, project.name),
-        }))
-        let effective: any = await effectiveAt(org ?? project.name)
-        // 조직 범위를 읽을 권한이 없는 계정이면 프로젝트 범위로 다시 받는다. 조직·폴더에서 내려오는 명단은 빠지므로 partial 은 그대로 남는다
-        if (!effective && org) {
-          api.note(`조직 범위 IAM 명단을 받지 못해 프로젝트 범위로 받는다: ${project.name}`)
-          effective = await effectiveAt(project.name)
-        }
-        // 404 는 오류로 올라오지 않는다. 명단이 없으면 IAM 관계가 통째로 빠지므로 부분 실패로 남긴다
-        if (!effective) api.partial(`effective_iam:missing:${project.projectId}`)
-        noteRoles(effective?.bindings)
+        state.projects.push(project)
       }
       state.projectsDone = state.projects.length > 0
     }),
@@ -472,18 +469,41 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
       }
     }),
 
+    // 프로젝트·조직 IAM 명단(Cloud Asset effectiveIamPolicies). 프로젝트 수가 많으면 오래 걸리므로 GCP-01 에서 분리하고 yieldable 로 둔다.
+    // GCP-02 앞에 두어 정상 실행에서는 모은 역할 정의를 GCP-02 가 받고, 한 몫을 넘겨 쉬어 GCP-02 가 먼저 끝났다면 이어 받은 뒤 남은 역할 정의를 마저 받는다.
+    call('GCP-08', '프로젝트·조직 IAM 명단', async api => {
+      for (const project of state.projects) {
+        const org = project.org ?? null
+        if (!org) api.note(`조직을 찾지 못했다: ${project.name} 의 IAM 명단은 프로젝트 범위로만 받는다`)
+        // 범위가 조직이어야 조직·폴더에서 내려오는 명단까지 온다. 조직이 없으면 프로젝트 범위로 받는다
+        const effectiveAt = (scope: string): Promise<any> => api.optional('effective_iam', () => api.get({
+          // names 는 프로젝트 ID 로 적는다. 프로젝트 번호로 적으면 404 다(2026-11-19 실제 호출로 확인)
+          url: buildUrl(`${ASSET}/${scope}/effectiveIamPolicies:batchGet`, { names: `${CRM_FULL}projects/${project.projectId}` }),
+          auth: auth(),
+          params: { kind: 'effective_iam', project: project.name, scope },
+          transform: b => flattenEffectivePolicies(b, project.name),
+        }))
+        let effective: any = await effectiveAt(org ?? project.name)
+        // 조직 범위를 읽을 권한이 없는 계정이면 프로젝트 범위로 다시 받는다. 조직·폴더에서 내려오는 명단은 빠지므로 partial 은 그대로 남는다
+        if (!effective && org) {
+          api.note(`조직 범위 IAM 명단을 받지 못해 프로젝트 범위로 받는다: ${project.name}`)
+          effective = await effectiveAt(project.name)
+        }
+        // 404 는 오류로 올라오지 않는다. 명단이 없으면 IAM 관계가 통째로 빠지므로 부분 실패로 남긴다
+        if (!effective) api.partial(`effective_iam:missing:${project.projectId}`)
+        noteRoles(effective?.bindings)
+      }
+      if (state.gcp02RolesDone) await fetchMissingRoles(api)
+    }),
+
     // IAM 은 마지막에 돈다. 앞 호출의 IAM 명단에 나온 역할만 골라 받기 위해서다(사전 정의 역할 전체는 받지 않는다)
     call('GCP-02', 'IAM: 역할, 서비스 계정, 풀, OAuth 클라이언트', async api => {
       // 사전 정의 역할은 프로젝트와 무관하다. 프로젝트가 여럿이어도 한 번만 받는다
-      const have = new Set<string>()
       for (const project of state.projects) {
         const p = `projects/${project.projectId}`
         const custom = await sub(api, IAM, p, { kind: 'roles', path: 'roles', items: 'roles', query: { view: 'FULL' } })
-        for (const r of custom) if (typeof r?.name === 'string') have.add(r.name)
-        for (const role of limited(api, 'roles', [...state.roles].filter(r => !have.has(r)).sort())) {
-          await one(api, IAM, role, 'roles', { transform: b => ({ roles: [b] }) })
-          have.add(role)
-        }
+        for (const r of custom) if (typeof r?.name === 'string') state.fetchedRoles.add(r.name)
+        await fetchMissingRoles(api)
         for (const sa of limited(api, 'service_accounts', await sub(api, IAM, p, { kind: 'service_accounts', path: 'serviceAccounts', items: 'accounts' }))) {
           // 사용자 관리 키의 메타데이터만. 키 자료는 저장 전에 버린다
           await sub(api, IAM, sa.name, { kind: 'service_account_keys', path: 'keys', items: 'keys', query: { keyTypes: 'USER_MANAGED' } })
@@ -495,6 +515,7 @@ export function gcpCalls(ctx: ProviderContext): CallDef[] {
           await sub(api, IAM, pool.name, { kind: 'workload_identity_pool_providers', path: 'providers', items: 'workloadIdentityPoolProviders' })
         }
       }
+      state.gcp02RolesDone = true
       // Workforce 풀은 조직 아래에 있다
       for (const org of [...state.organizations].sort()) {
         for (const pool of limited(api, 'workforce_pools', await sub(api, IAM, 'locations/global', { kind: 'workforce_pools', path: 'workforcePools', items: 'workforcePools', query: { parent: org } }))) {
